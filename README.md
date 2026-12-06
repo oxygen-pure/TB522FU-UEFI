@@ -59,11 +59,3 @@ boot_a（96 MiB）:
 - 源自 Project SunUEFI 的文件保留其 SPDX 与版权；Qualcomm/联想原厂二进制
   **不随仓库分发**。
 - 详见 `许可与合规.md`。
-
-## AI 协作声明
-
-设备所有者主导决策与全部真机操作；两位 AI 协作者参与实现：
-
-- **GLM-5.3-Flash**：早期实验 1–4（合体 BOOT 直通、请求页、显示几何、Foundation、按键）。
-- **DeepSeek Flash**（两次会话）：产品核心编译、v3/合体 BOOT 载荷投递、RAM 日志、
-  开机选择页与资料整理。

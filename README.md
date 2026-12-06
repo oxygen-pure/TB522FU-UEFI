@@ -1,61 +1,53 @@
-# UEFI 移植：Lenovo Y900 13（TB522FU / SM8750P）
+# TB522FU UEFI（mojito）
 
-> 设备：联想拯救者 Y900 13（认证型号 TB522FU，项目代号 mojito）
-> SoC：Qualcomm SM8750P（platform `sun`）
-> 基座：TianoCore / Mu-Silicium；参照 Project SunUEFI（小米 Pad 8 Pro，同 SoC）
-> 状态：**合体 BOOT + 开机选择页 + 产品核心（SimpleInit、USB fastboot、UFS）已实机打通**
-> 日期：2026-12-06
+联想拯救者 Y900 13（TB522FU，SM8750P）的 UEFI 移植，基于 TianoCore/Mu-Silicium，
+参照同 SoC 的 [Project SunUEFI](https://github.com/slwyts/Project-SunUEFI)。
 
-## 这是什么
+UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核和分区都不动，开机先
+出 3 秒选择页，默认进 Android，按音量下 + 电源进 UEFI。
 
-一套面向 TB522FU 的 UEFI 移植工程：把 TianoCore/Mu-Silicium 的 UEFI 产品
-装进设备的**合体 BOOT**——原厂 Android 内核与分区完全不动，开机时出现
-3 秒选择页，可选 Android 或 UEFI。UEFI 侧提供 SimpleInit 中文菜单、
-USB fastboot 服务与 UFS/GPT 访问，并已能从镜像内加载产品应用载荷。
+## 目前可用
 
-## 已验证的里程碑
+- 3840×2560 显示继承（直接用 ABL 初始化好的屏幕，不重新初始化）
+- 原厂 Foundation 18 个 DXE 驱动，含 SCMI 时钟链
+- 音量键 / 电源键（SPMI 直读，不依赖驱动）
+- SimpleInit 中文菜单
+- UEFI 内 USB fastboot（主机看到 `SunUEFI-piano`）和 UFS/GPT 读写
+- 固件日志：`fastboot oem ramlog` + `fastboot get_staged`
 
-| 里程碑 | 结果 |
-|---|---|
-| 显示继承 3840×2560 | ✅ 实机（非 piano 的 3200×2136） |
-| 原厂 Foundation 18 个 DXE 模块 | ✅ 18/18 加载成功（含 SCMI 链） |
-| ClockDxe 5 字节延后补丁保住画面 | ✅ |
-| 物理音量键（SPMI/PMIC 直读） | ✅ |
-| SimpleInit 中文菜单 3840×2560 | ✅ 实机 |
-| USB DWC3 fastboot + UFS GPT | ✅ `SunUEFI-piano`，`partition-size:boot_a` |
-| 产品 RAM 日志（`oem ramlog`） | ✅ 主机可取回 |
-| **合体 BOOT + 开机选择页** | ✅ 默认 Android；音量下+电源进 UEFI |
+## 怎么工作
 
-## 核心设计（合体 BOOT）
+`boot_a` 里依次是：原厂 BOOT 头 → 原厂 GKI（只改了 code1 的跳转）→ 请求页 →
+选择器 → BootShim → 产品 FD → 应用载荷。
 
-```
-boot_a（96 MiB）:
-  原厂 BOOT v4 头（仅 kernel_size 更新）
-  原厂 Android GKI（原样；code1 改为跳选择器）
-  [span]          请求页（4 KiB；零=Android，target=1 → UEFI）
-  [span+0x1000]   选择器（64 KiB 槽位；绘制/按键/3 秒倒计时）
-  [span+0x11000]  扩展 BootShim（写 SUNUEFI-EMBEDv1，搬运 FD 到 0xA7100000）
-  产品 FD（3 MiB）
-  APPv1 载荷（64 B 头 + SimpleInit 26.8 MB）
-  原厂 AVB vbmeta 与 footer 逐字节保留
-```
+选择器画在 ABL 留下的 framebuffer 上，用来选 Android 或 UEFI。Android 分支直接
+跳回原厂 `stext`；UEFI 分支由 BootShim 把 FD 搬到 `0xA7100000`，在 `0xA7FFF100`
+写一条 EMBED 记录，产品核从这条记录里读取并校验应用载荷。
 
-- Android 分支：直接跳原厂 `stext`，寄存器/DTB/initrd 原样。
-- UEFI 分支：选择器 → BootShim → EDK2 → ProductCore；应用载荷从
-  `0xA7FFF100` 的 EMBED 记录读取并校验（v4 的 boot ramdisk 会被 ABL 忽略，
-  vendor_boot 不可改，init_boot 太小——EMBED 是唯一可行通道）。
+细节见 [docs/设计说明.md](docs/设计说明.md)。
 
-## 文档
+## 编译
 
-- `里程碑与证据.md`：硬件发现、实验记录、哈希与日志证据。
-- `合体BOOT与选择页.md`：布局、选择器实现、EMBED 记录、恢复路径。
-- `许可与合规.md`：上游来源、许可矩阵、GPL 方案、不可分发内容。
-- `发布清单.md`：公开仓库检查项。
+需要 Project SunUEFI 源码树、clang/LLD 交叉工具链，以及从自己设备导出的
+`uefi_a` 等素材（这些不随仓库提供）。步骤见 [tools/README.md](tools/README.md)。
 
-## 许可（摘要）
+## 刷入与恢复
 
-- 本项目自身代码：**GPL-2.0-only**（整体兼容方案 A）；第三方文件保留各自许可
-  （BSD-2-Clause-Patent 等，均与 GPL 兼容）。
-- 源自 Project SunUEFI 的文件保留其 SPDX 与版权；Qualcomm/联想原厂二进制
-  **不随仓库分发**。
-- 详见 `许可与合规.md`。
+合体镜像写到 `boot_a`，默认进 Android。刷之前务必备份原厂 `boot_a` 并确认能进
+9008 EDL。步骤见 [docs/刷入与恢复.md](docs/刷入与恢复.md)。
+
+## 限制
+
+- 未签名 AVB，只适用于已解锁设备。
+- 触摸屏（nt36536e）和磁吸键盘还没接；这台机器本来也没有 pogo 键盘。
+- Linux 还没在 UEFI 里启动，这是下一步。
+- 系统 OTA 会重写 `boot_a`，选择页和 UEFI 会一起消失，需要重新刷。
+
+## 致谢
+
+UEFI 基座、SimpleInit 菜单和选择器的思路都来自 SunUEFI；完整上游、提交与
+许可见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+
+## 许可
+
+本项目代码 GPL-2.0，见 [LICENSE](LICENSE)；第三方文件保留各自许可。

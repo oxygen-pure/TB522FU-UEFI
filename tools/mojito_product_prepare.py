@@ -7,7 +7,8 @@ lost. Host-only; nothing touches a device.
 
 Deviations from the piano product (documented in docs/UEFI-实验5-产品核心.md):
   * no pogo cover keyboard on mojito  -> service stubs report the owner absent
-  * touchscreen is a different panel   -> touch service stub, deferred
+  * touchscreen NT36536E                -> GENI SPI/GPI service, firmware blob
+    extracted from the device (private/touch, never published)
   * no piano early-memory SEC hooks    -> cold-object consumer degrades to
     "HOB not found" and never publishes memory ownership
   * ramoops stays at mojito's 0xC2000000 in the Linux DT; the piano
@@ -549,6 +550,381 @@ def patch_fdf():
     print("FDF wired: disk/usb/product modules")
 
 
+def stage_touch_probe():
+    """Stage the NT36536 probe and the GENI SPI/GPI transport.
+
+    PianoTouchStart only records the FDT; every hardware step is selected with
+    `oem touchprobe <stage>` from the product fastboot so a faulting stage can
+    be bisected without changing the image.
+    """
+    src = ROOT / "uefi/components/touch-product"
+    app = DST / "Applications/ProductCore"
+    for name in ("PianoGeniSpiGpi.c", "PianoGeniSpiGpi.h", "PianoTouchNvt.c",
+                 "PianoTouchNvt.h"):
+        shutil.copyfile(src / name, app / name)
+    shutil.copyfile(YARP / "tools/mojito_touch_probe.c", app / "MojitoTouchProbe.c")
+    shutil.copyfile(YARP / "tools/mojito_touch_probe.h", app / "MojitoTouchProbe.h")
+    geni = app / "PianoGeniSpiGpi.c"
+    text = geni.read_text()
+    text = text.replace("#define SE_BASE 0xA88000U", "#define SE_BASE 0xA90000U")
+    text = text.replace("spi@a88000", "spi@a90000")
+    old = ("    if(Be32(D)!=Phandle || Be32(D+4)!=K || Be32(D+8)!=2 || Be32(D+12)!=1 ||\n"
+           "       Be32(D+16)!=64 || Be32(D+20))return EFI_UNSUPPORTED;")
+    new = ("    if(Be32(D)!=Phandle || Be32(D+4)!=K ||\n"
+           "       (Be32(D+8)!=2 && Be32(D+8)!=4) || Be32(D+12)!=1 ||\n"
+           "       Be32(D+16)!=64 || (Be32(D+20)!=0 && Be32(D+20)!=2))return EFI_UNSUPPORTED;")
+    if text.count(old) != 1:
+        raise SystemExit("unexpected GENI dmas validation")
+    text = text.replace(old, new, 1)
+    text = text.replace("se=2 sid=B6", "se=4 sid=B6")
+    seid_old = "  // Pair the channels, SPI protocol 1, serial engine 2.\n"
+    seid_new = "  // Pair the channels: SPI protocol 1, serial engine 4 (SE4).\n"
+    if text.count(seid_old) != 1:
+        raise SystemExit("unexpected GENI channel pair comment")
+    text = text.replace(seid_old, seid_new, 1)
+    pair_old = "((!K)<<16)|(1U<<4)|2U"
+    pair_new = "((!K)<<16)|(1U<<4)|4U"
+    if text.count(pair_old) != 1:
+        raise SystemExit("unexpected GENI channel pair descriptor")
+    text = text.replace(pair_old, pair_new, 1)
+    geni.write_text(text)
+    # The probe provides the touch entry points; keep only the pogo stub.
+    stub = app / "MojitoInputAbsent.c"
+    text = stub.read_text()
+    cut = text.find("EFI_STATUS PianoTouchStart(IN CONST VOID *Fdt)")
+    if cut < 0:
+        raise SystemExit("touch stub block not found")
+    stub.write_text(text[:cut].rstrip() + "\n")
+    inf = app / "ProductCore.inf"
+    text = inf.read_text()
+    for name in ("PianoGeniSpiGpi.c", "PianoTouchNvt.c", "MojitoTouchFirmware.c",
+                 "MojitoTouchProbe.c"):
+        if "  " + name + "\n" not in text:
+            text = text.replace("[Sources]\n", "[Sources]\n  " + name + "\n", 1)
+    inf.write_text(text)
+    patch_nvt_tables(app)
+    write_firmware_blob(app)
+    patch_touchprobe_command(app)
+    print("touch probe: SE4/GPI + NT36536 tables + firmware staged")
+
+
+def patch_nvt_tables(app):
+    """Teach the shared NVT image tables the NT36536 rows and cascade map."""
+    path = app / "PianoTouchNvt.c"
+    text = path.read_text()
+    if "#include <Library/BaseMemoryLib.h>" not in text:
+        text = text.replace('#include "PianoTouchNvt.h"',
+                            '#include "PianoTouchNvt.h"\n#include <Library/BaseMemoryLib.h>', 1)
+    old_ids = ('STATIC CONST UINT8 Ids[2][6]={{0x0E,0xFF,0xFF,0x32,0x65,0x03},'
+               '{0xFF,0xFF,0xFF,0x32,0x65,0x03}};\n'
+               '  STATIC CONST UINT8 Masks[2][6]={{1,0,0,1,1,1},{0,0,0,1,1,1}};\n'
+               '  for(INTN R=0;R<2;++R) {')
+    new_ids = ('STATIC CONST UINT8 Ids[4][6]={\n'
+               '  {0x14,0xFF,0xFF,0x23,0x65,0x03},{0x15,0x0E,0xFF,0x23,0x65,0x03},\n'
+               '  {0x0E,0xFF,0xFF,0x32,0x65,0x03},{0xFF,0xFF,0xFF,0x32,0x65,0x03}};\n'
+               '  STATIC CONST UINT8 Masks[4][6]={\n'
+               '  {1,0,0,1,1,1},{1,1,0,1,1,1},{1,0,0,1,1,1},{0,0,0,1,1,1}};\n'
+               '  for(INTN R=0;R<4;++R) {')
+    if text.count(old_ids) != 1:
+        raise SystemExit("unexpected NVT trim table")
+    text = text.replace(old_ids, new_ids, 1)
+    old_map = ('VOID PianoNvtMemoryMap(INTN Row,BOOLEAN Cascade,PIANO_NVT_MAP *M) {\n'
+               '  // Same in all three NT36532 maps\n'
+               '  M->TxAutoCopyEn=0x1FC925;M->BootRdy=0x1FB50D;\n'
+               '  M->IlmDes=0x1FB528;M->IlmLength=0x1FB518;M->GIlmChecksum=0x1FB500;\n'
+               '  M->DlmDes=0x1FB52C;M->DlmLength=0x1FB530;M->GDlmChecksum=0x1FB504;\n'
+               '  // The single-chip map has no poll info\n'
+               '  (VOID)Row;\n'
+               '  M->EventBuf=Cascade?0x11C400:0x125800;M->PollInfo=Cascade?0x1093D8:0;\n'
+               '}')
+    new_map = ('VOID PianoNvtMemoryMap(INTN Row,BOOLEAN Cascade,PIANO_NVT_MAP *M) {\n'
+               '  if(Row<=1) {\n'
+               '    // NT36536 map from the TB522FU vendor mem_map.h\n'
+               '    M->TxAutoCopyEn=0x1FC825;M->BootRdy=0x1FB50D;\n'
+               '    M->IlmDes=0x1FCC30;M->IlmLength=0x1FCC34;M->GIlmChecksum=0x1FCC38;\n'
+               '    M->DlmDes=0x1FCC40;M->DlmLength=0x1FCC44;M->GDlmChecksum=0x1FCC48;\n'
+               '    M->EventBuf=0x130900;M->PollInfo=0;\n'
+               '    return;\n'
+               '  }\n'
+               '  // NT36532 maps\n'
+               '  M->TxAutoCopyEn=0x1FC925;M->BootRdy=0x1FB50D;\n'
+               '  M->IlmDes=0x1FB528;M->IlmLength=0x1FB518;M->GIlmChecksum=0x1FB500;\n'
+               '  M->DlmDes=0x1FB52C;M->DlmLength=0x1FB530;M->GDlmChecksum=0x1FB504;\n'
+               '  (VOID)Cascade;\n'
+               '  M->EventBuf=0x11C400;M->PollInfo=0;\n'
+               '}')
+    if text.count(old_map) != 1:
+        raise SystemExit("unexpected NVT memory map")
+    text = text.replace(old_map, new_map, 1)
+    path.write_text(text)
+
+    # Replace the NT36532-oriented image parser with the vendor NT36536
+    # nvt_bin_header_parser logic (info_end terminator + cascade 2nd header,
+    # golden HW-CRC values from the header instead of computed CRCs).
+    start = text.index("EFI_STATUS PianoNvtParseImage(")
+    end = text.index("\n}\n\nINTN PianoNvtMatchTrim", start) + 2
+    parser = r'''EFI_STATUS PianoNvtParseImage(CONST UINT8 *D,UINTN Bytes,PIANO_NVT_IMAGE *Image) {
+  if(D==NULL || Image==NULL || Bytes<0x30 || Bytes>0x1000000)return EFI_INVALID_PARAMETER;
+  ZeroMem(Image,sizeof(*Image));
+  // The last 4 KiB sector ending in "NVT" or "MOD" bounds the image
+  for(UINTN S=Bytes/4096;S>0 && !Image->NeedWriteSize;--S) {
+    CONST UINT8 *E=D+S*4096-3;
+    if((E[0]=='N'&&E[1]=='V'&&E[2]=='T') || (E[0]=='M'&&E[1]=='O'&&E[2]=='D'))Image->NeedWriteSize=(UINT32)(S*4096);
+  }
+  if(!Image->NeedWriteSize)return EFI_COMPROMISED_DATA;
+  UINT32 Ver=Image->NeedWriteSize-4096;
+  if((UINT8)(D[Ver]+D[Ver+1])!=0xFF)return EFI_COMPROMISED_DATA;
+  Image->FwVer=D[Ver];
+  UINT32 End=Word(D);
+  if(End<0x30 || End>Bytes)return EFI_COMPROMISED_DATA;
+  Image->Cascade2ndHeader=(D[0x20]&0x02)!=0;
+  // The info section ends at the first record with a nonzero size and a
+  // zero BIN address (vendor nvt_bin_header_parser).
+  UINT32 InfoEnd=End;
+  if(End>=0x31) {
+    for(UINT32 Pos=0x40;Pos<InfoEnd;Pos+=0x10) {
+      if(Word(D+Pos-0x10+4)!=0 && Word(D+Pos-0x10+8)==0) {
+        InfoEnd=Pos;
+        break;
+      }
+    }
+  }
+  UINT32 Info=InfoEnd<0x31?0:((InfoEnd-0x31)>>4)+1;
+  UINT32 Cascade=Image->Cascade2ndHeader?1U:0U;
+  UINT32 Overlay=(D[0x28]&0x10)?(D[0x28]&0x0F):0;
+  UINT32 Count=2+Info+Cascade+Overlay;
+  if(Count>PIANO_NVT_MAX_PARTITIONS)return EFI_UNSUPPORTED;
+  UINT32 CascEnd=InfoEnd<<Cascade;
+  BOOLEAN FoundHeader=FALSE;
+  for(UINT32 L=0;L<Count;++L) {
+    PIANO_NVT_PARTITION *P=&Image->Part[L];
+    if(L<2) {
+      P->BinAddr=Word(D+L*12);
+      P->SramAddr=Word(D+4+L*12);
+      P->Size=Word(D+8+L*12);
+      // HW-CRC chips take the golden checksums from the header.
+      P->Crc=Word(D+0x18+L*4);
+    } else if(L<2+Info+Cascade) {
+      UINT32 Pos;
+      if(!FoundHeader)Pos=0x30+0x10*(L-2);
+      else Pos=CascEnd-0x10;
+      if((UINT64)Pos+16>Bytes)return EFI_COMPROMISED_DATA;
+      P->SramAddr=Word(D+Pos);
+      P->Size=Word(D+Pos+4);
+      P->BinAddr=Word(D+Pos+8);
+      P->Crc=Word(D+Pos+12);
+      if(P->BinAddr<CascEnd && P->Size)FoundHeader=TRUE;
+    } else {
+      UINT32 Pos=Image->Part[1].BinAddr+0x10*(L-2-Info-Cascade);
+      if((UINT64)Pos+16>Bytes)return EFI_COMPROMISED_DATA;
+      P->SramAddr=Word(D+Pos);
+      P->Size=Word(D+Pos+4);
+      P->BinAddr=Word(D+Pos+8);
+      P->Crc=Word(D+Pos+12);
+    }
+    UINT64 TransferBytes=(UINT64)P->Size+1;
+    if((UINT64)P->BinAddr+TransferBytes>Bytes ||
+       (UINT64)P->SramAddr+TransferBytes>0x1000000ULL)return EFI_COMPROMISED_DATA;
+  }
+  Image->Count=Count;
+  return EFI_SUCCESS;
+}'''
+    text = text[:start] + parser + text[end:]
+    path.write_text(text)
+
+
+def write_firmware_blob(app):
+    """Embed the device NT36536 firmware; the blob stays in the private build."""
+    fw_path = YARP / "private/touch/novatek_ts_38_new_fw.bin"
+    if not fw_path.exists():
+        raise SystemExit("missing private touch firmware: %s" % fw_path)
+    fw = fw_path.read_bytes()
+    lines = []
+    for i in range(0, len(fw), 16):
+        lines.append("  " + ",".join("0x%02X" % b for b in fw[i:i + 16]) + ",")
+    (app / "MojitoTouchFirmware.c").write_text(
+        "// Generated from the device vendor firmware; private build only.\n"
+        "#include <Uefi.h>\n"
+        "CONST UINT8 mMojitoTouchFirmware[] = {\n" + "\n".join(lines) + "\n};\n"
+        "CONST UINTN mMojitoTouchFirmwareBytes = sizeof (mMojitoTouchFirmware);\n")
+    (app / "MojitoTouchFirmware.h").write_text(
+        "#pragma once\n"
+        "extern CONST UINT8 mMojitoTouchFirmware[];\n"
+        "extern CONST UINTN mMojitoTouchFirmwareBytes;\n")
+
+
+def patch_touchprobe_command(app):
+    """Expose the staged probe as `oem touchprobe <n>` on the product fastboot."""
+    fastboot = app / "PianoFastboot.c"
+    text = fastboot.read_text()
+    old = '     !Equal(Cmd,"reboot") && !Equal(Cmd,"continue"))'
+    new = ('     AsciiStrnCmp(Cmd,"oem touchprobe",14) &&\n'
+           '     !Equal(Cmd,"reboot") && !Equal(Cmd,"continue"))')
+    if text.count(old) != 1:
+        raise SystemExit("unexpected fastboot diagnostics allowlist")
+    text = text.replace(old, new, 1)
+    anchor = ('  if(Equal(Cmd,"oem status") || Equal(Cmd,"oem ramlog") || Equal(Cmd,"oem screenshot")) {\n'
+              '    if(S->Diagnostic==NULL)return Reply(S,"FAILdiagnostic service unavailable");\n'
+              '    EFI_STATUS Status=S->Diagnostic(S->Context,S,Cmd);\n'
+              '    return Status==EFI_UNSUPPORTED?Reply(S,"FAILdiagnostic command unavailable"):Status;\n'
+              '  }\n')
+    if text.count(anchor) != 1:
+        raise SystemExit("unexpected fastboot diagnostics dispatch")
+    text = text.replace(anchor, anchor + (
+        '  if(!AsciiStrnCmp(Cmd,"oem touchprobe",14)) {\n'
+        '    if(S->Diagnostic==NULL)return Reply(S,"FAILdiagnostic service unavailable");\n'
+        '    EFI_STATUS Status=S->Diagnostic(S->Context,S,Cmd);\n'
+        '    return Status==EFI_UNSUPPORTED?Reply(S,"FAILtouchprobe unavailable"):Status;\n'
+        '  }\n'), 1)
+    fastboot.write_text(text)
+
+    dwc3 = app / "PianoDwc3Device.c"
+    text = dwc3.read_text()
+    if '#include "MojitoTouchProbe.h"' not in text:
+        text = text.replace('#include "PianoFastboot.h"\n',
+                            '#include "PianoFastboot.h"\n#include "MojitoTouchProbe.h"\n', 1)
+    anchor = ('    if(S!=EFI_SUCCESS)return FastbootSend(NULL,"FAILstatus report unavailable",29);\n'
+              '#endif\n'
+              '    return FastbootSend(NULL,"OKAY",4);\n'
+              '  }\n'
+              '  return EFI_UNSUPPORTED;')
+    if text.count(anchor) != 1:
+        raise SystemExit("unexpected fastboot diagnostic tail")
+    handler = '''    if(S!=EFI_SUCCESS)return FastbootSend(NULL,"FAILstatus report unavailable",29);
+#endif
+    return FastbootSend(NULL,"OKAY",4);
+  }
+  if(!AsciiStrnCmp(Cmd,"oem touchprobe",14)) {
+    CONST CHAR8 *P=Cmd+14;UINTN Stage=0;
+    while(*P==' ')++P;
+    while(*P>='0' && *P<='9'){Stage=Stage*10U+(UINTN)(*P-'0');++P;}
+    while(*P==' ')++P;
+    if(*P || Stage>17)return FastbootSend(NULL,"FAILbad touchprobe stage",25);
+    MOJITO_TOUCH_PROBE_REPORT R;ZeroMem(&R,sizeof(R));
+    (VOID)MojitoTouchProbeRun(Stage,&R);
+    CHAR8 Row[64];UINTN N;STATIC CONST CHAR8 Digits[]="0123456789abcdef";
+    N=0;CopyMem(Row+N,"INFOtouch stage=",16);N+=16;FastHex((UINT32)Stage,Row+N);N+=8;
+    CopyMem(Row+N," status=",8);N+=8;FastHex((UINT32)R.Status,Row+N);N+=8;
+    CopyMem(Row+N," clock=",7);N+=7;FastHex((UINT32)R.ClockStatus,Row+N);N+=8;
+    if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    if(Stage==1 || Stage==4 || Stage==5 || Stage==7 || Stage==8 || Stage==10 || Stage==11 || Stage==12 || Stage==13 || Stage==15 || Stage==16) {
+      N=0;CopyMem(Row+N,"INFOclk ver=",12);N+=12;FastHex(R.ClockVersion,Row+N);N+=8;
+      CopyMem(Row+N," mask=",6);N+=6;FastHex(R.ClockMask,Row+N);N+=8;
+      CopyMem(Row+N," hz=",4);N+=4;FastHex(R.SeHz,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==2 || Stage==3 || Stage==9) {
+      N=0;CopyMem(Row+N,"INFOpin ctl0=",13);N+=13;FastHex(R.PinCtl[0],Row+N);N+=8;
+      CopyMem(Row+N," io0=",5);N+=5;FastHex(R.PinIo[0],Row+N);N+=8;
+      CopyMem(Row+N," ctl4=",6);N+=6;FastHex(R.PinCtl[4],Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==4) {
+      N=0;CopyMem(Row+N,"INFOse fw=",10);N+=10;FastHex(R.SeFw,Row+N);N+=8;
+      CopyMem(Row+N," ifd=",5);N+=5;FastHex(R.SeIfd,Row+N);N+=8;
+      CopyMem(Row+N," act=",5);N+=5;FastHex(R.SeActive,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==5) {
+      N=0;CopyMem(Row+N,"INFOgpi=",8);N+=8;FastHex(R.GpiRaw[0],Row+N);N+=8;
+      CopyMem(Row+N," ",1);N+=1;FastHex(R.GpiRaw[1],Row+N);N+=8;
+      CopyMem(Row+N," ",1);N+=1;FastHex(R.GpiRaw[2],Row+N);N+=8;
+      CopyMem(Row+N," ",1);N+=1;FastHex(R.GpiRaw[3],Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==6) {
+      N=0;CopyMem(Row+N,"INFOsmmu=",9);N+=9;FastHex((UINT32)R.SmmuStatus,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==7 || Stage==8 || Stage==10 || Stage==11 || Stage==12 || Stage==13 || Stage==15 || Stage==16) {
+      CONST CHAR8 *St=R.OpenStage?R.OpenStage:"?";UINTN L=AsciiStrLen(St);if(L>40)L=40;
+      N=0;CopyMem(Row+N,"INFOopen=",9);N+=9;FastHex((UINT32)R.OpenStatus,Row+N);N+=8;
+      CopyMem(Row+N," stage=",7);N+=7;CopyMem(Row+N,St,L);N+=L;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==8) {
+      N=0;CopyMem(Row+N,"INFOid=",7);N+=7;
+      for(UINTN I=0;I<6;++I){Row[N+I*2]=Digits[R.ChipId[I]>>4];Row[N+I*2+1]=Digits[R.ChipId[I]&15];}N+=12;
+      CopyMem(Row+N," match=",7);N+=7;FastHex(R.ChipMatch,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==10 || Stage==13) {
+      N=0;CopyMem(Row+N,"INFOfw parse=",12);N+=12;FastHex((UINT32)R.FwParseStatus,Row+N);N+=8;
+      CopyMem(Row+N," parts=",7);N+=7;FastHex(R.FwPartitions,Row+N);N+=8;
+      CopyMem(Row+N," casc=",6);N+=6;FastHex(R.FwCascade,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+      N=0;CopyMem(Row+N,"INFOdownload=",13);N+=13;FastHex((UINT32)R.FwStatus,Row+N);N+=8;
+      CopyMem(Row+N," state=",7);N+=7;FastHex(R.ResetState,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+      N=0;CopyMem(Row+N,"INFOdiag att=",13);N+=13;FastHex(R.DownloadAttempts,Row+N);N+=8;
+      CopyMem(Row+N," acopy=",7);N+=7;FastHex(R.AutoCopyStart,Row+N);N+=8;
+      CopyMem(Row+N," p3=",4);N+=4;FastHex(R.Phase3,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+      N=0;CopyMem(Row+N,"INFObld crc=",11);N+=11;FastHex(R.BldCrc,Row+N);N+=8;
+      CopyMem(Row+N," err=",5);N+=5;FastHex(R.CrcErr,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+      N=0;CopyMem(Row+N,"INFOinfo ver=",12);N+=12;FastHex(R.FwVer,Row+N);N+=8;
+      CopyMem(Row+N," valid=",7);N+=7;FastHex(R.FwValid,Row+N);N+=8;
+      CopyMem(Row+N," x=",3);N+=3;FastHex(R.FwX,Row+N);N+=8;
+      CopyMem(Row+N," y=",3);N+=3;FastHex(R.FwY,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==17) {
+      N=0;CopyMem(Row+N,"INFOraw seen=",13);N+=13;FastHex(R.TouchSeen,Row+N);N+=8;
+      CopyMem(Row+N," x=",3);N+=3;FastHex(R.RawX,Row+N);N+=8;
+      CopyMem(Row+N," y=",3);N+=3;FastHex(R.RawY,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+      N=0;CopyMem(Row+N,"INFOmap x=",11);N+=11;FastHex(R.MapX,Row+N);N+=8;
+      CopyMem(Row+N," y=",3);N+=3;FastHex(R.MapY,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==15) {
+      N=0;CopyMem(Row+N,"INFOscan best=",14);N+=14;FastHex(R.ScanBest,Row+N);N+=8;
+      CopyMem(Row+N," nonblank=",10);N+=10;FastHex(R.ScanNonBlank,Row+N);N+=8;
+      CopyMem(Row+N," w0=",4);N+=4;FastHex(R.ScanWord0,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==16) {
+      N=0;CopyMem(Row+N,"INFOanim frames=",16);N+=16;FastHex(R.FrameCount,Row+N);N+=8;
+      CopyMem(Row+N," valid=",7);N+=7;FastHex(R.FrameValid,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+      N=0;CopyMem(Row+N,"INFOanim changed=",17);N+=17;FastHex(R.FrameChanged,Row+N);N+=8;
+      CopyMem(Row+N," irq=",5);N+=5;FastHex(R.IrqHighCount,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+      N=0;CopyMem(Row+N,"INFOw0=",7);N+=7;FastHex(R.FrameWord0,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==12) {
+      N=0;CopyMem(Row+N,"INFOreg casc=",13);N+=13;FastHex(R.CascReg,Row+N);N+=8;
+      CopyMem(Row+N," wr=",4);N+=4;FastHex(R.RegWrite,Row+N);N+=8;
+      CopyMem(Row+N," br=",4);N+=4;FastHex(R.BootRdyReg,Row+N);N+=8;
+      CopyMem(Row+N," bld=",5);N+=5;FastHex(R.BldCrc,Row+N);N+=8;
+      CopyMem(Row+N," des=",5);N+=5;FastHex(R.DesBack,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+      N=0;CopyMem(Row+N,"INFOsram before=",16);N+=16;FastHex(R.SramBefore,Row+N);N+=8;
+      CopyMem(Row+N," back=",6);N+=6;FastHex(R.SramBack,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    if(Stage==11) {
+      N=0;CopyMem(Row+N,"INFOstate=",10);N+=10;FastHex(R.ResetState,Row+N);N+=8;
+      CopyMem(Row+N," frames=",8);N+=8;FastHex(R.FrameCount,Row+N);N+=8;
+      CopyMem(Row+N," valid=",7);N+=7;FastHex(R.FrameValid,Row+N);N+=8;
+      CopyMem(Row+N," irq=",5);N+=5;FastHex(R.IrqHighCount,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+      N=0;CopyMem(Row+N,"INFOchanged=",12);N+=12;FastHex(R.FrameChanged,Row+N);N+=8;
+      CopyMem(Row+N," irqlvl=",8);N+=8;FastHex(R.IrqLevel,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+      N=0;CopyMem(Row+N,"INFOframe ",10);N+=10;FastHex(R.FrameWord0,Row+N);N+=8;
+      CopyMem(Row+N," ",1);N+=1;FastHex(R.FrameWord1,Row+N);N+=8;
+      if(FastbootSend(NULL,Row,N))return EFI_ABORTED;
+    }
+    return FastbootSend(NULL,"OKAY",4);
+  }
+  return EFI_UNSUPPORTED;'''
+    text = text.replace(anchor, handler, 1)
+    dwc3.write_text(text)
+
+
 def prepare_ext4_library():
     sys.path.insert(0, str(ROOT))
     from tools.firmware.prepare_ext4 import prepare as prepare_ext4
@@ -566,6 +942,7 @@ def main():
     stage_input_absent_stub()
     patch_product_payload_regions()
     stage_ramlog_library()
+    stage_touch_probe()
     patch_memory_map()
     ext4 = prepare_ext4_library()
     patch_dsc(ext4)

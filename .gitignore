@@ -1,0 +1,8 @@
+private/
+*.fd
+*.img
+*.melf
+*.elf
+*.efi
+build/
+out/

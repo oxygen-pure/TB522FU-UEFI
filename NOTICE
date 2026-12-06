@@ -1,0 +1,17 @@
+mojito (TB522FU) UEFI port
+Copyright (c) 2026 Oxygen <oxygen5902@outlook.com>
+
+This repository contains the project's own tooling, documentation and the
+early-boot selector. It does NOT contain any Lenovo/Qualcomm firmware,
+device dumps, product FD or boot images.
+
+Third-party code is listed in THIRD_PARTY.md and keeps its original license
+(BSD-2-Clause-Patent, GPL-2.0-only). The project's own code is licensed under
+GPL-2.0 (see LICENSE).
+
+AI assistance (disclosed): GLM-5.3-Flash and DeepSeek Flash contributed under
+human direction. The human owner made all route decisions and performed every
+on-device flash/test.
+
+WARNING: the resulting images are unsigned (AVB) and only boot on unlocked
+devices. Keep an EDL/9008 recovery path before flashing anything.

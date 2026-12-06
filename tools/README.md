@@ -12,6 +12,12 @@
   - `uefi_a` 分区 dump（`mojito_uefi_foundation_stage.py` 的输入）；
   - 运行态 DTB / `xbl_config` dump；
   - 原厂 `boot_a.img`（合体镜像的基座，`MOJITO_STOCK_BOOT` 可指定）；
+  - 触摸固件 `novatek_ts_38_new_fw.bin`，放到 `private/touch/`（厂商二进制，
+    不随仓库分发）。提取方法：
+    - 有 9008 救砖包时，包里的 vendor 分区镜像可直接用 debugfs 取
+      （本机这版包的 `super_7.img` 恰好是 vendor_a）：
+      `debugfs -R 'dump /firmware/novatek_ts_38_new_fw.bin /tmp/fw.bin' super_7.img`
+    - 或从已 root 的设备：`adb pull /vendor/firmware/novatek_ts_38_new_fw.bin`
   - 产品 FD 与 APPv1 载荷（由构建流程生成）。
 
 ## 环境变量
@@ -38,4 +44,6 @@
 
 - 所有脚本只在本机生成/校验镜像，不自动刷写设备。
 - `mojito_boot_repack.py` 生成/解析请求页（512B，sector 73352）。
+- `mojito_touch_probe.c/.h`：NT36536 触摸传输、固件下载、MT-B 解析与
+  AbsolutePointer 服务；`oem touchprobe <0..17>` 保留分阶段诊断。
 - 刷入与恢复请按 `docs/刷入与恢复.md` 的说明，并自备 EDL 恢复手段。

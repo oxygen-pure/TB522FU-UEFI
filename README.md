@@ -12,6 +12,7 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核和分�
 - 原厂 Foundation 18 个 DXE 驱动，含 SCMI 时钟链
 - 音量键 / 电源键（SPMI 直读，不依赖驱动）
 - SimpleInit 中文菜单
+- 触摸屏（Novatek NT36536E，GENI SPI + GPI DMA），菜单可直接用手指操作
 - UEFI 内 USB fastboot（主机看到 `SunUEFI-piano`）和 UFS/GPT 读写
 - 固件日志：`fastboot oem ramlog` + `fastboot get_staged`
 
@@ -39,7 +40,9 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核和分�
 ## 限制
 
 - 未签名 AVB，只适用于已解锁设备。
-- 触摸屏（nt36536e）和磁吸键盘还没接；这台机器本来也没有 pogo 键盘。
+- 触摸屏固件是厂商二进制，不随仓库分发；要自己从设备的 vendor 分区里取
+  `novatek_ts_38_new_fw.bin`（见 tools/README.md）。
+- 触摸服务目前纯轮询，未接 GIC 中断；磁吸键盘没接（这台机器本来也没有）。
 - Linux 还没在 UEFI 里启动，这是下一步。
 - 系统 OTA 会重写 `boot_a`，选择页和 UEFI 会一起消失，需要重新刷。
 

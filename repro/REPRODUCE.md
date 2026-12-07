@@ -280,8 +280,9 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
     第一命令常失败，重试。
 13. **suspend / DPMS**：这台机器的 s2idle/deep 都唤不醒；面板 DPMS
     off/on 也不稳定（黑屏/花屏）。作者机的安全配置是电源键 NoAction、
-    关闭空闲熄屏/调暗/自动休眠；关机用长按电源。不要把“能熄屏再亮屏”
-    当作已验证功能。
+    关闭空闲熄屏/调暗/自动休眠（完整文件
+    `repro/fedora/powerdevil-safe.conf`）；关机用长按电源。不要把
+    “能熄屏再亮屏”当作已验证功能。
 14. **tty2 控制台**：`mojito-boot-fixes.timer` 的 120s logind 重启 +
     plasmalogin `Relogin=true` 会在开机约 2 分钟后把活动 VT 切到 tty2，
     屏幕只剩启动日志。按 §7 的修正配置处理（删 timer、service 提前、

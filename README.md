@@ -75,13 +75,17 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   `set_display_on` 移到 DSC PPS 之后的 panel 模块补丁，只做到偶尔成功，
   不可靠。
 - **作者机因此采用安全配置**：电源键动作设为 NoAction（按了不动作），
-  空闲熄屏/调暗/自动休眠全部关闭。要关机请**长按电源 10–15 秒**或用系统
-  菜单；锁屏用 `Meta+L`。此配置不随公开包强制，复现者可按需改回。
+  空闲熄屏/调暗/自动休眠全部关闭。完整配置在
+  [`repro/fedora/powerdevil-safe.conf`](repro/fedora/powerdevil-safe.conf)，
+  安装方法见 `repro/fedora/README.md`。要关机请**长按电源 10–15 秒**或
+  用系统菜单；锁屏用 `Meta+L`。此配置不随公开包强制，复现者可按需改回。
 - **tty2 控制台问题**：`mojito-boot-fixes.timer`（`OnBootSec=120s`）会在
   图形会话起来后重启 logind，配合 plasmalogin `Relogin=true` 会再开一个
   autologin 会话到 tty2，抢走 VT/DRM，屏幕变成启动控制台。`repro/fedora/`
   的配置包已改为：删除 timer、boot-fixes 在 plasmalogin 之前运行、
-  `Relogin=false`。作者机当前禁用了 timer 并设 `Relogin=false`。
+  `Relogin=false`，修复随
+  [`repro/fedora/fedora-configs.tar.gz`](repro/fedora/fedora-configs.tar.gz)
+  发布。作者机当前禁用了 timer 并设 `Relogin=false`。
 - **Fedora 用户态未 clean-room**：Wi-Fi/蓝牙/扬声器/开机速度是作者机
   实测，不是从零复现的结果；Fedora root 128G 的 clean-room 仍待办。
 - 系统 OTA 会重写 `boot_a`，选择页和 UEFI 会一起消失，需要重新刷。

@@ -37,7 +37,16 @@ service）。如果某次启动出现 WiFi/蓝牙/会话创建失败，手工跑
 
 这台机器的 suspend/DPMS 恢复不可靠：电源键默认会 Sleep 或 PromptLogout，
 而面板关屏后再开可能黑屏/花屏。作者机把电源键设为 NoAction 并关闭空闲
-熄屏/自动休眠，避免再进入坏状态。`~/.config/powerdevilrc`：
+熄屏/自动休眠，避免再进入坏状态。完整文件见本目录
+[`powerdevil-safe.conf`](powerdevil-safe.conf)；安装：
+
+```bash
+install -Dm644 powerdevil-safe.conf ~mojito/.config/powerdevilrc
+chown mojito:mojito ~mojito/.config/powerdevilrc
+systemctl --user restart plasma-powerdevil
+```
+
+内容如下（三个 profile 相同）：
 
 ```ini
 [AC][Display]

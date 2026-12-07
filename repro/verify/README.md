@@ -39,9 +39,9 @@ ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh
   `y900-linux-working.patch` + `repro/kernel/untracked/` 全部未跟踪源；
   initramfs 9,266,636 B；Image 38,881,792 B；UKI 39,014,400 B；
   ESP 1 GiB（FAT 4K）。
-- 结果：**构建成功**；Image sha256 `b05b0c29…` 与作者机
-  `72cb5249…` 不同（构建时间戳/UTS 等非确定性），**不是
-  bit-reproducible**，功能一致。
+- 结果：**构建成功**；Image sha256 `b05b0c29…`（2026-12-08 补 zram 后
+  重建为 `66729de2…`）与作者机 `72cb5249…` 不同（构建时间戳/UTS/
+  绝对路径等非确定性），**不是 bit-reproducible**，功能一致。
 - 本轮修复的遗漏：`sm8750-lenovo-y900-camera.dtsi` 等 21 个未跟踪源文件
   已加入 `repro/kernel/untracked/`；第一次 clean-room 因为漏了它们
   在 dtb 处失败。
@@ -81,8 +81,28 @@ ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh
   `configs/audio/`，已放 `repro/audio/tb522fu-m4/`）；用 m4 展开 +
   `alsatplg -c` 重建的 `TB522FU-tplg.bin` 与出货逐字节一致
   （`87ab7a2b…`）。`decoded.conf` 不能反编译，仅作阅读。
+- **2026-12-08 追加**：内核 fragment 原先缺 `CONFIG_ZRAM=m`/
+  `CONFIG_ZSMALLOC=m`（只在作者机 `.config` 里），clean-room 内核会没有
+  zram。已补进 `repro/configs/linux-mojito.fragment` 并用它重建
+  clean-room 内核：`CONFIG_ZRAM=m`/`CONFIG_ZSMALLOC=m` 已确认，Image
+  仍是 38,881,792 B（sha256 `66729de2…`）；与上一次 clean-room 的
+  `b05b0c29…` 差异来自重建时间戳（zram 是模块，不改 Image 尺寸）。
+- **模块没进 clean-room**：Wi-Fi/蓝牙/音频/GPU/zram 都是 `=m`，运行时
+  需要把 `make modules_install` 装到 Fedora root 的
+  `/lib/modules/<ver>/`；clean-room 只验证了内核配置与 Image，没有重装/
+  安装模块树，作者机的模块来自作者构建。完整 Fedora 复现时必须在 §7
+  补这一步。
+- **会话/tty2**：`mojito-boot-fixes.timer`（120s）在图形会话起来后重启
+  logind，`plasmalogin` 的 `Relogin=true` 会再开一个 autologin 落到
+  tty2，抢走 VT/DRM，屏幕变成启动控制台。`repro/fedora/` 已修正
+  （删 timer、service 提前到 plasmalogin 之前、`Relogin=false`）；
+  作者机禁用 timer + `Relogin=false`。
+- **外设/开机速度不在 clean-room 范围**：Wi-Fi、蓝牙、六扬声器依赖设备
+  固件和 Fedora root 的 UCM/服务配置；10.6 秒开机是作者机 Fedora 的
+  实测。clean-room 只验证了内核驱动编译，没有重装 Fedora/固件，不能
+  宣称“外设已复现”。
 - 仍未做：Fedora root/128G 的 clean-room 重装（需要清空设备或第二台
-  设备）、双启动的实机复验；按清单继续。
+  设备）、外设/开机速度的 clean-room 复验、双启动的实机复验；按清单继续。
 
 ## clean-room 清单
 
@@ -91,6 +111,9 @@ ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh
 - [x] UEFI FD/APP 构建成功，尺寸一致；哈希因绝对路径/时间戳不同
       （**非 bit-identical**，属预期）。
 - [x] Image/UKI/ESP 构建成功，尺寸一致；哈希不同（同上）。
+- [x] zram/zsmalloc 补进 fragment 并重建 clean-room 配置（Image 38,881,792 B）。
+- [ ] 模块 `make modules_install` 到 Fedora root + Wi-Fi/蓝牙/音频/GPU
+      运行时复验。
 - [ ] Fedora root 128G、`/home`、sshd（需清空或第二台设备）。
 - [ ] 双启动 + Android 数据的实机复验。
 - [x] 把结果写进本文件；对外只宣称“构建/尺寸可复现”，不宣称

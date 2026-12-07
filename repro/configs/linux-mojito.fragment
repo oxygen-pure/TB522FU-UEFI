@@ -70,3 +70,12 @@ CONFIG_BTRFS_FS_POSIX_ACL=y
 # stream, so the console is the USB CDC-ACM gadget instead of fbcon.
 CONFIG_ARM_SMMU=y
 CONFIG_ARM_SMMU_V3=y
+# zram: 8 GiB swap on the 16 GB device (part of the final Fedora performance
+# recipe; the author build had these enabled ad hoc, so the fragment now
+# carries them for clean-room builds)
+CONFIG_ZRAM=m
+CONFIG_ZSMALLOC=m
+CONFIG_ZRAM_BACKEND_FORCE_LZO=y
+CONFIG_ZRAM_BACKEND_LZO=y
+CONFIG_ZRAM_DEF_COMP_LZORLE=y
+CONFIG_ZRAM_DEF_COMP="lzo-rle"

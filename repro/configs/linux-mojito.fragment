@@ -1,0 +1,72 @@
+# mojito: mainline boot under the stock Lenovo UEFI.
+# Modeled on the proven tb522fu-debian RAM-probe config: the UEFI passes its
+# own Android cmdline (console=ttynull, no clk/pd policy) and never our
+# init_boot ramdisk, so the kernel must force its own cmdline and embed the
+# initramfs. USB/PHY/PON/pstore must be built in because the initramfs has no
+# modules.
+CONFIG_Y900_ACM_DIAG_DTB=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_RD_GZIP=y
+CONFIG_RD_ZSTD=y
+CONFIG_RD_LZ4=y
+CONFIG_INITRAMFS_FORCE=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_TMPFS=y
+CONFIG_CONFIGFS_FS=y
+CONFIG_NULL_TTY=y
+CONFIG_USB=y
+CONFIG_USB_GADGET=y
+CONFIG_USB_DWC3=y
+CONFIG_USB_DWC3_QCOM=y
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_CONFIGFS_ACM=y
+CONFIG_USB_CONFIGFS_NCM=y
+CONFIG_PHY_QCOM_M31_EUSB=y
+CONFIG_PHY_QCOM_EUSB2_REPEATER=y
+CONFIG_SM_TCSRCC_8750=y
+CONFIG_QCOM_SMEM=y
+CONFIG_QCOM_SCM=y
+CONFIG_QCOM_AOSS_QMP=y
+CONFIG_QCOM_RPMH=y
+CONFIG_QCOM_RPMHPD=y
+CONFIG_REGULATOR_QCOM_RPMH=y
+CONFIG_PINCTRL_SM8750=y
+CONFIG_POWER_RESET_QCOM_PON=y
+CONFIG_INPUT_PM8941_PWRKEY=y
+CONFIG_NVMEM_SPMI_SDAM=y
+CONFIG_NVMEM_REBOOT_MODE=y
+CONFIG_PSTORE=y
+CONFIG_PSTORE_RAM=y
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_PSTORE_PMSG=y
+CONFIG_DETECT_HUNG_TASK=y
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_PANIC_TIMEOUT=5
+CONFIG_MAGIC_SYSRQ=y
+CONFIG_DRM=y
+CONFIG_DRM_SIMPLEDRM=y
+CONFIG_FB=y
+# CONFIG_FB_SIMPLE is not set
+CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_FONTS=y
+CONFIG_FONT_TER16x32=y
+CONFIG_DEBUG_FS=y
+CONFIG_CMDLINE="rdinit=/init panic=0 oops=panic softlockup_panic=1 hung_task_panic=1 console=tty0 loglevel=7 fbcon=font:TER16x32 clk_ignore_unused pd_ignore_unused qcom_scm.download_mode=off"
+CONFIG_CMDLINE_FORCE=y
+# RAM-Linux/Fedora storage stack
+CONFIG_SCSI_UFS_QCOM=y
+CONFIG_PHY_QCOM_QMP=y
+CONFIG_PHY_QCOM_QMP_UFS=y
+CONFIG_PHY_QCOM_QMP_USB=y
+CONFIG_F2FS_FS=y
+CONFIG_F2FS_FS_XATTR=y
+CONFIG_VFAT_FS=y
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_BTRFS_FS=y
+CONFIG_BTRFS_FS_POSIX_ACL=y
+# SMMU stays enabled: the Debian patch stack (dwc3 glue/ufs staged probe) needs
+# the IOMMU provider; the panel goes black once arm-smmu resets the ABL display
+# stream, so the console is the USB CDC-ACM gadget instead of fbcon.
+CONFIG_ARM_SMMU=y
+CONFIG_ARM_SMMU_V3=y

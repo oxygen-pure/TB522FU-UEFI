@@ -1,0 +1,80 @@
+From 9891858dbf5f934270224ff6967e3ee4e112da46 Mon Sep 17 00:00:00 2001
+From: y900 <y900@local>
+Date: Wed, 4 Nov 2026 22:45:31 +0800
+Subject: [PATCH 2/3] arm64: dts: qcom: sm8750-lenovo-y900: enable the
+ power/volume keys
+
+The board only has one discrete key (volume-up on PM8550 GPIO6, active low,
+wired exactly like SM8650 QRD); power and volume-down come from the PMK8550
+PON block, which pmk8550.dtsi leaves disabled, so the stock DT had no input
+devices at all.
+
+Verified on the device: pmic_pwrkey (KEY_POWER), pmic_resin (KEY_VOLUMEDOWN)
+and gpio-keys (KEY_VOLUMEUP) all register and expose event0..event2.
+---
+ .../boot/dts/qcom/sm8750-lenovo-y900-acm.dts  | 45 +++++++++++++++++++
+ 1 file changed, 45 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+index 980130d15..1f6ab185e 100644
+--- a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
++++ b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+@@ -2,6 +2,8 @@
+ // Lenovo Y900 (TB522FU) ACM diagnostic board.
+ // Supply values come from this unit's stock FDT.
+ /dts-v1/;
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
+ #include <dt-bindings/phy/phy.h>
+ #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+ #include "sm8750.dtsi"
+@@ -338,3 +340,46 @@ pmic-glink {
+ &gpu {
+ 	status = "okay";
+ };
++
++/*
++ * Buttons.  The board has exactly one discrete key (volume-up on PM8550
++ * GPIO 6, active low, same wiring as SM8650 QRD); volume-down and power come
++ * from the PMK8550 PON block (resin / kpdpwr) which upstream keeps disabled
++ * by default.
++ */
++/ {
++	gpio-keys {
++		compatible = "gpio-keys";
++
++		pinctrl-0 = <&volume_up_n>;
++		pinctrl-names = "default";
++
++		key-volume-up {
++			label = "Volume Up";
++			linux,code = <KEY_VOLUMEUP>;
++			gpios = <&pm8550_gpios 6 GPIO_ACTIVE_LOW>;
++			debounce-interval = <15>;
++			linux,can-disable;
++			wakeup-source;
++		};
++	};
++};
++
++&pm8550_gpios {
++	volume_up_n: volume-up-n-state {
++		pins = "gpio6";
++		function = "normal";
++		bias-pull-up;
++		input-enable;
++		power-source = <1>;
++	};
++};
++
++&pon_pwrkey {
++	status = "okay";
++};
++
++&pon_resin {
++	status = "okay";
++	linux,code = <KEY_VOLUMEDOWN>;
++};
+-- 
+2.55.0
+

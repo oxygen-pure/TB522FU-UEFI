@@ -43,6 +43,11 @@
    `MemoryMapLib.c`；否则 Linux 在 UEFI 下只有约 424 MB 会 OOM）
 9. `mojito_uki.py`（用 systemd stub 生成 `\EFI\BOOT\BOOTAA64.EFI` 标准 UKI；
    ESP 写入用你自己的 EDL/fastbootd 通道）
+10. `../repro/configs/mojito_ramlinux_initramfs.py`（生成内核内嵌 initramfs；
+    需要 YARP v7 recovery 镜像作 ramdisk；128G root 必须显式
+    `device=/dev/sda19`）
+11. `../repro/configs/build-kernel.sh`（y900-linux + 补丁 + config +
+    initramfs；`ROOT=` 指向你的工作区）
 
 ## 注意
 

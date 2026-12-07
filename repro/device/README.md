@@ -1,0 +1,75 @@
+# 设备侧 dump 清单（不随仓库分发）
+
+所有厂商二进制/身份数据都由复现者从**自己的 TB522FU**提取。作者机的
+哈希仅用于一致性核对；你的设备固件版本相同（ZUX OS 2.5.10.093）时
+应一致。
+
+## 1. 原厂 boot_a
+
+```bash
+adb shell "su -c 'dd if=/dev/block/by-name/boot_a of=/sdcard/boot_a_stock.img bs=1M'"
+adb pull /sdcard/boot_a_stock.img
+sha256sum boot_a_stock.img        # 作者机 5cc96eae41268d8a…
+```
+
+## 2. GPT
+
+- 主 LUN（EDL LUN 0）：`tools/edl.sh printgpt` 或 `sgdisk --backup`。
+- boot LUN（EDL LUN 4）：`printgpt` 的 LUN 4 段；boot_a 在
+  `/dev/sde12`。128G 方案的关键：userdata #16、root #17、ESP #18、
+  extra #19；改 GPT 前先备份。
+
+## 3. uefi_a（Lenovo EDK2 DXE 集合）
+
+```bash
+adb shell "su -c 'dd if=/dev/block/by-name/uefi_a of=/sdcard/uefi_a.img bs=1M'"
+adb pull /sdcard/uefi_a.img
+```
+
+5 MiB；`tools/mojito_uefi_foundation_stage.py` 用它生成 vendor bundle。
+
+## 4. 无线/ADSP 固件
+
+从 `modem` 分区（`/dev/block/by-name/modem`，FAT）的 `image/` 取：
+
+- Wi-Fi：`peach/amss20.bin`（整个 BHI 容器；作者机 `270e3be7…`）、
+  `peach/phy_ucode20.elf`（`abadac3b…`）、`peach/bdwlan.elf`
+  （`1a6dd9f0…`）、`regdb`、`tmel_peach_20.elf`、`aux_ucode20.elf`、
+  `qdss_trace_config_v2.cfg`。
+- ADSP：`adsp.mdt`、`adsp.b00..b14`、`adsp_dtb.mdt`、`adsp_dtb.b00..b02`。
+- BT：`bluetooth` 分区的 `image/brhbtfw20.tlv`（`1d55257c…`）、
+  `brhbtnv20.bin`（`4bd714fa…`）；peri 三件套 `brhperifw20.tlv`、
+  `brhperinv20.bin`、`tmel_peach_20.elf`。
+
+注意：BT 不是上游 WCN7850 的 `hmt*`；Wi-Fi 的 `m3.bin` 必须是
+`phy_ucode20.elf`，`amss.bin` 必须是完整 `amss20.bin`。
+
+## 5. GPU / 音频
+
+- `gen80000_zap.mbn`：从 `super` 的 `/firmware/` 提取；必须原厂签名
+  （作者机 `80eeed4d…`，12,088 B）。
+- `aw882xx_acf.bin`：vendor 镜像 `/firmware/`（作者机 `6cfebc68…`，
+  4,112 B），装为 `qcom/sm8750/lenovo/tb522fu/aw88461_acf.bin`。
+
+## 6. EDL programmer
+
+9008 包里的 `image/xbl_s_devprg_ns.melf`（作者机
+`72c7b57d…`）。`tools/edl.sh` 默认路径需改成你自己的。
+
+## 7. 身份数据（仅本机）
+
+- 蓝牙地址：设备设置/原厂 NVM；写入 `/etc/modprobe.d/qca-bdaddr.conf`
+  （root 0600，**不进任何提交**）。
+- Wi-Fi MAC/SSID/LAN IP、序列号：不要提交。
+
+## 8. YARP v7 recovery
+
+initramfs 生成器需要 YARP v7 镜像作为 ramdisk 来源：
+
+```bash
+ls builds/YARP-4.0.0-16-TB522FU-yarp-local-landscape-v7-20261206.img
+sha256sum ...   # 作者机 3a8e2b5a…
+```
+
+YARP 是独立产物（`oxygen-pure/YARP-TB522FU`）；镜像不随 UEFI 仓分发。
+用你自己的 YARP 构建或同版本镜像。

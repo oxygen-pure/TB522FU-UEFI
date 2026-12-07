@@ -1,0 +1,372 @@
+From 6a4881cb44fe27286bc7a7552bbf2d207b0dc897 Mon Sep 17 00:00:00 2001
+From: y900 <y900@local>
+Date: Wed, 4 Nov 2026 21:41:32 +0800
+Subject: [PATCH 1/3] arm64: dts: qcom: sm8750: add the GPU/GMU/GPUCC/GX
+ CLKCTL/SMMU nodes
+
+sm8750.dtsi upstream only carries the gpu_micro_code_mem carveout and the
+GPUSS thermal zones.  Add everything the Adreno 830 needs to probe:
+
+  * gpucc (clock/reset/GDSC) and gxclkctl (GX GDSC) - both drivers were
+    already present in the tree, only the nodes were missing.
+  * adreno_smmu (arm,mmu-500 based, SM8750 interrupt map taken from the
+    vendor DTB; the list is identical to SM8650's).
+  * adreno-44050001 GPU + gmu-830.1 nodes with the OPP tables from the
+    upstream A830 series, the qfprom speed-bin cell and the zap-shader
+    carveout.
+  * the zap shader is signed for this board, so name it in the
+    zap-shader node ('firmware-name'): without it zap_shader_load_mdt()
+    returns -ENOENT and GPU hw_init fails with -2.
+
+The board DTS enables the GPU.
+---
+ .../boot/dts/qcom/sm8750-lenovo-y900-acm.dts  |   7 +
+ arch/arm64/boot/dts/qcom/sm8750.dtsi          | 303 ++++++++++++++++++
+ 2 files changed, 310 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+index 137ae5d39..980130d15 100644
+--- a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
++++ b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+@@ -331,3 +331,10 @@ pmic-glink {
+ 		#size-cells = <0>;
+ 	};
+ };
++
++/* Adreno 830 (A830) - the GMU/CX/GX power domains and gpucc are described in
++ * sm8750.dtsi; the board only has to bring the GPU out of reset by enabling it.
++ */
++&gpu {
++	status = "okay";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sm8750.dtsi b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+index ce86177b0..ba5941c20 100644
+--- a/arch/arm64/boot/dts/qcom/sm8750.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+@@ -9,6 +9,8 @@
+ #include <dt-bindings/clock/qcom,sm8750-camcc.h>
+ #include <dt-bindings/clock/qcom,sm8750-dispcc.h>
+ #include <dt-bindings/clock/qcom,sm8750-gcc.h>
++#include <dt-bindings/clock/qcom,sm8750-gpucc.h>
++#include <dt-bindings/clock/qcom,kaanapali-gxclkctl.h>
+ #include <dt-bindings/clock/qcom,sm8750-tcsr.h>
+ #include <dt-bindings/clock/qcom,sm8750-videocc.h>
+ #include <dt-bindings/dma/qcom-gpi.h>
+@@ -2180,6 +2182,294 @@ tcsr_mutex: hwlock@1f40000 {
+ 			#hwlock-cells = <1>;
+ 		};
+ 
++		adreno_smmu: iommu@3da0000 {
++			compatible = "qcom,adreno-smmu", "qcom,smmu-500", "arm,mmu-500";
++			reg = <0x0 0x03da0000 0x0 0x40000>;
++
++			#iommu-cells = <2>;
++			#global-interrupts = <1>;
++			interrupts = <GIC_SPI 673 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 677 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 678 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 679 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 680 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 681 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 682 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 683 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 684 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 685 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 686 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 687 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 422 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 476 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 574 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 575 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 576 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 577 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 659 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 661 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 664 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 665 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 666 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 668 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 669 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 699 IRQ_TYPE_LEVEL_HIGH>;
++
++			clocks = <&gpucc GPU_CC_HLOS1_VOTE_GPU_SMMU_CLK>,
++				 <&gcc GCC_GPU_GEMNOC_GFX_CLK>,
++				 <&gpucc GPU_CC_AHB_CLK>;
++			clock-names = "hlos",
++				      "bus",
++				      "ahb";
++
++			power-domains = <&gpucc GPU_CC_CX_GDSC>;
++
++			dma-coherent;
++		};
++
++		gpu: gpu@3d00000 {
++			compatible = "qcom,adreno-44050001", "qcom,adreno";
++			reg = <0x0 0x03d00000 0x0 0x6d000>,
++			      <0x0 0x03d9e000 0x0 0x2000>;
++			reg-names = "kgsl_3d0_reg_memory",
++				    "cx_mem";
++
++			interrupts = <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH>;
++
++			iommus = <&adreno_smmu 0 0x0>,
++				 <&adreno_smmu 1 0x0>;
++
++			operating-points-v2 = <&gpu_opp_table>;
++
++			qcom,gmu = <&gmu>;
++			#cooling-cells = <2>;
++
++			nvmem-cells = <&gpu_speed_bin>;
++			nvmem-cell-names = "speed_bin";
++
++			interconnects = <&gem_noc MASTER_GFX3D QCOM_ICC_TAG_ALWAYS
++					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>;
++			interconnect-names = "gfx-mem";
++
++			status = "disabled";
++
++			gpu_zap_shader: zap-shader {
++				memory-region = <&gpu_micro_code_mem>;
++				firmware-name = "gen80000_zap.mbn";
++			};
++
++			gpu_opp_table: opp-table {
++				compatible = "operating-points-v2-adreno",
++					     "operating-points-v2";
++
++				opp-160000000 {
++					opp-hz = /bits/ 64 <160000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS_D3>;
++					opp-peak-kBps = <2136718>;
++					opp-supported-hw = <0x1f>;
++				};
++
++				opp-222000000 {
++					opp-hz = /bits/ 64 <222000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS_D2>;
++					opp-peak-kBps = <2136718>;
++					opp-supported-hw = <0x1f>;
++				};
++
++				opp-342000000 {
++					opp-hz = /bits/ 64 <342000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS_D1>;
++					opp-peak-kBps = <5285156>;
++					opp-supported-hw = <0x1f>;
++				};
++
++				opp-389000000 {
++					opp-hz = /bits/ 64 <389000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS_D0>;
++					opp-peak-kBps = <6074218>;
++					qcom,opp-acd-level = <0xc8285ffd>;
++					opp-supported-hw = <0x1f>;
++				};
++
++				opp-443000000 {
++					opp-hz = /bits/ 64 <443000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
++					opp-peak-kBps = <6074218>;
++					qcom,opp-acd-level = <0xc02e5ffd>;
++					opp-supported-hw = <0x1f>;
++				};
++
++				opp-525000000 {
++					opp-hz = /bits/ 64 <525000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS_L1>;
++					opp-peak-kBps = <6074218>;
++					qcom,opp-acd-level = <0xc02e5ffd>;
++					opp-supported-hw = <0x1f>;
++				};
++
++				opp-607000000 {
++					opp-hz = /bits/ 64 <607000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_SVS>;
++					opp-peak-kBps = <8171875>;
++					qcom,opp-acd-level = <0xa82e5ffd>;
++					opp-supported-hw = <0x1f>;
++				};
++
++				opp-660000000 {
++					opp-hz = /bits/ 64 <660000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_SVS_L0>;
++					opp-peak-kBps = <8171875>;
++					qcom,opp-acd-level = <0x882c5ffd>;
++					opp-supported-hw = <0x1f>;
++				};
++
++				opp-734000000 {
++					opp-hz = /bits/ 64 <734000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_SVS_L1>;
++					opp-peak-kBps = <12449218>;
++					qcom,opp-acd-level = <0xa82a5ffd>;
++					opp-supported-hw = <0x1f>;
++				};
++
++				opp-832000000 {
++					opp-hz = /bits/ 64 <832000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_SVS_L2>;
++					opp-peak-kBps = <16500000>;
++					qcom,opp-acd-level = <0x882a5ffd>;
++					opp-supported-hw = <0x1f>;
++				};
++
++				opp-900000000-0 {
++					opp-hz = /bits/ 64 <900000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_NOM>;
++					opp-peak-kBps = <16500000>;
++					qcom,opp-acd-level = <0x882a5ffd>;
++					opp-supported-hw = <0x0f>;
++				};
++
++				/* Only applicable for SKUs which has 900Mhz as Fmax */
++				opp-900000000-1 {
++					opp-hz = /bits/ 64 <900000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_NOM>;
++					opp-peak-kBps = <18597656>;
++					qcom,opp-acd-level = <0x882a5ffd>;
++					opp-supported-hw = <0x10>;
++				};
++
++				opp-967000000 {
++					opp-hz = /bits/ 64 <967000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_NOM_L1>;
++					opp-peak-kBps = <18597656>;
++					qcom,opp-acd-level = <0x882a5ffd>;
++					opp-supported-hw = <0x0f>;
++				};
++
++				opp-1050000000 {
++					opp-hz = /bits/ 64 <1050000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
++					opp-peak-kBps = <18597656>;
++					qcom,opp-acd-level = <0xa8295ffd>;
++					opp-supported-hw = <0x0f>;
++				};
++
++				opp-1100000000 {
++					opp-hz = /bits/ 64 <1100000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L3>;
++					opp-peak-kBps = <18597656>;
++					qcom,opp-acd-level = <0x88295ffd>;
++					opp-supported-hw = <0x05>;
++				};
++
++				opp-1150000000 {
++					opp-hz = /bits/ 64 <1150000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L3>;
++					opp-peak-kBps = <18597656>;
++					qcom,opp-acd-level = <0x88295ffd>;
++					opp-supported-hw = <0x02>;
++				};
++
++				opp-1200000000 {
++					opp-hz = /bits/ 64 <1200000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L4>;
++					opp-peak-kBps = <18597656>;
++					qcom,opp-acd-level = <0x88295ffd>;
++					opp-supported-hw = <0x01>;
++				};
++			};
++		};
++
++		gxclkctl: clock-controller@3d64000 {
++			compatible = "qcom,sm8750-gxclkctl";
++			reg = <0x0 0x03d64000 0x0 0x6000>;
++
++			power-domains = <&rpmhpd RPMHPD_GFX>,
++					<&rpmhpd RPMHPD_GMXC>,
++					<&gpucc GPU_CC_CX_GDSC>;
++
++			#power-domain-cells = <1>;
++		};
++
++		gmu: gmu@3d6c000 {
++			compatible = "qcom,adreno-gmu-830.1", "qcom,adreno-gmu";
++
++			reg = <0x0 0x03d6c000 0x0 0x32000>;
++			reg-names = "gmu";
++
++			interrupts = <GIC_SPI 304 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 305 IRQ_TYPE_LEVEL_HIGH>;
++			interrupt-names = "hfi", "gmu";
++
++			clocks = <&gpucc GPU_CC_AHB_CLK>,
++				 <&gpucc GPU_CC_CX_GMU_CLK>,
++				 <&gpucc GPU_CC_CXO_CLK>,
++				 <&gcc GCC_DDRSS_GPU_AXI_CLK>,
++				 <&gcc GCC_GPU_GEMNOC_GFX_CLK>,
++				 <&gpucc GPU_CC_HUB_CX_INT_CLK>;
++			clock-names = "ahb",
++				      "gmu",
++				      "cxo",
++				      "axi",
++				      "memnoc",
++				      "hub";
++
++			power-domains = <&gpucc GPU_CC_CX_GDSC>,
++					<&gxclkctl GX_CLKCTL_GX_GDSC>;
++			power-domain-names = "cx",
++					     "gx";
++
++			iommus = <&adreno_smmu 5 0x0>;
++
++			qcom,qmp = <&aoss_qmp>;
++
++			operating-points-v2 = <&gmu_opp_table>;
++
++			gmu_opp_table: opp-table {
++				compatible = "operating-points-v2";
++
++				opp-500000000 {
++					opp-hz = /bits/ 64 <500000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
++				};
++
++				opp-650000000 {
++					opp-hz = /bits/ 64 <650000000>;
++					opp-level = <RPMH_REGULATOR_LEVEL_SVS>;
++				};
++			};
++		};
++
++		gpucc: clock-controller@3d90000 {
++			compatible = "qcom,sm8750-gpucc";
++			reg = <0x0 0x03d90000 0x0 0x9800>;
++
++			clocks = <&bi_tcxo_div2>,
++				 <&gcc GCC_GPU_GPLL0_CLK_SRC>,
++				 <&gcc GCC_GPU_GPLL0_DIV_CLK_SRC>;
++
++			#clock-cells = <1>;
++			#reset-cells = <1>;
++			#power-domain-cells = <1>;
++		};
+ 		remoteproc_mpss: remoteproc@4080000 {
+ 			compatible = "qcom,sm8750-mpss-pas";
+ 			reg = <0x0 0x04080000 0x0 0x10000>;
+@@ -5951,6 +6241,19 @@ cpu_scp_lpri1: scp-sram-section@200 {
+ 			};
+ 		};
+ 
++
++		qfprom: efuse@221c8000 {
++			compatible = "qcom,sm8750-qfprom", "qcom,qfprom";
++			reg = <0x0 0x221c8000 0x0 0x1000>;
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			gpu_speed_bin: gpu-speed-bin@138 {
++				reg = <0x138 0x2>;
++				bits = <0 9>;
++			};
++		};
++
+ 		/* cluster0 */
+ 		pmu@240b3400 {
+ 			compatible = "qcom,sm8750-cpu-bwmon", "qcom,sdm845-bwmon";
+-- 
+2.55.0
+

@@ -51,9 +51,11 @@ ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh
   cold-HOB 回退、direct-entry 诊断），已成 `repro/uefi/product-bringup.patch`。
 - UEFI SimpleInit 腿（2026-12-07）：从干净 simple-init 树按
   pin → 固件补丁 → pump → ui → build 重建成功（26,828,800 B，
-  `a6b100a0…`）。与出货 26,824,704 B / `6fcf5ecc…` 差 4 KiB：出货树少了
-  `bootdef.c` include 与 `uefi_pointer.c` hotplug 两处历史状态；干净序列
-  是规范路径，功能待上机确认。
+  `a6b100a0…`）。出货是 26,824,704 B / `6fcf5ecc…`；再试回退出货树缺少的
+  `bootdef.c` include、`uefi_pointer.c` hotplug，并换用出货记录的 Noto CJK
+  SC 字体（`a87df318…`），仍得到 26,828,800 B（哈希变、尺寸不变）。
+  **4 KiB 差异根因未定位，APP 尚未逐字节复现**；干净序列是规范路径，
+  功能待上机确认。
 - UEFI product 腿：用 `repro/uefi/mojitoProbePkg` 重新生成 product 包
   （`mojito_product_prepare.py` 成功，SimpleInit 摘要 `6fcf5ecc…`）并打
   `product-bringup.patch`，`DeviceBuild.py build` 成功。FD 与出货

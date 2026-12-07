@@ -100,13 +100,15 @@ sha256 `397046e9…`）由 `tools/mojito_product_image.py` 的 `app_payload()` �
   `apply_firmware_patches.py` → pump → ui → build 重来。
 - **FD 基址**：`FD_BASE=0xA7100000`、`FD_SIZE=0x300000`（3 MiB），BootShim 把 FD
   拷到链接地址；FD 大小不变，26.8 MB 的 SimpleInit 走 APPv1/ramdisk。
-- **哈希会随状态变**：SimpleInit 依赖触摸/GUI 源的状态。作者机随 dual2 出货的
-  是 26,824,704 B / `6fcf5ecc…`；2026-12-07 按本 README 的干净序列
-  （pin + 固件补丁 + pump + ui）重建得到 26,828,800 B / `a6b100a0…`。差 4 KiB
-  是因为出货树的 simple-init 少了补丁里的 `bootdef.c` include 与
-  `uefi_pointer.c` input-hotplug 两处，属于作者树的历史状态，不是构建随机性；
-  干净序列是此后应使用的规范路径（功能待上机确认）。FD/APP/dual2 的验收哈希见
-  `../verify/README.md`。
+- **SimpleInit 不是逐字节可复现的**：作者机随 dual2 出货的是 26,824,704 B /
+  `6fcf5ecc…`；按本 README 的干净序列（pin + 固件补丁 + pump + ui）重建得到
+  26,828,800 B / `a6b100a0…`。2026-12-07 还试过回退出货树缺少的
+  `bootdef.c` include、`uefi_pointer.c` input-hotplug，并换用出货时记录的
+  Noto CJK SC 字体（`a87df318…`，当前主机 TTC 是 `b76b0433…`），结果仍是
+  26,828,800 B（哈希变化但尺寸不变），**没有复现出货字节**。差 4 KiB 的根因
+  尚未定位；干净序列作为规范构建路径保留（功能待上机确认），但不要声称
+  APP 已逐字节复现。FD 的复现结果见 `../verify/README.md`（只差 7 字节
+  编译日期/时间）。
 - **验证状态（2026-12-07）**：作者机用本目录的 probe + `product-bringup.patch`
   + 出货 SimpleInit 重建 product FD，与出货 `075ee657…` 只差 7 字节编译日期/
   时间字符串（`Dec 6 2026`/`06:24:53`），其余 3 MiB 逐字节一致。干净树

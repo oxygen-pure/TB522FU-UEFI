@@ -4,13 +4,21 @@ _2026-12-07。这是本项目的构建/刷写/验证总清单。硬件细节见
 [`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与
 [`../README.md`](../README.md)。_
 
-## 0. 状态：已实机验证，尚未 clean-room 验证
+## 0. 状态：已实机验证，clean-room 部分通过
 
 本机（作者设备）已经验证：Android + UEFI 双启动、Fedora 45 128G
 root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
-但**没有在干净环境从零走过一遍**。本目录把所有能公开的源/脚本/配置
-和所有设备侧 dump 的提取方法集中起来；`verify/` 是必须逐项打勾的
-清单。在 clean-room 通过之前，不要对外声称“可复现”。
+2026-12-07 的 clean-room 进展：
+
+- 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
+  Image 哈希因构建时间戳/UTS 不同（功能一致，非 bit-reproducible）。
+- 音频：`TB522FU.m4` 找回，m4+`alsatplg` 重建与出货逐字节一致。
+- UEFI FD：用本目录的 probe 骨架 + `product-bringup.patch` 在作者机
+  重建，与出货只差 7 字节编译日期/时间。
+- Fedora root/128G 的 clean-room 重装仍未做（需要清空或第二台设备）。
+
+`verify/` 是必须逐项打勾的清单；在 Fedora 项也通过之前，不要对外
+声称“完全可复现”。
 
 ## 1. 设备前提
 

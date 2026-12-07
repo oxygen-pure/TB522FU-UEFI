@@ -1,0 +1,13 @@
+diff --git a/tools/prepare_simpleinit.py b/tools/prepare_simpleinit.py
+index ca193b6..d3bcfb5 100644
+--- a/tools/prepare_simpleinit.py
++++ b/tools/prepare_simpleinit.py
+@@ -376,7 +376,7 @@ def main():
+     (build / 'source-manifest.json').write_text(json.dumps({'commit': commit, 'fonts': fonts,
+         'product_gui_pump': args.product_gui_pump,
+         'pump_hooks': prepare(root, apply=False),
+-        'ui_hooks': ui_hooks,
++        'ui_hooks': (prepare_ui(root, apply=False) if args.product_gui_pump else ui_hooks),
+         'owned_sources': {str(path.relative_to(root)):hashlib.sha256(path.read_bytes()).hexdigest()
+           for path in owned_paths},
+         'dsc_sha256': hashlib.sha256(dsc.encode()).hexdigest()}, indent=2) + '\n')

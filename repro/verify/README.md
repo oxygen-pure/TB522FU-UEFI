@@ -33,7 +33,7 @@ ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh
 # 默认 Android；重启，3s 选择页按音量下+电源 → Fedora
 ```
 
-## clean-room（2026-12-07 已跑 kernel/UKI/ESP，未跑 UEFI/Fedora）
+## clean-room（2026-12-07 已跑 kernel/UKI/ESP + UEFI，未跑 Fedora）
 
 - 干净目录 + 公开 repro；y900 基底 `759ead12e`；3 个 commit +
   `y900-linux-working.patch` + `repro/kernel/untracked/` 全部未跟踪源；
@@ -56,24 +56,42 @@ ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh
   SC 字体（`a87df318…`），仍得到 26,828,800 B（哈希变、尺寸不变）。
   **4 KiB 差异根因未定位，APP 尚未逐字节复现**；干净序列是规范路径，
   功能待上机确认。
-- UEFI product 腿：用 `repro/uefi/mojitoProbePkg` 重新生成 product 包
-  （`mojito_product_prepare.py` 成功，SimpleInit 摘要 `6fcf5ecc…`）并打
-  `product-bringup.patch`，`DeviceBuild.py build` 成功。FD 与出货
-  `075ee657…` 的差异只有 **7 个字节**（`Dec 6 2026`/`06:24:53` 的编译
-  日期时间字符串），其余 3 MiB 逐字节一致；product 源与出货包一致
-  （仅少一个 `.orig` 备份）。这是作者机同树重建，还不是干净树。
+- UEFI product 腿（作者机同树）：用 `repro/uefi/mojitoProbePkg` 重新生成
+  product 包（SimpleInit 摘要 `6fcf5ecc…`）并打 `product-bringup.patch`，
+  `DeviceBuild.py build` 成功。FD 与出货 `075ee657…` 的差异只有
+  **7 个字节**（`Dec 6 2026`/`06:24:53` 的编译日期时间字符串），其余
+  3 MiB 逐字节一致；product 源与出货包一致（仅少一个 `.orig` 备份）。
+- UEFI clean-room（2026-12-07，fresh clone `cb9518d` + 全部 pin + 本地
+  设备 dump）：按 `repro/uefi/README.md` 的顺序
+  （子模块 → 固件补丁 → probe → foundation → handoff/pump/ui/nv →
+  SimpleInit → product prepare → 协议头 → bring-up patch → DeviceBuild）
+  **全链路成功**。SimpleInit 26,828,800 B / `4d919aa6…`；FD
+  3,145,728 B / `ca17c08b…`。作者机干净构建是 `a6b100a0…`；差异来自
+  二进制里嵌入的绝对构建路径（clean SimpleInit 有 31 处
+  `cleanroom/uefi/sun`），不是源差异；product 源只差生成的 SimpleInit
+  摘要和 `PianoExt4Lib.inf` 的绝对路径。与出货 FD `075ee657…` 字节差
+  851,511（路径/摘要/时间戳），尺寸一致。**结论：构建可复现、尺寸可
+  复现；跨机器的字节不可复现（CLANGDWARF 带 -g 嵌入绝对路径）。**
+- 本轮 clean-room 发现并补进 README 的遗漏：
+  `prepare_product_handoff.py apply` / `prepare_nv_runtime_guard.py apply`、
+  `simple-init/libs/freetype`、Mu-Silicium 的 5 个子模块、Mu_Basecore 的
+  6 个子模块、`PianoNvReady.h`/`PianoRawPartitionWrite.h` 两个协议头、
+  Stuart 外部依赖（`Mu-Basetools`/`mu_nasm`/`onecrypto-bin`）。
 - Audio：`TB522FU.m4` 已找回（`tb522fu-debian` `e77aeae`
   `configs/audio/`，已放 `repro/audio/tb522fu-m4/`）；用 m4 展开 +
   `alsatplg -c` 重建的 `TB522FU-tplg.bin` 与出货逐字节一致
   （`87ab7a2b…`）。`decoded.conf` 不能反编译，仅作阅读。
-- 仍未做：UEFI FD/APP、Fedora root/128G 的 clean-room 重装；按清单继续。
+- 仍未做：Fedora root/128G 的 clean-room 重装（需要清空设备或第二台
+  设备）、双启动的实机复验；按清单继续。
 
-## clean-room（尚未执行的部分）
+## clean-room 清单
 
-- [ ] 干净 checkout + 全部 pin。
-- [ ] 设备 dump 全部就位并记录哈希。
-- [ ] UEFI FD/APP/dual2 哈希一致。
-- [ ] Image/UKI/ESP 哈希一致。
-- [ ] Fedora root 128G、`/home`、sshd。
-- [ ] 双启动 + Android 数据。
-- [ ] 把结果写进本文件；通过前不宣称“可复现”。
+- [x] 干净 checkout + 全部 pin（kernel + UEFI）。
+- [x] 设备 dump 就位并记录哈希（`uefi_a`、xbl-config、FDT、触摸固件）。
+- [x] UEFI FD/APP 构建成功，尺寸一致；哈希因绝对路径/时间戳不同
+      （**非 bit-identical**，属预期）。
+- [x] Image/UKI/ESP 构建成功，尺寸一致；哈希不同（同上）。
+- [ ] Fedora root 128G、`/home`、sshd（需清空或第二台设备）。
+- [ ] 双启动 + Android 数据的实机复验。
+- [x] 把结果写进本文件；对外只宣称“构建/尺寸可复现”，不宣称
+      “逐字节可复现”。

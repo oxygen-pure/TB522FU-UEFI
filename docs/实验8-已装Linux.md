@@ -181,10 +181,12 @@ XBL/TZ/Gunyah 与 DT `reserved-memory` 的固件 carveout（Android 同机也是
 **务必先做完整 userdata 备份**；该 WIP 不是上游稳定功能。本机实测
 fsck 前后通过，Android `/data` 318G、原数据 172G 在。
 
-**Linux 空间**：`sunuefi_root` 仍是 32G；新 96G 分区建 btrfs 挂到
-`/home`（用 `blkid` 取 UUID 写入 `/etc/fstab`）。root 32G + `/home`
-96G = 128G。若要把根分区本身做成 128G，需要另做 root 重建（备份
-root → 合并分区 → 恢复 → 更新 UKI root UUID）。
+**Linux 空间**：`sunuefi_root` 的 32G 与新 96G 分区用
+`btrfs device add -f /dev/sda19 /` 合并为 **128G btrfs**（root 子卷
+`/root`，`/home` 在 root 上）。initramfs 必须显式
+`mount -o subvol=root,device=/dev/sda19 /dev/sda17 /newroot`，否则内核
+不会扫描第二块设备；生成 initramfs 时要优先使用该形式。`df /` = 128G；
+请求页清零默认 Android。
 
 ## 回退
 

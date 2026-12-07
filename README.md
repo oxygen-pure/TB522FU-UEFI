@@ -20,8 +20,8 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
   entry 启动主线内核（Fedora 45 实测），16 GB 标称 / 13.8 GiB 可用内存、
   USB-NCM/SSH root shell、KDE Plasma、Wi-Fi、蓝牙、六扬声器、触控笔与
   Adreno GPU 渲染均工作，冷启动到桌面约 8 秒；**Android/UEFI 双启动已实机
-  验证**（默认 Android）；Linux 空间 **128G = 32G root + 96G `/home`**
-  （128G 扩容的步骤与风险见实验 8）；详见
+  验证**（默认 Android）；Linux 根文件系统 **128G**（btrfs 两设备：
+  32G + 96G，扩容步骤与风险见实验 8）；详见
   [docs/实验8-已装Linux.md](docs/实验8-已装Linux.md)
 
 ## 怎么工作

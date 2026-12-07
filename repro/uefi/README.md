@@ -37,8 +37,20 @@
 SUN=$PWD/sources/uefi_ref/Project-SunUEFI
 
 # 0) 干净树 + 子模块 + 官方固件补丁 + 本目录的 1 行修复
+#    子模块必须在 foundation stage 之前初始化：stage 会往 Binaries/mojito
+#    写文件，先写会让 Binaries 子模块 clone 失败。
 git -C $SUN submodule update --init upstream/Mu-Silicium upstream/simple-init
-git -C $SUN/upstream/Mu-Silicium submodule update --init Mu_Basecore
+git -C $SUN/upstream/simple-init submodule update --init libs/freetype
+git -C $SUN/upstream/Mu-Silicium submodule update --init \
+  Binaries Common/Mu Common/Mu_OEM_Sample Mu_Basecore Silicium-ACPI \
+  Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl
+git -C $SUN/upstream/Mu-Silicium/Mu_Basecore submodule update --init \
+  BaseTools/Source/C/BrotliCompress/brotli \
+  MdeModulePkg/Library/BrotliCustomDecompressLib/brotli \
+  MdeModulePkg/Universal/RegularExpressionDxe/oniguruma \
+  MdePkg/Library/BaseFdtLib/libfdt \
+  MdePkg/Library/MipiSysTLib/mipisyst \
+  SecurityPkg/DeviceSecurity/SpdmLib/libspdm
 python3 $SUN/tools/apply_firmware_patches.py
 git -C $SUN apply repro/uefi/prepare_simpleinit-ui-hooks.patch
 
@@ -67,12 +79,21 @@ python3 tools/mojito_memory_map.py \
 #    .venv: edk2-pytool-library regex freetype-py
 #    主机字体: fonts-noto-cjk（NotoSansCJK-Regular.ttc）
 #    必须用 venv 的 Python 跑 prepare 脚本（系统 python 常缺 freetype）。
+#    顺序照 SunUEFI build_product.sh：handoff → pump → ui → nv guard。
+#    handoff 会把 PianoProductExitLib(Null) 等 stage 进 Mu_Basecore；
+#    漏了它 EDK2 报 `error 000E: ... PianoProductExitLibNull.inf`。
+$SUN/.venv/bin/python $SUN/tools/prepare_product_handoff.py apply
 $SUN/.venv/bin/python $SUN/tools/prepare_product_pump.py apply
 $SUN/.venv/bin/python $SUN/tools/prepare_product_ui.py apply
+$SUN/.venv/bin/python $SUN/tools/prepare_nv_runtime_guard.py apply
 bash $SUN/tools/build_simpleinit.sh --product-gui-pump
 
 # 4) product 包 + 上机修复 + FD
 python3 tools/mojito_product_prepare.py
+# FatPkg 的 raw-write / NV guard 需要两个协议头（SunUEFI 的 uefi/core/Protocol/）
+cp $SUN/uefi/core/Protocol/PianoNvReady.h \
+   $SUN/uefi/core/Protocol/PianoRawPartitionWrite.h \
+   $SUN/upstream/Mu-Silicium/Mu_Basecore/MdePkg/Include/Protocol/
 cd $SUN/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProductPkg
 patch -p1 < /path/to/repro/uefi/product-bringup.patch   # 必须：DRAM 映射/cold-HOB
 python3 DeviceBuild.py build
@@ -86,6 +107,12 @@ sha256 `397046e9…`）由 `tools/mojito_product_image.py` 的 `app_payload()` �
 
 ## 注意
 
+- **Stuart 外部依赖**：`DeviceBuild.py` 会检查 `Mu-Basetools`、`mu_nasm`、
+  `onecrypto-bin`。干净树先跑 `stuart_update`（`$SUN/.venv/bin/stuart_update
+  -c .../DeviceBuild.py`），或把作者机缓存的
+  `Mu_Basecore/BaseTools/Bin/Mu-Basetools_extdep`、`mu_nasm_extdep`、
+  `CryptoPkg/Binaries/onecrypto-bin_extdep` 原样放回；否则报
+  `Dependency 'onecrypto-bin' is not met`。
 - **`.firmware-workspace`**：若树里存在 `build/firmware-workspace/`，
   `firmware_workspace.active_root()` 可能把 seal 校验指向旧工作区。作者机的做法是
   把 `build/firmware-workspace/.firmware-workspace.json` 改名为 `.bak`
@@ -109,8 +136,14 @@ sha256 `397046e9…`）由 `tools/mojito_product_image.py` 的 `app_payload()` �
   尚未定位；干净序列作为规范构建路径保留（功能待上机确认），但不要声称
   APP 已逐字节复现。FD 的复现结果见 `../verify/README.md`（只差 7 字节
   编译日期/时间）。
-- **验证状态（2026-12-07）**：作者机用本目录的 probe + `product-bringup.patch`
-  + 出货 SimpleInit 重建 product FD，与出货 `075ee657…` 只差 7 字节编译日期/
-  时间字符串（`Dec 6 2026`/`06:24:53`），其余 3 MiB 逐字节一致。干净树
-  （fresh clone + 干净工具链）仍未跑；在此之前只声称“素材齐全 + 作者机
-  同树等价”。
+- **验证状态（2026-12-07）**：
+  - 作者机同树：本目录 probe + `product-bringup.patch` + 出货 SimpleInit，
+    重建 FD 与 `075ee657…` 只差 7 字节编译日期/时间
+    （`Dec 6 2026`/`06:24:53`），其余 3 MiB 逐字节一致。
+  - 干净树（fresh clone `cb9518d` + 全部 pin + 设备 dump）：按本 README
+    全链路成功。SimpleInit 26,828,800 B / `4d919aa6…`，FD
+    3,145,728 B / `ca17c08b…`。与作者机产物同尺寸但哈希不同：
+    CLANGDWARF `-g` 把绝对构建路径写进二进制（clean SimpleInit 有 31 处
+    `cleanroom/uefi/sun`），不是源差异；product 源只差生成的 SimpleInit
+    摘要和 `PianoExt4Lib.inf` 的绝对路径。**构建与尺寸可复现，字节
+    不可复现**（除非在完全相同的绝对路径下构建）。

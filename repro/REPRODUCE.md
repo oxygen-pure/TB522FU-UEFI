@@ -13,8 +13,10 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 - 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
   Image 哈希因构建时间戳/UTS 不同（功能一致，非 bit-reproducible）。
 - 音频：`TB522FU.m4` 找回，m4+`alsatplg` 重建与出货逐字节一致。
-- UEFI FD：用本目录的 probe 骨架 + `product-bringup.patch` 在作者机
-  重建，与出货只差 7 字节编译日期/时间。
+- UEFI：干净树从 pin 全链路构建成功（SimpleInit 26,828,800 B，
+  FD 3,145,728 B）；尺寸一致。作者机同树重建与出货 FD 只差 7 字节
+  编译日期/时间；跨机器哈希因 CLANGDWARF 嵌入绝对路径/时间戳不同
+  （非 bit-identical，属预期）。
 - Fedora root/128G 的 clean-room 重装仍未做（需要清空或第二台设备）。
 
 `verify/` 是必须逐项打勾的清单；在 Fedora 项也通过之前，不要对外
@@ -84,10 +86,13 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 
 ## 5. UEFI 构建
 
-0. 子模块 + 固件补丁 + 我们的 1 行修复（细节见
-   [`uefi/README.md`](uefi/README.md)）：
-   `git submodule update --init upstream/Mu-Silicium upstream/simple-init`
-   （再初始化 Mu-Silicium 的 `Mu_Basecore`）→
+0. 子模块 + 固件补丁 + 我们的 1 行修复（完整清单/顺序见
+   [`uefi/README.md`](uefi/README.md)）：除 `Mu-Silicium`、
+   `simple-init`、`Mu_Basecore` 外，还要 `simple-init/libs/freetype`、
+   Mu-Silicium 的 `Binaries`/`Common/Mu`/`Mu_OEM_Sample`/
+   `Silicium-ACPI`/openssl，以及 Mu_Basecore 的 Brotli×2、oniguruma、
+   libfdt、mipisyst、libspdm。**必须在 foundation stage 之前**初始化
+   `Binaries`（否则 stage 写进去后子模块 clone 失败）→
    `python3 tools/apply_firmware_patches.py` →
    `git apply repro/uefi/prepare_simpleinit-ui-hooks.patch`。
 1. 放回 probe 骨架：`cp -a repro/uefi/mojitoProbePkg
@@ -101,15 +106,22 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 3. SimpleInit（26,824,704 B）：主机需 clang r522817 包装器（含
    `clang.real`/`clang++.real`）、`iasl`/`nasm`、venv
    （`edk2-pytool-library regex freetype-py`）、`fonts-noto-cjk`；
-   **必须从干净树开始**，用 venv 的 Python 跑
-   `prepare_product_pump.py apply` → `prepare_product_ui.py apply`
-   → `tools/build_simpleinit.sh --product-gui-pump`。prepare 脚本不可
+   **必须从干净树开始**，用 venv 的 Python 按 SunUEFI 顺序跑
+   `prepare_product_handoff.py apply` → `prepare_product_pump.py apply`
+   → `prepare_product_ui.py apply` → `prepare_nv_runtime_guard.py apply`
+   → `tools/build_simpleinit.sh --product-gui-pump`。handoff 会把
+   `PianoProductExitLib(Null)` 等 stage 进 Mu_Basecore，漏了 EDK2 报
+   `error 000E: ... PianoProductExitLibNull.inf`；子模块还要 init
+   `libfdt`/`oniguruma`/`mipisyst`/`libspdm`/Brotli 等。prepare 脚本不可
    重入（已 apply 的树重跑会报 `Unexpected SimpleInit config
    initialization`），失败就 `git checkout -- . && git clean -fd` 后按
-   固件补丁 → pump → ui → build 重来。若树里有
+   固件补丁 → handoff → pump → ui → nv → build 重来。若树里有
    `build/firmware-workspace/.firmware-workspace.json`，改名 `.bak`，
    否则 seal 校验会指向旧工作区。
-4. `mojito_product_prepare.py` → 在 product 包内
+4. `mojito_product_prepare.py` → 把
+   `$SUN/uefi/core/Protocol/PianoNvReady.h`、`PianoRawPartitionWrite.h`
+   复制到 `Mu_Basecore/MdePkg/Include/Protocol/`（FatPkg raw-write/NV
+   guard 需要，脚本不复制）→ 在 product 包内
    `patch -p1 < repro/uefi/product-bringup.patch`（DRAM_01..11 真实
    16 GB 映射、cold-HOB 回退、direct-entry 诊断；出货 FD 里有、生成脚本
    不产出）→ `python3 DeviceBuild.py build`；FD 在

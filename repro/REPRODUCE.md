@@ -12,12 +12,19 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 
 - 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
   Image 哈希因构建时间戳/UTS 不同（功能一致，非 bit-reproducible）。
+  2026-12-08 发现 zram/zsmalloc 只在作者机 `.config`、不在 fragment，
+  clean-room 内核会缺；已补进 `repro/configs/linux-mojito.fragment` 并
+  重建验证。
 - 音频：`TB522FU.m4` 找回，m4+`alsatplg` 重建与出货逐字节一致。
 - UEFI：干净树从 pin 全链路构建成功（SimpleInit 26,828,800 B，
   FD 3,145,728 B）；尺寸一致。作者机同树重建与出货 FD 只差 7 字节
   编译日期/时间；跨机器哈希因 CLANGDWARF 嵌入绝对路径/时间戳不同
   （非 bit-identical，属预期）。
-- Fedora root/128G 的 clean-room 重装仍未做（需要清空或第二台设备）。
+- **外设/开机速度不在 clean-room 范围**：Wi-Fi、蓝牙、六扬声器依赖设备
+  固件（Peach/BT/ADSP/GPU zap/ACF）和 Fedora root 里的 UCM/服务配置；
+  10.6 秒开机是作者机 Fedora 的实测，clean-room 只验证了内核驱动编译，
+  没有从零重装 Fedora。Fedora root/128G 的 clean-room 重装仍未做
+  （需要清空或第二台设备）。
 
 `verify/` 是必须逐项打勾的清单；在 Fedora 项也通过之前，不要对外
 声称“完全可复现”。
@@ -154,7 +161,10 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 2. 配置：defconfig + `tb522fu-debian/configs/ram-probe.fragment` +
    `repro/configs/linux-mojito.fragment`；`build-kernel.sh` 设
    `INITRAMFS_SOURCE` 并强制 cmdline（`selinux=0`、
-   `probe_edl_return=0`、去掉显示 blacklist）。
+   `probe_edl_return=0`、去掉显示 blacklist）。fragment 现在包含
+   `CONFIG_ZRAM=m`/`CONFIG_ZSMALLOC=m`（8 GiB swap，最终 Fedora 配方的一部分）；
+   2026-12-08 之前这两项只存在于作者机的 `.config`，clean-room 会缺，
+   已补进 fragment。
 3. initramfs：`repro/configs/mojito_ramlinux_initramfs.py`（需要
    YARP v7 recovery 镜像作为 ramdisk 来源；用 `YARP_IMG` 指定）。
    **128G root 必须在挂载时显式**：
@@ -192,6 +202,14 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 1. Fedora 45 Cloud aarch64 解到 `sunuefi_root`（btrfs，subvol
    `root`），`btrfs filesystem resize max /`；KDE、NetworkManager、
    resolved、UCM、服务等按 `fedora/README.md` + `fedora-configs.tar.gz`。
+   **注意 tty2 控制台问题**：配置包已删除
+   `mojito-boot-fixes.timer`，`mojito-boot-fixes.service` 改为
+   `After=dbus-broker.service`/`Before=plasmalogin.service`，
+   `plasmalogin` autologin 设 `Relogin=false`。安装后
+   `systemctl disable --now mojito-boot-fixes.timer` +
+   `systemctl enable mojito-boot-fixes.service`。不要启用 120s timer：
+   它会在图形会话起来后重启 logind，`Relogin=true` 会再开一个 autologin
+   落到 tty2，抢走 VT/DRM，屏幕变成启动控制台。
 2. 128G：
    - 先做 **完整 userdata 备份**（作者机没有做完整备份，只留了
      1.14 GiB 元数据快照；不要照抄这个选择）。
@@ -260,6 +278,14 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
     基 ID；不要手动 rebind msm-mdss。
 12. **USB**：NCM configfs 必须相对链接；不要运行时 unbind；串口
     第一命令常失败，重试。
+13. **suspend / DPMS**：这台机器的 s2idle/deep 都唤不醒；面板 DPMS
+    off/on 也不稳定（黑屏/花屏）。作者机的安全配置是电源键 NoAction、
+    关闭空闲熄屏/调暗/自动休眠；关机用长按电源。不要把“能熄屏再亮屏”
+    当作已验证功能。
+14. **tty2 控制台**：`mojito-boot-fixes.timer` 的 120s logind 重启 +
+    plasmalogin `Relogin=true` 会在开机约 2 分钟后把活动 VT 切到 tty2，
+    屏幕只剩启动日志。按 §7 的修正配置处理（删 timer、service 提前、
+    `Relogin=false`）。
 
 ## 11. 回滚
 

@@ -4,6 +4,60 @@ Fedora 45 Cloud aarch64，btrfs（`sunuefi_root`，subvol `root`）；128G 方�
 把 `sunuefi_extra` 96G 用 `btrfs device add` 并入 root。启动链见
 `../REPRODUCE.md` §6、§7。
 
+## 2026-12-08 修复：tty2 控制台 / 重复会话
+
+作者机曾出现：开机约 2 分钟后屏幕变成启动控制台（不是桌面），KWin 还在
+tty1 但活动 VT 变成 tty2。根因是：
+
+- `mojito-boot-fixes.timer` 设的是 `OnBootSec=120s`，在图形会话已经起来
+  之后才重启 `systemd-logind`；
+- `plasmalogin` 的 autologin 配了 `Relogin=true`，logind 重启后会**再开
+  一个 autologin 会话**，落到下一个空闲 VT（tty2）；tty1 的旧 KWin 还占着
+  DRM，tty2 的新会话拿不到显示，于是 tty2 只剩控制台，VT 也切不回去。
+
+本目录的配置包已修正：
+
+- 删除 `mojito-boot-fixes.timer`；
+- `mojito-boot-fixes.service` 改为早期运行：`After=dbus-broker.service`、
+  `Before=plasmalogin.service`，`WantedBy=graphical.target`；
+- `plasmalogin.conf.d/autologin.conf` 改为 `Relogin=false`。
+
+安装后执行：
+
+```bash
+systemctl disable --now mojito-boot-fixes.timer 2>/dev/null
+systemctl enable mojito-boot-fixes.service
+```
+
+作者机当前采用的最小修复是：禁用 timer + `Relogin=false`（未启用早期
+service）。如果某次启动出现 WiFi/蓝牙/会话创建失败，手工跑一次
+`/usr/local/sbin/mojito-boot-fixes` 即可。
+
+## 作者机安全配置（可选，2026-12-08）
+
+这台机器的 suspend/DPMS 恢复不可靠：电源键默认会 Sleep 或 PromptLogout，
+而面板关屏后再开可能黑屏/花屏。作者机把电源键设为 NoAction 并关闭空闲
+熄屏/自动休眠，避免再进入坏状态。`~/.config/powerdevilrc`：
+
+```ini
+[AC][Display]
+DimDisplayWhenIdle=false
+DimDisplayIdleTimeoutSec=0
+TurnOffDisplayWhenIdle=false
+TurnOffDisplayIdleTimeoutSec=0
+TurnOffDisplayIdleTimeoutWhenLockedSec=0
+LockBeforeTurnOffDisplay=false
+
+[AC][SuspendAndShutdown]
+PowerButtonAction=0
+AutoSuspendAction=0
+AutoSuspendIdleTimeoutSec=0
+```
+
+`Battery`/`LowBattery` 两个 profile 同样设置。之后关机用长按电源
+10–15 秒或系统菜单；锁屏用 `Meta+L`。这是作者机的安全折中，不是
+“电源键熄屏/亮屏已修好”的声明。
+
 ## 配置包
 
 `fedora-configs.tar.gz` 是作者机 `/etc` 的安全子集：
@@ -28,8 +82,9 @@ Fedora 45 Cloud aarch64，btrfs（`sunuefi_root`，subvol `root`）；128G 方�
 - `../audio/TB522FU.conf`：UCM；`../audio/ucm.tar.gz`：按
   `/usr/share/alsa/ucm2` 展开。
 - `../audio/topology-src/`：公开的 audioreach-topology 模板集合；
-  `TB522FU-tplg.bin` 由项目的 `TB522FU.m4` + `m4`/`alsatplg` 生成，
-  来源/哈希见 `../audio/source.json`、`manifest.json`。
+  `../audio/tb522fu-m4/`：项目的 `TB522FU.m4` + 三个子模板（来自
+  `tb522fu-debian` `e77aeae`）。用 m4 展开 + `alsatplg -c` 可逐字节
+  重建 `TB522FU-tplg.bin`（`87ab7a2b…`），见 `../audio/README.md`。
 - ACF `aw88461_acf.bin` 是厂商二进制，从你自己的 vendor 镜像
   `/firmware/aw882xx_acf.bin` 提取（4,112 B，作者机 `6cfebc68…`）。
 

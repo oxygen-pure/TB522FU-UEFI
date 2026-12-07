@@ -100,7 +100,9 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
 ## 刷入与恢复
 
 合体镜像写到 `boot_a`，默认进 Android（请求页清零）。刷之前务必备份原厂
-`boot_a` 并确认能进 9008 EDL。步骤见
+`boot_a` 并确认能进 9008 EDL。**不要从 Fedora/Linux 用 dd 写 `boot_a`**：
+UFS boot LUN 会静默丢弃写入（dd 返回成功但重启后仍是旧值），请求页和
+分区写入请走 EDL LUN 4（见 `repro/REPRODUCE.md` §8/§10）。步骤见
 [docs/刷入与恢复.md](docs/刷入与恢复.md)。
 
 ## 限制

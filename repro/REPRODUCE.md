@@ -233,6 +233,11 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 1. `boot_a` = dual2（stock GKI + selector）；写入后回读哈希。
 2. 请求页：清零 = 默认 Android；写 target=1 = 默认 UEFI。
    boot_a 页偏移 37,556,224 B（4K block 9168，512B sector 73352）。
+   **不要从 Fedora/Linux 用 dd 写这个页**：`boot_a` 在 UFS boot LUN 上，
+   Linux 侧写入会被静默丢弃——`dd` 返回成功、cache 读回也变，但
+   `drop_caches` 后仍是旧值，重启不生效。必须走 EDL（
+   `tools/edl.sh w boot_a <整分区镜像> --lun=4`，在镜像里改好请求页）
+   或等价的可写通道；作者机 2026-12-08 实测。
 3. 选择页：3 s；音量上 Android / 音量下 UEFI / 电源确认。
 4. UEFI → BootShim → 产品核 → ESP UKI → Fedora。首次启动建议接
    USB-NCM + 串口（ttyGS0），sshd 可能要手动 enable。
@@ -287,6 +292,10 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
     plasmalogin `Relogin=true` 会在开机约 2 分钟后把活动 VT 切到 tty2，
     屏幕只剩启动日志。按 §7 的修正配置处理（删 timer、service 提前、
     `Relogin=false`）。
+15. **boot_a 请求页写入**：Fedora/Linux 下对 `boot_a` 的 dd 是“假成功”
+    （UFS boot LUN 写保护）：dd 返回 0、cache 读回也变，但重启后仍是旧值。
+    必须用 EDL LUN 4 写整分区镜像（在镜像里改好页）；写后用 `edl.sh r`
+    回读校验，不要相信 Linux 侧 dd 的读回。
 
 ## 11. 回滚
 

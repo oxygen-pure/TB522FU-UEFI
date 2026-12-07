@@ -15,6 +15,9 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核和分�
 - 触摸屏（Novatek NT36536E，GENI SPI + GPI DMA），菜单可直接用手指操作
 - UEFI 内 USB fastboot（主机看到 `SunUEFI-piano`）和 UFS/GPT 读写
 - 固件日志：`fastboot oem ramlog` + `fastboot get_staged`
+- **已装 Linux**：ESP（`sunuefi_esp`）上的标准 UKI 经 systemd-stub direct
+  entry 启动主线内核（Fedora 45 实测），13 GiB 内存、USB 串口 root shell
+  正常；详见 [docs/实验8-已装Linux.md](docs/实验8-已装Linux.md)
 
 ## 怎么工作
 
@@ -24,6 +27,12 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核和分�
 选择器画在 ABL 留下的 framebuffer 上，用来选 Android 或 UEFI。Android 分支直接
 跳回原厂 `stext`；UEFI 分支由 BootShim 把 FD 搬到 `0xA7100000`，在 `0xA7FFF100`
 写一条 EMBED 记录，产品核从这条记录里读取并校验应用载荷。
+
+UEFI 分支里，产品核先跑 SimpleInit 菜单，然后由 UEFI Boot Manager 扫描 ESP：
+`\EFI\BOOT\BOOTAA64.EFI` 是标准 UKI（systemd-stub + `.linux`），内核 EFI
+stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核完成校验
+和资源退役。启动镜像的构建见 `tools/mojito_uki.py` 与
+[docs/实验8-已装Linux.md](docs/实验8-已装Linux.md)。
 
 细节见 [docs/设计说明.md](docs/设计说明.md)。
 
@@ -43,7 +52,10 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核和分�
 - 触摸屏固件是厂商二进制，不随仓库分发；要自己从设备的 vendor 分区里取
   `novatek_ts_38_new_fw.bin`（见 tools/README.md）。
 - 触摸服务目前纯轮询，未接 GIC 中断；磁吸键盘没接（这台机器本来也没有）。
-- Linux 还没在 UEFI 里启动，这是下一步。
+- Linux 启动依赖 ESP 上的 UKI 与关闭了 `probe_edl_return` 的内核；内核侧
+  需要保留 `linux,uefi-*` FDT 属性（见实验 8 文档）。
+- 产品核的内存契约在无 cold-HOB 时是 bring-up 降级状态，正式做法是移植
+  SunUEFI 的 early-memory/SMEM 生产者。
 - 系统 OTA 会重写 `boot_a`，选择页和 UEFI 会一起消失，需要重新刷。
 
 ## 致谢

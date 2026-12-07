@@ -2,9 +2,11 @@
 
 _2026-12-07。结果：通过。设备从合体 BOOT 的 UEFI 分支进入产品核心，经
 `sunuefi_esp` 上的标准 UKI（systemd-stub direct entry）启动主线 7.3.0 内核，
-再进入 Fedora 45 Cloud 的 btrfs root（`sunuefi_root`），USB CDC-ACM 串口
-root shell 正常，13 GiB 内存可见。`userdata`/`super` 未动，只写 `boot_a`
-与 `sunuefi_esp`。_
+再进入 Fedora 45 Cloud 的 btrfs root（`sunuefi_root`）。USB-NCM/SSH root
+shell 正常；16 GB 标称内存中 13.8 GiB 对 Linux 可用（其余为固件 carveout）。
+KDE Plasma 桌面、Wi-Fi、蓝牙、六扬声器、触控笔与 Adreno 830 GPU 渲染均已
+工作，冷启动到桌面约 8 秒。`userdata`/`super` 未动，只写 `boot_a` 与
+`sunuefi_esp`。_
 
 ## 启动链
 
@@ -83,7 +85,10 @@ python3 tools/mojito_memory_map.py \
 ```
 
 mojito 的结果是 45 个原有描述符 + 11 个 DRAM 描述符，合计 14.27 GiB
-（高段从 `0x8_80000000` 起）。内核 `free -h` 显示 13 GiB。
+（高段从 `0x8_80000000` 起）。设备标称 16 GB，bootloader 的 `/memory`
+范围合计 15.37 GiB，内核 `MemTotal` 为 14,473,636 kB ≈ 13.8 GiB；差额是
+XBL/TZ/Gunyah 与 DT `reserved-memory` 的固件 carveout（Android 同机也是
+同一量级）。
 
 ## 内核侧修改
 
@@ -97,6 +102,60 @@ mojito 的结果是 45 个原有描述符 + 11 个 DRAM 描述符，合计 14.27
    定时器会把健康系统 `emergency_restart` 进 9008），并固定 `selinux=0`；
    最终构建不带 `initcall_debug` / `loglevel=8` / `panic=0`。
 
+## 后续硬件补齐（2026-12-07 深夜）
+
+以下都在同一套 UEFI 链路 + Fedora root 上实机验证。所有专有固件均从
+**你自己的设备**提取，本仓库不包含；蓝牙地址等身份数据请用 root-only
+的本地文件提供，不要提交。
+
+- **显示 / GPU**：移除 `msm`/`dispcc`/`ktz8866`/`panel` 等命令行
+  blacklist，DPU/DSI 原生接管 3840×2560 面板，触摸可用。Adreno 830 需要
+  本机原厂签名 `gen80000_zap.mbn`（通用 linux-firmware 版被 TZ 以 -22
+  拒绝），且内核 `MSM_PARAM_CHIP_ID` 必须只报基 ID（不拼 speedbin），
+  Mesa/freedreno 才能绑定：KWin 使用 `freedreno / Adreno (TM) 830 /
+  OpenGL ES 3.2`。
+- **Wi-Fi（Peach/WCN7861 ath12k）**：固件七件套从本机 modem 分区
+  `image/peach/` 提取，其中 `amss.bin` 必须是完整 `amss20.bin` 容器
+  （MHI BHI 镜像，内部为 M3/SBL + Hexagon AMSS），`m3.bin` 必须是
+  `phy_ucode20.elf`（PHY ucode），而不是上游 WCN7850 的 m3。加载顺序为
+  `pwrseq_qcom_wcn` → `pci_pwrctrl_pwrseq` → `ath12k` → `ath12k_wifi7`；
+  NetworkManager 接管后自动连网，开机约 11 秒出现接口。
+- **蓝牙（WCN7861 QCA）**：固件用本机 `bluetooth` 分区的
+  `brhbtfw20.tlv` + `brhbtnv20.bin`（不是上游 WCN7850 的 hmt 版本）。
+  地址在**第一次 setup 内**由 `hci_uart` 的 `qca_bdaddr` 模块参数写入
+  （root-only modprobe.d），避免用户态 provisioning 触发第二次完整固件
+  setup；开机约 30–35 秒 Powered，BR/EDR + LE + secure-conn + WBS + CIS
+  均在位。
+- **六扬声器（AW88461）**：ACF 取自本机 vendor 镜像的
+  `firmware/aw882xx_acf.bin`；拓扑按公开的 `audioreach-topology` 模板
+  （`TB522FU.m4`）用 `m4` + `alsatplg` 编译为
+  `qcom/sm8750/TB522FU-tplg.bin`；UCM 装到 `/usr/share/alsa/ucm2/`。
+  `snd_soc_wcd939x` 必须随 modules-load 提前加载，否则声卡会因
+  “codec dai not found” 一直 deferred。桌面出现 “Internal speakers”
+  默认 sink，音量上限按参考保护限制在 767/1023。
+- **触控笔（NVTCapacitivePen）**：笔设备本就有，但 DT 没有
+  `touchscreen-x-mm/y-mm` 时驱动不给 ABS_X/Y 设 resolution，libinput 会
+  忽略整个 tablet。给 `nt36536` 的 TB522FU 变体加面板物理尺寸回退
+  （275×183 mm）后，ABS resolution 非零，KWin 接受笔事件。
+- **启动时间**：`/efi` automount 因 ESP 的 4K 扇区 FAT 在 Linux vfat 下
+  不可挂载（并拖死 dbus-broker 的 mount namespace），已 mask；
+  内核按根因补 `CONFIG_ZRAM=m`/`CONFIG_ZSMALLOC=m`（8 GiB lzo-rle swap）；
+  `unbound-anchor` 不再阻塞启动；WCN 电源序列在 udev 前显式加载。
+  实测 `systemd-analyze`：kernel 1.9 s + userspace 8.7 s = **10.6 s**，
+  `graphical.target` 8.7 s，KWin/桌面约 8 s。
+
+### 后续内核侧改动（相对参考内核树）
+
+- `adreno_gpu.c`：`MSM_PARAM_CHIP_ID` 只报基 chip ID（A830）。
+- `ath12k`：去掉 FW_INIT 后的固定 `msleep`；QMI 超时放宽（诊断用）；
+  `ath12k_core_reset` 在 WMI ready 前也收集/上传 RDDM coredump。
+- `hci_qca.c`：新增 `qca_bdaddr` 模块参数（0400），在 `qca_setup`
+  第一遍固件下载后直接写控制器地址并同步 `hdev->bdaddr`。
+- `nt36536`：TB522FU 变体增加 `panel_x_mm`/`panel_y_mm` 回退。
+- 内核配置：`CONFIG_ZRAM=m`、`CONFIG_ZSMALLOC=m`（其余参考
+  `tb522fu-debian` 的补丁栈与 `ram-probe.fragment` 不变）。
+
+
 ## 回退
 
 - 默认回 ABL-Linux 分支：合体镜像的请求页归零后写回 `boot_a`；3 秒选择
@@ -107,6 +166,12 @@ mojito 的结果是 45 个原有描述符 + 11 个 DRAM 描述符，合计 14.27
 ## 已知限制
 
 - 产品核的内存契约仍是降级状态；正式移植 `early-memory` 后应恢复严格校验。
-- Fedora 侧网络（ath12k）、键盘、桌面未配置。
-- 显示在 UEFI 下走 simpledrm/fbcon；DPU 驱动仍被命令行 blacklist。
+- Wi-Fi/蓝牙/扬声器的专有固件与蓝牙地址必须由用户从自己的设备提取/私有
+  配置，本仓库不含；换固件后需重启（udev 不会为已存在设备重跑 probe）。
+- ESP 是 4K 扇区 FAT32：UEFI 能读、Linux vfat 不能挂载；运行期不需要
+  `/efi`，因此 mask 了 `efi.automount`/`efi.mount`。
+- zram 需要内核 `CONFIG_ZRAM=m`（本机已构建并安装）；未开该模块时
+  zram-generator 会等 `dev-zram0.device` 很久，拖慢启动。
+- 扬声器音量上限按参考保护限制在 767/1023；DSP speaker protection 未启用。
+- 耳机、真挂起/唤醒、笔的长期压感/倾斜精度仍待进一步验证。
 - 未签名 AVB，只适用于已解锁设备。

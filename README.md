@@ -16,8 +16,10 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核和分�
 - UEFI 内 USB fastboot（主机看到 `SunUEFI-piano`）和 UFS/GPT 读写
 - 固件日志：`fastboot oem ramlog` + `fastboot get_staged`
 - **已装 Linux**：ESP（`sunuefi_esp`）上的标准 UKI 经 systemd-stub direct
-  entry 启动主线内核（Fedora 45 实测），13 GiB 内存、USB 串口 root shell
-  正常；详见 [docs/实验8-已装Linux.md](docs/实验8-已装Linux.md)
+  entry 启动主线内核（Fedora 45 实测），16 GB 标称 / 13.8 GiB 可用内存、
+  USB-NCM/SSH root shell、KDE Plasma、Wi-Fi、蓝牙、六扬声器、触控笔与
+  Adreno GPU 渲染均工作，冷启动到桌面约 8 秒；详见
+  [docs/实验8-已装Linux.md](docs/实验8-已装Linux.md)
 
 ## 怎么工作
 

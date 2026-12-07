@@ -20,8 +20,10 @@ binary、`decoded.conf` 和 `manifest`）。因此复现音频拓扑有两条路
 
 1. 直接使用 `TB522FU-tplg.bin`（哈希在 `manifest.json`）；这是本机实际验证的
    二进制，UCM/ACF 正确时即可工作。
-2. 用 `alsatplg -c decoded.conf -o TB522FU-tplg.bin` 重建（`decoded.conf` 是同一个
-   拓扑的文本形式），再与 `manifest.json` 的 sha256 对比。
+2. `decoded.conf` **不能直接反向编译**：`alsatplg -c` 会报
+   `cannot find data 'stream0.wrsh_ep1:tuple0'`（解码输出丢了
+   SectionData），所以它不是可重编译的源。当前唯一可复现产物是
+   `TB522FU-tplg.bin`；`TB522FU.m4` 源模板丢失，找回后才能从源重建。
 
 `TB522FU.m4` 若以后找回，应补进本目录；在此之前不要声称“从 m4 完整重建”。
 

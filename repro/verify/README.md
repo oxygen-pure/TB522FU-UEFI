@@ -33,7 +33,21 @@ ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh
 # 默认 Android；重启，3s 选择页按音量下+电源 → Fedora
 ```
 
-## clean-room（尚未执行）
+## clean-room（2026-12-07 已跑 kernel/UKI/ESP，未跑 UEFI/Fedora）
+
+- 干净目录 + 公开 repro；y900 基底 `759ead12e`；3 个 commit +
+  `y900-linux-working.patch` + `repro/kernel/untracked/` 全部未跟踪源；
+  initramfs 9,266,636 B；Image 38,881,792 B；UKI 39,014,400 B；
+  ESP 1 GiB（FAT 4K）。
+- 结果：**构建成功**；Image sha256 `b05b0c29…` 与作者机
+  `72cb5249…` 不同（构建时间戳/UTS 等非确定性），**不是
+  bit-reproducible**，功能一致。
+- 本轮修复的遗漏：`sm8750-lenovo-y900-camera.dtsi` 等 21 个未跟踪源文件
+  已加入 `repro/kernel/untracked/`；第一次 clean-room 因为漏了它们
+  在 dtb 处失败。
+- 仍未做：UEFI FD/APP、Fedora root/128G 的 clean-room 重装；按清单继续。
+
+## clean-room（尚未执行的部分）
 
 - [ ] 干净 checkout + 全部 pin。
 - [ ] 设备 dump 全部就位并记录哈希。

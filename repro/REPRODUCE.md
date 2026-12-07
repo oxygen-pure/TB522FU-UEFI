@@ -120,6 +120,16 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
    作者机 `esp_128g_fix.img` sha256 `a8efcd12…`。
 7. 写入 `sunuefi_esp`（主 LUN），回读整分区 sha256。
 
+## 6.5 Audio
+
+- `repro/audio/`：UCM（`TB522FU.conf`/`ucm.tar.gz`）、拓扑二进制
+  `TB522FU-tplg.bin` + `decoded.conf` + `manifest/checks`，以及上游
+  `audioreach-topology` `d6bb205a`（BSD-3-Clause）的 `topology-src/`。
+- **缺口**：项目的 `TB522FU.m4` 源模板不在当前工作区；用二进制或
+  `alsatplg -c decoded.conf` 重建（见 `repro/audio/README.md`）。
+- ACF `aw88461_acf.bin` 从自己的 vendor 镜像提取；`snd_soc_wcd939x` 随
+  modules-load 提前加载。
+
 ## 7. Fedora root 与 128G
 
 1. Fedora 45 Cloud aarch64 解到 `sunuefi_root`（btrfs，subvol

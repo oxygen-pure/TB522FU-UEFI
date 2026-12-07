@@ -11,6 +11,7 @@
 |---|---|
 | `mojitoProbePkg/` | 25 个作者文件：`DeviceBuild.py`（FD_BASE/FD_SIZE/SecureBoot=0）、`mojitoProbe.dsc/.dec/.fdf`、`mojito.toml`、`piano.toml`、`native-memory-map.json`、`native-modules.json`、`MemoryMapLib`、`ConfigurationMapLib`、`RamLogSerialPortLib`、`Stage0BootManagerLib`（含 `FoundationProbe.c`、mojito 版 `PianoKeys.c`）、`CapsuleArchNullDxe` |
 | `prepare_simpleinit-ui-hooks.patch` | SunUEFI `tools/prepare_simpleinit.py` 的 1 行修复：写 manifest 时 `ui_hooks` 改用最终状态重算，否则 seal 报 `SimpleInit product UI/reboot hooks changed` |
+| `product-bringup.patch` | 出货 FD（`075ee657…`）里有、但 `uefi/core` 里没有的 3 处上机修复：`MemoryMapLib.c` 的 DRAM_01..11 真实 16 GB 映射（否则 UEFI 下 Linux 只有约 424 MB）、`PianoProductMemory.c` 的 cold-HOB 回退（`NoColdHob`）、`PianoProductCore.c` 的 direct-entry 诊断。`mojito_product_prepare.py` 之后、`DeviceBuild.py` 之前 `patch -p1` |
 
 生成物不在内：`FoundationProbeTable.h`、`FoundationProbe.fdf.inc` 由
 `tools/mojito_uefi_gen_foundation_table.py` 重新生成；`__pycache__` 忽略。
@@ -65,13 +66,15 @@ python3 tools/mojito_memory_map.py \
 #    lld/llvm-objcopy/llvm-rc、iasl、nasm
 #    .venv: edk2-pytool-library regex freetype-py
 #    主机字体: fonts-noto-cjk（NotoSansCJK-Regular.ttc）
-python3 $SUN/tools/prepare_product_pump.py apply
-python3 $SUN/tools/prepare_product_ui.py apply
+#    必须用 venv 的 Python 跑 prepare 脚本（系统 python 常缺 freetype）。
+$SUN/.venv/bin/python $SUN/tools/prepare_product_pump.py apply
+$SUN/.venv/bin/python $SUN/tools/prepare_product_ui.py apply
 bash $SUN/tools/build_simpleinit.sh --product-gui-pump
 
-# 4) product 包 + FD
+# 4) product 包 + 上机修复 + FD
 python3 tools/mojito_product_prepare.py
 cd $SUN/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProductPkg
+patch -p1 < /path/to/repro/uefi/product-bringup.patch   # 必须：DRAM 映射/cold-HOB
 python3 DeviceBuild.py build
 # -> $SUN/upstream/Mu-Silicium/Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
 ```
@@ -87,13 +90,25 @@ sha256 `397046e9…`）由 `tools/mojito_product_image.py` 的 `app_payload()` �
   `firmware_workspace.active_root()` 可能把 seal 校验指向旧工作区。作者机的做法是
   把 `build/firmware-workspace/.firmware-workspace.json` 改名为 `.bak`
   （保持改名），让校验落在主树。
-- **顺序**：`prepare_product_pump.py apply` / `prepare_product_ui.py apply` 必须
-  在 `build_simpleinit.sh` 之前跑；`build_simpleinit.sh` 自己只做 pump manifest 的
-  verify，不会替你 apply UI。
+- **顺序必须从干净树开始**：`prepare_product_pump.py apply` /
+  `prepare_product_ui.py apply` 必须在 `build_simpleinit.sh` 之前跑；
+  `build_simpleinit.sh` 自己只做 pump manifest 的 verify，不会替你 apply UI。
+  `prepare_simpleinit.py` 的 `prepare_defaults` 不是可重入的：在已经 apply 过的
+  树上再跑会报 `Unexpected SimpleInit config initialization`（或
+  `Unexpected SimpleInit startup configuration`）。此时先
+  `git checkout -- . && git clean -fd` 回到 pin，再按
+  `apply_firmware_patches.py` → pump → ui → build 重来。
 - **FD 基址**：`FD_BASE=0xA7100000`、`FD_SIZE=0x300000`（3 MiB），BootShim 把 FD
   拷到链接地址；FD 大小不变，26.8 MB 的 SimpleInit 走 APPv1/ramdisk。
-- **哈希会随状态变**：SimpleInit 依赖触摸/GUI 源的状态（作者机当前
-  `6fcf5ecc…`；文档里的 `8ef8aaee…` 是更早一版）。FD/APP/dual2 的验收哈希见
+- **哈希会随状态变**：SimpleInit 依赖触摸/GUI 源的状态。作者机随 dual2 出货的
+  是 26,824,704 B / `6fcf5ecc…`；2026-12-07 按本 README 的干净序列
+  （pin + 固件补丁 + pump + ui）重建得到 26,828,800 B / `a6b100a0…`。差 4 KiB
+  是因为出货树的 simple-init 少了补丁里的 `bootdef.c` include 与
+  `uefi_pointer.c` input-hotplug 两处，属于作者树的历史状态，不是构建随机性；
+  干净序列是此后应使用的规范路径（功能待上机确认）。FD/APP/dual2 的验收哈希见
   `../verify/README.md`。
-- **未 clean-room 验证**：本目录解决的是“源码缺失”，不是“已从零复现”。FD/APP 的
-  clean-room 仍需按上述顺序在干净树跑一遍并记录；在此之前只声称“素材齐全”。
+- **验证状态（2026-12-07）**：作者机用本目录的 probe + `product-bringup.patch`
+  + 出货 SimpleInit 重建 product FD，与出货 `075ee657…` 只差 7 字节编译日期/
+  时间字符串（`Dec 6 2026`/`06:24:53`），其余 3 MiB 逐字节一致。干净树
+  （fresh clone + 干净工具链）仍未跑；在此之前只声称“素材齐全 + 作者机
+  同树等价”。

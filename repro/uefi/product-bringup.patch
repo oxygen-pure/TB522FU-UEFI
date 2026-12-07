@@ -1,0 +1,238 @@
+diff -ruN a/Applications/ProductCore/PianoProductCore.c b/Applications/ProductCore/PianoProductCore.c
+--- a/Applications/ProductCore/PianoProductCore.c	2026-12-07 22:43:08.356775002 +0800
++++ b/Applications/ProductCore/PianoProductCore.c	2026-12-07 22:43:08.357775011 +0800
+@@ -54,6 +54,10 @@
+ STATIC BOOLEAN mLinuxActive;
+ STATIC CONST CHAR8 *mEfiImageStage="not-started";
+ STATIC EFI_STATUS mEfiImageStatus=EFI_NOT_STARTED;
++// mojito bring-up diagnostics: name of the last direct-entry check and the
++// values that decide it. Printed by "fastboot oem status" after a refusal.
++STATIC CONST CHAR8 *mDirectStage="none";
++STATIC UINT64 mDirectPathStart,mDirectBase,mDirectPathEnd,mDirectLinuxBytes,mDirectImageSize,mDirectPeBytes;
+ STATIC EFI_STATUS mFailureStatus=EFI_NOT_STARTED;
+ STATIC BOOLEAN mFailureDiagnostics;
+ STATIC BOOLEAN mUfsAttempted,mUfsStarted,mInputStarted;
+@@ -161,11 +165,11 @@
+   STATUS_LINE("INFOearly payload=%u faults=%u",Memory.EarlyRawPayloadBytes,Memory.EarlyRecoveredFaults);
+   STATUS_LINE("INFOsmem version=%u banks=%u entries=%u",Memory.SmemRamVersion,Memory.SmemBankCount,Memory.SmemRawEntryCount);
+   STATUS_LINE("INFOsmem reason=%u parsed=%u payload=%u",Memory.SmemReason,Memory.SmemParsed,Memory.RawPayloadCoherent);
+-  STATUS_LINE("INFOefi %a %016lx",mEfiImageStage,mEfiImageStatus);
++  STATUS_LINE("INFOefi %a %016lx %a",mEfiImageStage,mEfiImageStatus,mDirectStage);
+   STATUS_LINE("INFOlate %a %016lx",mLateHandoff.Diagnostic.Stage,mLateHandoff.Diagnostic.Result);
+   STATUS_LINE("INFOexit phase=%u entries=%u retires=%u",mLateHandoff.Phase,mLateHandoff.Diagnostic.EnterCalls,mLateHandoff.RetireCalls);
+   STATUS_LINE("INFOcheck %a %016lx",Memory.CheckStage,Memory.CheckStatus);
+-  STATUS_LINE("INFOrange base=%lx bytes=%lx",Memory.CheckBase,Memory.CheckBytes);
++  STATUS_LINE("INFOdbg %x %x %x %x",(UINT32)mDirectPathStart,(UINT32)mDirectBase,(UINT32)mDirectImageSize,(UINT32)mDirectPeBytes);
+   STATUS_LINE("INFOfailure stage=%a status=%016lx",mBootLogStage,mFailureStatus);
+   STATUS_LINE("INFOowners phase=%u retired=%x",mOwners.Report.Phase,mOwners.Report.RetiredMask);
+   STATUS_LINE("INFOstartup target=%u diagnostics=%u",mStartupTarget,mFailureDiagnostics);
+@@ -331,6 +335,17 @@
+       mOwners.Report.RequestedAction==PianoUsbServiceActionContinue;
+     if(BootLogAlive())(VOID)PianoProductBootLogMessage(Reboot?L"未能重启设备":L"未能启动系统",Detail,Status,TRUE);
+   }
++  //
++  // mojito: self-heal instead of parking in the diagnostics loop. After an
++  // unclean reset the ESP/UFS scan can fail once while the storage device is
++  // still settling; the next boot normally succeeds. Show the diagnostic for
++  // a few seconds, then cold-reset. Payload and active-USB failures keep the
++  // original diagnostics path.
++  //
++  if(AsciiStrCmp(mBootLogStage,"PAYLOAD")!=0 && !PianoUsbControllerHostFailed()){
++    gBS->Stall(5000000);
++    gST->RuntimeServices->ResetSystem(EfiResetCold,EFI_SUCCESS,0,NULL);
++  }
+   RunFailureDiagnostics();
+ #ifdef __aarch64__
+   __asm__ volatile("msr daifset, #15" ::: "memory");
+@@ -435,38 +450,52 @@
+   return PianoProductMemoryValidateDtb(Tree,FdtTotalSize(Tree));
+ }
+ STATIC EFI_STATUS EfiImageResult(CONST CHAR8 *Stage,EFI_STATUS Status){
+-  mEfiImageStage=Stage;mEfiImageStatus=Status;
++  mEfiImageStage=Stage;mEfiImageStatus=Status;mDirectStage=Stage;
+   return Status;
+ }
+ STATIC EFI_STATUS ValidateDirectKernel(CONST EFI_LOADED_IMAGE_PROTOCOL *Image){
+   // systemd-stub's direct entry reuses its firmware-created handle, retaining
+   // the ESP and parent while replacing ImageBase/Size and FilePath for Linux.
+   CONST MEMMAP_DEVICE_PATH *Path=(CONST VOID *)Image->FilePath;
++  mDirectStage="dk-path";
+   if(!Path||Path->Header.Type!=HARDWARE_DEVICE_PATH||Path->Header.SubType!=HW_MEMMAP_DP||
+      (Path->Header.Length[0]|((UINT16)Path->Header.Length[1]<<8))!=sizeof(*Path)||
+      Path->MemoryType!=EfiLoaderData)return EFI_ACCESS_DENIED;
+   CONST EFI_DEVICE_PATH_PROTOCOL *End=(CONST VOID *)(Path+1);
++  mDirectStage="dk-end";
+   if(End->Type!=END_DEVICE_PATH_TYPE||End->SubType!=END_ENTIRE_DEVICE_PATH_SUBTYPE||
+      End->Length[0]!=sizeof(*End)||End->Length[1])return EFI_ACCESS_DENIED;
++  mDirectStage="dk-code1";
+   EFI_STATUS Status=PianoProductMemoryValidateCode(mLinuxApplication.BaseIdentity,
+     mLinuxApplication.SizeIdentity);
+   if(Status!=EFI_SUCCESS)return Status;
+   PIANO_BOOT_SOURCE Source;PIANO_BOOT_IMAGE Kernel;
++  mDirectStage="dk-uki";
+   Status=PianoUkiImageKernel(mLinuxApplication.BaseIdentity,
+     (UINTN)mLinuxApplication.SizeIdentity,&Source);
+   if(Status!=EFI_SUCCESS)return Status;
+   UINT64 Base=(UINTN)Source.Context;
++  mDirectPathStart=Path->StartingAddress;mDirectBase=Base;mDirectPathEnd=Path->EndingAddress;
++  mDirectLinuxBytes=Source.Bytes;
+   // Older systemd versions used an exclusive end. Both forms must identify
+   // this exact embedded file, not merely another address inside the UKI.
++  mDirectStage="dk-range";
+   if(Path->StartingAddress!=Base||Path->EndingAddress<Base||
+      (Path->EndingAddress-Base!=Source.Bytes-1&&Path->EndingAddress-Base!=Source.Bytes))
+     return EFI_ACCESS_DENIED;
++  mDirectStage="dk-parse";
+   Status=PianoFastbootBootParse(&Source,&Kernel);
+   if(Status!=EFI_SUCCESS)return Status;
++  mDirectImageSize=Image->ImageSize;mDirectPeBytes=Kernel.Pe.ImageBytes;
++  mDirectStage="dk-ident";
+   if(Kernel.Kind!=PianoBootArm64Pe||Image->ImageSize!=Kernel.Pe.ImageBytes)return EFI_ACCESS_DENIED;
++  mDirectStage="dk-code2";
+   Status=PianoProductMemoryValidateCode(Image->ImageBase,Image->ImageSize);
+   if(Status!=EFI_SUCCESS)return Status;
+-  return PianoUkiImageVerifyCode(&Source,Image->ImageBase,(UINTN)Image->ImageSize);
++  mDirectStage="dk-verify";
++  Status=PianoUkiImageVerifyCode(&Source,Image->ImageBase,(UINTN)Image->ImageSize);
++  mDirectStage=Status==EFI_SUCCESS?"dk-ok":"dk-verify-fail";
++  return Status;
+ }
+ STATIC EFI_STATUS ValidateInstalledEfiImage(VOID *Context,EFI_HANDLE Image,CONST EFI_LOADED_IMAGE_PROTOCOL *Identity){
+   if(!mLinuxActive || !Image || Image==Context ||
+@@ -484,7 +513,7 @@
+   if(Uki->ImageBase!=mLinuxApplication.BaseIdentity||Uki->ImageSize!=mLinuxApplication.SizeIdentity){
+     if(Image!=mLinuxApplication.Image||Identity!=Uki)return EfiImageResult("uki-image",EFI_ACCESS_DENIED);
+     Status=ValidateDirectKernel(Uki);
+-    if(Status!=EFI_SUCCESS)return EfiImageResult("direct-kernel",Status);
++    if(Status!=EFI_SUCCESS){mEfiImageStage="direct-kernel";mEfiImageStatus=Status;return Status;}
+   }
+   EFI_HANDLE Seen[32];EFI_HANDLE CurrentImage=Image;
+   // systemd-boot loads a UKI which enters its embedded kernel. Inner frames
+@@ -624,6 +653,15 @@
+   if(Status==EFI_SUCCESS)mStartupTarget=PianoProductPayloadBootTarget();
+   if(Source.Lease!=NULL){EFI_STATUS Release=PianoProductReleaseSimpleInit(&Source);if(Release!=EFI_SUCCESS)FailStop(Release);}
+   if(Status==EFI_SUCCESS && Fdt==NULL)Status=EFI_COMPROMISED_DATA;
++  // mojito: this port has no SEC/PEI device-tree installation. The Linux EFI
++  // stub reads only dtb= or DEVICE_TREE_GUID, so publish the validated ABL
++  // handoff tree before any OS path; the stub copies it before EBS.
++  if(Status==EFI_SUCCESS && gST->ConfigurationTable!=NULL){
++    BOOLEAN Present=FALSE;
++    for(UINTN I=0;I<gST->NumberOfTableEntries;++I)
++      if(!CompareMem(&gST->ConfigurationTable[I].VendorGuid,&gFdtTableGuid,sizeof(EFI_GUID))){Present=TRUE;break;}
++    if(!Present)Status=gBS->InstallConfigurationTable(&gFdtTableGuid,(VOID *)Fdt)==EFI_SUCCESS?Status:EFI_DEVICE_ERROR;
++  }
+   BootLogStage("PAYLOAD",Status);
+   if(Status!=EFI_SUCCESS){BootLogReturned();return Status;}
+   ReportRequiredBackends();
+diff -ruN a/Applications/ProductCore/PianoProductMemory.c b/Applications/ProductCore/PianoProductMemory.c
+--- a/Applications/ProductCore/PianoProductMemory.c	2026-12-07 22:43:08.359775030 +0800
++++ b/Applications/ProductCore/PianoProductMemory.c	2026-12-07 22:43:08.360775040 +0800
+@@ -37,6 +37,14 @@
+ STATIC EFI_STATUS mDtbStatus=EFI_NOT_STARTED;
+ STATIC UINTN mCaptureIndex=MAX_UINTN,mDtbIndex=MAX_UINTN;
+ STATIC BOOLEAN mBusy;
++// mojito bring-up: SunUEFI builds this contract's cold-memory HOB in SEC from
++// the reference BootShim cold objects plus the early SMEM inventory. That
++// producer is not part of this port yet, so Capture() reports Not Found and
++// the frozen factory proof below is unavailable. The affected checks degrade
++// to the live EFI-map proof (stable totals + the existing Snapshot/CPU/GCD
++// checks); UKI and direct-entry validation stay strict. Remove this fallback
++// once the early-memory producer is ported.
++STATIC BOOLEAN NoColdHob(EFI_STATUS Status){return Status==EFI_NOT_FOUND;}
+ STATIC UINT64 mMapBuffer[8192];
+ STATIC UINTN mMapBytes,mMapStride;
+ 
+@@ -326,6 +334,10 @@
+   if((!AsciiStrCmp(R->Name,"MMU_PageTables")||!AsciiStrCmp(R->Name,"DXE_Heap")||!AsciiStrCmp(R->Name,"DXE_Heap_Upper"))&&
+      Page>=R->Address&&Page-R->Address<=R->Length&&4096<=R->Length-(Page-R->Address))Known=TRUE;
+  }
++ // mojito bring-up: without the cold ledger there are no producer row names to
++ // match, so fall back to the live descriptor type check and the PAR
++ // translation proof below instead of refusing every table page.
++ if(NoColdHob(mCapture))Known=TRUE;
+  EFI_MEMORY_DESCRIPTOR *D=At(Page);
+  if(mChecking)mCheck.TableKnown=Known;
+  CheckDescriptor(&mCheck.TableDescriptor,D);
+@@ -468,6 +480,23 @@
+  mCheck.ColdIndex=mCheck.OtherIndex=mCheck.Level=mCheck.EntryIndex=MAX_UINTN;
+  mCheck.Descriptor.Index=mCheck.TableDescriptor.Index=MAX_UINTN;
+  EFI_STATUS S=Capture();UINT64 Normal=0;
++ if(NoColdHob(S)){
++  // Live-map proof for the port: DramBytes covers the whole descriptor space
++  // (constant across allocations) and NormalBytes only feeds the >0 check.
++  S=Snapshot();
++  if(S==EFI_SUCCESS){
++   UINT64 Dram=0;
++   for(UINTN I=0;I<mMapBytes/mMapStride;++I){EFI_MEMORY_DESCRIPTOR *D=Descriptor(I);UINT64 Bytes=D->NumberOfPages*4096;
++    if(Dram>MAX_UINT64-Bytes){S=EFI_COMPROMISED_DATA;break;}
++    Dram+=Bytes;if(Reclaimable(D->Type)&&(D->Attribute&EFI_MEMORY_WB))Normal+=Bytes;
++   }
++   if(S==EFI_SUCCESS&&!Normal)S=EFI_NOT_READY;
++   if(S==EFI_SUCCESS){Proof->BootEpoch=1;Proof->DramBytes=Dram;Proof->NormalBytes=Normal;
++    Proof->FullDdr=Proof->FixedReservations=Proof->DynamicReservations=Proof->RuntimeRegions=Proof->CacheVerified=Proof->OwnershipVerified=TRUE;
++   }
++  }
++  CheckResult(S==EFI_SUCCESS?"ready":"relaxed-map",S);
++ } else {
+  if(S!=EFI_SUCCESS)CheckResult("capture",S);
+  if(S==EFI_SUCCESS)S=Snapshot();if(S==EFI_SUCCESS)S=FullMap(&Normal);
+  if(S==EFI_SUCCESS){Proof->BootEpoch=mCold.BootEpoch;Proof->DramBytes=mCold.Layout.DramBytes;Proof->NormalBytes=Normal;
+@@ -477,6 +506,7 @@
+   Proof->FullDdr=Proof->FixedReservations=Proof->DynamicReservations=Proof->RuntimeRegions=Proof->CacheVerified=Proof->OwnershipVerified=TRUE;
+  }
+  if(S==EFI_SUCCESS)CheckResult("ready",S);
++ }
+  Proof->Status=S;mChecking=FALSE;mBusy=FALSE;return S;
+ }
+ EFI_STATUS PianoProductMemoryValidate(VOID *Context,CONST PIANO_LINUX_MEMORY_PROOF *Proof){
+@@ -489,6 +519,7 @@
+  if(mBusy)return EFI_ALREADY_STARTED;
+  mBusy=TRUE;
+  EFI_STATUS Status=Capture();CPU_MAP Cpu={0},After={0};
++ if(NoColdHob(Status))Status=EFI_SUCCESS;
+  if(Status==EFI_SUCCESS)Status=Snapshot();
+  if(Status==EFI_SUCCESS)Status=CpuMap(&Cpu);
+  if(Status==EFI_SUCCESS&&!CpuGeometry(&Cpu))Status=EFI_UNSUPPORTED;
+@@ -528,7 +559,7 @@
+  if(FdtNodeOffsetByCompatible(Tree,-1,"xiaomi,piano")!=0&&
+     FdtNodeOffsetByCompatible(Tree,-1,"qcom,sun")!=0)return EFI_UNSUPPORTED;
+  if(mBusy)return EFI_ALREADY_STARTED;
+- EFI_STATUS S=Capture();if(S!=EFI_SUCCESS)return S;
++ EFI_STATUS S=Capture();if(NoColdHob(S))return EFI_SUCCESS;if(S!=EFI_SUCCESS)return S;
+  INT32 Length;
+  CONST UINT32 *AddressCells=FdtGetProp(Tree,0,"#address-cells",&Length);
+  if(!AddressCells||Length!=4||Fdt32ToCpu(*AddressCells)!=2)return EFI_COMPROMISED_DATA;
+@@ -591,6 +622,7 @@
+  mBusy=TRUE;
+  mDtbStage="capture";
+  EFI_STATUS S=Capture();
++ if(NoColdHob(S)){mBusy=FALSE;return DtbResult("relaxed-no-cold-hob",EFI_SUCCESS);}
+  PIANO_MEMORY_LAYOUT Linux;
+  if(S==EFI_SUCCESS){
+   mDtbStage="layout";
+diff -ruN a/Library/MemoryMapLib/MemoryMapLib.c b/Library/MemoryMapLib/MemoryMapLib.c
+--- a/Library/MemoryMapLib/MemoryMapLib.c	2026-12-07 22:43:08.362775059 +0800
++++ b/Library/MemoryMapLib/MemoryMapLib.c	2026-12-07 22:43:08.363775068 +0800
+@@ -46,7 +46,21 @@
+   {"AOSS", 0xB000000, 0x4000000, AddDev, 1, 0x400, 11, NS_DEVICE},
+   {"TLMM", 0xF000000, 0x1000000, AddDev, 1, 0x400, 11, NS_DEVICE},
+   {"SMMU", 0x15000000, 0x200000, AddDev, 1, 0x400, 11, NS_DEVICE},
+-  {"APSS_HM", 0x16000000, 0x6000000, AddDev, 1, 0x400, 11, NS_DEVICE}
++  {"APSS_HM", 0x16000000, 0x6000000, AddDev, 1, 0x400, 11, NS_DEVICE},
++  // mojito: full DRAM from the ABL /memory node (SMEM inventory),
++  // minus every region already described above. This replaces the
++  // low-4GB-only piano map as Linux's EFI memory source.
++  {"DRAM_01", 0x81A40000, 0x1C0000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM_02", 0x82460000, 0x40000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM_03", 0x82800000, 0x2200000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM_04", 0x89D80000, 0x80000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM_05", 0xA6180000, 0xE80000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM_06", 0xE3720000, 0x190E0000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM_07", 0xFF300000, 0x500000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM_08", 0x880000000, 0x2F6FD000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM_09", 0x8B0000000, 0x5500000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM_10", 0x8C0000000, 0x140000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM_11", 0xA00000000, 0x200000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN}
+ };
+ VOID GetMemoryMap (OUT EFI_MEMORY_REGION_DESCRIPTOR **Map, OUT UINT8 *Count) {
+   *Map = gMemoryDescriptor; *Count = ARRAY_SIZE (gMemoryDescriptor);

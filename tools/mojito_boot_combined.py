@@ -70,8 +70,11 @@ def build_selector(span, stext):
     out = YARP / "private/analysis/mojito_bootselect"
     env = dict(__import__("os").environ)
     env["PATH"] = str(CLANG_BIN) + ":" + env.get("PATH", "")
-    subprocess.run(["make", "-C", str(SEL_DIR), "clean"], env=env, check=True,
-                   stdout=subprocess.DEVNULL)
+    # `make clean` must see the same OUT as the build; otherwise stale
+    # selector objects (carrying the previous kernel's span/stext literals)
+    # are silently reused and the Android branch jumps into the wrong address.
+    subprocess.run(["make", "-C", str(SEL_DIR), "clean", f"OUT={out}"],
+                   env=env, check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["make", "-C", str(SEL_DIR), f"OUT={out}",
                     f"MOJITO_SEL_KREL={span + SEL_KREL_OFF}",
                     f"MOJITO_STEXT={stext}",
@@ -80,6 +83,13 @@ def build_selector(span, stext):
                     "CC=clang", "LD=ld.lld", "OBJCOPY=llvm-objcopy"],
                    env=env, check=True, stdout=subprocess.DEVNULL)
     blob = (out / "selector.bin").read_bytes()
+    # The entry's literal pool must carry exactly this build's constants.
+    # This catches a stale OUT directory even if the Makefile changes.
+    expected = struct.pack("<QQQ", span + SEL_KREL_OFF, stext,
+                           span + SHIM_KREL_OFF)
+    if expected not in blob:
+        raise SystemExit("stale selector build: expected span/stext literals "
+                         "not found (clean the OUT directory and rebuild)")
     nm = subprocess.check_output([str(CLANG_BIN / "llvm-nm"), "-n",
                                   str(out / "selector.elf")], text=True)
     image_end = 0

@@ -3,8 +3,9 @@
 联想拯救者 Y900 13（TB522FU，SM8750P）的 UEFI 移植，基于 TianoCore/Mu-Silicium，
 参照同 SoC 的 [Project SunUEFI](https://github.com/slwyts/Project-SunUEFI)。
 
-UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核和分区都不动，开机先
-出 3 秒选择页，默认进 Android，按音量下 + 电源进 UEFI。
+UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留，开机先出
+3 秒选择页，默认进 Android，按音量下 + 电源进 UEFI（可选的 128G 扩容会缩小
+`userdata`，见实验 8 文档）。
 
 ## 目前可用
 
@@ -18,7 +19,9 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核和分�
 - **已装 Linux**：ESP（`sunuefi_esp`）上的标准 UKI 经 systemd-stub direct
   entry 启动主线内核（Fedora 45 实测），16 GB 标称 / 13.8 GiB 可用内存、
   USB-NCM/SSH root shell、KDE Plasma、Wi-Fi、蓝牙、六扬声器、触控笔与
-  Adreno GPU 渲染均工作，冷启动到桌面约 8 秒；详见
+  Adreno GPU 渲染均工作，冷启动到桌面约 8 秒；**Android/UEFI 双启动已实机
+  验证**（默认 Android）；Linux 空间 **128G = 32G root + 96G `/home`**
+  （128G 扩容的步骤与风险见实验 8）；详见
   [docs/实验8-已装Linux.md](docs/实验8-已装Linux.md)
 
 ## 怎么工作

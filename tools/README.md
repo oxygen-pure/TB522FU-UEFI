@@ -48,6 +48,9 @@
 
 - 所有脚本只在本机生成/校验镜像，不自动刷写设备。
 - `mojito_boot_repack.py` 生成/解析请求页（512B，sector 73352）。
+- `mojito_boot_combined.py` 构建选择器前会 `make clean OUT=<实际目录>`，并
+  校验选择器的 `(SEL_KREL, STEXT, SHIM_KREL)` 字面量；手动构建时务必清理
+  实际 OUT，否则会复用上一内核的选择器对象，Android 分支可能跳到错误地址。
 - `mojito_touch_probe.c/.h`：NT36536 触摸传输、固件下载、MT-B 解析与
   AbsolutePointer 服务；`oem touchprobe <0..17>` 保留分阶段诊断。
 - `mojito_uki.py` 只需 stub、内核 Image 和命令行文件；stub 用 Debian

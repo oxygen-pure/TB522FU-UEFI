@@ -5,8 +5,8 @@ _2026-12-07。结果：通过。设备从合体 BOOT 的 UEFI 分支进入产品
 再进入 Fedora 45 Cloud 的 btrfs root（`sunuefi_root`）。USB-NCM/SSH root
 shell 正常；16 GB 标称内存中 13.8 GiB 对 Linux 可用（其余为固件 carveout）。
 KDE Plasma 桌面、Wi-Fi、蓝牙、六扬声器、触控笔与 Adreno 830 GPU 渲染均已
-工作，冷启动到桌面约 8 秒。`userdata`/`super` 未动，只写 `boot_a` 与
-`sunuefi_esp`。_
+工作，冷启动到桌面约 8 秒。`userdata`/`super` 当时未动（128G 扩容见下文），
+只写 `boot_a` 与 `sunuefi_esp`。_
 
 ## 启动链
 
@@ -156,11 +156,41 @@ XBL/TZ/Gunyah 与 DT `reserved-memory` 的固件 carveout（Android 同机也是
   `tb522fu-debian` 的补丁栈与 `ram-probe.fragment` 不变）。
 
 
+## 双启动与 128G 扩容（2026-12-07 实机验证）
+
+**双启动**：`boot_a` 是以原厂 GKI 为基座的合体镜像（只改 `code1`
+跳到选择器，Android 分支跳回原厂 `stext` `0x1D16068`）。请求页为零时
+默认 Android；3 秒选择页按音量下+电源进 UEFI。此前构建脚本的
+`make clean` 没带实际 `OUT` 目录，复用了主线内核的选择器
+（`stext 0x1B990F0`），Android 跳进内核中段卡死；脚本已改为
+`make clean OUT=...` 并校验选择器的 `(SEL_KREL, STEXT, SHIM_KREL)`
+字面量。
+
+**userdata 414G→318G**：设备 GKI 的 f2fs 没有
+`F2FS_IOC_RESIZE_FS`（BTF 无符号，实测 ENOTTY），不能在线收缩；
+上游 f2fs-tools 1.16/master 只支持扩容。使用 f2fs-tools
+`origin/dev` 的 partial-shrink WIP（含 free-space 检查）：
+
+- 在 TWRP 中解密 userdata；`twrp set tw_mtp_enabled 0`（MTP 会占住
+  `/data`，导致 `umount` busy），`twrp unmount /data`；
+- 用静态 arm64 的 `fsck.f2fs` 先检查；`resize.f2fs -F -s -t
+  <new sectors>` 对解密后的 `/dev/block/dm-*` 离线收缩；再 fsck；
+- 改 GPT：userdata 保留 start/type/unique GUID/name，缩小到 318G；
+  在尾部新建 96G 分区（Linux filesystem）。
+
+**务必先做完整 userdata 备份**；该 WIP 不是上游稳定功能。本机实测
+fsck 前后通过，Android `/data` 318G、原数据 172G 在。
+
+**Linux 空间**：`sunuefi_root` 仍是 32G；新 96G 分区建 btrfs 挂到
+`/home`（用 `blkid` 取 UUID 写入 `/etc/fstab`）。root 32G + `/home`
+96G = 128G。若要把根分区本身做成 128G，需要另做 root 重建（备份
+root → 合并分区 → 恢复 → 更新 UKI root UUID）。
+
 ## 回退
 
-- 默认回 ABL-Linux 分支：合体镜像的请求页归零后写回 `boot_a`；3 秒选择
-  菜单仍可临时选 UEFI。
-- 回原厂 Android：写回原厂 `boot_a.img`（用你备份的哈希核对）。
+- 默认 Android：请求页清零即可；3 秒选择页按音量下+电源可临时进 UEFI。
+- 回纯原厂 Android（不含 UEFI）：写回原厂 `boot_a.img`（用你备份的哈希
+  核对）；合体镜像本身已能进 Android，通常不需要。
 - `sunuefi_esp` 无关键数据，可随时重写。
 
 ## 已知限制
@@ -174,4 +204,6 @@ XBL/TZ/Gunyah 与 DT `reserved-memory` 的固件 carveout（Android 同机也是
   zram-generator 会等 `dev-zram0.device` 很久，拖慢启动。
 - 扬声器音量上限按参考保护限制在 767/1023；DSP speaker protection 未启用。
 - 耳机、真挂起/唤醒、笔的长期压感/倾斜精度仍待进一步验证。
+- 128G 扩容后 root 仍是 32G，96G 在 `/home`；128G 是总量。f2fs 缩小用的是
+  f2fs-tools WIP，扩容前必须完整备份 userdata。
 - 未签名 AVB，只适用于已解锁设备。

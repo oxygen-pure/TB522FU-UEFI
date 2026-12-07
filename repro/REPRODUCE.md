@@ -58,6 +58,10 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 | 组件 | 来源 | pin |
 |---|---|---|
 | Project-SunUEFI | https://github.com/slwyts/Project-SunUEFI | `cb9518d` |
+| SunUEFI 子模块 | Mu-Silicium / Mu_Basecore / simple-init | `8471e47` / `64f4789` / `3d66a6e7` |
+| SunUEFI 固件补丁 | `patches/firmware/series.json` | 9 个（`apply_firmware_patches.py`） |
+| probe 骨架 | `repro/uefi/mojitoProbePkg/` | 25 个作者文件 |
+| SimpleInit 修复 | `repro/uefi/prepare_simpleinit-ui-hooks.patch` | 1 行 |
 | y900-linux 基底 | https://github.com/arkylin/y900-linux | `759ead12e` |
 | y900 本地提交 | `repro/kernel/commits/0001..0003` | `6a4881cb4`/`9891858db`/`eccf7f8cd` |
 | y900 工作区改动 | `repro/kernel/y900-linux-working.patch` | 127 files, 5996+ |
@@ -72,24 +76,46 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 
 ## 5. UEFI 构建
 
-1. 取 SunUEFI `cb9518d`，按 `../tools/README.md` 的 1–6 步：
-   `mojito_uefi_foundation_stage.py` → `mojito_uefi_gen_foundation_table.py`
-   → `mojito_product_prepare.py` → `DeviceBuild.py build` →
-   `mojito_product_image.py --v3-keep-avb`（可选）。
-2. 产物：产品 FD `SILICIUM_UEFI.fd`（0x300000 B，作者机
+0. 子模块 + 固件补丁 + 我们的 1 行修复（细节见
+   [`uefi/README.md`](uefi/README.md)）：
+   `git submodule update --init upstream/Mu-Silicium upstream/simple-init`
+   （再初始化 Mu-Silicium 的 `Mu_Basecore`）→
+   `python3 tools/apply_firmware_patches.py` →
+   `git apply repro/uefi/prepare_simpleinit-ui-hooks.patch`。
+1. 放回 probe 骨架：`cp -a repro/uefi/mojitoProbePkg
+   $SUN/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProbePkg`
+   （此前它只存在于作者工作树，未跟踪；缺了它 product 无法生成）。
+2. 准备 `$SUN/vendor/mojito/`：`uefi_a` dump →
+   `mojito_uefi_foundation_stage.py`（18 个原生 DXE + EnvDxe，设备私有
+   字节，不入仓）；运行态 FDT 清 `/chosen` → `dtb/mojito.dtb`；
+   `xbl_config_a` 偏移 `0x8074`、142,012 B → `dtb/xbl-config.dtb`；
+   再 `mojito_uefi_gen_foundation_table.py`。
+3. SimpleInit（26,824,704 B）：主机需 clang r522817 包装器（含
+   `clang.real`/`clang++.real`）、`iasl`/`nasm`、venv
+   （`edk2-pytool-library regex freetype-py`）、`fonts-noto-cjk`；
+   顺序 `prepare_product_pump.py apply` → `prepare_product_ui.py apply`
+   → `tools/build_simpleinit.sh --product-gui-pump`。若树里有
+   `build/firmware-workspace/.firmware-workspace.json`，改名 `.bak`，
+   否则 seal 校验会指向旧工作区。
+4. `mojito_product_prepare.py` → 在
+   `upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProductPkg` 跑
+   `python3 DeviceBuild.py build`；FD 在
+   `Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`
+   （`FD_BASE=0xA7100000`、`FD_SIZE=0x300000`）。
+5. 产物：产品 FD `SILICIUM_UEFI.fd`（0x300000 B，作者机
    `075ee657…`）与 APP payload（`SUNUEFI-APPv1`，作者机
-   `397046e9…`）。
-3. 合体 BOOT：`python3 tools/mojito_boot_combined.py`（会自动构建
+   `397046e9…`，由 `mojito_product_image.py` 的 `app_payload()` 组装）。
+6. 合体 BOOT：`python3 tools/mojito_boot_combined.py`（会自动构建
    selector + BootShim，patch code1，校验 stock vbmeta/footer）。
    - **必须** `make clean OUT=<实际目录>`；工具已改并会校验
      `(SEL_KREL, STEXT, SHIM_KREL)` 字面量。否则会复用上一内核的
      selector（stale stext）导致 Android 跳飞。
    - 作者机 dual2 输出 `private/analysis/wrapped_boot_dual2.img`
      sha256 `1a09633d…`，`stext=0x1D16068`。
-4. 选择器：`tools/mojito_bootselect/`；3 s，音量上 Android /
+7. 选择器：`tools/mojito_bootselect/`；3 s，音量上 Android /
    音量下 UEFI / 电源确认；请求页 `MOJREQ1\0` + target u32，
    清零 = 默认 Android。
-5. 刷入：`boot_a`（只写 boot_a，userdata/super 不动）；用
+8. 刷入：`boot_a`（只写 boot_a，userdata/super 不动）；用
    `dd conv=fsync` 或 EDL，写后整分区回读 sha256。
 
 ## 6. 内核 / initramfs / UKI

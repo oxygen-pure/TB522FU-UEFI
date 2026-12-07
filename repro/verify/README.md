@@ -45,6 +45,9 @@ ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh
 - 本轮修复的遗漏：`sm8750-lenovo-y900-camera.dtsi` 等 21 个未跟踪源文件
   已加入 `repro/kernel/untracked/`；第一次 clean-room 因为漏了它们
   在 dtb 处失败。
+- UEFI 侧同类遗漏：`mojitoProbePkg`（25 个作者文件）此前只存在于工作树，
+  已加入 `repro/uefi/`；`prepare_simpleinit.py` 的 1 行修复也已成补丁。
+  FD/APP 的 clean-room 尚未跑，只做到“素材齐全”。
 - 仍未做：UEFI FD/APP、Fedora root/128G 的 clean-room 重装；按清单继续。
 
 ## clean-room（尚未执行的部分）

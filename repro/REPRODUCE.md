@@ -95,9 +95,11 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 ## 6. 内核 / initramfs / UKI
 
 1. 基底 `arkylin/y900-linux` `759ead12e`，应用
-   `repro/kernel/commits/0001..0003`、`y900-linux-working.patch`，
-   并把 `repro/kernel/nt36536/` 放到
-   `drivers/input/touchscreen/nt36536/`（**删掉** `.o/.ko/.cmd`）。
+   `repro/kernel/commits/0001..0003`、`y900-linux-working.patch`；再把
+   `repro/kernel/untracked/` 里**全部未跟踪源文件**按相对路径放回树
+   （camera.dtsi、yoga keyboard、ov02b10、camss、csi2 PHY、pwrseq WCN、
+   aw88461、nt36536 等；`.orig`/构建产物不要）。这些不在 `git diff` 里，
+   漏一个 dtb/模块就编不过（2026-12-07 clean-room 实际踩到 camera.dtsi）。
 2. 配置：defconfig + `tb522fu-debian/configs/ram-probe.fragment` +
    `repro/configs/linux-mojito.fragment`；`build-kernel.sh` 设
    `INITRAMFS_SOURCE` 并强制 cmdline（`selinux=0`、
@@ -125,8 +127,10 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 - `repro/audio/`：UCM（`TB522FU.conf`/`ucm.tar.gz`）、拓扑二进制
   `TB522FU-tplg.bin` + `decoded.conf` + `manifest/checks`，以及上游
   `audioreach-topology` `d6bb205a`（BSD-3-Clause）的 `topology-src/`。
-- **缺口**：项目的 `TB522FU.m4` 源模板不在当前工作区；用二进制或
-  `alsatplg -c decoded.conf` 重建（见 `repro/audio/README.md`）。
+- **缺口**：项目的 `TB522FU.m4` 源模板不在当前工作区，且 `decoded.conf`
+  不能反向编译（`alsatplg` 报 `stream0.wrsh_ep1:tuple0` 缺数据）；当前唯一
+  可复现产物是 `TB522FU-tplg.bin`。找回 m4 后才能从源重建（见
+  `repro/audio/README.md`）。
 - ACF `aw88461_acf.bin` 从自己的 vendor 镜像提取；`snd_soc_wcd939x` 随
   modules-load 提前加载。
 

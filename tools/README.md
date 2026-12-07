@@ -39,6 +39,10 @@
 5. 在 `mojitoProductPkg` 目录运行 `python3 DeviceBuild.py build`（SunUEFI 树内）
 6. `mojito_product_image.py --v3-keep-avb`（v3 实验镜像，可选）
 7. `mojito_boot_combined.py`（**合体镜像**；自动编译选择器与 BootShim）
+8. `mojito_memory_map.py`（把本机 ABL `/memory` 的真实 DRAM 合并进
+   `MemoryMapLib.c`；否则 Linux 在 UEFI 下只有约 424 MB 会 OOM）
+9. `mojito_uki.py`（用 systemd stub 生成 `\EFI\BOOT\BOOTAA64.EFI` 标准 UKI；
+   ESP 写入用你自己的 EDL/fastbootd 通道）
 
 ## 注意
 
@@ -46,4 +50,9 @@
 - `mojito_boot_repack.py` 生成/解析请求页（512B，sector 73352）。
 - `mojito_touch_probe.c/.h`：NT36536 触摸传输、固件下载、MT-B 解析与
   AbsolutePointer 服务；`oem touchprobe <0..17>` 保留分阶段诊断。
+- `mojito_uki.py` 只需 stub、内核 Image 和命令行文件；stub 用 Debian
+  `systemd-boot-efi` 的 `linuxaa64.efi.stub`（sha256 见实验 8 文档）。
+- `mojito_memory_map.py` 的输入是 ABL 链路 Linux 里的
+  `/proc/device-tree/memory/reg`（原始二进制或其 base64）；脚本幂等。
+- `mojito_serial.py`：`/dev/ttyACM0` 上的简单命令/读取助手（不需要 root）。
 - 刷入与恢复请按 `docs/刷入与恢复.md` 的说明，并自备 EDL 恢复手段。

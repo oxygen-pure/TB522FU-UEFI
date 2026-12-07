@@ -1,0 +1,226 @@
+# TB522FU（mojito）完整复现指南
+
+_2026-12-07。这是本项目的构建/刷写/验证总清单。硬件细节见
+[`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与
+[`../README.md`](../README.md)。_
+
+## 0. 状态：已实机验证，尚未 clean-room 验证
+
+本机（作者设备）已经验证：Android + UEFI 双启动、Fedora 45 128G
+root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
+但**没有在干净环境从零走过一遍**。本目录把所有能公开的源/脚本/配置
+和所有设备侧 dump 的提取方法集中起来；`verify/` 是必须逐项打勾的
+清单。在 clean-room 通过之前，不要对外声称“可复现”。
+
+## 1. 设备前提
+
+- 联想拯救者 Y900 13（TB522FU，`mojito`，SM8750P），bootloader 已解锁。
+- 系统为 ZUX OS 2.5.10.093（A17 BETA）；分区布局与本文一致：
+  `sda16` userdata、`sda17` sunuefi_root、`sda18` sunuefi_esp、
+  `sda19` sunuefi_extra（96G，128G root 方案）。
+- 能进 9008 EDL（本机 programmer 见 `device/README.md`），并能进
+  YARP/TWRP recovery（initramfs 的 ramdisk 来源）。
+- 设备 UFS 4K 逻辑扇区；boot_a 在 UFS boot LUN（EDL LUN 4，Linux
+  `/dev/sde12`）；主 LUN 为 EDL LUN 0 / Linux `/dev/sda`。
+- **先备份**：原厂 `boot_a`（`5cc96eae…`）、GPT、userdata、metadata；
+  128G 方案还会缩 userdata，必须先做完整备份（见 §7）。
+
+## 2. 主机前提
+
+- Linux x86_64，Python 3.13（EDL venv）、`git`、`curl`、`ssh/scp`、
+  `adb/fastboot`、`mtools`、`dosfstools`、`btrfs-progs`、`f2fs-tools`、
+  `aarch64-linux-gnu-gcc`（静态交叉编译 f2fs WIP 工具）、`screen`。
+- 本项目用到的 AOSP clang `clang-r522817` 与 build-tools 来自
+  YARP/TWRP 树（`twrp/prebuilts/...`）；不是公开仓内容。
+- 网络：GitHub 走系统代理；AOSP/镜像走直连（作者环境）。复现者按
+  自己的网络改。
+- 至少 100 GB 空闲（root 备份 8.28G、原厂镜像、ESP 1G、中间产物）。
+
+## 3. 必须从你自己的设备提取的 dump
+
+**这些是厂商二进制/设备身份，公开仓不包含。** 具体命令/分区见
+`device/README.md`。
+
+| dump | 来源 | 用途 |
+|---|---|---|
+| 原厂 `boot_a` | `boot_a` | dual2 合体镜像基座；AVB footer |
+| GPT（主 LUN + boot LUN） | EDL `printgpt` / `sgdisk --backup` | 分区布局/回滚 |
+| `uefi_a` | `uefi_a`（5 MiB） | Lenovo EDK2 DXE 集合，UEFI FD |
+| modem `image/` | `modem` 分区 | Wi-Fi（amss20/phy_ucode20/bdwlan/regdb/tmel/aux/qdss）、ADSP |
+| bluetooth `image/` | `bluetooth` 分区 | `brhbtfw20.tlv`、`brhbtnv20.bin` |
+| GPU zap | `super` 的 `/firmware/gen80000_zap.mbn` | Adreno 830 |
+| 音频 ACF | vendor 镜像 `/firmware/aw882xx_acf.bin` | 六扬声器 |
+| EDL programmer | 9008 包 `xbl_s_devprg_ns.melf` | EDL 救砖 |
+| 蓝牙地址 | 设备设置/原厂 NVM | `qca-bdaddr.conf`（root 0600，**不进仓**） |
+
+## 4. Pinned manifest
+
+| 组件 | 来源 | pin |
+|---|---|---|
+| Project-SunUEFI | https://github.com/slwyts/Project-SunUEFI | `cb9518d` |
+| y900-linux 基底 | https://github.com/arkylin/y900-linux | `759ead12e` |
+| y900 本地提交 | `repro/kernel/commits/0001..0003` | `6a4881cb4`/`9891858db`/`eccf7f8cd` |
+| y900 工作区改动 | `repro/kernel/y900-linux-working.patch` | 127 files, 5996+ |
+| NT36536 驱动 | `repro/kernel/nt36536/` | 未跟踪源文件 |
+| tb522fu-debian | `sources/uefi_ref/tb522fu-debian` | `e77aeae` |
+| f2fs-tools | https://github.com/jaegeuk/f2fs-tools | `origin/dev`（含 partial shrink） |
+| Fedora Cloud 45 | Fedora Cloud Base aarch64 | 45 |
+| systemd stub | Debian `systemd-boot-efi_262.2-1_arm64.deb` | sha256 `7c9e61a5…` |
+| YARP v7 recovery | `builds/YARP-4.0.0-16-...-v7-20261206.img` | sha256 `3a8e2b5a…`（前 16 位） |
+| AOSP clang | `clang-r522817`（twrp prebuilts） | — |
+| 内核 fragment | `repro/configs/linux-mojito.fragment` | — |
+
+## 5. UEFI 构建
+
+1. 取 SunUEFI `cb9518d`，按 `../tools/README.md` 的 1–6 步：
+   `mojito_uefi_foundation_stage.py` → `mojito_uefi_gen_foundation_table.py`
+   → `mojito_product_prepare.py` → `DeviceBuild.py build` →
+   `mojito_product_image.py --v3-keep-avb`（可选）。
+2. 产物：产品 FD `SILICIUM_UEFI.fd`（0x300000 B，作者机
+   `075ee657…`）与 APP payload（`SUNUEFI-APPv1`，作者机
+   `397046e9…`）。
+3. 合体 BOOT：`python3 tools/mojito_boot_combined.py`（会自动构建
+   selector + BootShim，patch code1，校验 stock vbmeta/footer）。
+   - **必须** `make clean OUT=<实际目录>`；工具已改并会校验
+     `(SEL_KREL, STEXT, SHIM_KREL)` 字面量。否则会复用上一内核的
+     selector（stale stext）导致 Android 跳飞。
+   - 作者机 dual2 输出 `private/analysis/wrapped_boot_dual2.img`
+     sha256 `1a09633d…`，`stext=0x1D16068`。
+4. 选择器：`tools/mojito_bootselect/`；3 s，音量上 Android /
+   音量下 UEFI / 电源确认；请求页 `MOJREQ1\0` + target u32，
+   清零 = 默认 Android。
+5. 刷入：`boot_a`（只写 boot_a，userdata/super 不动）；用
+   `dd conv=fsync` 或 EDL，写后整分区回读 sha256。
+
+## 6. 内核 / initramfs / UKI
+
+1. 基底 `arkylin/y900-linux` `759ead12e`，应用
+   `repro/kernel/commits/0001..0003`、`y900-linux-working.patch`，
+   并把 `repro/kernel/nt36536/` 放到
+   `drivers/input/touchscreen/nt36536/`（**删掉** `.o/.ko/.cmd`）。
+2. 配置：defconfig + `tb522fu-debian/configs/ram-probe.fragment` +
+   `repro/configs/linux-mojito.fragment`；`build-kernel.sh` 设
+   `INITRAMFS_SOURCE` 并强制 cmdline（`selinux=0`、
+   `probe_edl_return=0`、去掉显示 blacklist）。
+3. initramfs：`repro/configs/mojito_ramlinux_initramfs.py`（需要
+   YARP v7 recovery 镜像作为 ramdisk 来源；用 `YARP_IMG` 指定）。
+   **128G root 必须在挂载时显式**：
+   `mount -t btrfs -o rw,subvol=root,device=/dev/sda19 /dev/sda17 /newroot`
+   生成器已把该形式放在首位；否则内核不扫描第二块设备，会掉到
+   initramfs shell。
+4. 构建：`make O=$OUT ARCH=arm64 LLVM=1 -j32 qcom/sm8750-lenovo-y900-acm.dtb Image`；
+   Image 作者机 38,881,792 B。
+5. UKI：`python3 tools/mojito_uki.py --stub <linuxaa64.efi.stub>
+   --image Image --cmdline-file uki_cmdline.txt --out BOOTAA64.EFI`
+   （stub 必须 `7c9e61a5…`；工具自带 direct-entry 自检）。
+6. ESP：1 GiB，FAT32，**4K 扇区**：
+   `truncate -s 1G esp.img; mkfs.vfat -S 4096 -F 32 -n SUNUEFI_ESP esp.img;
+   mmd -i esp.img ::/EFI; mmd -i esp.img ::/EFI/BOOT;
+   mcopy -o -i esp.img BOOTAA64.EFI ::/EFI/BOOT/BOOTAA64.EFI`。
+   作者机 `esp_128g_fix.img` sha256 `a8efcd12…`。
+7. 写入 `sunuefi_esp`（主 LUN），回读整分区 sha256。
+
+## 7. Fedora root 与 128G
+
+1. Fedora 45 Cloud aarch64 解到 `sunuefi_root`（btrfs，subvol
+   `root`），`btrfs filesystem resize max /`；KDE、NetworkManager、
+   resolved、UCM、服务等按 `fedora/README.md` + `fedora-configs.tar.gz`。
+2. 128G：
+   - 先做 **完整 userdata 备份**（作者机没有做完整备份，只留了
+     1.14 GiB 元数据快照；不要照抄这个选择）。
+   - f2fs WIP：从 f2fs-tools `origin/dev` 静态交叉编译 arm64
+     `fsck.f2fs`/`resize.f2fs`；TWRP 内 `twrp set tw_mtp_enabled 0`
+     （MTP 会占住 /data）→ `twrp unmount /data` → `fsck.f2fs -f
+     /dev/block/dm-*` → `resize.f2fs -F -s -t <new sectors>
+     /dev/block/dm-*`（作者机 414G→318G，`-t 83361792`）→ 再 fsck。
+   - GPT：userdata 保留 start/type/GUID/name，缩到 318G；尾部新建
+     96G 的 `sunuefi_extra`（Linux filesystem）。
+   - root 128G：`btrfs device add -f /dev/sda19 /`（root 与 extra
+     两个设备；`/home` 在 root 上）。**initramfs 必须显式
+     `device=/dev/sda19`**（见 §6）。
+   - 作者机 `df /` 128G（8.5G used / 119G free）；`/home/mojito`
+     53M；`sshd active`。
+3. 回退：`btrfs device remove /dev/sda19 /` + 旧 ESP；或直接用
+   root 备份恢复。
+
+## 8. 刷写与启动
+
+1. `boot_a` = dual2（stock GKI + selector）；写入后回读哈希。
+2. 请求页：清零 = 默认 Android；写 target=1 = 默认 UEFI。
+   boot_a 页偏移 37,556,224 B（4K block 9168，512B sector 73352）。
+3. 选择页：3 s；音量上 Android / 音量下 UEFI / 电源确认。
+4. UEFI → BootShim → 产品核 → ESP UKI → Fedora。首次启动建议接
+   USB-NCM + 串口（ttyGS0），sshd 可能要手动 enable。
+5. Android 侧 data 318G；Fedora 侧 root 128G；两者独立。
+
+## 9. 验证（必须逐项）
+
+- `sha256sum boot_a` = dual2；`sha256sum sunuefi_esp` = ESP。
+- Android：`getprop sys.boot_completed`=1，`df -h /data`=318G，
+  原数据在。
+- Fedora：`uname -r`=7.3.0-tb522fu-probe01+；`df -h /`=128G；
+  `btrfs filesystem show /`=2 devices；`ls /home/mojito`；
+  `systemctl is-active sshd`。
+- 双启动：默认 Android；音量下+电源进 Fedora。
+- `verify/README.md` 有完整清单/哈希。
+
+## 10. 已知坑（逐条）
+
+1. **selector stale stext**：`make clean` 没带 OUT → 复用旧
+   selector（`0x1B990F0`）→ Android 跳飞。必须 clean 实际 OUT +
+   校验字面量。
+2. **initramfs 多设备**：不显式 `device=/dev/sda19` → 内核不扫描
+   第二设备 → initramfs shell。生成器已优先该形式。
+3. **MTP 占用 /data**：`umount` busy；先 `twrp set
+   tw_mtp_enabled 0` 再 `twrp unmount /data`。
+4. **f2fs shrink**：GKI 的 f2fs 没有 `F2FS_IOC_RESIZE_FS`（BTF/
+   ENOTTY）；只能用 f2fs-tools `origin/dev` WIP 离线 shrink；务必
+   完整备份。
+5. **ESP 4K FAT**：Linux vfat 挂不上；运行期 mask efi.automount/
+   efi.mount；写 ESP 用 raw dd/mtools（`-S 4096`）。
+6. **ABL boot LUN**：boot_a 在 UFS boot LUN（EDL LUN 4）；主 LUN 是
+   LUN 0；EDL 写 boot_a 要 `--lun=4`，ESP/GPT 是 LUN 0。
+7. **EDL**：programmer 必须是你自己 9008 包的
+   `xbl_s_devprg_ns.melf`；写前确认备份。
+8. **YARP ramdisk**：initramfs 生成器依赖 YARP v7 recovery 的
+   ramdisk；用 `YARP_IMG` 指向你自己的镜像。
+9. **固件**：Wi-Fi 的 amss 是整个 amss20 BHI 容器、m3 是
+   phy_ucode20；BT 是 brh* 不是 hmt*；换固件必须重启（udev 不重
+   probe）。
+10. **蓝牙地址**：`qca-bdaddr` 是 root-only 私有配置，不进仓；
+    用你自己的地址。
+11. **display/GPU**：zap 必须是原厂签名；MSM_PARAM_CHIP_ID 只报
+    基 ID；不要手动 rebind msm-mdss。
+12. **USB**：NCM configfs 必须相对链接；不要运行时 unbind；串口
+    第一命令常失败，重试。
+
+## 11. 回滚
+
+- 纯原厂 Android：EDL 写回 stock `boot_a`（`5cc96eae…`），整分区
+  回读；userdata 不动。
+- 回 32G root + /home 96G：`btrfs device remove /dev/sda19 /`，写回
+  旧 ESP（`esp_ncm_readback.img` / 设备 `/tmp/esp-old.img`）。
+- Fedora root 备份：作者机 `/tmp/fedora-root-20261207.btrfs`
+  （8.28G，sha256 `6be2633c…`）。
+- 任意失败：EDL 救砖（programmer + `tools/edl.sh`）。
+
+## 12. 不包含
+
+- 任何厂商固件、`uefi_a`、stock boot、EDL programmer、Google/
+  Qualcomm/Lenovo 二进制、YARP 镜像、Fedora Cloud 镜像、systemd
+  stub、AOSP clang。全部由复现者从自己的设备/公开下载获取。
+- 设备序列号、蓝牙地址、Wi-Fi MAC、SSID、LAN IP、用户数据。
+- 作者的 `private/` 与记忆；本目录的 `repro/` 是唯一可公开的构建
+  材料。
+
+## 13. Clean-room 检查表（尚未执行）
+
+- [ ] 干净目录 checkout 本仓 + 按 §4 取全部 pin。
+- [ ] 按 §3 从自己的设备 dump 全部素材，记录哈希。
+- [ ] §5 UEFI FD/APP/dual2；比对 `075ee657`/`397046e9`/`1a09633d`。
+- [ ] §6 Image/UKI/ESP；比对 Image 38,881,792 B、ESP `a8efcd12`。
+- [ ] §7 Fedora root + 128G；比对 `df /` 128G、`/home`、sshd。
+- [ ] §8 刷写 + 双启动；Android 318G + Fedora 128G。
+- [ ] §9 全部验证通过；把结果写回本文件。
+- [ ] 任何一步与本文不一致：先修文档/脚本，再重跑；**不要**在
+      clean-room 通过前宣称可复现。

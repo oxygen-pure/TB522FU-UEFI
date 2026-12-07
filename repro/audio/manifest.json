@@ -1,0 +1,100 @@
+{
+  "recipe_commit": "e77aeae0b3e638c1ea2289103dc6e92dbdf4ace6",
+  "source": {
+    "upstream_repository": "https://github.com/linux-msm/audioreach-topology",
+    "upstream_commit": "d6bb205aca5f4b8fa6b2f44cf8b5f6a081cbf037",
+    "license": "BSD-3-Clause",
+    "model": "TB522FU",
+    "driver": "sm8750",
+    "kernel_dai_widgets": [
+      "Secondary TDM0 Playback",
+      "TX_CODEC_DMA_TX_3 Capture"
+    ],
+    "references": [
+      {
+        "repository": "https://github.com/yzddmr6/onepluspad-2pro-mainline",
+        "commit": "25325453637b1f9f4c128d969269a5a132111f78",
+        "paths": [
+          "packaging/audio/OnePlus-Pad-2-Pro.m4",
+          "packaging/audio/audioreach/module_mfc_cfg.m4",
+          "packaging/audio/audioreach/module_tdm.m4",
+          "tools/build-debs.py"
+        ],
+        "use": "Legacy TDM template, MFC configuration and structural validation; speaker coefficients independently verified against TB522FU stock ACDB."
+      },
+      {
+        "repository": "https://github.com/yzddmr6/xiaomipad-8pro-mainline",
+        "commit": "e24b3007dd4d06a660291a4f558578bde41c1743",
+        "paths": [
+          "device/audio/piano/subgraph-stream-playback.m4",
+          "tools/check-audioreach-tplg.py"
+        ],
+        "use": "Volume-free playback graph with corrected WR_SH port and generic graph-link validator."
+      }
+    ],
+    "stock_parameters": {
+      "lpaif": 0,
+      "interface": 1,
+      "rate": 48000,
+      "slots": 8,
+      "slot_width": 32,
+      "lane_mask": 2,
+      "slot_mask": 255,
+      "sync_source": 1,
+      "sync_mode": 0,
+      "sync_invert": 0,
+      "data_delay": 0,
+      "clock_id": 514
+    },
+    "hardware_tested": false,
+    "firmware_included": false,
+    "firmware_name": "qcom/sm8750/TB522FU-tplg.bin",
+    "capture": {
+      "frontend": "MultiMedia3",
+      "backend": "TX_CODEC_DMA_TX_3",
+      "format": "S16_LE",
+      "rate": 48000,
+      "channels": 2,
+      "analog_inputs": [
+        "AMIC1",
+        "AMIC3"
+      ],
+      "mainline_decimators": [
+        0,
+        1
+      ],
+      "soundwire_inputs": [
+        0,
+        1
+      ],
+      "reference": "Upstream SM8550-HDK capture stream/device templates; same TX DMA backend as SM8750 MTP."
+    }
+  },
+  "hardware_tested": false,
+  "files": {
+    "source.json": {
+      "bytes": 2017,
+      "sha256": "892ddba2412770e6159bd9a2cfdab7b018baa1ed917a79ca73ca8f02b1821308"
+    },
+    "checks.json": {
+      "bytes": 1919,
+      "sha256": "3538febd44d7055a6fc86bc0dabe25459478cca3b0aa34d46ffbfb8a27810422"
+    },
+    "TB522FU.conf": {
+      "bytes": 35421,
+      "sha256": "b7cbb9cb1c38ce8791532f2b5c881a6c715c1ecc33a0ac8c7851e2d4d3254289"
+    },
+    "ucm.tar.gz": {
+      "bytes": 1023,
+      "sha256": "b7b1bc1eadcfe22ba82a84f6a8e8a24ab4e1cfe325963cfe08ee842e0e4474da"
+    },
+    "TB522FU-tplg.bin": {
+      "bytes": 10276,
+      "sha256": "87ab7a2bb29a71638c327dfbb65b928636959b1586b8d5288a2f0d6c896ad076"
+    },
+    "decoded.conf": {
+      "bytes": 16743,
+      "sha256": "0aa2a0df20e1c4a25fa70f6652db99a378083733ec647260fbc6d0277888f665"
+    }
+  }
+}

@@ -93,13 +93,18 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 3. SimpleInit（26,824,704 B）：主机需 clang r522817 包装器（含
    `clang.real`/`clang++.real`）、`iasl`/`nasm`、venv
    （`edk2-pytool-library regex freetype-py`）、`fonts-noto-cjk`；
-   顺序 `prepare_product_pump.py apply` → `prepare_product_ui.py apply`
-   → `tools/build_simpleinit.sh --product-gui-pump`。若树里有
+   **必须从干净树开始**，用 venv 的 Python 跑
+   `prepare_product_pump.py apply` → `prepare_product_ui.py apply`
+   → `tools/build_simpleinit.sh --product-gui-pump`。prepare 脚本不可
+   重入（已 apply 的树重跑会报 `Unexpected SimpleInit config
+   initialization`），失败就 `git checkout -- . && git clean -fd` 后按
+   固件补丁 → pump → ui → build 重来。若树里有
    `build/firmware-workspace/.firmware-workspace.json`，改名 `.bak`，
    否则 seal 校验会指向旧工作区。
-4. `mojito_product_prepare.py` → 在
-   `upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProductPkg` 跑
-   `python3 DeviceBuild.py build`；FD 在
+4. `mojito_product_prepare.py` → 在 product 包内
+   `patch -p1 < repro/uefi/product-bringup.patch`（DRAM_01..11 真实
+   16 GB 映射、cold-HOB 回退、direct-entry 诊断；出货 FD 里有、生成脚本
+   不产出）→ `python3 DeviceBuild.py build`；FD 在
    `Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`
    （`FD_BASE=0xA7100000`、`FD_SIZE=0x300000`）。
 5. 产物：产品 FD `SILICIUM_UEFI.fd`（0x300000 B，作者机
@@ -153,10 +158,12 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 - `repro/audio/`：UCM（`TB522FU.conf`/`ucm.tar.gz`）、拓扑二进制
   `TB522FU-tplg.bin` + `decoded.conf` + `manifest/checks`，以及上游
   `audioreach-topology` `d6bb205a`（BSD-3-Clause）的 `topology-src/`。
-- **缺口**：项目的 `TB522FU.m4` 源模板不在当前工作区，且 `decoded.conf`
-  不能反向编译（`alsatplg` 报 `stream0.wrsh_ep1:tuple0` 缺数据）；当前唯一
-  可复现产物是 `TB522FU-tplg.bin`。找回 m4 后才能从源重建（见
-  `repro/audio/README.md`）。
+- **源在**：`TB522FU.m4` + `tb522fu/` 三个子模板来自
+  `tb522fu-debian` `e77aeae` 的 `configs/audio/`，已放入
+  `repro/audio/tb522fu-m4/`。用 m4 1.4.21（主机没有可用 TWRP
+  prebuilts 的 `build-tools/linux-x86/bin/m4`）展开，再
+  `alsatplg -c`，作者机得到与出货 `TB522FU-tplg.bin` 逐字节一致的
+  `87ab7a2b…`。`decoded.conf` 只是只读解码，不能反编译，重建不要用它。
 - ACF `aw88461_acf.bin` 从自己的 vendor 镜像提取；`snd_soc_wcd939x` 随
   modules-load 提前加载。
 

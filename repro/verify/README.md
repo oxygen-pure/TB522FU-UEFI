@@ -47,7 +47,23 @@ ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh
   在 dtb 处失败。
 - UEFI 侧同类遗漏：`mojitoProbePkg`（25 个作者文件）此前只存在于工作树，
   已加入 `repro/uefi/`；`prepare_simpleinit.py` 的 1 行修复也已成补丁。
-  FD/APP 的 clean-room 尚未跑，只做到“素材齐全”。
+  出货 product 包里还有 3 处脚本不产出的上机修复（DRAM_01..11、
+  cold-HOB 回退、direct-entry 诊断），已成 `repro/uefi/product-bringup.patch`。
+- UEFI SimpleInit 腿（2026-12-07）：从干净 simple-init 树按
+  pin → 固件补丁 → pump → ui → build 重建成功（26,828,800 B，
+  `a6b100a0…`）。与出货 26,824,704 B / `6fcf5ecc…` 差 4 KiB：出货树少了
+  `bootdef.c` include 与 `uefi_pointer.c` hotplug 两处历史状态；干净序列
+  是规范路径，功能待上机确认。
+- UEFI product 腿：用 `repro/uefi/mojitoProbePkg` 重新生成 product 包
+  （`mojito_product_prepare.py` 成功，SimpleInit 摘要 `6fcf5ecc…`）并打
+  `product-bringup.patch`，`DeviceBuild.py build` 成功。FD 与出货
+  `075ee657…` 的差异只有 **7 个字节**（`Dec 6 2026`/`06:24:53` 的编译
+  日期时间字符串），其余 3 MiB 逐字节一致；product 源与出货包一致
+  （仅少一个 `.orig` 备份）。这是作者机同树重建，还不是干净树。
+- Audio：`TB522FU.m4` 已找回（`tb522fu-debian` `e77aeae`
+  `configs/audio/`，已放 `repro/audio/tb522fu-m4/`）；用 m4 展开 +
+  `alsatplg -c` 重建的 `TB522FU-tplg.bin` 与出货逐字节一致
+  （`87ab7a2b…`）。`decoded.conf` 不能反编译，仅作阅读。
 - 仍未做：UEFI FD/APP、Fedora root/128G 的 clean-room 重装；按清单继续。
 
 ## clean-room（尚未执行的部分）

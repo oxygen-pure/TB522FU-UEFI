@@ -7,25 +7,32 @@
 | `TB522FU.conf` | UCM（`/usr/share/alsa/ucm2/...` 的源） |
 | `ucm.tar.gz` | 按 `/usr/share/alsa/ucm2` 展开的 UCM 包 |
 | `TB522FU-tplg.bin` | AudioReach 拓扑（10,276 B；装到 `/lib/firmware/qcom/sm8750/TB522FU-tplg.bin`） |
-| `decoded.conf` | 拓扑的文本解码（可 `alsatplg -c decoded.conf -o TB522FU-tplg.bin` 重建） |
+| `tb522fu-m4/` | 拓扑源模板：`TB522FU.m4` + `tb522fu/{module_tdm,module_mfc_cfg,subgraph-stream-playback}.m4`，来自 `tb522fu-debian` `e77aeae`（BSD-3-Clause） |
+| `decoded.conf` | `alsatplg -d` 的只读解码（缺 SectionData，不能反编译；重建请用 m4） |
 | `checks.json` / `manifest.json` | 生成/校验记录与哈希 |
 | `source.json` | 上游 `linux-msm/audioreach-topology` `d6bb205a`（BSD-3-Clause）与参考项目 |
 | `topology-src/` | 上游模板树（BSD-3-Clause，见其中的 LICENSE） |
 | `../fedora/fedora-configs.tar.gz` 内 | UCM 安装后的实际文件 |
 
-## 缺口（重要）
+## 源与重建（2026-12-07 已闭环）
 
-项目的 **`TB522FU.m4` 源模板不在当前工作区**（生成 `TB522FU-tplg.bin` 后只保留了
-binary、`decoded.conf` 和 `manifest`）。因此复现音频拓扑有两条路：
+`TB522FU.m4` 没有丢：它在 `sources/uefi_ref/tb522fu-debian` 的
+`configs/audio/` 里（recipe commit `e77aeae`），本目录的 `tb522fu-m4/`
+就是该版本的拷贝。之前“m4 丢失 / `decoded.conf` 不能反编译”的判断是
+搜索输出被截断造成的误判；`decoded.conf` 确实不能反编译，但不再需要它。
 
-1. 直接使用 `TB522FU-tplg.bin`（哈希在 `manifest.json`）；这是本机实际验证的
-   二进制，UCM/ACF 正确时即可工作。
-2. `decoded.conf` **不能直接反向编译**：`alsatplg -c` 会报
-   `cannot find data 'stream0.wrsh_ep1:tuple0'`（解码输出丢了
-   SectionData），所以它不是可重编译的源。当前唯一可复现产物是
-   `TB522FU-tplg.bin`；`TB522FU.m4` 源模板丢失，找回后才能从源重建。
+从 m4 重建（主机没装 `m4` 时用 TWRP prebuilts 里的 1.4.21）：
 
-`TB522FU.m4` 若以后找回，应补进本目录；在此之前不要声称“从 m4 完整重建”。
+```bash
+M4="$YARP/twrp/prebuilts/build-tools/linux-x86/bin/m4"
+$M4 -I repro/audio/tb522fu-m4 -I repro/audio/topology-src \
+    repro/audio/tb522fu-m4/TB522FU.m4 > /tmp/TB522FU.conf
+alsatplg -c /tmp/TB522FU.conf -o /tmp/TB522FU-tplg.bin
+```
+
+作者机结果：sha256 `87ab7a2b…`，与出货 `TB522FU-tplg.bin` **逐字节一致**
+（`alsatplg` 会打印两条 route 警告，属于正常现象，输出仍正确）。
+`manifest.json` / `checks.json` 是当时脚本的审计记录。
 
 ## ACF
 

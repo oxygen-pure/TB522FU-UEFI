@@ -7,6 +7,11 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 3 秒选择页。请求页清零时默认进 Android；把请求页 target 设为 1 可默认进 UEFI。
 可选的 128G 扩容会缩小 `userdata`，见实验 8 文档。
 
+> **⚠️ 数据警告**：128G 方案使用 f2fs partial-shrink（WIP）离线缩小
+> `userdata`，作者机已实测出现应用数据/模块配置被清零。**在意 Android
+> 数据的人不要用**，详见
+> [docs/警告-128G-userdata-风险.md](docs/警告-128G-userdata-风险.md)。
+
 ## 目前可用
 
 - 3840×2560 显示继承（直接用 ABL 初始化好的屏幕，不重新初始化）
@@ -21,7 +26,8 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
   USB-NCM/SSH root shell、KDE Plasma、Wi-Fi、蓝牙、六扬声器、触控笔与
   Adreno GPU 渲染均工作；zram + 服务调优后冷启动到桌面约 **10.6 秒**；
   **Android/UEFI 双启动已实机验证**；Linux 根文件系统 **128G**（btrfs 两设备：
-  32G + 96G，扩容步骤与风险见实验 8）；详见
+  32G + 96G，扩容步骤与**数据风险**见
+  [docs/警告-128G-userdata-风险.md](docs/警告-128G-userdata-风险.md)）；详见
   [docs/实验8-已装Linux.md](docs/实验8-已装Linux.md)。
 - **公开复现包**：[`repro/`](repro/) 汇总内核补丁/未跟踪源、UEFI probe 骨架与
   上机补丁、音频 m4、Fedora `/etc` 子集、验证清单与完整 runbook。
@@ -69,6 +75,10 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
 
 ## 已知问题与作者机安全配置（2026-12-08）
 
+- **128G 数据丢失（重要）**：128G 方案的 f2fs partial-shrink 在作者机
+  造成应用数据/模块配置被清零（2026-12-08 发现）。**在意 Android
+  数据的人不要用这个方案**，详见
+  [docs/警告-128G-userdata-风险.md](docs/警告-128G-userdata-风险.md)。
 - **suspend 唤不醒**：s2idle/deep 都会让设备睡死（USB/显示全断，只能强制
   断电）。这也是最初“按电源键黑屏回不来”的根因之一。
 - **DPMS off/on 不稳定**：面板关屏后再开，可能黑屏或花屏。试过把
@@ -107,6 +117,9 @@ UFS boot LUN 会静默丢弃写入（dd 返回成功但重启后仍是旧值）�
 
 ## 限制
 
+- **128G 扩容会丢数据**：f2fs partial-shrink 已实测清零部分应用/模块
+  数据；要保留 Android 数据的人不要用，见
+  [docs/警告-128G-userdata-风险.md](docs/警告-128G-userdata-风险.md)。
 - 未签名 AVB，只适用于已解锁设备。
 - 触摸屏固件是厂商二进制，不随仓库分发；要自己从设备的 vendor 分区里取
   `novatek_ts_38_new_fw.bin`（见 tools/README.md）。

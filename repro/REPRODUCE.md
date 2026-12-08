@@ -6,9 +6,10 @@ _最后同步：2026-12-08。这是本项目的构建/刷写/验证总清单。�
 
 ## 0. 状态：已实机验证，clean-room 部分通过
 
-> **⚠️ 128G 数据警告（2026-12-08 实测）**：128G 方案的 f2fs
-> partial-shrink 在作者机造成应用/模块数据清零；**在意 Android 数据的人
-> 不要用**。详见
+> **⚠️ 128G WIP 提示（2026-12-08 复查）**：128G 方案的 f2fs
+> partial-shrink 仍是 WIP。作者机复查**未发现**可归因的数据损坏；
+> 此前“实测清零”的警告已撤回。该工具没有安全证明，保留 Android
+> 数据者请先做完整块级备份。详见
 > [`../docs/警告-128G-userdata-风险.md`](../docs/警告-128G-userdata-风险.md)。
 
 本机（作者设备）已经验证：Android + UEFI 双启动、Fedora 45 128G
@@ -217,10 +218,11 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
    它会在图形会话起来后重启 logind，`Relogin=true` 会再开一个 autologin
    落到 tty2，抢走 VT/DRM，屏幕变成启动控制台。
 2. 128G：
-   - **⚠️ 数据风险（2026-12-08 实测）**：这个 f2fs partial-shrink 在作者机
-     造成应用数据/模块配置被清零（搜狗输入法 13 个文件、KernelSU
-     `CRecordEvolution`/`droidspaces` 的 `module.prop`、`/data/system/dropbox`
-     文件）。**在意 Android 数据的人不要用**，详见
+   - **⚠️ 风险（2026-12-08 复查）**：这个 f2fs partial-shrink 是 WIP。
+     作者机复查**未发现**可归因的数据损坏：此前列出的搜狗“13 个文件”
+     实为 12 个空 MMKV 库（加 1 个非零词典），模块 `module.prop` 是
+     模块当天自己写坏，dropbox 是未写入的 extent。该工具仍没有安全
+     证明；保留数据者先做完整块级备份。详见
      [`../docs/警告-128G-userdata-风险.md`](../docs/警告-128G-userdata-风险.md)。
    - 如果仍要尝试：先做**完整块级 userdata 备份**（作者机没有做完整备份，
      只留了 1.14 GiB 元数据快照；不要照抄这个选择），并确认能完整恢复。
@@ -308,10 +310,11 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
     （UFS boot LUN 写保护）：dd 返回 0、cache 读回也变，但重启后仍是旧值。
     必须用 EDL LUN 4 写整分区镜像（在镜像里改好页）；写后用 `edl.sh r`
     回读校验，不要相信 Linux 侧 dd 的读回。
-16. **128G 数据丢失**：f2fs partial-shrink（`resize.f2fs -F -s`，WIP）在
-    作者机造成应用数据/模块配置被清零（2026-12-08 实测：搜狗输入法
-    13 个文件、KernelSU `module.prop`、dropbox）。要保留 Android 数据
-    就不要用这个方案；必须用就先做完整块级备份，并准备接受数据丢失。
+16. **128G shrink 仍是 WIP**：f2fs partial-shrink（`resize.f2fs -F -s`）
+    在作者机复查（2026-12-08）**未发现可归因的数据损坏**；此前“搜狗
+    13 个文件/模块 `module.prop`/dropbox 被清零”是误判（空 MMKV、
+    模块自写坏、未写入 extent）。但它没有安全证明，保留 Android 数据
+    就先做完整块级备份；不要把它当成“已证明无损”。
     详见 [`../docs/警告-128G-userdata-风险.md`](../docs/警告-128G-userdata-风险.md)。
 
 ## 11. 回滚

@@ -4,8 +4,9 @@ Fedora 45 Cloud aarch64，btrfs（`sunuefi_root`，subvol `root`）；128G 方�
 把 `sunuefi_extra` 96G 用 `btrfs device add` 并入 root。启动链见
 `../REPRODUCE.md` §6、§7。
 
-> **⚠️ 128G 需要先缩 userdata**：该 f2fs partial-shrink 在作者机已实测
-> 造成应用数据/模块配置被清零；想保留 Android 数据的人不要用，详见
+> **⚠️ 128G 需要先缩 userdata**：该 f2fs partial-shrink 是 WIP。作者机
+> 复查（2026-12-08）**未发现**可归因的数据损坏，但工具没有安全证明；
+> 想保留 Android 数据的人先做完整块级备份，详见
 > [`../../docs/警告-128G-userdata-风险.md`](../../docs/警告-128G-userdata-风险.md)。
 
 ## 2026-12-08 修复：tty2 控制台 / 重复会话

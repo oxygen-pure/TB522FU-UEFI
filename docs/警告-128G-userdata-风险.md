@@ -1,53 +1,88 @@
-# 警告：128G 方案（f2fs 缩小 userdata）会造成数据丢失
+# 128G 方案（f2fs partial-shrink）风险说明与作者机复查
 
-_2026-12-08。作者机实测，不是理论风险。_
+_2026-12-08 初版；同日复查后**撤回**“实测造成数据丢失”的结论。_
 
-## 结论
+## 复查结论
 
-**如果你在意 Android 数据，不要使用 128G 方案里的 f2fs partial-shrink。**
-它用 f2fs-tools `origin/dev` 的 WIP `resize.f2fs -F -s` 离线缩小
-`userdata`；作者机在缩小后出现多个文件“大小/mtime 都在、内容变成 0”的
-损坏。
+此前本文称：128G 方案里的 f2fs partial-shrink 在作者机“造成应用数据/
+模块配置被清零”。复查后撤回该结论——**逐项检查没有发现可归因于 shrink
+的文件系统数据损坏**。当时的“证据”分别是空文件、应用/模块自己写坏的
+文件、以及从未写入的 extent，不是“曾经有数据、后来被清零”。
 
-## 作者机观察
+撤回不代表 shrink 已被证明安全：它仍是 f2fs-tools `origin/dev` 的 WIP，
+作者机没有完整块级备份，**不能证明对所有数据都无损**。但公开文档不应
+再把“数据丢失”写成已实测事实。
 
-- 搜狗输入法 `com.sohu.inputmethod.sogou.oem` 的 13 个文件
-  （`files/mmkv/*` + `files/dict/inputstatic.dat`）内容清零，mtime 仍是
-  11-14 / 12-02（缩小前）。
-- KernelSU 模块 `CRecordEvolution`、`droidspaces` 的 `module.prop`
-  被清零（前者前缀 0、后者全 0），导致 `ksud` 解析崩溃、模块显示
-  unknown。
-- `/data/system/dropbox` 的一个文件清零。
-- f2fs 总扇区 `83,361,792` ≈ 318 GiB；这些文件已分配 4 KiB 块，不是
-  稀疏文件；`dmesg` 没有 f2fs I/O error；新写 4 MB 随机文件、写小文件
-  都校验通过——**损坏是历史性的，不是当前写入故障**。
-- 高度怀疑是 partial-shrink 把部分已分配块当成空闲块清零/未迁移；
-  Fedora/UEFI 使用独立分区，没有写 `/data`，基本可以排除。
+## 当时的“证据”逐项复查
 
-## 谁不要用
+### 搜狗输入法的 4 KiB 文件：空 MMKV 库，不是丢失
 
-- 想保留 Android 应用数据、设置、词库、KernelSU 模块配置的人。
-- 想“无痛复现”的人：目前没有经过验证的无损 shrink 路径。
+`/data/data/com.sohu.inputmethod.sogou.oem/files/mmkv/` 下 12 个数据
+文件是 4 KiB 全零，但这是 **MMKV 空库的合法形态**：
 
-## 安全替代
+- MMKV 数据文件前 4 字节是 actual size；这 12 个文件都是 `00 00 00 00`
+  （0 条记录）。
+- 同目录的 `.crc` 文件都还在，前 4 字节 CRC 也是 0（空数据的 CRC），
+  偏移 4 的版本字段是 `01 00 00 00`，其余为 0。
+- 同机对照：`com.lerist.andvm` 的空 MMKV 也是 `00000000|00000000`
+  （data 头 | crc）；非空的 `com.lenovo.xbb/files/mmkv/mmkv.default`
+  则是 data 头 `fa0c0000`（actual size 3322）、CRC `5faca5a5`。
+- 第 13 个文件 `files/dict/inputstatic.dat`（8920 B）内容非零，不是
+  被清零的词典。
+- 这些文件的 mtime/ctime 仍是 11-14 / 12-02，早于 12-07 的 shrink；
+  空库在 shrink 前就已存在，不是 shrink 之后被改写。
 
-1. **不缩 userdata**：保留 32G `sunuefi_root`，Linux 的 `/home` 放
-   `sunuefi_extra` 96G 或外置存储；这是作者机原来的 32G + 96G 布局。
-2. 如果一定要 128G root：**完整块级备份 userdata → 重建/扩大分区 →
-   恢复数据**，不要用 partial-shrink 原地缩。
-3. 任何情况下先做**完整** userdata 备份（不是 1.14 GiB 的元数据快照）；
-   备份要能完整恢复并校验。
+### KernelSU 模块的 `module.prop`：模块自己写坏，不是 f2fs
 
-## 已经缩了怎么办
+`CRecordEvolution` 和 `droidspaces` 的 `module.prop` 确实有零内容，
+但时间戳显示它们是 **2026-12-08 当天、shrink 之后**由模块/App 自己
+写出的：
 
-- 立即备份当前 `/data`；不要再 resize / fsck / 清数据。
-- 进 recovery 解密 userdata，离线 `fsck.f2fs -f` 检查/修复元数据
-  （修复前先备份）。
-- 受影响应用清数据/重装；KernelSU 模块用原包重装（droidspaces 可用
-  APK 自带的 `assets/boot-module/module.prop`）。
-- 目前没有自动恢复被清零文件内容的办法。
+| 文件 | 大小 | mtime/ctime |
+|---|---|---|
+| `CRecordEvolution/module.prop` | 451 B | 2026-12-08 22:13:27 |
+| `droidspaces/module.prop` | 179 B | 2026-12-08 17:54:46 |
 
-## 文档状态
+`droidspaces` 的 179 B 全零、`CRecordEvolution` 是零前缀 + 描述文本，
+更像各自安装器/守护进程的写缓冲 bug（例如先建占位文件、后填内容失败）。
+同机其他模块（`duck-toolbox`、`phdroid`、`zygisk_lsposed` 等）的
+`module.prop` 都正常，也说明不是目录级/文件系统级损坏。
 
-作者机仍是 318G userdata + 128G root，但这不代表数据安全；在本警告撤销
-前，公开文档中的“128G 成功”只表示分区/挂载成功，不表示数据无损。
+### `/data/system/dropbox` 的 557 B 文件：unwritten extent
+
+`SYSTEM_BOOT@1796540389801.txt` 读出来是 0，但 FIEMAP 显示它只有
+一个 **unwritten** extent（`physical=0`、`flags` 含
+`FIEMAP_EXTENT_UNWRITTEN`），即文件被创建/预留了大小但从未真正写入。
+这不是“写好的 dropbox 内容后来被清零”。
+
+### 块地址与 fsck：都在当前文件系统内
+
+用 FIEMAP 读 12 个搜狗文件的物理块（单位换算成 4 KiB 块）：
+
+| 文件 | physical（字节） | 4 KiB 块号 |
+|---|---|---|
+| `mmkv/app` | 242,959,986,688 | 59,316,403 |
+| `mmkv/settings_mmkv_multi_process` | 242,959,953,920 | 59,316,395 |
+| `dict/inputstatic.dat` | 91,909,537,792 | 22,438,852 |
+
+当前 f2fs 的 `block_count` 是 83,361,792 块（318 GiB），这些块号都
+**在文件系统内**，不在被截掉的 96 GiB 尾部（旧 414G 的最后约
+25,165,824 块）。shrink 前后 `fsck.f2fs -f` 都通过，
+`valid_block_count` 不变（0x2935c25），`dmesg` 无 f2fs I/O error，
+新写 4 MB 随机文件/小文件校验通过。
+
+## 仍然成立的风险
+
+- partial-shrink 是 WIP，不是上游稳定功能；作者机只做了 1.14 GiB 元数据
+  快照，没有完整块级备份。**没有安全证明**，不等于“已证明会丢数据”。
+- 如果要在意数据的机器上做 128G：先做完整块级 userdata 备份，或不要
+  原地缩（保留 32G root + 96G `/home`，见 `repro/REPRODUCE.md` §7）。
+- 已经缩过的机器：目前没有发现可归因的损坏；担心就跑一次离线
+  `fsck.f2fs`（先备份）。应用/模块自身的数据问题按应用/模块排查，
+  不要归因于 shrink。
+
+## 相关
+
+- 刷写/写入通道：[`刷入与恢复.md`](刷入与恢复.md)
+- 复现步骤：[`../repro/REPRODUCE.md`](../repro/REPRODUCE.md) §7
+- 实验 8 记录：[`实验8-已装Linux.md`](实验8-已装Linux.md)

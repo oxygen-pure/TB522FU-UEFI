@@ -35,7 +35,7 @@ BSD-2-Clause-Patent），这两份文件不复制进本仓库，构建时从 `SU
 | Mu_Basecore | `microsoft/mu_basecore @64f47893` | Mu 核心 | BSD-2-Clause-Patent |
 | Mu Common (mu_plus) | `microsoft/mu_plus @566cf5c8` | Mu 公共包 | BSD-2-Clause-Patent |
 | Mu OEM Sample | `microsoft/mu_oem_sample @9292f925` | OEM 参考 | BSD-2-Clause-Patent |
-| Device-Binaries | `Project-Silicium/Device-Binaries @9f4dbfd7` | 上游二进制包（本项目未使用） | 见其仓库 |
+| Device-Binaries | `Project-Silicium/Device-Binaries @9f4dbfd7` | 上游二进制子模块（构建依赖，不随本仓库分发） | 见其仓库 |
 | Silicium-ACPI | `Project-Silicium/Silicium-ACPI @f50bc115` | ACPI 参考 | 见其仓库 |
 | simple-init | `BigfootACA/simple-init @3d66a6e7` | SimpleInit 图形菜单（产品 UI） | **LGPL-3.0** |
 | mu_wide_platforms | `sunflower2333/mu_wide_platforms` | Piano 平台/ACPI 参考（经 SunUEFI） | 见其仓库 |
@@ -43,13 +43,17 @@ BSD-2-Clause-Patent），这两份文件不复制进本仓库，构建时从 `SU
 > SimpleInit.efi 由 simple-init（LGPL-3.0）构建；本仓库不分发该二进制，
 > 分发时需按 LGPL 提供对应源码与许可。
 
-## 4. Linux 侧上游（本项目尚未使用，供后续阶段）
+## 4. Linux 侧上游（已使用）
 
-| 项目 | 提交 | 作用 |
-|---|---|---|
-| `arkylin/y900-linux` | `623188dd`（2026-10-30） | 主线 7.3 + Y900 板级 DTS/驱动（内核基底） |
-| `yeyebbc/tb522fu-debian` | `e77aeae0`（2026-11-16） | TB522FU Debian 移植参考（显示唤醒/挂起台账） |
-| SunUEFI 的 Linux 上游 | 见其 `docs/devel/upstreams.md` | linux-piano / debian-piano / piano-firmware / piano-sensors 等（参考） |
+| 项目 | 提交 | 作用 | 许可 |
+|---|---|---|---|
+| `arkylin/y900-linux` | 基底 `759ead12e`；本地 `6a4881cb4`/`9891858db`/`eccf7f8cd` + working patch + 未跟踪源 | 主线 7.3 + Y900 板级 DTS/驱动（内核基底） | GPL-2.0 |
+| `yeyebbc/tb522fu-debian` | `e77aeae0`（2026-11-16） | 内核补丁栈/config、音频 m4、显示唤醒/挂起台账参考 | GPL-2.0 |
+| `linux-msm/audioreach-topology` | `d6bb205a` | 音频拓扑模板（BSD-3-Clause，见 `repro/audio/`） | BSD-3-Clause |
+| SunUEFI 的 Linux 上游 | 见其 `docs/devel/upstreams.md` | linux-piano / debian-piano / piano-firmware / piano-sensors 等（参考） | 见各自仓库 |
+
+内核补丁与未跟踪源在 `repro/kernel/`（GPL-2.0）；Fedora `/etc` 子集在
+`repro/fedora/`，不含厂商固件、序列号、蓝牙地址或 Wi-Fi 身份数据。
 
 ## 5. 工具与构建依赖（不随本仓库分发）
 

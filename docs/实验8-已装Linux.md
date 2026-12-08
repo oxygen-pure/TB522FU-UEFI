@@ -1,18 +1,21 @@
 # 实验 8：已装 Linux（UKI）—— Fedora 45 经 UEFI 启动
 
-_2026-12-07。结果：通过。设备从合体 BOOT 的 UEFI 分支进入产品核心，经
+_最后同步：2026-12-08（10.6 s、zram fragment、tty2 修复、suspend/DPMS
+已知问题、boot_a 必须 EDL 写）。原始记录 2026-12-07，结果：通过。
+设备从合体 BOOT 的 UEFI 分支进入产品核心，经
 `sunuefi_esp` 上的标准 UKI（systemd-stub direct entry）启动主线 7.3.0 内核，
 再进入 Fedora 45 Cloud 的 btrfs root（`sunuefi_root`）。USB-NCM/SSH root
 shell 正常；16 GB 标称内存中 13.8 GiB 对 Linux 可用（其余为固件 carveout）。
 KDE Plasma 桌面、Wi-Fi、蓝牙、六扬声器、触控笔与 Adreno 830 GPU 渲染均已
-工作，冷启动到桌面约 8 秒。`userdata`/`super` 当时未动（128G 扩容见下文），
-只写 `boot_a` 与 `sunuefi_esp`。_
+工作，冷启动到桌面约 **10.6 秒**（kernel 1.9 s + userspace 8.7 s）。
+`userdata`/`super` 当时未动（128G 扩容见下文），只写 `boot_a` 与
+`sunuefi_esp`。_
 
 ## 启动链
 
 ```
 ABL
- └─ boot_a = 合体 BOOT（原厂 GKI + 选择器 + 请求页 target=1）
+ └─ boot_a = 合体 BOOT（原厂 GKI + 选择器 + 请求页；选 UEFI 时 target=1，清零为 Android 默认）
      └─ BootShim（EMBEDv1）→ 产品 FD 复制到 0xA7100000
          └─ 产品核心（SimpleInit，5 秒倒计时默认 Linux）
              └─ UEFI Boot Manager 扫描 ESP（GPT 类型 EFI_SYSTEM）
@@ -100,7 +103,8 @@ XBL/TZ/Gunyah 与 DT `reserved-memory` 的固件 carveout（Android 同机也是
    MMU 关闭，所以从未暴露。
 2. 内核命令行关闭 `qcom_scm.probe_edl_return`（Debian 调试补丁的 600 秒
    定时器会把健康系统 `emergency_restart` 进 9008），并固定 `selinux=0`；
-   最终构建不带 `initcall_debug` / `loglevel=8` / `panic=0`。
+   调试用的 `initcall_debug`/`loglevel=8` 不再保留。当前 cmdline 以
+   `repro/configs/linux-mojito.fragment` 和 UKI cmdline 文件为准。
 
 ## 后续硬件补齐（2026-12-07 深夜）
 
@@ -142,7 +146,14 @@ XBL/TZ/Gunyah 与 DT `reserved-memory` 的固件 carveout（Android 同机也是
   内核按根因补 `CONFIG_ZRAM=m`/`CONFIG_ZSMALLOC=m`（8 GiB lzo-rle swap）；
   `unbound-anchor` 不再阻塞启动；WCN 电源序列在 udev 前显式加载。
   实测 `systemd-analyze`：kernel 1.9 s + userspace 8.7 s = **10.6 s**，
-  `graphical.target` 8.7 s，KWin/桌面约 8 s。
+  `graphical.target` 8.7 s、KWin 约 8 s；完整到桌面约 10.6 s。
+
+  Fedora 侧另有一个 tty2 控制台问题（2026-12-08 定位/修复）：
+  `mojito-boot-fixes.timer`（`OnBootSec=120s`）会在图形会话起来后重启
+  logind，`plasmalogin` 的 `Relogin=true` 会再开一个 autologin 落到 tty2，
+  抢走 VT/DRM，屏幕变成启动控制台。配置包已删除 timer、
+  `mojito-boot-fixes.service` 提前到 plasmalogin 之前、`Relogin=false`
+  （见 `repro/fedora/README.md`）。
 
 ### 后续内核侧改动（相对参考内核树）
 
@@ -165,6 +176,10 @@ XBL/TZ/Gunyah 与 DT `reserved-memory` 的固件 carveout（Android 同机也是
 （`stext 0x1B990F0`），Android 跳进内核中段卡死；脚本已改为
 `make clean OUT=...` 并校验选择器的 `(SEL_KREL, STEXT, SHIM_KREL)`
 字面量。
+
+**写入通道**：请求页/`boot_a` 必须走 EDL（LUN 4）或等价的可写通道。
+从 Fedora/Linux 用 dd 写 `boot_a` 会被 UFS boot LUN **静默丢弃**——
+dd 返回成功、cache 读回也变，但重启后仍是旧值（2026-12-08 实测）。
 
 **userdata 414G→318G**：设备 GKI 的 f2fs 没有
 `F2FS_IOC_RESIZE_FS`（BTF 无符号，实测 ENOTTY），不能在线收缩；
@@ -190,9 +205,10 @@ fsck 前后通过，Android `/data` 318G、原数据 172G 在。
 
 ## 回退
 
-- 默认 Android：请求页清零即可；3 秒选择页按音量下+电源可临时进 UEFI。
-- 回纯原厂 Android（不含 UEFI）：写回原厂 `boot_a.img`（用你备份的哈希
-  核对）；合体镜像本身已能进 Android，通常不需要。
+- 默认 Android：请求页清零（用 EDL 写整分区镜像；Linux dd 不可靠）；
+  3 秒选择页按音量下+电源可临时进 UEFI。
+- 回纯原厂 Android（不含 UEFI）：用 EDL LUN 4 写回原厂 `boot_a.img`
+  （用你备份的哈希核对）；合体镜像本身已能进 Android，通常不需要。
 - `sunuefi_esp` 无关键数据，可随时重写。
 
 ## 已知限制
@@ -202,10 +218,17 @@ fsck 前后通过，Android `/data` 318G、原数据 172G 在。
   配置，本仓库不含；换固件后需重启（udev 不会为已存在设备重跑 probe）。
 - ESP 是 4K 扇区 FAT32：UEFI 能读、Linux vfat 不能挂载；运行期不需要
   `/efi`，因此 mask 了 `efi.automount`/`efi.mount`。
-- zram 需要内核 `CONFIG_ZRAM=m`（本机已构建并安装）；未开该模块时
-  zram-generator 会等 `dev-zram0.device` 很久，拖慢启动。
+- zram 需要内核 `CONFIG_ZRAM=m`（本机已构建并安装；fragment 已补
+  `CONFIG_ZRAM=m`/`CONFIG_ZSMALLOC=m`，见
+  `repro/configs/linux-mojito.fragment`）；未开该模块时 zram-generator
+  会等 `dev-zram0.device` 很久，拖慢启动。
 - 扬声器音量上限按参考保护限制在 767/1023；DSP speaker protection 未启用。
-- 耳机、真挂起/唤醒、笔的长期压感/倾斜精度仍待进一步验证。
-- 128G 扩容后 root 仍是 32G，96G 在 `/home`；128G 是总量。f2fs 缩小用的是
-  f2fs-tools WIP，扩容前必须完整备份 userdata。
+- **suspend / DPMS 仍不可靠**：s2idle/deep 都唤不醒，面板 DPMS off/on
+  可能黑屏/花屏。作者机的安全配置是电源键 NoAction、关闭空闲熄屏/调暗/
+  自动休眠（`repro/fedora/powerdevil-safe.conf`），关机用长按电源。
+  笔的长期压感/倾斜精度仍待进一步验证。
+- **128G 是 btrfs 总量**：`sunuefi_root`（32G）与 `sunuefi_extra`（96G）
+  用 `btrfs device add` 合并；`/home` 在 root 子卷里，与 `/` 共享这
+  128G，不是独立的 96G 分区。f2fs 缩小用的是 f2fs-tools WIP，扩容前
+  必须完整备份 userdata。
 - 未签名 AVB，只适用于已解锁设备。

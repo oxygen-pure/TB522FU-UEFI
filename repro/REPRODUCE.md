@@ -110,7 +110,8 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
    字节，不入仓）；运行态 FDT 清 `/chosen` → `dtb/mojito.dtb`；
    `xbl_config_a` 偏移 `0x8074`、142,012 B → `dtb/xbl-config.dtb`；
    再 `mojito_uefi_gen_foundation_table.py`。
-3. SimpleInit（26,824,704 B）：主机需 clang r522817 包装器（含
+3. SimpleInit（作者机出货 26,824,704 B；干净序列重建 26,828,800 B，
+   4 KiB 差尚未定位）：主机需 clang r522817 包装器（含
    `clang.real`/`clang++.real`）、`iasl`/`nasm`、venv
    （`edk2-pytool-library regex freetype-py`）、`fonts-noto-cjk`；
    **必须从干净树开始**，用 venv 的 Python 按 SunUEFI 顺序跑
@@ -230,7 +231,8 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 
 ## 8. 刷写与启动
 
-1. `boot_a` = dual2（stock GKI + selector）；写入后回读哈希。
+1. `boot_a` = dual2（stock GKI + selector）；用 EDL `--lun=4` 写整分区
+   镜像并回读哈希（Linux dd 写入不可靠）。
 2. 请求页：清零 = 默认 Android；写 target=1 = 默认 UEFI。
    boot_a 页偏移 37,556,224 B（4K block 9168，512B sector 73352）。
    **不要从 Fedora/Linux 用 dd 写这个页**：`boot_a` 在 UFS boot LUN 上，
@@ -301,10 +303,12 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 
 - 纯原厂 Android：EDL 写回 stock `boot_a`（`5cc96eae…`），整分区
   回读；userdata 不动。
-- 回 32G root + /home 96G：`btrfs device remove /dev/sda19 /`，写回
+- 回 32G root：`btrfs device remove /dev/sda19 /`（`/home` 随 root 回到
+  32G；若要用旧的 96G `/home` 布局，重新把 sda19 挂到 `/home`），写回
   旧 ESP（`esp_ncm_readback.img` / 设备 `/tmp/esp-old.img`）。
-- Fedora root 备份：作者机 `/tmp/fedora-root-20261207.btrfs`
-  （8.28G，sha256 `6be2633c…`）。
+- Fedora root 备份：作者机曾生成 `/tmp/fedora-root-20261207.btrfs`
+  （8.28G，sha256 `6be2633c…`），但临时文件未随包保留；复现前请自己
+  备份 root（或直接从 `sunuefi_root` 恢复）。
 - 任意失败：EDL 救砖（programmer + `tools/edl.sh`）。
 
 ## 12. 不包含
@@ -316,14 +320,18 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 - 作者的 `private/` 与记忆；本目录的 `repro/` 是唯一可公开的构建
   材料。
 
-## 13. Clean-room 检查表（尚未执行）
+## 13. Clean-room 检查表（2026-12-08：部分执行）
 
-- [ ] 干净目录 checkout 本仓 + 按 §4 取全部 pin。
-- [ ] 按 §3 从自己的设备 dump 全部素材，记录哈希。
-- [ ] §5 UEFI FD/APP/dual2；比对 `075ee657`/`397046e9`/`1a09633d`。
-- [ ] §6 Image/UKI/ESP；比对 Image 38,881,792 B、ESP `a8efcd12`。
-- [ ] §7 Fedora root + 128G；比对 `df /` 128G、`/home`、sshd。
-- [ ] §8 刷写 + 双启动；Android 318G + Fedora 128G。
-- [ ] §9 全部验证通过；把结果写回本文件。
+- [x] 干净目录 checkout 本仓 + 按 §4 取全部 pin。
+- [x] 按 §3 从自己的设备 dump 必要素材（uefi_a、xbl-config、FDT、触摸固件）。
+- [x] §5 UEFI FD/APP；尺寸一致，作者机同树 FD 与出货只差 7 字节日期/时间。
+- [x] §6 Image/UKI/ESP；Image 38,881,792 B、UKI 39,014,400 B、ESP 1 GiB；
+      哈希因时间戳/绝对路径不同（非 bit-identical）。
+- [x] 音频 m4 重建与出货逐字节一致（`87ab7a2b…`）；zram fragment 已补。
+- [ ] §7 Fedora root + 128G（需要清空设备或第二台设备）。
+- [ ] §8 刷写 + 双启动的 clean-room 实机复验。
+- [ ] 外设（Wi-Fi/蓝牙/音频/GPU）与 10.6 s 开机的运行时复验。
+- [x] 结果写进 `verify/README.md`；对外只宣称“构建/尺寸可复现”，
+      不宣称“逐字节可复现”。
 - [ ] 任何一步与本文不一致：先修文档/脚本，再重跑；**不要**在
-      clean-room 通过前宣称可复现。
+      clean-room 通过前宣称完全可复现。

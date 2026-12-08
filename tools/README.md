@@ -8,6 +8,11 @@
 - **Project SunUEFI 树**（外部依赖，不随本仓库分发）：
   - `SUNUEFI_ROOT` 指向其根目录；默认 `<repo>/sources/uefi_ref/Project-SunUEFI`。
   - `mojitoProductPkg` 的构建、SimpleInit 产物与 mkbootimg 均在该树内。
+  - **完整 UEFI 构建顺序和依赖以 `../repro/uefi/README.md` 为准**：子模块
+    （Mu-Silicium/Common/Binaries、Mu_Basecore 的 Brotli/fdt/oniguruma 等）、
+    Stuart extdeps、SimpleInit、`prepare_product_handoff/pump/ui/nv_runtime_guard`、
+    `PianoNvReady.h`/`PianoRawPartitionWrite.h`、`product-bringup.patch`
+    都在那里；本文件只是工具索引。
 - **你自己设备导出的素材**（不随本仓库分发）：
   - `uefi_a` 分区 dump（`mojito_uefi_foundation_stage.py` 的输入）；
   - 运行态 DTB / `xbl_config` dump；
@@ -26,7 +31,7 @@
 |---|---|---|
 | `MOJITO_ROOT` | 仓库根 | 项目根目录 |
 | `SUNUEFI_ROOT` | `<root>/sources/uefi_ref/Project-SunUEFI` | SunUEFI 参考树 |
-| `MOJITO_STOCK_BOOT` | `<root>/private/backup/yarp_backup/boot_a.img` | 原厂 boot_a 基座 |
+| `MOJITO_STOCK_BOOT` | `<root>/private/backup/yarp_backup/boot_a.img` | 原厂 boot_a 基座（作者机实际在 `private/backup_HA2FCBGD_20261205/yarp_backup/`；按自己的备份路径设置） |
 | `MOJITO_TOOLCHAIN` | `<root>/build/host-tools/usr/bin` | clang/lld/objcopy/nm |
 | `MOJITO_SERIAL` | 空 | `adb -s` 目标序列号（可选） |
 
@@ -36,23 +41,29 @@
 2. `mojito_uefi_gen_foundation_table.py`（表 + FDF include）
 3. `mojito_inherited_clock.py`（ClockDxe 延后派生，可选重放）
 4. `mojito_product_prepare.py`（组装 `mojitoProductPkg`）
-5. 在 `mojitoProductPkg` 目录运行 `python3 DeviceBuild.py build`（SunUEFI 树内）
+   - 之前先按 `repro/uefi/README.md` 跑 `prepare_product_handoff/pump/ui/
+     nv_runtime_guard`、补两个协议头、应用 `product-bringup.patch`。
+5. 在 `mojitoProductPkg` 目录运行 `python3 DeviceBuild.py build`（SunUEFI 树内；
+   需要 `stuart_update` 或缓存好的 `Mu-Basetools`/`mu_nasm`/`onecrypto-bin`）
 6. `mojito_product_image.py --v3-keep-avb`（v3 实验镜像，可选）
 7. `mojito_boot_combined.py`（**合体镜像**；自动编译选择器与 BootShim）
-8. `mojito_memory_map.py`（把本机 ABL `/memory` 的真实 DRAM 合并进
-   `MemoryMapLib.c`；否则 Linux 在 UEFI 下只有约 424 MB 会 OOM）
+8. `mojito_memory_map.py`（可选：把本机 ABL `/memory` 的真实 DRAM 合并进
+   `MemoryMapLib.c`；`product-bringup.patch` 已带作者机的 DRAM 表）
 9. `mojito_uki.py`（用 systemd stub 生成 `\EFI\BOOT\BOOTAA64.EFI` 标准 UKI；
    ESP 写入用你自己的 EDL/fastbootd 通道）
 10. `../repro/configs/mojito_ramlinux_initramfs.py`（生成内核内嵌 initramfs；
     需要 YARP v7 recovery 镜像作 ramdisk；128G root 必须显式
     `device=/dev/sda19`）
 11. `../repro/configs/build-kernel.sh`（y900-linux + 补丁 + config +
-    initramfs；`ROOT=` 指向你的工作区）
+    initramfs；`ROOT=` 指向你的工作区；fragment 已含 zram/zsmalloc）
 
 ## 注意
 
 - 所有脚本只在本机生成/校验镜像，不自动刷写设备。
-- `mojito_boot_repack.py` 生成/解析请求页（512B，sector 73352）。
+- `mojito_boot_repack.py` 生成/解析请求页（boot_a 内 4 KiB 区域的前
+  512B，sector 73352）。写 `boot_a` 必须走 EDL（LUN 4）/fastbootd；
+  Fedora/Linux 的 dd 会被 UFS boot LUN 静默丢弃，写后要用 `edl.sh r`
+  回读校验。
 - `mojito_boot_combined.py` 构建选择器前会 `make clean OUT=<实际目录>`，并
   校验选择器的 `(SEL_KREL, STEXT, SHIM_KREL)` 字面量；手动构建时务必清理
   实际 OUT，否则会复用上一内核的选择器对象，Android 分支可能跳到错误地址。
@@ -62,5 +73,6 @@
   `systemd-boot-efi` 的 `linuxaa64.efi.stub`（sha256 见实验 8 文档）。
 - `mojito_memory_map.py` 的输入是 ABL 链路 Linux 里的
   `/proc/device-tree/memory/reg`（原始二进制或其 base64）；脚本幂等。
-- `mojito_serial.py`：`/dev/ttyACM0` 上的简单命令/读取助手（不需要 root）。
+- `mojito_serial.py`：`/dev/ttyACM*`（作者机常为 `ttyACM1`）上的简单
+  命令/读取助手（不需要 root）。
 - 刷入与恢复请按 `docs/刷入与恢复.md` 的说明，并自备 EDL 恢复手段。

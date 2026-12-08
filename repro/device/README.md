@@ -12,10 +12,14 @@ adb pull /sdcard/boot_a_stock.img
 sha256sum boot_a_stock.img        # 作者机 5cc96eae41268d8a…
 ```
 
+这只是**读**。写 `boot_a` 必须走 EDL LUN 4（或 fastbootd）：UFS boot LUN
+会静默丢弃 Fedora/Linux 的 dd 写入（dd 返回成功但重启后仍是旧值）。
+
 ## 2. GPT
 
-- 主 LUN（EDL LUN 0）：`tools/edl.sh printgpt` 或 `sgdisk --backup`。
-- boot LUN（EDL LUN 4）：`printgpt` 的 LUN 4 段；boot_a 在
+- 主 LUN（EDL LUN 0）：`tools/edl.sh printgpt --lun=0` 或
+  `sgdisk --backup`。
+- boot LUN（EDL LUN 4）：`tools/edl.sh printgpt --lun=4`；boot_a 在
   `/dev/sde12`。128G 方案的关键：userdata #16、root #17、ESP #18、
   extra #19；改 GPT 前先备份。
 

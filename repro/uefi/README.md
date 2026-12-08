@@ -73,7 +73,7 @@ python3 tools/mojito_memory_map.py \
   --map $SUN/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProbePkg/Library/MemoryMapLib/MemoryMapLib.c \
   --memory-reg memory.reg
 
-# 3) SimpleInit.efi（26,824,704 B）——需要主机工具链
+# 3) SimpleInit.efi（出货 26,824,704 B；干净重建 26,828,800 B，4 KiB 差未定位）——需要主机工具链
 #    build/host-tools/usr/bin: clang/clang++ 包装器 + clang.real/clang++.real、
 #    lld/llvm-objcopy/llvm-rc、iasl、nasm
 #    .venv: edk2-pytool-library regex freetype-py

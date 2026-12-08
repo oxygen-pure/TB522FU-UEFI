@@ -14,7 +14,7 @@
 | APP payload | `397046e9749896f6` |
 | 128G Image | 38,881,792 B |
 | ESP（128G fix） | `a8efcd12f6360299` |
-| Fedora root 备份 | `6be2633c18c2864a`（8.28 GB） |
+| Fedora root 备份 | 作者机曾生成 `6be2633c18c2864a`（8.28 GB），未随包保留 |
 | YARP v7 镜像 | `3a8e2b5ae29758a2` |
 | systemd stub | `7c9e61a5b168725e` |
 

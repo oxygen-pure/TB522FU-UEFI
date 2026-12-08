@@ -4,6 +4,10 @@ Fedora 45 Cloud aarch64，btrfs（`sunuefi_root`，subvol `root`）；128G 方�
 把 `sunuefi_extra` 96G 用 `btrfs device add` 并入 root。启动链见
 `../REPRODUCE.md` §6、§7。
 
+> **⚠️ 128G 需要先缩 userdata**：该 f2fs partial-shrink 在作者机已实测
+> 造成应用数据/模块配置被清零；想保留 Android 数据的人不要用，详见
+> [`../../docs/警告-128G-userdata-风险.md`](../../docs/警告-128G-userdata-风险.md)。
+
 ## 2026-12-08 修复：tty2 控制台 / 重复会话
 
 作者机曾出现：开机约 2 分钟后屏幕变成启动控制台（不是桌面），KWin 还在

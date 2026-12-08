@@ -169,6 +169,12 @@ XBL/TZ/Gunyah 与 DT `reserved-memory` 的固件 carveout（Android 同机也是
 
 ## 双启动与 128G 扩容（2026-12-07 实机验证）
 
+> **⚠️ 2026-12-08 数据丢失（重要）**：128G 方案的 f2fs partial-shrink
+> 在作者机造成应用数据/模块配置被清零（搜狗输入法 13 个文件、
+> KernelSU `module.prop`、`/data/system/dropbox`）。**在意 Android 数据
+> 的人不要用这个方案**，详见
+> [`警告-128G-userdata-风险.md`](警告-128G-userdata-风险.md)。
+
 **双启动**：`boot_a` 是以原厂 GKI 为基座的合体镜像（只改 `code1`
 跳到选择器，Android 分支跳回原厂 `stext` `0x1D16068`）。请求页为零时
 默认 Android；3 秒选择页按音量下+电源进 UEFI。此前构建脚本的
@@ -193,8 +199,10 @@ dd 返回成功、cache 读回也变，但重启后仍是旧值（2026-12-08 实
 - 改 GPT：userdata 保留 start/type/unique GUID/name，缩小到 318G；
   在尾部新建 96G 分区（Linux filesystem）。
 
-**务必先做完整 userdata 备份**；该 WIP 不是上游稳定功能。本机实测
-fsck 前后通过，Android `/data` 318G、原数据 172G 在。
+**如果仍要尝试，必须先做完整块级 userdata 备份**；该 WIP 不是上游稳定
+功能。本机当时 fsck 前后通过、`/data` 318G、大部分数据在，但 2026-12-08
+发现部分应用数据/模块配置已被清零——**不要把“当时能开机/大部分数据在”
+当成数据安全**。
 
 **Linux 空间**：`sunuefi_root` 的 32G 与新 96G 分区用
 `btrfs device add -f /dev/sda19 /` 合并为 **128G btrfs**（root 子卷
@@ -229,6 +237,7 @@ fsck 前后通过，Android `/data` 318G、原数据 172G 在。
   笔的长期压感/倾斜精度仍待进一步验证。
 - **128G 是 btrfs 总量**：`sunuefi_root`（32G）与 `sunuefi_extra`（96G）
   用 `btrfs device add` 合并；`/home` 在 root 子卷里，与 `/` 共享这
-  128G，不是独立的 96G 分区。f2fs 缩小用的是 f2fs-tools WIP，扩容前
-  必须完整备份 userdata。
+  128G，不是独立的 96G 分区。f2fs 缩小用的是 f2fs-tools WIP，2026-12-08
+  实测造成应用数据/模块配置被清零；**要保留 Android 数据就不要用**，
+  详见 [`警告-128G-userdata-风险.md`](警告-128G-userdata-风险.md)。
 - 未签名 AVB，只适用于已解锁设备。

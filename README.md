@@ -110,7 +110,11 @@ UFS boot LUN 会静默丢弃写入（dd 返回成功但重启后仍是旧值）�
 - 未签名 AVB，只适用于已解锁设备。
 - 触摸屏固件是厂商二进制，不随仓库分发；要自己从设备的 vendor 分区里取
   `novatek_ts_38_new_fw.bin`（见 tools/README.md）。
-- 触摸服务目前纯轮询，未接 GIC 中断；磁吸键盘没接（这台机器本来也没有）。
+- 触摸服务目前纯轮询，未接 GIC 中断。
+- 官方磁吸键盘配件是存在的（作者没有购置，因此未验证）。内核树里有
+  `lenovo-yoga-keyboard` 驱动（`CONFIG_INPUT_LENOVO_YOGA_KEYBOARD=m`），
+  但 cmdline 里 blacklist 了 `lenovo_yoga_keyboard`，UEFI 侧也未接；
+  有硬件后可先解 blacklist 验证内核驱动，再接 UEFI 输入。
 - Linux 启动依赖 ESP 上的 UKI 与关闭了 `probe_edl_return` 的内核；内核侧
   需要保留 `linux,uefi-*` FDT 属性（见实验 8 文档）。
 - 产品核的内存契约在无 cold-HOB 时是 bring-up 降级状态，正式做法是移植

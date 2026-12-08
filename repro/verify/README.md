@@ -4,9 +4,10 @@
 你自己的输入哈希，但**输出**（dual2/Image/ESP/root 大小/双启动）应
 一致。
 
-> **⚠️ 128G 数据警告（2026-12-08 实测）**：128G 方案的 f2fs
-> partial-shrink 在作者机造成应用数据/模块配置被清零。**想保留 Android
-> 数据的人不要用这个方案**，详见
+> **⚠️ 128G 提示（2026-12-08 复查）**：128G 方案的 f2fs partial-shrink
+> 仍是 WIP。作者机复查**未发现**可归因的数据损坏；此前“实测清零”
+> 的警告已撤回。该工具没有安全证明，想保留 Android 数据的人先做完整
+> 块级备份。详见
 > [`../../docs/警告-128G-userdata-风险.md`](../../docs/警告-128G-userdata-风险.md)。
 
 ## 作者机镜像哈希
@@ -120,7 +121,7 @@ ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh
 - [ ] 模块 `make modules_install` 到 Fedora root + Wi-Fi/蓝牙/音频/GPU
       运行时复验。
 - [ ] Fedora root 128G、`/home`、sshd（需清空或第二台设备；
-      partial-shrink 已实测会丢 Android 数据，见页首警告）。
+      partial-shrink 是 WIP、未证明无损，见页首提示）。
 - [ ] 双启动 + Android 数据的实机复验。
 - [x] 把结果写进本文件；对外只宣称“构建/尺寸可复现”，不宣称
       “逐字节可复现”。

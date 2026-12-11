@@ -85,7 +85,9 @@ AutoSuspendIdleTimeoutSec=0
 - 时区：`etc/localtime -> /usr/share/zoneinfo/Asia/Shanghai`（默认 CST）。
 - modprobe：`ath12k-debug`、`cfg80211-regdom`、`firewalld-sysctls`、
   `pwrseq-debug`、`qmi-debug`、`tuned`。
-- NetworkManager/resolved/modules-load/plasmalogin/systemd-network/udev。
+- modules-load：`mojito-audio`、`mojito-camera`（相机 camss/CCI/sensor
+  显式加载；当前能枚举 V4L2/media，`STREAMON` 仍 broken pipe，未出图）。
+- NetworkManager/resolved/plasmalogin/systemd-network/udev。
 - ALSA UCM：`sm8750/TB522FU.conf`、`Qualcomm/sm8750/TB522FU/HiFi.conf`。
 
 **不包含**（必须由复现者自己提供）：`qca-bdaddr.conf`（蓝牙地址）、

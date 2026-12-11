@@ -1,0 +1,14 @@
+#!/bin/bash
+# Minimal fake-hwclock: the PMIC RTC reports a bogus date on this board, so
+# persist the last known-good time in /var and restore it once /var is up.
+case "$1" in
+  save)
+    # Do not overwrite a good state with the pre-NTP boot time.
+    [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] || exit 0
+    date +%s > /var/lib/fake-hwclock/clock ;;
+  load)
+    [ -s /var/lib/fake-hwclock/clock ] || exit 0
+    ts=$(cat /var/lib/fake-hwclock/clock)
+    [ -n "$ts" ] && date -s "@$ts" >/dev/null 2>&1 || true
+    ;;
+esac

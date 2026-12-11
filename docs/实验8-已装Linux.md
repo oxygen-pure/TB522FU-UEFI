@@ -1,7 +1,8 @@
 # 实验 8：已装 Linux（UKI）—— Fedora 45 经 UEFI 启动
 
-_最后同步：2026-12-08（10.6 s、zram fragment、tty2 修复、suspend/DPMS
-已知问题、boot_a 必须 EDL 写）。原始记录 2026-12-07，结果：通过。
+_最后同步：2026-12-11（10.6 s、zram、tty2、suspend/DPMS、boot_a EDL、
+时间/RTC 限制与 Fedora 构建内置的 fake-hwclock/chrony 方案）。原始记录
+2026-12-07，结果：通过。
 设备从合体 BOOT 的 UEFI 分支进入产品核心，经
 `sunuefi_esp` 上的标准 UKI（systemd-stub direct entry）启动主线 7.3.0 内核，
 再进入 Fedora 45 Cloud 的 btrfs root（`sunuefi_root`）。USB-NCM/SSH root
@@ -233,6 +234,17 @@ dd 返回成功、cache 读回也变，但重启后仍是旧值（2026-12-08 实
   `CONFIG_ZRAM=m`/`CONFIG_ZSMALLOC=m`，见
   `repro/configs/linux-mojito.fragment`）；未开该模块时 zram-generator
   会等 `dev-zram0.device` 很久，拖慢启动。
+- **时间 / RTC**：Fedora Cloud 默认 UTC，作者机设为 `Asia/Shanghai`。
+  这块板的 PMIC RTC 对 AP **只读**：raw 写返回 `EPERM`，EFI 变量存储
+  也是 `ro`（写 `RTCInfo` 返回 `EROFS`），产品核
+  `PianoNvRuntimeWriteCheck` 禁止 runtime NV 写入；试过把 offset 存 PMIC
+  SDAM，当次 boot 有效但重启被 XBL 清 0。因此 Linux 侧没有可持久化的
+  硬件 RTC 存储，`hwclock -w` 不可用，`RTC time` 永远读 1970。构建包用
+  `fake-hwclock`（只保存 NTP 已同步时间）+ 1 分钟 timer +
+  `mojito-time-sync.service`（网络上线后 `chronyc waitsync`/`makestep`）
+  兜底；系统时间在 NTP 后正确。要让硬件 RTC 真持久化，需要改
+  PMIC/UEFI 固件权限或提供可写 nvmem/EFI offset，这是平台固件任务，
+  不是 Fedora 配置能解决的。
 - 扬声器音量上限按参考保护限制在 767/1023；DSP speaker protection 未启用。
 - **suspend / DPMS 仍不可靠**：s2idle/deep 都唤不醒，面板 DPMS off/on
   可能黑屏/花屏。作者机的安全配置是电源键 NoAction、关闭空闲熄屏/调暗/

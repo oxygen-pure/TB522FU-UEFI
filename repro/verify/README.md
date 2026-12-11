@@ -15,9 +15,10 @@
 | 产物 | sha256（前 16） |
 |---|---|
 | 原厂 boot_a | `5cc96eae41268d8a` |
-| dual2 boot_a | `1a09633de16702bc` |
+| dual2 boot_a（改名前的旧版） | `1a09633de16702bc` |
+| dual2 boot_a（2026-12-11 branding，已刷入） | `c94461b6b700155a` |
 | 产品 FD（改名前的出货） | `075ee657f91dfca2` |
-| 产品 FD（2026-12-11 branding 后，cleanroom，未上机） | `284308a256333cd1` |
+| 产品 FD（2026-12-11 branding 后，已随 dual2 刷入） | `284308a256333cd1` |
 | APP payload | `397046e9749896f6` |
 | 128G Image | 38,881,792 B |
 | ESP（128G fix） | `a8efcd12f6360299` |
@@ -29,8 +30,9 @@
 > 重建的 FD 是 3,145,728 B / `284308a2…`，完整 UEFI-only 产品镜像
 > （FD + APP + stock boot 头）是 100,663,296 B / `38cdd730…`；新的 dual2
 > 合体镜像（默认 Android）是 100,663,296 B / `c94461b6…`，内嵌 FD
-> `284308a2…`、APP `086ba75d…`。以上均未上机。`075ee657…` 是改名前的
-> 出货 FD，用于对照，不要把两个哈希混用。
+> `284308a2…`、APP `086ba75d…`。**dual2 已在作者机用 EDL 刷入
+> `boot_a`，回读哈希一致并进入 Fedora 45；UEFI-only 镜像未刷。**
+> `075ee657…` 是改名前的出货 FD，用于对照，不要把两个哈希混用。
 
 branding 检查（构建后，`SUN` 指向 SunUEFI 树）：
 

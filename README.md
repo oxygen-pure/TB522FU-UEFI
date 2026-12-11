@@ -22,6 +22,10 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 ## 目前可用
 
 - 3840×2560 显示继承（直接用 ABL 初始化好的屏幕，不重新初始化）
+- **视频硬解（Iris）**：`/dev/video15` 解码、`/dev/video16` 编码；
+  H.264/HEVC/VP9/AV1 实机解出正确 testsrc（`iris_driver`）。节点在 DTS 里
+  仍是 `disabled`，当前靠 `repro/iris/` 的运行时 overlay + 从自己 vendor
+  提取的 `vpu35_p4.mbn` 启用；编码器未测。
 - 原厂 Foundation 18 个 DXE 驱动，含 SCMI 时钟链
 - 音量键 / 电源键（SPMI 直读，不依赖驱动）
 - SimpleInit 中文菜单

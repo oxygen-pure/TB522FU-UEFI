@@ -1,0 +1,6 @@
+/dts-v1/;
+/plugin/;
+
+&{/soc@0/video-codec@aa00000} {
+	status = "okay";
+};

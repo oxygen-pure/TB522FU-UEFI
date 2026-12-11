@@ -88,6 +88,10 @@ AutoSuspendIdleTimeoutSec=0
 - modules-load：`mojito-audio`、`mojito-camera`（相机 camss/CCI/sensor
   显式加载；V4L2/media 枚举后可抓 1600×1200 `pBAA` raw 帧，见
   `docs/硬件能力矩阵.md`；`pBAA` 不能用 `BA81`，格式不匹配会 `EPIPE`）。
+- Iris 硬解不随配置包提供：模块和 vendor 固件按
+  [`../iris/README.md`](../iris/README.md) 构建/提取；装好后
+  `/etc/modules-load.d/mojito-iris.conf` 加 `qcom-iris` +
+  `mojito_iris_overlay`。
 - NetworkManager/resolved/plasmalogin/systemd-network/udev。
 - ALSA UCM：`sm8750/TB522FU.conf`、`Qualcomm/sm8750/TB522FU/HiFi.conf`。
 

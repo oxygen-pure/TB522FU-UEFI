@@ -27,8 +27,10 @@
 
 > 2026-12-11 的 branding 只改用户可见的 fastboot/USB 字符串；cleanroom
 > 重建的 FD 是 3,145,728 B / `284308a2…`，完整 UEFI-only 产品镜像
-> （FD + APP + stock boot 头）是 100,663,296 B / `38cdd730…`，均未上机。
-> `075ee657…` 是改名前的出货 FD，用于对照，不要把两个哈希混用。
+> （FD + APP + stock boot 头）是 100,663,296 B / `38cdd730…`；新的 dual2
+> 合体镜像（默认 Android）是 100,663,296 B / `c94461b6…`，内嵌 FD
+> `284308a2…`、APP `086ba75d…`。以上均未上机。`075ee657…` 是改名前的
+> 出货 FD，用于对照，不要把两个哈希混用。
 
 branding 检查（构建后，`SUN` 指向 SunUEFI 树）：
 

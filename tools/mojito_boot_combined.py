@@ -47,6 +47,10 @@ SEL_DIR = YARP / "tools/mojito_bootselect"
 FD_BASE = 0xA7100000
 FD_SIZE = 0x300000
 MAGIC = b"SUNUEFI-APPv1".ljust(16, b"\0")
+# The shipped v7 APP payload uses the 26,824,704 B SimpleInit; the clean-room
+# build (and the 2026-12-11 branding rebuild) uses 26,828,800 B. Both are
+# accepted here; the product FD's compiled digest remains the real pin.
+KNOWN_APP_BYTES = {26824704, 26828800}
 
 
 def sha(data):
@@ -137,7 +141,7 @@ def main():
     if app[:16] != MAGIC:
         raise SystemExit("APP payload magic missing")
     app_bytes = struct.unpack_from("<Q", app, 24)[0]
-    if len(app) != 64 + app_bytes or app_bytes != 26824704:
+    if len(app) != 64 + app_bytes or app_bytes not in KNOWN_APP_BYTES:
         raise SystemExit("unexpected APP payload size")
     span = struct.unpack_from("<Q", stock, PAGE + 16)[0]
     stext = decode_branch(struct.unpack_from("<I", stock, PAGE + 4)[0])

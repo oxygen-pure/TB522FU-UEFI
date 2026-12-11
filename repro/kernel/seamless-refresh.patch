@@ -1,0 +1,312 @@
+diff --git a/drivers/gpu/drm/msm/dsi/dsi.h b/drivers/gpu/drm/msm/dsi/dsi.h
+index 777c7e111..c8a749843 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi.h
++++ b/drivers/gpu/drm/msm/dsi/dsi.h
+@@ -80,6 +80,9 @@ int msm_dsi_host_power_on(struct mipi_dsi_host *host,
+ 			struct msm_dsi_phy_shared_timings *phy_shared_timings,
+ 			bool is_bonded_dsi, struct msm_dsi_phy *phy);
+ int msm_dsi_host_power_off(struct mipi_dsi_host *host);
++bool msm_dsi_host_is_powered(struct mipi_dsi_host *host);
++int msm_dsi_host_async_timing_update(struct mipi_dsi_host *host,
++				     bool is_bonded_dsi);
+ int msm_dsi_host_set_display_mode(struct mipi_dsi_host *host,
+ 				  const struct drm_display_mode *mode);
+ enum drm_mode_status msm_dsi_host_check_dsc(struct mipi_dsi_host *host,
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index e1671b8e2..ea2646c30 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -2811,6 +2811,43 @@ int msm_dsi_host_power_off(struct mipi_dsi_host *host)
+ 	return ret;
+ }
+ 
++bool msm_dsi_host_is_powered(struct mipi_dsi_host *host)
++{
++	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
++
++	return msm_host->power_on;
++}
++
++/*
++ * Bring-up experiment: rewrite the DSI timing/clocks while the link and panel
++ * stay powered.  The vendor driver does this for refresh-only DFPS changes.
++ */
++int msm_dsi_host_async_timing_update(struct mipi_dsi_host *host,
++				     bool is_bonded_dsi)
++{
++	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
++	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
++	int ret;
++
++	if (!msm_host->power_on)
++		return -EINVAL;
++
++	ret = cfg_hnd->ops->calc_clk_rate(msm_host, is_bonded_dsi);
++	if (ret) {
++		pr_err("%s: calc clk rate failed, %d\n", __func__, ret);
++		return ret;
++	}
++
++	ret = cfg_hnd->ops->link_clk_set_rate(msm_host);
++	if (ret) {
++		pr_err("%s: link clk set rate failed, %d\n", __func__, ret);
++		return ret;
++	}
++
++	dsi_timing_setup(msm_host, is_bonded_dsi);
++	return 0;
++}
++
+ int msm_dsi_host_set_display_mode(struct mipi_dsi_host *host,
+ 				  const struct drm_display_mode *mode)
+ {
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_manager.c b/drivers/gpu/drm/msm/dsi/dsi_manager.c
+index c1c0f2587..f5bfc6d24 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_manager.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_manager.c
+@@ -361,6 +361,11 @@ static const struct kernel_param_ops y900_tpg_ops = {
+ module_param_cb(y900_tpg, &y900_tpg_ops, &y900_tpg_val, 0644);
+ MODULE_PARM_DESC(y900_tpg, "Enable the DSI test pattern generator (diagnostic)");
+ 
++/* Bring-up experiment: keep the DSI link on for refresh-only modesets. */
++static bool keep_link_on;
++module_param(keep_link_on, bool, 0644);
++MODULE_PARM_DESC(keep_link_on, "Skip DSI power-off for refresh-only modesets");
++
+ void msm_dsi_manager_log_phy_state(int id)
+ {
+ 	struct msm_dsi *dsi, *mdsi, *sdsi;
+@@ -422,6 +427,19 @@ void y900_dsi_panel_init_end(void)
+ }
+ EXPORT_SYMBOL_GPL(y900_dsi_panel_init_end);
+ 
++static bool y900_refresh_only;
++
++bool y900_dsi_refresh_only(void)
++{
++	return y900_refresh_only;
++}
++EXPORT_SYMBOL_GPL(y900_dsi_refresh_only);
++
++void y900_dsi_set_refresh_only(bool refresh_only)
++{
++	y900_refresh_only = refresh_only;
++}
++
+ static void dsi_mgr_bridge_disable(struct drm_bridge *bridge,
+ 				   struct drm_atomic_commit *commit)
+ {
+@@ -435,6 +453,9 @@ static void dsi_mgr_bridge_disable(struct drm_bridge *bridge,
+ 	if (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))
+ 		return;
+ 
++	if (keep_link_on || y900_refresh_only)
++		return;
++
+ 	/*
+ 	 * Stop the video engine while the link is still powered so that the
+ 	 * panel can send its DCS display-off sequence in its own ->disable().
+@@ -464,6 +485,9 @@ static void dsi_mgr_bridge_post_disable(struct drm_bridge *bridge,
+ 
+ 	DBG("id=%d", id);
+ 
++	if (keep_link_on || y900_refresh_only)
++		return;
++
+ 	/*
+ 	 * Do nothing with the host if it is slave-DSI in case of bonded DSI.
+ 	 * It is safe to call dsi_mgr_phy_disable() here because a single PHY
+@@ -509,15 +533,38 @@ static void dsi_mgr_bridge_mode_set(struct drm_bridge *bridge,
+ 	struct msm_dsi *other_dsi = dsi_mgr_get_other_dsi(id);
+ 	struct mipi_dsi_host *host = msm_dsi->host;
+ 	bool is_bonded_dsi = IS_BONDED_DSI();
++	bool was_on;
+ 
+ 	DBG("set mode: " DRM_MODE_FMT, DRM_MODE_ARG(mode));
+ 
+ 	if (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))
+ 		return;
+ 
++	was_on = msm_dsi_host_is_powered(host);
++
+ 	msm_dsi_host_set_display_mode(host, adjusted_mode);
+ 	if (is_bonded_dsi && other_dsi)
+ 		msm_dsi_host_set_display_mode(other_dsi->host, adjusted_mode);
++
++	/*
++	 * Bring-up experiment: with keep_link_on the bridge was not powered
++	 * down, so rewrite both DSI timings in place instead of doing a full
++	 * panel/link re-init.
++	 */
++	if ((keep_link_on || y900_refresh_only) && was_on) {
++		int ret = msm_dsi_host_async_timing_update(host, is_bonded_dsi);
++
++		if (ret)
++			pr_err("%s: async timing update failed, %d\n",
++			       __func__, ret);
++		if (is_bonded_dsi && other_dsi) {
++			ret = msm_dsi_host_async_timing_update(other_dsi->host,
++							       is_bonded_dsi);
++			if (ret)
++				pr_err("%s: async timing update (slave) failed, %d\n",
++				       __func__, ret);
++		}
++	}
+ }
+ 
+ static enum drm_mode_status dsi_mgr_bridge_mode_valid(struct drm_bridge *bridge,
+diff --git a/drivers/gpu/drm/msm/msm_atomic.c b/drivers/gpu/drm/msm/msm_atomic.c
+index a8babf1db..6d694d888 100644
+--- a/drivers/gpu/drm/msm/msm_atomic.c
++++ b/drivers/gpu/drm/msm/msm_atomic.c
+@@ -6,6 +6,7 @@
+ 
+ #include <drm/drm_atomic_uapi.h>
+ #include <drm/drm_vblank.h>
++#include <linux/y900_dsi.h>
+ 
+ #include "msm_atomic_trace.h"
+ #include "msm_drv.h"
+@@ -187,6 +188,7 @@ int msm_atomic_check(struct drm_device *dev, struct drm_atomic_commit *state)
+ 	struct msm_kms *kms = priv->kms;
+ 	struct drm_crtc_state *old_crtc_state, *new_crtc_state;
+ 	struct drm_crtc *crtc;
++	bool refresh_only = false;
+ 	int i, ret = 0;
+ 
+ 	/*
+@@ -200,8 +202,17 @@ int msm_atomic_check(struct drm_device *dev, struct drm_atomic_commit *state)
+ 			new_crtc_state->mode_changed = true;
+ 			state->allow_modeset = true;
+ 		}
++
++		if (old_crtc_state->enable && new_crtc_state->enable &&
++		    old_crtc_state->mode.hdisplay == new_crtc_state->mode.hdisplay &&
++		    old_crtc_state->mode.vdisplay == new_crtc_state->mode.vdisplay &&
++		    (old_crtc_state->mode.clock != new_crtc_state->mode.clock ||
++		     old_crtc_state->mode.vtotal != new_crtc_state->mode.vtotal))
++			refresh_only = true;
+ 	}
+ 
++	y900_dsi_set_refresh_only(refresh_only);
++
+ 	if (kms && kms->funcs && kms->funcs->check_mode_changed)
+ 		ret = kms->funcs->check_mode_changed(kms, state);
+ 	if (ret)
+diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36536.c b/drivers/gpu/drm/panel/panel-novatek-nt36536.c
+index c04830482..1353835a5 100644
+--- a/drivers/gpu/drm/panel/panel-novatek-nt36536.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36536.c
+@@ -37,8 +37,14 @@ struct novatek {
+ 	struct regulator_bulk_data *supplies;
+ 	unsigned int num_supplies;
+ 	struct backlight_device *backlight;
++	bool keep_on_ready;
+ };
+ 
++/* Bring-up experiment: keep the panel initialized across refresh modesets. */
++static bool keep_panel_on;
++module_param(keep_panel_on, bool, 0644);
++MODULE_PARM_DESC(keep_panel_on, "Skip panel disable/unprepare for refresh-only modesets");
++
+ struct panel_desc {
+ 	unsigned int width_mm;
+ 	unsigned int height_mm;
+@@ -106,6 +112,9 @@ static int novatek_prepare(struct drm_panel *panel)
+ 	struct novatek *ctx = to_novatek(panel);
+ 	int ret, i;
+ 
++	if ((keep_panel_on || y900_dsi_refresh_only()) && ctx->keep_on_ready)
++		return 0;
++
+ 	y900_dev_info(panel->dev, "Y900PREP supplies=%d\n", ctx->num_supplies);
+ 	if (ctx->desc->supply_on_delays_us) {
+ 		/* Stock requires VDDIO to settle before VCI, then TVDD. */
+@@ -150,6 +159,9 @@ static int novatek_enable(struct drm_panel *panel)
+ 	struct drm_dsc_picture_parameter_set pps;
+ 	int ret;
+ 
++	if ((keep_panel_on || y900_dsi_refresh_only()) && ctx->keep_on_ready)
++		return 0;
++
+ 	dev_dbg(panel->dev,
+ 		"DISPLAY_OUTPUT enable prepared=%d enabled=%d flags=%#lx\n",
+ 		panel->prepared, panel->enabled, dsi->mode_flags);
+@@ -197,6 +209,7 @@ static int novatek_enable(struct drm_panel *panel)
+ 	if (ret < 0)
+ 		return ret;
+ 
++	ctx->keep_on_ready = true;
+ 	return backlight_enable(ctx->backlight);
+ }
+ 
+@@ -216,6 +229,9 @@ static int novatek_disable(struct drm_panel *panel)
+ 	struct device *dev = &dsi->dev;
+ 	int ret;
+ 
++	if (keep_panel_on || y900_dsi_refresh_only())
++		return 0;
++
+ 	dev_dbg(panel->dev, "DISPLAY_OUTPUT disable enabled=%d\n", panel->enabled);
+ 	backlight_disable(ctx->backlight);
+ 
+@@ -233,6 +249,10 @@ static int novatek_unprepare(struct drm_panel *panel)
+ {
+ 	struct novatek *ctx = to_novatek(panel);
+ 
++	if (keep_panel_on || y900_dsi_refresh_only())
++		return 0;
++
++	ctx->keep_on_ready = false;
+ 	dev_dbg(panel->dev, "DISPLAY_OUTPUT unprepare prepared=%d\n", panel->prepared);
+ 	if (ctx->reset_gpio)
+ 		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+@@ -714,6 +734,32 @@ static const struct drm_display_mode y900_boe_nt36536e_modes[] = {
+ 		.vsync_end = 2560 + 26 + 2,
+ 		.vtotal = 2560 + 26 + 2 + 272,
+ 	},
++	/* 144 Hz: vendor dfps dtiming@1 (hfp 40, hsa 16, hbp 48, vfp 26, vbp 52). */
++	{
++		.clock = (1920 + 40 + 16 + 48) * 2 *
++			 (2560 + 26 + 2 + 52) * 144 / 1000,
++		.hdisplay = 1920 * 2,
++		.hsync_start = (1920 + 40) * 2,
++		.hsync_end = (1920 + 40 + 16) * 2,
++		.htotal = (1920 + 40 + 16 + 48) * 2,
++		.vdisplay = 2560,
++		.vsync_start = 2560 + 26,
++		.vsync_end = 2560 + 26 + 2,
++		.vtotal = 2560 + 26 + 2 + 52,
++	},
++	/* 60 Hz: vendor dfps dtiming@3 (vfp 2886, vbp 272). */
++	{
++		.clock = (1920 + 80 + 26 + 64) * 2 *
++			 (2560 + 2886 + 2 + 272) * 60 / 1000,
++		.hdisplay = 1920 * 2,
++		.hsync_start = (1920 + 80) * 2,
++		.hsync_end = (1920 + 80 + 26) * 2,
++		.htotal = (1920 + 80 + 26 + 64) * 2,
++		.vdisplay = 2560,
++		.vsync_start = 2560 + 2886,
++		.vsync_end = 2560 + 2886 + 2,
++		.vtotal = 2560 + 2886 + 2 + 272,
++	},
+ };
+ static const struct panel_desc y900_boe_nt36536e_desc = {
+ 	.width_mm = 275,
+diff --git a/include/linux/y900_dsi.h b/include/linux/y900_dsi.h
+index d5e2add11..85380d6e9 100644
+--- a/include/linux/y900_dsi.h
++++ b/include/linux/y900_dsi.h
+@@ -2,7 +2,11 @@
+ #ifndef _LINUX_Y900_DSI_H
+ #define _LINUX_Y900_DSI_H
+ 
++#include <linux/types.h>
++
+ void y900_dsi_panel_init_begin(void);
+ void y900_dsi_panel_init_end(void);
++bool y900_dsi_refresh_only(void);
++void y900_dsi_set_refresh_only(bool refresh_only);
+ 
+ #endif /* _LINUX_Y900_DSI_H */

@@ -88,6 +88,8 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 | y900-linux 基底 | https://github.com/arkylin/y900-linux | `759ead12e` |
 | y900 本地提交 | `repro/kernel/commits/0001..0003` | `6a4881cb4`/`9891858db`/`eccf7f8cd` |
 | y900 工作区改动 | `repro/kernel/y900-linux-working.patch` | 127 files, 5996+ |
+| y900 无缝刷新 | `repro/kernel/seamless-refresh.patch` | 120/144/60 async DSI timing |
+| Iris 视频硬解 | `repro/iris/` | overlay 模块源；固件从自己 vendor 提取 |
 | NT36536 驱动 | `repro/kernel/nt36536/` | 未跟踪源文件 |
 | tb522fu-debian | `sources/uefi_ref/tb522fu-debian` | `e77aeae` |
 | f2fs-tools | https://github.com/jaegeuk/f2fs-tools | `origin/dev`（含 partial shrink） |
@@ -162,11 +164,15 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 ## 6. 内核 / initramfs / UKI
 
 1. 基底 `arkylin/y900-linux` `759ead12e`，应用
-   `repro/kernel/commits/0001..0003`、`y900-linux-working.patch`；再把
+   `repro/kernel/commits/0001..0003`、`y900-linux-working.patch`，再应用
+   `repro/kernel/seamless-refresh.patch`（120/144/60 Hz 无缝刷新）；然后把
    `repro/kernel/untracked/` 里**全部未跟踪源文件**按相对路径放回树
    （camera.dtsi、yoga keyboard、ov02b10、camss、csi2 PHY、pwrseq WCN、
    aw88461、nt36536 等；`.orig`/构建产物不要）。这些不在 `git diff` 里，
    漏一个 dtb/模块就编不过（2026-12-07 clean-room 实际踩到 camera.dtsi）。
+   视频硬解（Iris）不在上述内核 patch 中：按 `repro/iris/README.md` 单独
+   构建运行时 overlay 模块，并从**自己的** vendor 分区提取
+   `vpu35_p4.mbn`；固件不随仓库分发。
 2. 配置：defconfig + `tb522fu-debian/configs/ram-probe.fragment` +
    `repro/configs/linux-mojito.fragment`；`build-kernel.sh` 设
    `INITRAMFS_SOURCE` 并强制 cmdline（`selinux=0`、

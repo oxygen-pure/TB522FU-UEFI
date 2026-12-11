@@ -16,13 +16,30 @@
 |---|---|
 | 原厂 boot_a | `5cc96eae41268d8a` |
 | dual2 boot_a | `1a09633de16702bc` |
-| 产品 FD | `075ee657f91dfca2` |
+| 产品 FD（改名前的出货） | `075ee657f91dfca2` |
+| 产品 FD（2026-12-11 branding 后，cleanroom，未上机） | `284308a256333cd1` |
 | APP payload | `397046e9749896f6` |
 | 128G Image | 38,881,792 B |
 | ESP（128G fix） | `a8efcd12f6360299` |
 | Fedora root 备份 | 作者机曾生成 `6be2633c18c2864a`（8.28 GB），未随包保留 |
 | YARP v7 镜像 | `3a8e2b5ae29758a2` |
 | systemd stub | `7c9e61a5b168725e` |
+
+> 2026-12-11 的 branding 只改用户可见的 fastboot/USB 字符串；cleanroom
+> 重建的 FD 是 3,145,728 B / `284308a2…`，完整 UEFI-only 产品镜像
+> （FD + APP + stock boot 头）是 100,663,296 B / `38cdd730…`，均未上机。
+> `075ee657…` 是改名前的出货 FD，用于对照，不要把两个哈希混用。
+
+branding 检查（构建后，`SUN` 指向 SunUEFI 树）：
+
+```bash
+SUN=/path/to/SunUEFI
+grep -a 'SunUEFI-mojito' \
+  "$SUN/upstream/Mu-Silicium/Build/mojitoProductPkg/DEBUG_CLANGPDB/AARCH64/PianoProductCore.efi"
+# 应命中；再确认旧串不存在：
+! grep -a 'SunUEFI-piano\|OKAYpiano-sunuefi' \
+  "$SUN/upstream/Mu-Silicium/Build/mojitoProductPkg/DEBUG_CLANGPDB/AARCH64/PianoProductCore.efi"
+```
 
 ## 最小验证
 

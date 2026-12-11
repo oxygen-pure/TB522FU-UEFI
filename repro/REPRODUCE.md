@@ -141,8 +141,9 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
    不产出）→ `python3 DeviceBuild.py build`；FD 在
    `Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`
    （`FD_BASE=0xA7100000`、`FD_SIZE=0x300000`）。
-5. 产物：产品 FD `SILICIUM_UEFI.fd`（0x300000 B，作者机
-   `075ee657…`）与 APP payload（`SUNUEFI-APPv1`，作者机
+5. 产物：产品 FD `SILICIUM_UEFI.fd`（0x300000 B）。2026-12-11 branding
+   后 cleanroom 重建为 `284308a2…`（未上机）；作者机改名前的出货值是
+   `075ee657…`。APP payload（`SUNUEFI-APPv1`，作者机
    `397046e9…`，由 `mojito_product_image.py` 的 `app_payload()` 组装）。
 6. 合体 BOOT：`python3 tools/mojito_boot_combined.py`（会自动构建
    selector + BootShim，patch code1，校验 stock vbmeta/footer）。

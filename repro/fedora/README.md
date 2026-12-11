@@ -86,7 +86,8 @@ AutoSuspendIdleTimeoutSec=0
 - modprobe：`ath12k-debug`、`cfg80211-regdom`、`firewalld-sysctls`、
   `pwrseq-debug`、`qmi-debug`、`tuned`。
 - modules-load：`mojito-audio`、`mojito-camera`（相机 camss/CCI/sensor
-  显式加载；当前能枚举 V4L2/media，`STREAMON` 仍 broken pipe，未出图）。
+  显式加载；V4L2/media 枚举后可抓 1600×1200 `pBAA` raw 帧，见
+  `docs/硬件能力矩阵.md`；`pBAA` 不能用 `BA81`，格式不匹配会 `EPIPE`）。
 - NetworkManager/resolved/plasmalogin/systemd-network/udev。
 - ALSA UCM：`sm8750/TB522FU.conf`、`Qualcomm/sm8750/TB522FU/HiFi.conf`。
 

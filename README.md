@@ -38,6 +38,9 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
   [docs/实验8-已装Linux.md](docs/实验8-已装Linux.md)。
 - **公开复现包**：[`repro/`](repro/) 汇总内核补丁/未跟踪源、UEFI probe 骨架与
   上机补丁、音频 m4、Fedora `/etc` 子集、验证清单与完整 runbook。
+- **硬件能力矩阵**：[docs/硬件能力矩阵.md](docs/硬件能力矩阵.md) 逐项列出
+  设备实际硬件、Fedora 已发挥/未发挥/未验证（相机、传感器、144Hz/HDR、
+  视频硬解、NPU、haptics、USB host/OTG、SD、suspend/DPMS、RTC 等）。
 
 ## 复现包与 clean-room 状态（2026-12-08）
 

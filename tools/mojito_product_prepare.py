@@ -15,6 +15,11 @@ Deviations from the piano product (documented in docs/UEFI-实验5-产品核心.
     frame-buffer ramlog carveout at 0xA3500000 is NOT reused
   * SimpleFbDxe inherited display (proven at 3840x2560) instead of PianoGopDxe
   * FrameBufferSerialPortLib on-screen log instead of piano RamOnlySerialPortLib
+
+User-visible fastboot/USB strings are rebranded to mojito by
+stage_mojito_branding(); inherited Piano* symbols, \\EFI\\Piano paths and
+xiaomi,piano* DT compatibles are intentionally kept for upstream/merge and
+hardware-contract reasons.
 """
 import hashlib
 import json
@@ -166,6 +171,46 @@ def stage_product_core():
         block, "".join("  " + name + "\n" for name in sources), 1))
     print("staged product core:", app)
     return sources
+
+
+BRANDING_STRINGS = {
+    "PianoUsbControl.c": (
+        ('"SunUEFI-piano"', '"SunUEFI-mojito"'),
+        ('"piano fastboot debug"', '"mojito fastboot debug"'),
+        ('"piano EP0 debug"', '"mojito EP0 debug"'),
+    ),
+    "PianoFastboot.c": (
+        ('"OKAYpiano-sunuefi"', '"OKAYmojito-sunuefi"'),
+        ('"OKAYSunUEFI-piano"', '"OKAYSunUEFI-mojito"'),
+        ('"INFOproduct:piano-sunuefi"', '"INFOproduct:mojito-sunuefi"'),
+    ),
+    "PianoUsbDebug.c": (
+        ("serial=SunUEFI-piano", "serial=SunUEFI-mojito"),
+    ),
+}
+
+
+def stage_mojito_branding(app):
+    """Rename only user-visible strings; keep inherited Piano* identifiers.
+
+    The piano names in DT compatibles, boot paths (\\EFI\\Piano) and C
+    symbols are upstream contracts. Renaming them here would break hardware
+    matching, Linux boot, or future SunUEFI merges, so only the fastboot/USB
+    strings that users actually see are changed.
+    """
+    for name, pairs in BRANDING_STRINGS.items():
+        path = app / name
+        if not path.exists():
+            if name != "PianoUsbDebug.c":
+                raise SystemExit("branding source missing: " + str(path))
+            continue
+        text = path.read_text()
+        for old, new in pairs:
+            if old not in text:
+                raise SystemExit("branding string missing in %s: %s" % (name, old))
+            text = text.replace(old, new)
+        path.write_text(text)
+    print("branding: piano -> mojito (fastboot/USB strings only)")
 
 
 def stage_generated_headers():
@@ -938,6 +983,7 @@ def main():
     skeleton()
     stage_product_support()
     sources = stage_product_core()
+    stage_mojito_branding(DST / "Applications/ProductCore")
     identity = stage_generated_headers()
     stage_input_absent_stub()
     patch_product_payload_regions()

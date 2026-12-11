@@ -5,6 +5,25 @@
 没有它 `tools/mojito_product_prepare.py` 无法从 probe 生成 product，FD 也
 无法重建。2026-12-07 clean-room 时发现并打包。
 
+## 命名约定（2026-12-11）
+
+产品/用户可见标识统一用 `mojito`：fastboot 的 `product` 返回
+`mojito-sunuefi`，`serialno` 和 USB 描述符是 `SunUEFI-mojito`。
+`tools/mojito_product_prepare.py` 在生成 product 包时自动替换这几处字符串。
+
+**不要跟着改**的 `piano`：
+
+- `Piano*` C 文件/符号（`PianoKeys`、`PianoFastboot`、`PianoProduct*` 等）——
+  上游 SunUEFI 的 API/文件名，改了会让 downstream 无法同步；
+- `\EFI\Piano\...` 启动路径和 `piano.toml`——现有 ESP/构建布局的一部分；
+- `xiaomi,piano*` DT compatible（面板/RTC/内存等）——硬件匹配契约，
+  改了会直接破坏 Linux 启动或设备探测。
+
+只有用户能看到的字符串才用 `mojito`；内部继承名保留并在文档里注明。
+
+> 2026-12-11 branding 后的 cleanroom FD 是 3,145,728 B / `284308a2…`
+> （未上机）；下文 `075ee657…` 是改名前的出货 FD，保留作对照。
+
 ## 文件
 
 | 文件 | 说明 |

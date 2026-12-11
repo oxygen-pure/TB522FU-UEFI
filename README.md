@@ -13,6 +13,12 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 > 要保留数据的人请先做完整块级备份。详见
 > [docs/警告-128G-userdata-风险.md](docs/警告-128G-userdata-风险.md)。
 
+> **命名约定（2026-12-11）**：产品/用户可见标识统一用 `mojito`——fastboot
+> product 为 `mojito-sunuefi`，USB/serial 为 `SunUEFI-mojito`。从 SunUEFI
+> 继承的 `Piano*` C 符号、`\EFI\Piano` 启动路径和 `xiaomi,piano*` DT
+> compatible 保留原名：它们是上游 API/硬件契约，改动会破坏 Linux 启动、
+> 面板/RTC 匹配和后续与 SunUEFI 同步。
+
 ## 目前可用
 
 - 3840×2560 显示继承（直接用 ABL 初始化好的屏幕，不重新初始化）
@@ -20,7 +26,7 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 - 音量键 / 电源键（SPMI 直读，不依赖驱动）
 - SimpleInit 中文菜单
 - 触摸屏（Novatek NT36536E，GENI SPI + GPI DMA），菜单可直接用手指操作
-- UEFI 内 USB fastboot（主机看到 `SunUEFI-piano`）和 UFS/GPT 读写
+- UEFI 内 USB fastboot（主机看到 `SunUEFI-mojito`）和 UFS/GPT 读写
 - 固件日志：`fastboot oem ramlog` + `fastboot get_staged`
 - **已装 Linux**：ESP（`sunuefi_esp`）上的标准 UKI 经 systemd-stub direct
   entry 启动主线内核（Fedora 45 实测），16 GB 标称 / 13.8 GiB 可用内存、

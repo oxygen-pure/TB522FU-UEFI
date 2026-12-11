@@ -77,7 +77,9 @@ gst-launch-1.0 -v filesrc location=test.mp4 ! qtdemux ! h264parse \
 - VP9 640×360/30fps 30 帧（`vp9parse ! v4l2vp9dec`）；
 - AV1 640×360/30fps 29 帧（`av1parse ! v4l2av1dec`）。
 
-各格式 PNG 均为正确的 testsrc 彩条。
+各格式 PNG 均为正确的 testsrc 彩条。编码侧 `/dev/video16` 的
+`v4l2h264enc`/`v4l2h265enc` 各编 30 帧，输出经宿主 `ffprobe`/`ffmpeg`
+验证为有效 H.264 Baseline / HEVC Main。
 
 ## 已知限制
 
@@ -88,4 +90,4 @@ gst-launch-1.0 -v filesrc location=test.mp4 ! qtdemux ! h264parse \
   `okay`；这是 bring-up 期的已知副作用，正常开机只加载一次。
 - `platform_device_unregister()` 不会清 `OF_POPULATED`，模块在卸载时显式
   清除，否则第二次加载会失败（本目录的代码已处理）。
-- 未测：编码器、VA-API/浏览器集成。
+- 未测：VA-API/浏览器集成。

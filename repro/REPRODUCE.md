@@ -1,6 +1,6 @@
 # TB522FU（mojito）完整复现指南
 
-_最后同步：2026-12-08。这是本项目的构建/刷写/验证总清单。硬件细节见
+_最后同步：2026-12-11。这是本项目的构建/刷写/验证总清单。硬件细节见
 [`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与
 [`../README.md`](../README.md)。_
 
@@ -142,9 +142,10 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
    `Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`
    （`FD_BASE=0xA7100000`、`FD_SIZE=0x300000`）。
 5. 产物：产品 FD `SILICIUM_UEFI.fd`（0x300000 B）。2026-12-11 branding
-   后 cleanroom 重建为 `284308a2…`（未上机）；作者机改名前的出货值是
-   `075ee657…`。APP payload（`SUNUEFI-APPv1`，作者机
-   `397046e9…`，由 `mojito_product_image.py` 的 `app_payload()` 组装）。
+   后 cleanroom 重建为 `284308a2…`；该 FD 已随 dual2 合体镜像刷入
+   `boot_a` 并进入 Fedora。作者机改名前的出货值是 `075ee657…`。
+   APP payload（`SUNUEFI-APPv1`，作者机 `397046e9…`，由
+   `mojito_product_image.py` 的 `app_payload()` 组装）。
 6. 合体 BOOT：`python3 tools/mojito_boot_combined.py`（会自动构建
    selector + BootShim，patch code1，校验 stock vbmeta/footer）。
    - **必须** `make clean OUT=<实际目录>`；工具已改并会校验

@@ -74,13 +74,15 @@ AutoSuspendIdleTimeoutSec=0
 
 ## 配置包
 
-`fedora-configs.tar.gz` 是作者机 `/etc` 的安全子集：
+`fedora-configs.tar.gz` 是作者机 `/etc` 的安全子集，外加
+`/usr/local/sbin/fake-hwclock`（RTC 兜底脚本）：
 
 - systemd：`mojito-boot-fixes`、`mojito-shadow-restore`、
   `mojito-wcn-pwrseq-early`、`mojito-wifi-coldplug`、`fake-hwclock-*`、
-  `tb522fu-bluetooth-address@`（模板已 mask；地址由 root-only
-  `qca-bdaddr.conf` 提供）、`efi.automount`/`efi.mount`（masked，
-  ESP 是 4K 扇区 FAT）、`unbound-anchor`（masked）。
+  `mojito-time-sync`、`tb522fu-bluetooth-address@`（模板已 mask；地址由
+  root-only `qca-bdaddr.conf` 提供）、`efi.automount`/`efi.mount`
+  （masked，ESP 是 4K 扇区 FAT）、`unbound-anchor`（masked）。
+- 时区：`etc/localtime -> /usr/share/zoneinfo/Asia/Shanghai`（默认 CST）。
 - modprobe：`ath12k-debug`、`cfg80211-regdom`、`firewalld-sysctls`、
   `pwrseq-debug`、`qmi-debug`、`tuned`。
 - NetworkManager/resolved/modules-load/plasmalogin/systemd-network/udev。
@@ -90,6 +92,45 @@ AutoSuspendIdleTimeoutSec=0
 `99-mojito-dns.conf`（作者 LAN）、`/etc/shadow`、SSH 公钥、`/home`、
 `/etc/ssh`、任何固件二进制。`80-tb522fu-bluetooth.rules` 只触发设置
 地址的服务，不含地址本身。
+
+## 时间 / RTC（2026-12-11 实测）
+
+**硬件 RTC 对 AP 是只读的**：`rtc-pm8xxx` 的 raw 计数器写入返回
+`EPERM`；`timedatectl set-time` 可以改系统时钟，但 `hwclock -w` 无法
+把时间写进 RTC。EFI 变量存储在这台机器上也是只读（`efivarfs` 挂载
+`ro`，写 `RTCInfo` 返回 `EROFS`），产品核的
+`PianoNvRuntimeWriteCheck` 也明确禁止 runtime NV 写入。还试过把 offset
+写进 PMIC SDAM（`spmi_sdam1` 0x50，带 `MOJR` magic）：当次 boot
+`hwclock -w` 成功、RTC 读回正确，但**重启后 XBL 把 SDAM 清 0**，不持久。
+所以 Linux 侧没有可持久化的硬件 RTC 存储；不要再试
+`allow-set-time`/`hwclock -w`/EFI offset/SDAM，这三条都已实测失败。
+
+构建阶段的最终方案（在 Fedora root 构建时从 tarball 安装并 `enable`，
+不是首次启动后手敲）：
+
+- `fedora-configs.tar.gz` 带 `etc/localtime -> Asia/Shanghai`（默认 CST，
+  别的时区自己改）；
+- `usr/local/sbin/fake-hwclock` + `fake-hwclock-load.service` +
+  `fake-hwclock-save.timer`：开机先恢复上次保存的时间；`save` 只在
+  `timedatectl show -p NTPSynchronized` 为 `yes` 时写状态，避免把
+  1970/旧时间覆盖回去；timer 每 1 分钟尝试一次；
+- `mojito-time-sync.service`：网络上线后跑 `chronyc waitsync` +
+  `chronyc makestep`，不用等 chrony 自己慢慢 step。
+
+安装/确认：
+
+```bash
+install -Dm755 fake-hwclock /usr/local/sbin/fake-hwclock
+install -d -m 755 /var/lib/fake-hwclock
+systemctl enable --now fake-hwclock-load.service \
+  fake-hwclock-save.timer mojito-time-sync.service
+/usr/local/sbin/fake-hwclock save   # NTPSynchronized=yes 时才会写
+```
+
+**边界**：RTC 本身仍读 1970；`timedatectl` 的 `RTC time` 会一直显示
+1970。系统时间在 fake-hwclock 恢复 + NTP step 后是正确的。要让硬件
+RTC 真持久化，需要改 PMIC/UEFI 固件权限或提供可写 nvmem/EFI offset；
+这是平台固件任务，不是 Fedora 配置能解决的。
 
 ## 音频
 

@@ -122,7 +122,8 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
 - **HDR / 传感器剩余 / NPU / USB**：HDR 缺 DSI 的 `max bpc`/
   `HDR_OUTPUT_METADATA`/`Colorspace` 属性；传感器加速度/方向/光感/接近
   已通，但陀螺只有 `ssccli` 原始接口、指南针/磁力计/计步未暴露；NPU
-  只有 fastrpc secure 节点、没有运行时；USB host/DP alt 需要外设实测。
+  （`remoteproc_cdsp` 在 DTS 里 disabled；vendor QNN/HTP 是 Android
+  bionic，Fedora 无 Linux QNN 运行时）；USB host/DP alt 需要外设实测。
   详见矩阵的“大项排查”一节。
 - **suspend 唤不醒**：s2idle/deep 都会让设备睡死（USB/显示全断，只能强制
   断电）。这也是最初“按电源键黑屏回不来”的根因之一。

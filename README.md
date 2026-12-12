@@ -30,11 +30,12 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
   从自己 vendor 提取的 `vpu35_p4.mbn` 启用；VA-API/浏览器集成未测。
 - **相机（OV02B10）**：libcamera simple pipeline + 软件 ISP 已出帧
   （`cam` 1592×1200 ABGR8888，~32 fps）；PipeWire 暴露
-  “Built-in Back Camera”，GStreamer `pipewiresrc` 640×480/1280×720 已验证。
+  “Built-in Back Camera”，GStreamer `pipewiresrc` 640×480/1280×720/
+  1592×1200 已验证（1592 需 `repro/camera/` 的 range-max 补丁）。
   把设备抬起后实拍键盘/桌面可见；AE helper 已补（gain 1-15.5，均值
   从约 20 升到约 46），画面仍偏暗/偏糊，标定未做。
   依赖 `system_heap` 与 dma-heap 权限，配置见
-  [`repro/fedora/`](repro/fedora/)，AE helper 补丁/构建见
+  [`repro/fedora/`](repro/fedora/)，AE/全分辨率补丁与构建见
   [`repro/camera/`](repro/camera/)；GStreamer `v4l2src` 不支持 packed
   `pBAA`，raw 抓帧用 `v4l2-ctl`；`ov02b10.yaml` 标定仍未做。
 - 原厂 Foundation 18 个 DXE 驱动，含 SCMI 时钟链

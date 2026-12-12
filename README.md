@@ -7,14 +7,6 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 3 秒选择页。请求页清零时默认进 Android；把请求页 target 设为 1 可默认进 UEFI。
 可选的 128G 扩容会缩小 `userdata`，见实验 8 文档。
 
-**与 YARP 的关系**：YARP（recovery gui2）是独立产物。UEFI **不使用
-YARP 的设备树**——YARP 的 TWRP 设备树仓里没有 DTS/DTB/DTBO；UEFI 的
-运行时 FDT 是设备 stock Lenovo/ABL 快照，Linux 板级 DTS 来自
-`arkylin/y900-linux`（BSD-3-Clause）。唯一跨线使用的是 YARP v7 recovery
-镜像的 ramdisk，作为 initramfs 里 toybox/sgdisk/f2fs/e2fs/bionic 的
-二进制来源（YARP 镜像本身不随仓库分发）。来源与许可见
-[THIRD_PARTY.md §0](THIRD_PARTY.md)。
-
 > **⚠️ 128G 风险提示（2026-12-08 复查）**：128G 方案使用 f2fs
 > partial-shrink（WIP）离线缩小 `userdata`。作者机复查**未发现**可归因
 > 的数据损坏；此前“实测清零”的警告已撤回。但该工具没有安全证明，

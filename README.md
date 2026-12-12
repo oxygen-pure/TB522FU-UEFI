@@ -125,8 +125,8 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   已通，Android 有 gyro/计步但 Linux 侧 gyro 仅 `ssccli`、计步未接入，
   且没有磁力计/指南针；NPU
   （`remoteproc_cdsp` 在 DTS 里 disabled；vendor QNN/HTP 是 Android
-  bionic，Fedora 无 Linux QNN 运行时）；USB host/DP alt 需要外设实测。
-  详见矩阵的“大项排查”一节。
+  bionic，Fedora 无 Linux QNN 运行时；用户无 Linux QNN SDK，先挂起）；
+  USB host/DP alt 需要外设实测。详见矩阵的“大项排查”一节。
 - **suspend 唤不醒**：s2idle/deep 都会让设备睡死（USB/显示全断，只能强制
   断电）。这也是最初“按电源键黑屏回不来”的根因之一。
 - **DPMS off/on 不稳定**：面板关屏后再开，可能黑屏或花屏。试过把

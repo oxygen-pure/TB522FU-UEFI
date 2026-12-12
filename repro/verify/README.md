@@ -64,6 +64,10 @@ ssh root@10.42.0.1 'runuser -u mojito -- env XDG_RUNTIME_DIR=/run/user/1000 \
 ssh root@10.42.0.1 'runuser -u mojito -- env XDG_RUNTIME_DIR=/run/user/1000 \
   cam -c1 -C1 --file=/tmp/cam.ppm; ls -l /tmp/cam.ppm'
 # 期望 5,731,217 B PPM（1592×1200 RGB）
+ssh root@10.42.0.1 'runuser -u mojito -- env XDG_RUNTIME_DIR=/run/user/1000 \
+  LIBCAMERA_LOG_LEVELS=IPASoft:DEBUG cam -c1 -C1 --file=/tmp/cam2.ppm 2>&1 \
+  | grep -E "gain 1-15.5|Failed to create camera sensor helper"'
+# 期望 gain 1-15.5；出现 Failed ... 时按 repro/camera/README.md 装 helper
 
 # 双启动
 # 默认 Android；重启，3s 选择页按音量下+电源 → Fedora

@@ -220,6 +220,17 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 - ACF `aw88461_acf.bin` 从自己的 vendor 镜像提取；`snd_soc_wcd939x` 随
   modules-load 提前加载。
 
+## 6.6 Camera IPA helper
+
+Fedora 的 libcamera 0.7.2 没有 `ov02b10` 的 `CameraSensorHelper`，
+soft IPA 会把增益寄存器值 16 当作 16×，导致 AGC 严重欠曝。按
+[`camera/README.md`](camera/README.md) 应用
+`camera/libcamera-ov02b10-helper.patch`，构建并只替换
+`/usr/lib64/libcamera/ipa/ipa_soft_simple.so`（原文件备份到
+`/var/lib/mojito/libcamera-ipa-backup/`）。这不是内核/DT 补丁，不改
+UKI；`dnf update libcamera` 后需重装。验证：AGC 日志应为
+`gain 1-15.5`，不再出现 `Failed to create camera sensor helper`。
+
 ## 7. Fedora root 与 128G
 
 1. Fedora 45 Cloud aarch64 解到 `sunuefi_root`（btrfs，subvol
@@ -286,6 +297,9 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
   OV02B10；`cam -c1 -C1 --file=/tmp/cam.ppm` 生成 1592×1200 帧；
   `wpctl status` 有 “Built-in Back Camera”；`pipewiresrc` 抓
   1280×720 PNG（见 `repro/fedora/README.md`）。
+  `LIBCAMERA_LOG_LEVELS=IPASoft:DEBUG cam ...` 应显示 `gain 1-15.5`；
+  若显示 `gain 16-248` 或 “Failed to create camera sensor helper”，
+  按 `repro/camera/README.md` 安装 OV02B10 helper。
 - `verify/README.md` 有完整清单/哈希。
 
 ## 10. 已知坑（逐条）

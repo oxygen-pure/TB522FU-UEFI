@@ -31,10 +31,12 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 - **相机（OV02B10）**：libcamera simple pipeline + 软件 ISP 已出帧
   （`cam` 1592×1200 ABGR8888，~32 fps）；PipeWire 暴露
   “Built-in Back Camera”，GStreamer `pipewiresrc` 640×480/1280×720 已验证。
-  把设备抬起后实拍键盘/桌面可见（画面偏暗/偏糊，标定未做）。
+  把设备抬起后实拍键盘/桌面可见；AE helper 已补（gain 1-15.5，均值
+  从约 20 升到约 46），画面仍偏暗/偏糊，标定未做。
   依赖 `system_heap` 与 dma-heap 权限，配置见
-  [`repro/fedora/`](repro/fedora/)；GStreamer `v4l2src` 不支持 packed
-  `pBAA`，raw 抓帧用 `v4l2-ctl`；标定/3A 仍未做。
+  [`repro/fedora/`](repro/fedora/)，AE helper 补丁/构建见
+  [`repro/camera/`](repro/camera/)；GStreamer `v4l2src` 不支持 packed
+  `pBAA`，raw 抓帧用 `v4l2-ctl`；`ov02b10.yaml` 标定仍未做。
 - 原厂 Foundation 18 个 DXE 驱动，含 SCMI 时钟链
 - 音量键 / 电源键（SPMI 直读，不依赖驱动）
 - SimpleInit 中文菜单
@@ -50,7 +52,8 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
   [docs/警告-128G-userdata-风险.md](docs/警告-128G-userdata-风险.md)）；详见
   [docs/实验8-已装Linux.md](docs/实验8-已装Linux.md)。
 - **公开复现包**：[`repro/`](repro/) 汇总内核补丁/未跟踪源、UEFI probe 骨架与
-  上机补丁、音频 m4、Fedora `/etc` 子集、验证清单与完整 runbook。
+  上机补丁、音频 m4、相机 libcamera IPA helper、Fedora `/etc` 子集、
+  验证清单与完整 runbook。
 - **硬件能力矩阵**：[docs/硬件能力矩阵.md](docs/硬件能力矩阵.md) 逐项列出
   设备实际硬件、Fedora 已发挥/未发挥/未验证（相机应用层、传感器、
   144Hz/HDR、视频硬解、NPU、haptics、USB host/OTG、SD、suspend/DPMS、
@@ -105,8 +108,9 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   FIEMAP 块地址与 shrink 前后 fsck 也正常。但 partial-shrink 仍是
   f2fs-tools WIP，保留数据者请先做完整块级备份。详见
   [docs/警告-128G-userdata-风险.md](docs/警告-128G-userdata-风险.md)。
-- **相机只有未标定的软件 ISP**：libcamera/PipeWire 能出帧，但缺
-  `ov02b10.yaml` 标定和 3A；GStreamer `v4l2src` 不支持 packed `pBAA`，
+- **相机 AE 已修，标定未做**：补了 libcamera `ov02b10` helper
+  （gain 1-15.5），画面亮度明显改善；仍缺 `ov02b10.yaml` 标定，
+  色彩/噪声是默认值。GStreamer `v4l2src` 不支持 packed `pBAA`，
   应用请走 PipeWire/libcamera。相机模块被强制 cmdline 黑名单，
   `mojito-camera.service` 用显式 `modprobe` 加载。
 - **suspend 唤不醒**：s2idle/deep 都会让设备睡死（USB/显示全断，只能强制

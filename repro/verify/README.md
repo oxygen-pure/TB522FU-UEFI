@@ -70,7 +70,7 @@ ssh root@10.42.0.1 'runuser -u mojito -- env XDG_RUNTIME_DIR=/run/user/1000 \
 # 期望 gain 1-15.5；出现 Failed ... 时按 repro/camera/README.md 装 helper
 
 # 传感器（SSC）
-ssh root@10.42.0.1 'systemctl is-active mojito-hexagonrpcd iio-sensor-proxy'
+ssh root@10.42.0.1 'systemctl is-active mojito-hexagonrpcd iio-sensor-proxy mojito-sensors'
 ssh root@10.42.0.1 'busctl get-property net.hadess.SensorProxy \
   /net/hadess/SensorProxy net.hadess.SensorProxy HasAccelerometer'
 ssh root@10.42.0.1 'busctl get-property net.hadess.SensorProxy \
@@ -78,20 +78,71 @@ ssh root@10.42.0.1 'busctl get-property net.hadess.SensorProxy \
 ssh root@10.42.0.1 'busctl get-property net.hadess.SensorProxy \
   /net/hadess/SensorProxy net.hadess.SensorProxy HasProximity'
 ssh root@10.42.0.1 'timeout 5 monitor-sensor 2>&1 | head -6'
-# 期望两个服务 active；HasAccelerometer=true；LightLevel 非 0；
+# 期望三个服务 active；HasAccelerometer=true；LightLevel 非 0；
 # HasProximity=true；monitor-sensor 有 accelerometer + ambient light。
 # 翻转设备后 AccelerometerOrientation 会变化（初始可能 undefined）。
+
+# gyro / 计步（org.mojito.Sensors D-Bus）
+ssh root@10.42.0.1 '/usr/local/bin/mojito-sensorsctl'
+# 期望 HasGyroscope=true、GyroscopeX/Y/Z 有数值；
+# 拿起设备走十余步，StepCount 应从 0 增长并保持（作者机 16/16）。
+
+# HDR/WCG（只验证信号链；面板颜色不对，验证完关闭）
+ssh root@10.42.0.1 'runuser -u mojito -- env XDG_RUNTIME_DIR=/run/user/1000 \
+  WAYLAND_DISPLAY=wayland-1 kscreen-doctor -o | \
+  grep -E "HDR:|Wide Color Gamut|Color resolution"'
+# 期望 HDR: disabled（不是 incapable）、Color resolution range [8; 10]
+ssh root@10.42.0.1 'drm_info 2>/dev/null | grep -E "max bpc|Colorspace|HDR_OUTPUT_METADATA"'
+# 期望三个属性都存在；HDR 关闭时 Colorspace=Default
+# 可选信号链检查：kscreen-doctor output.DSI-1.hdr.enable
+# output.DSI-1.wcg.enable 后应为 Colorspace=BT2020_RGB、max bpc=10、
+# PQ metadata，但画面惨白；随后立即 disable。
+
 # Android dumpsys sensorservice 为准：有 accel/gyro/light/proximity/step，
-# 没有磁力计/指南针；gyro 和 step 在 Linux 侧尚未接入。
+# 没有磁力计/指南针。
 
 # 双启动
 # 默认 Android；重启，3s 选择页按音量下+电源 → Fedora
 ```
 
+## 2026-12-12 非破坏性复现（HDR/传感器状态）
+
+从 `759ead12e` 干净 worktree 重跑，不改设备分区/root：
+
+- 补丁顺序：`commits/0001..0003` → `y900-linux-working.patch` →
+  `seamless-refresh.patch` → `untracked/` 全部文件 →
+  `touch-144-irq-falling.patch` → `hdr-wcg.patch`；全部
+  `git apply --check` 通过。
+- initramfs：用 `repro/configs/mojito_ramlinux_initramfs.py` +
+  YARP v7 镜像重建，**9,266,636 B，sha256 `30f5c658…`，与作者机逐字节
+  一致**。
+- dtb 133,568 B（大小一致；哈希 `43ae2b64…` 与作者机不同，构建路径/
+  顺序差异）。
+- Image **38,881,792 B**；UKI **39,014,400 B**（stub 131,584 B，
+  direct-entry 自检通过；哈希与作者机不同，非 bit-reproducible）。
+- modules：`make modules` 成功；`msm.ko` **2,098,024 B，
+  sha256 `c571cb16…`，与设备上正在运行的模块逐字节一致**
+  （模块层 bit-reproducible；设备无需重装即可确认）。
+- 干净 `.config` 与作者机 `.config` 只差 `CONFIG_INITRAMFS_SOURCE`
+  的临时路径。
+- Fedora 配置包：解包后 39 个文件与设备 `/etc`/`/usr/local` 逐文件
+  sha256 一致；本轮发现并修正设备上两处漂移（iio retry drop-in 曾为
+  空文件、`mojito-boot-fixes.service` 是旧版），修正后 39/39 一致。
+- 运行态：`mojito-hexagonrpcd`/`iio-sensor-proxy`/`mojito-sensors`
+  均 active；gyro 三轴有值；`StepCount` 17（含实走 16）；
+  `kscreen-doctor` 报 `HDR: disabled`（不是 incapable），
+  `max bpc=10`、`Colorspace` 枚举含 BT2020、HDR metadata blob 为 0；
+  运行中的 msm.ko 即上述 bit-identical 的 `c571cb16…`。
+- **未做**：Fedora root 从零重装、128G shrink、刷写/双启动复验；
+  这些是破坏性步骤，需要清空设备或第二台设备。按复现者自行承担
+  数据丢失风险处理。
+
 ## clean-room（2026-12-07 已跑 kernel/UKI/ESP + UEFI，未跑 Fedora）
 
 - 干净目录 + 公开 repro；y900 基底 `759ead12e`；3 个 commit +
-  `y900-linux-working.patch` + `repro/kernel/untracked/` 全部未跟踪源；
+  `y900-linux-working.patch` + `seamless-refresh.patch` +
+  `touch-144-irq-falling.patch` + `hdr-wcg.patch` +
+  `repro/kernel/untracked/` 全部未跟踪源；
   initramfs 9,266,636 B；Image 38,881,792 B；UKI 39,014,400 B；
   ESP 1 GiB（FAT 4K）。
 - 结果：**构建成功**；Image sha256 `b05b0c29…`（2026-12-08 补 zram 后

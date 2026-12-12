@@ -1,6 +1,6 @@
 # TB522FU（mojito）完整复现指南
 
-_最后同步：2026-12-11。这是本项目的构建/刷写/验证总清单。硬件细节见
+_最后同步：2026-12-12。这是本项目的构建/刷写/验证总清单。硬件细节见
 [`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与
 [`../README.md`](../README.md)。_
 
@@ -11,6 +11,8 @@ _最后同步：2026-12-11。这是本项目的构建/刷写/验证总清单。�
 > 此前“实测清零”的警告已撤回。该工具没有安全证明，保留 Android
 > 数据者请先做完整块级备份。详见
 > [`../docs/警告-128G-userdata-风险.md`](../docs/警告-128G-userdata-风险.md)。
+> **本指南按“复现者已知悉并自行承担数据丢失风险”编写**；作者不为
+> shrink 的安全性背书，也不会再为它做额外防护。
 
 本机（作者设备）已经验证：Android + UEFI 双启动、Fedora 45 128G
 root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
@@ -90,6 +92,7 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 | y900 工作区改动 | `repro/kernel/y900-linux-working.patch` | 127 files, 5996+ |
 | y900 无缝刷新 | `repro/kernel/seamless-refresh.patch` | 30/60/90/120/144 async DSI timing |
 | 144 触摸 IRQ | `repro/kernel/touch-144-irq-falling.patch` | falling IRQ 修复 144 风暴 |
+| HDR/WCG | `repro/kernel/hdr-wcg.patch` | post-reset DSI props + 面板合成 EDID；信号通、面板色彩惨白 |
 | Iris 视频硬解 | `repro/iris/` | overlay 模块源；固件从自己 vendor 提取 |
 | NT36536 驱动 | `repro/kernel/nt36536/` | 未跟踪源文件 |
 | tb522fu-debian | `sources/uefi_ref/tb522fu-debian` | `e77aeae` |
@@ -173,7 +176,12 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
    漏一个 dtb/模块就编不过（2026-12-07 clean-room 实际踩到 camera.dtsi）。
    **最后**应用 `repro/kernel/touch-144-irq-falling.patch`（触摸 IRQ 改
    falling、checksum 改为告警）；它修改 `nt36536.c`/`nt36536.h` 和 y900 DTS，
-   必须在 untracked 触摸源放回之后再应用。
+   必须在 untracked 触摸源放回之后再应用。触摸补丁之后应用
+   `repro/kernel/hdr-wcg.patch`（只改 `msm_kms.c`）：在
+   `drm_mode_config_reset()` 后给 DSI 挂 `max bpc`/`Colorspace`/
+   `HDR_OUTPUT_METADATA`，并给无 EDID 的内屏补合成 EDID。**注意**：
+   KWin 会因此报 HDR/WCG capable 并可开启，但面板/DPU 没有 HDR 色彩
+   处理，开启后画面惨白；默认保持关闭，等 OEM 开放面板 HDR 序列。
    视频硬解（Iris）不在上述内核 patch 中：按 `repro/iris/README.md` 单独
    构建运行时 overlay 模块，并从**自己的** vendor 分区提取
    `vpu35_p4.mbn`；固件不随仓库分发。
@@ -250,11 +258,31 @@ detector/counter；**没有磁力计/指南针**（平板）。按
    `/usr/libexec/iio-sensor-proxy`；
 3. 安装 `sensors/81-mojito-ssc-accel.rules`、`mojito-hexagonrpcd.service`
    和 iio retry drop-in；
-4. 用 `sensors/extract-sensor-files.sh` 从自己的 super/persist 提取
+4. 安装 gyro/计步 D-Bus 服务：`mojito-sensors.py` →
+   `/usr/local/sbin/mojito-sensors`，`mojito-sensorsctl.py` →
+   `/usr/local/bin/mojito-sensorsctl`，`org.mojito.Sensors.conf` →
+   `/etc/dbus-1/system.d/`，`org.mojito.Sensors.service` →
+   `/usr/share/dbus-1/system-services/`，`mojito-sensors.service` →
+   `/etc/systemd/system/`，然后 `enable --now`。它直连 libssc，提供
+   `HasGyroscope/GyroscopeX/Y/Z` 和 `StepCount/StepCountChanged`；
+   `StepCount` 是本地加速度峰值检测（实走 16 步计 16），持久化在
+   `/var/lib/mojito/steps`；
+5. 用 `sensors/extract-sensor-files.sh` 从自己的 super/persist 提取
    vendor 配置和 registry（厂商数据，不随仓库分发）；
-5. 重启 Fedora（SSC 需要干净启动）。
+6. 重启 Fedora（SSC 需要干净启动）。
 
 `hw_platform` 默认 MTP；若 accel/rotv 不出现，试 QRD 后重启两个服务。
+
+## 6.8 HDR / WCG
+
+按 §6 应用 `hdr-wcg.patch` 后，KWin 6.8.4 会把 DSI 判为 HDR/WCG
+capable，可开 10bpc/BT2020/PQ；`drm_info` 应显示 `max bpc=10`、
+`Colorspace=BT2020_RGB` 和 PQ HDR metadata。**但面板/DPU 仍按 SDR
+gamma 解释 PQ，开启后画面惨白**；这不是 EDID/KWin 参数能修的，需要
+厂商面板 HDR 序列或 DPU 色彩管理（等 OEM 开源）。默认关闭 HDR/WCG，
+SDR 下 KWin 会把 HDR 内容正常 tone-map。开启只用于验证信号链，不要
+作为可用 HDR 宣称。EDID 的 DTD 是 1080p60 占位（面板真实 pixel clock
+1.4346 GHz 超出 EDID 字段），KWin 不从 EDID 取模式。
 
 ## 7. Fedora root 与 128G
 
@@ -269,7 +297,7 @@ detector/counter；**没有磁力计/指南针**（平板）。按
    `systemctl enable mojito-boot-fixes.service`。不要启用 120s timer：
    它会在图形会话起来后重启 logind，`Relogin=true` 会再开一个 autologin
    落到 tty2，抢走 VT/DRM，屏幕变成启动控制台。
-2. 128G：
+2. 128G（按复现者自行承担数据丢失风险处理）：
    - **⚠️ 风险（2026-12-08 复查）**：这个 f2fs partial-shrink 是 WIP。
      作者机复查**未发现**可归因的数据损坏：此前列出的搜狗“13 个文件”
      实为 12 个空 MMKV 库（加 1 个非零词典），模块 `module.prop` 是
@@ -325,11 +353,20 @@ detector/counter；**没有磁力计/指南针**（平板）。按
   `LIBCAMERA_LOG_LEVELS=IPASoft:DEBUG cam ...` 应显示 `gain 1-15.5`；
   若显示 `gain 16-248` 或 “Failed to create camera sensor helper”，
   按 `repro/camera/README.md` 安装 OV02B10 helper。
-- 传感器：`systemctl is-active mojito-hexagonrpcd iio-sensor-proxy`；
-  `busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy
-  net.hadess.SensorProxy HasAccelerometer` = true；`LightLevel` 非 0；
-  `HasProximity` = true；`monitor-sensor` 在翻转设备时打印 orientation
-  changed（初始可能是 `undefined`，第一次方向变化后才更新）。
+- 传感器：`systemctl is-active mojito-hexagonrpcd iio-sensor-proxy
+  mojito-sensors`；`busctl get-property net.hadess.SensorProxy
+  /net/hadess/SensorProxy net.hadess.SensorProxy HasAccelerometer` = true；
+  `LightLevel` 非 0；`HasProximity` = true；`monitor-sensor` 在翻转设备时
+  打印 orientation changed（初始可能是 `undefined`，第一次方向变化后才
+  更新）。`mojito-sensorsctl` 的 `HasGyroscope` = true、`GyroscopeX/Y/Z`
+  有数值；拿起设备走十余步，`StepCount` 应从 0 增长并保持（作者机
+  16/16）；`journalctl -u mojito-sensors -b` 无报错。
+- HDR/WCG（仅信号链，不是可用 HDR）：`kscreen-doctor -o` 应显示
+  `HDR: disabled`（而非 `incapable`）、`Color resolution ... [8; 10]`；
+  `drm_info` 的 DSI connector 有 `max bpc`、`Colorspace`、
+  `HDR_OUTPUT_METADATA`。开启 HDR/WCG 后 `drm_info` 应为
+  `max bpc=10`、`Colorspace=BT2020_RGB`、PQ metadata；但画面惨白，
+  验证完必须关闭。
 - `verify/README.md` 有完整清单/哈希。
 
 ## 10. 已知坑（逐条）
@@ -395,7 +432,17 @@ detector/counter；**没有磁力计/指南针**（平板）。按
     iio 3.9 的 claim 竞争需要 `iio-sensor-proxy-ssc-claim.patch`；
     vendor `sensors/config` 和 persist registry 不随仓库分发；SSC 需要
     干净重启。`AccelerometerOrientation` 初始可能是 `undefined`，翻转
-    一次后才更新。
+    一次后才更新。gyro/计步不在 iio 里，走 `mojito-sensors` D-Bus
+    服务；若 `HasGyroscope=false`，检查 `GI_TYPELIB_PATH` 是否指向
+    `/usr/local/lib64/girepository-1.0`。
+
+19. **HDR 属性并不等于可用 HDR**：`hdr-wcg.patch` 必须把属性挂在
+    `drm_mode_config_reset()` 之后。放在 `msm_dsi_manager_connector_init()`
+    里会因 bridge connector `state == NULL` 空指针，`oops=panic` 直接
+    硬复位；DSI 也没有 `colorspace_property`，要先
+    `drm_mode_create_dp_colorspace_property()`。补完后 KWin 可开
+    HDR/WCG、DRM 状态也正确，但这块面板没有 HDR gamma/色域处理，
+    画面会惨白；默认关闭。等 OEM 开源面板序列前不要把它当可用功能。
 
 ## 11. 回滚
 
@@ -418,15 +465,25 @@ detector/counter；**没有磁力计/指南针**（平板）。按
 - 作者的 `private/` 与记忆；本目录的 `repro/` 是唯一可公开的构建
   材料。
 
-## 13. Clean-room 检查表（2026-12-08：部分执行）
+## 13. Clean-room 检查表（2026-12-12：非破坏性部分重跑）
 
 - [x] 干净目录 checkout 本仓 + 按 §4 取全部 pin。
 - [x] 按 §3 从自己的设备 dump 必要素材（uefi_a、xbl-config、FDT、触摸固件）。
 - [x] §5 UEFI FD/APP；尺寸一致，作者机同树 FD 与出货只差 7 字节日期/时间。
 - [x] §6 Image/UKI/ESP；Image 38,881,792 B、UKI 39,014,400 B、ESP 1 GiB；
       哈希因时间戳/绝对路径不同（非 bit-identical）。
+- [x] §6 干净树应用 `commits/0001..0003` + working + seamless +
+      untracked + touch + hdr-wcg 全部通过；initramfs 重建
+      9,266,636 B / `30f5c658…`，与作者机逐字节一致；干净 `.config`
+      与作者机只差 `CONFIG_INITRAMFS_SOURCE` 路径；dtb 大小一致
+      （133,568 B，哈希不同）；`make modules` 后 `msm.ko`
+      2,098,024 B / `c571cb16…`，与设备运行模块逐字节一致。
 - [x] 音频 m4 重建与出货逐字节一致（`87ab7a2b…`）；zram fragment 已补。
-- [ ] §7 Fedora root + 128G（需要清空设备或第二台设备）。
+- [x] Fedora 配置包解包后 39 个文件与设备 `/etc`/`/usr/local` 逐文件
+      sha256 一致（本轮修正了设备上两处漂移）；sensor/HDR 运行态检查
+      通过（HDR 只验证 capable/属性，颜色问题见 §6.8）。
+- [ ] §7 Fedora root + 128G（需要清空设备或第二台设备；shrink 风险由
+      复现者自行承担）。
 - [ ] §8 刷写 + 双启动的 clean-room 实机复验。
 - [ ] 外设（Wi-Fi/蓝牙/音频/GPU）与 10.6 s 开机的运行时复验。
 - [x] 结果写进 `verify/README.md`；对外只宣称“构建/尺寸可复现”，

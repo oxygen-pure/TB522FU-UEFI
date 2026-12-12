@@ -1,0 +1,18 @@
+--- a/src/libcamera/stream.cpp
++++ b/src/libcamera/stream.cpp
+@@ -222,6 +222,15 @@
+ 		for (const Size &size : rangeDiscreteSizes)
+ 			if (limit.contains(size))
+ 				sizes.push_back(size);
++
++		/*
++		 * The range maximum may not be in the common-resolution list
++		 * (for example the software ISP outputs 1592x1200 after its
++		 * debayer border).  Expose it so clients can request the real
++		 * maximum supported size.
++		 */
++		if (sizes.empty() || sizes.back() != limit.max)
++			sizes.push_back(limit.max);
+ 	}
+ 
+ 	std::sort(sizes.begin(), sizes.end());

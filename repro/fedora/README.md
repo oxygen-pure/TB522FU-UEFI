@@ -108,13 +108,15 @@ OV02B10 已经在主线上工作，应用层走 libcamera 的 `simple` pipeline 
 - `cam -c1 -C1 --file=/tmp/cam.ppm` → 1592×1200 ABGR8888，~32 fps；
 - WirePlumber 出现 `media.class=Video/Source`、
   `node.description="Built-in Back Camera"`；
-- `pipewiresrc` → PNG，640×480/1280×720 已验证。
-- **AE helper**：libcamera 0.7.2 没有 `ov02b10` helper，soft IPA 会把
-  增益寄存器 16 当成 16×，画面严重欠曝；按
-  [`../camera/README.md`](../camera/README.md) 构建/安装
-  `CameraSensorHelperOv02b10`（gain=code/16，black=4096），AGC 日志应变为
-  `gain 1-15.5`。只替换 `ipa_soft_simple.so`；`dnf update libcamera`
-  后需重装。
+- `pipewiresrc` → PNG，640×480/1280×720/1592×1200 已验证
+  （1592 需 `../camera/` 的 range-max 补丁）。
+- **AE helper + 全分辨率**：libcamera 0.7.2 没有 `ov02b10` helper，soft
+  IPA 会把增益寄存器 16 当成 16×，画面严重欠曝；同时它的常见分辨率表不含
+  软件 ISP 的真实上限 1592×1200。按
+  [`../camera/README.md`](../camera/README.md) 应用两个 libcamera 补丁并
+  构建/安装（`libcamera.so` + `/usr/local` 下的 IPA/tuning），AGC 日志应
+  变为 `gain 1-15.5`，PipeWire 应出现 `1592x1200`。`dnf update libcamera`
+  会覆盖系统 `libcamera.so`，升级后需重装。
 
 ### 依赖/安装
 
@@ -199,7 +201,9 @@ libcamera 会先尝试 `reserved` CMA heap；把它开放给用户会 4 个
 - 没有 `ov02b10.yaml` 标定（CCM/ALSC/AWB），软件 ISP 回退到
   `uncalibrated.yaml`；AE 已由 [`../camera/README.md`](../camera/README.md)
   的 helper 修正，色彩/噪声仍是默认值。
-- PipeWire 插件只接受 640×480/1280×720（1592×1200/1600×1200 被拒）。
+- 软件 ISP 的真实上限是 1592×1200（debayer 左右各留 4 像素边界）；
+  range-max 补丁后 PipeWire 可出该尺寸。1600×1200 需要牺牲边缘插值，
+  不是真实全分辨率。
 
 ## 时间 / RTC（2026-12-11 实测）
 

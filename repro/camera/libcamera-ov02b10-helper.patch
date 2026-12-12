@@ -1,0 +1,21 @@
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -851,6 +851,18 @@
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("vd56g3", CameraSensorHelperVd56g3)
+ 
++class CameraSensorHelperOv02b10 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperOv02b10()
++	{
++		/* From dark frame measurement: 0x40 at 10 bits. */
++		blackLevel_ = 4096;
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 16 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("ov02b10", CameraSensorHelperOv02b10)
++
+ #endif /* __DOXYGEN__ */
+ 
+ } /* namespace ipa */

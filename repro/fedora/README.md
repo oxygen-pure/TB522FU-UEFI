@@ -109,6 +109,12 @@ OV02B10 已经在主线上工作，应用层走 libcamera 的 `simple` pipeline 
 - WirePlumber 出现 `media.class=Video/Source`、
   `node.description="Built-in Back Camera"`；
 - `pipewiresrc` → PNG，640×480/1280×720 已验证。
+- **AE helper**：libcamera 0.7.2 没有 `ov02b10` helper，soft IPA 会把
+  增益寄存器 16 当成 16×，画面严重欠曝；按
+  [`../camera/README.md`](../camera/README.md) 构建/安装
+  `CameraSensorHelperOv02b10`（gain=code/16，black=4096），AGC 日志应变为
+  `gain 1-15.5`。只替换 `ipa_soft_simple.so`；`dnf update libcamera`
+  后需重装。
 
 ### 依赖/安装
 
@@ -190,8 +196,9 @@ libcamera 会先尝试 `reserved` CMA heap；把它开放给用户会 4 个
   格式不匹配会 `EPIPE`。raw 用 `v4l2-ctl` 直接抓 `pBAA`。
 - CSID 980 没有 plain-packing；清 `RDI_CFG1_PACKING_FORMAT_MIPI`
   走 `_2X8_PADHI_LE`/BG10 实测空帧/卡流。
-- 没有 `ov02b10.yaml` 标定/3A，软件 ISP 回退到
-  `uncalibrated.yaml`；色彩/曝光是默认值。
+- 没有 `ov02b10.yaml` 标定（CCM/ALSC/AWB），软件 ISP 回退到
+  `uncalibrated.yaml`；AE 已由 [`../camera/README.md`](../camera/README.md)
+  的 helper 修正，色彩/噪声仍是默认值。
 - PipeWire 插件只接受 640×480/1280×720（1592×1200/1600×1200 被拒）。
 
 ## 时间 / RTC（2026-12-11 实测）

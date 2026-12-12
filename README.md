@@ -19,52 +19,49 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 > compatible 保留原名：它们是上游 API/硬件契约，改动会破坏 Linux 启动、
 > 面板/RTC 匹配和后续与 SunUEFI 同步。
 
-## 目前可用
+## 目前状态
 
-- 3840×2560 显示继承（直接用 ABL 初始化好的屏幕，不重新初始化）
-- **刷新率 30/60/90/120/144**：KDE 设置里可切；refresh-only commit 走
-  seamless async DSI timing，不关 panel/link；5 档显示与触控均已实机验证。
-- **视频编解码（Iris）**：`/dev/video15` 解码 H.264/HEVC/VP9/AV1，
-  `/dev/video16` 编码 H.264/HEVC，实机 testsrc 均验证（`iris_driver`）。
-  节点在 DTS 里仍是 `disabled`，当前靠 `repro/iris/` 的运行时 overlay +
-  从自己 vendor 提取的 `vpu35_p4.mbn` 启用；VA-API/浏览器集成未测。
-- **相机（OV02B10）**：libcamera simple pipeline + 软件 ISP 已出帧
-  （`cam` 1592×1200 ABGR8888，~32 fps）；PipeWire 暴露
-  “Built-in Back Camera”，GStreamer `pipewiresrc` 640×480/1280×720/
-  1592×1200 已验证（1592 需 `repro/camera/` 的 range-max 补丁）。
-  把设备抬起后实拍键盘/桌面可见；AE helper 已补（gain 1-15.5，均值
-  从约 20 升到约 46），画面仍偏暗/偏糊，标定未做。
-  依赖 `system_heap` 与 dma-heap 权限，配置见
-  [`repro/fedora/`](repro/fedora/)，AE/全分辨率补丁与构建见
-  [`repro/camera/`](repro/camera/)；GStreamer `v4l2src` 不支持 packed
-  `pBAA`，raw 抓帧用 `v4l2-ctl`；`ov02b10.yaml` 标定仍未做。
-- **传感器（SSC）**：加速度/方向 + 环境光 + 接近（proximity）实机可用
-  （iio-sensor-proxy 3.9 SSC 后端 + libssc + hexagonrpcd；翻转时
-  orientation 会变化，光感约 20–45 lux）。gyro 和计步由
-  `org.mojito.Sensors` D-Bus 服务暴露（实走 16 步计 16；计步为本地
-  峰值检测）。**没有磁力计/指南针（平板）**。步骤与补丁见
-  [`repro/sensors/`](repro/sensors/)。
-- 原厂 Foundation 18 个 DXE 驱动，含 SCMI 时钟链
-- 音量键 / 电源键（SPMI 直读，不依赖驱动）
-- SimpleInit 中文菜单
-- 触摸屏（Novatek NT36536E，GENI SPI + GPI DMA），菜单可直接用手指操作
-- UEFI 内 USB fastboot（主机看到 `SunUEFI-mojito`）和 UFS/GPT 读写
-- 固件日志：`fastboot oem ramlog` + `fastboot get_staged`
-- **已装 Linux**：ESP（`sunuefi_esp`）上的标准 UKI 经 systemd-stub direct
-  entry 启动主线内核（Fedora 45 实测），16 GB 标称 / 13.8 GiB 可用内存、
-  USB-NCM/SSH root shell、KDE Plasma、Wi-Fi、蓝牙、六扬声器、触控笔与
-  Adreno GPU 渲染均工作；zram + 服务调优后冷启动到桌面约 **10.6 秒**；
-  **Android/UEFI 双启动已实机验证**；Linux 根文件系统 **128G**（btrfs 两设备：
-  32G + 96G，扩容步骤与**WIP 风险/复查**见
-  [docs/警告-128G-userdata-风险.md](docs/警告-128G-userdata-风险.md)）；详见
-  [docs/实验8-已装Linux.md](docs/实验8-已装Linux.md)。
-- **公开复现包**：[`repro/`](repro/) 汇总内核补丁/未跟踪源、UEFI probe 骨架与
-  上机补丁、音频 m4、相机 libcamera IPA helper、Fedora `/etc` 子集、
-  验证清单与完整 runbook。
-- **硬件能力矩阵**：[docs/硬件能力矩阵.md](docs/硬件能力矩阵.md) 逐项列出
-  设备实际硬件、Fedora 已发挥/未发挥/未验证（相机应用层、传感器、
-  144Hz/HDR、视频硬解、NPU、haptics、USB host/OTG、SD、suspend/DPMS、
-  RTC 等）。
+日常桌面已经可用：显示/触摸、UEFI 菜单、Fedora 启动与双启动、GPU、
+Wi-Fi/蓝牙、六扬声器、USB 设备模式。相机、传感器、视频硬解是部分可用；
+HDR 色彩、suspend、NPU、USB host 未完成。逐项证据和“未验证”项见
+[硬件能力矩阵](docs/硬件能力矩阵.md)。
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| 显示 | ✅ | 3840×2560，30/60/90/120/144 Hz 无缝切换，10-bit |
+| 触摸 | ✅ | NT36536E，四角标定；144 Hz 下 IRQ 已改 falling |
+| 触控笔 | ⚠️ | 基本可用；长期压感/倾斜精度未验证 |
+| UEFI 菜单/输入 | ✅ | SimpleInit 中文菜单，触屏 + 音量/电源键；USB fastboot、UFS/GPT |
+| UEFI 基础 | ✅ | 原厂 Foundation 18 个 DXE 驱动（含 SCMI 时钟链）；音量/电源键 SPMI 直读 |
+| UEFI 调试 | ✅ | `fastboot oem ramlog` + `fastboot get_staged` |
+| Linux 启动 | ✅ | ESP UKI direct entry，Fedora 45 + KDE；16 GB 标称 / 13.8 GiB 可用；冷启动约 10.6 s |
+| 根文件系统 | ✅ | 128G btrfs（32G + 96G 两设备）；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
+| 双启动 | ✅ | 默认 Android；音量下+电源进 Fedora；`boot_a` 写入只走 EDL |
+| GPU | ✅ | Adreno 830，freedreno/KWin |
+| Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
+| 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |
+| USB 设备模式 | ✅ | NCM + SSH root shell |
+| 相机 | ⚠️ | libcamera/PipeWire 1592×1200，AE 已修；未标定，偏暗/偏糊 |
+| 传感器 | ⚠️ | accel/方向/光感/proximity + gyro/计步 D-Bus；无指南针，未标定 |
+| 视频编解码 | ⚠️ | Iris 解 H.264/HEVC/VP9/AV1、编 H.264/HEVC；需 overlay + 自有固件，VA-API 未接 |
+| USB host / DP alt | ❓ | 端口和驱动在位，未接外设/显示器验证 |
+
+### 尚未完成 / 挂起
+
+- **HDR/WCG**：信号链可开（10 bpc/BT2020/PQ），但面板/DPU 没有 HDR
+  色彩处理，画面惨白；默认关闭，等 OEM 面板 HDR 序列。
+- **suspend / DPMS**：s2idle/deep 会睡死，DPMS off/on 可能黑屏/花屏；
+  作者机用安全电源策略规避。
+- **NPU**：CDSP 在 DTS 里 `disabled`，vendor QNN/HTP 是 Android bionic。
+- **USB host / DP alt、microSD、磁吸键盘**：缺外设/硬件，未验证。
+- **相机/传感器标定**：`ov02b10.yaml` 和传感器标定未做。
+- **RTC / 充电**：PMIC RTC 对 AP 只读（NTP + fake-hwclock）；电量可读，
+  PD 快充未专项验证。
+
+详细证据、哈希和逐项“未验证”列表见
+[`docs/硬件能力矩阵.md`](docs/硬件能力矩阵.md)；
+构建/刷写/复现见 [`repro/REPRODUCE.md`](repro/REPRODUCE.md)，
+安装记录见 [`docs/实验8-已装Linux.md`](docs/实验8-已装Linux.md)。
 
 ## 复现包与 clean-room 状态（2026-12-12）
 

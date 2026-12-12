@@ -239,7 +239,10 @@ UKI；`dnf update libcamera` 后需重装。验证：AGC 日志应为
 
 传感器走 ADSP 的 SSC：QRTR service 400 → `hexagonrpcd`（HexagonFS，
 vendor `sensors/config` + persist registry）→ libssc → iio-sensor-proxy 3.9
-的 SSC 后端。按 [`sensors/README.md`](sensors/README.md)：
+的 SSC 后端。存在性以 Android `dumpsys sensorservice` 为准：ICM4X6XA
+accel/gyro、STK6B9X light、ADS610X0 ToF proximity、QTI step
+detector/counter；**没有磁力计/指南针**（平板）。按
+[`sensors/README.md`](sensors/README.md)：
 
 1. 构建/安装 libssc 0.4.4 与 hexagonrpc 0.5.0 到 `/usr/local`；
 2. 用 `-Dssc-support=enabled` 重编 iio-sensor-proxy 3.9，应用

@@ -16,9 +16,14 @@ iio-sensor-proxy (SSC backend)
 - **加速度计/方向**：`HasAccelerometer=true`，`AccelerometerOrientation`
   随设备翻转变化（例如 `bottom-up` → `left-up`），KDE 可用来自动旋转；
 - **陀螺仪**：SSC 有 `gyro`，`ssccli --sensor=gyroscope` 能读出数据；
-  iio-sensor-proxy 没有 gyro D-Bus 属性；
-- **接近（proximity）**：SSC 暴露 proximity，iio 的 `HasProximity=true`；
-- **指南针/磁力计**：SSC 没有 `mag`/`rotv` 可用，iio 报 “No compass”；
+  Android sensor list 也有 ICM4X6XA gyroscope；iio-sensor-proxy 没有
+  gyro D-Bus 属性；
+- **接近（proximity）**：SSC 暴露 ADS610X0 ToF，iio 的
+  `HasProximity=true`；
+- **指南针/磁力计**：Android sensor list 没有磁力计/指南针（平板），
+  SSC 也没有 `mag`/`rotv`，iio 报 “No compass”；
+- **计步**：Android 有 QTI `step_detector`/`pedometer`，但 libssc 和
+  iio-sensor-proxy 都没有 step counter 类/属性，Linux 侧未接入；
 - 没有做传感器标定。
 
 > vendor `sensors/config` 和 persist `registry` 是设备厂商数据，**不随仓库
@@ -183,8 +188,10 @@ monitor-sensor
 ## 6. 已知限制
 
 - 没有 `ov02b10.yaml` 之外的传感器标定；光感/加速度是 SSC 默认标定。
-- 指南针/磁力计：SSC 当前不提供 `mag`/`rotv`，iio-sensor-proxy 的
-  compass 驱动不会启用；proximity 已启用。
+- 指南针/磁力计：Android sensor list 没有这个硬件（平板），SSC 也没有
+  `mag`/`rotv`，iio compass 不会启用；proximity 已启用。
+- 计步：Android 有 QTI step detector/counter，但 libssc/iio 没有对应
+  类，Linux 侧未接入；陀螺同样只有 `ssccli`，没有 iio D-Bus 属性。
 - 陀螺仪只有 libssc 原始接口，iio-sensor-proxy 没有 gyro 属性。
 - `dnf update iio-sensor-proxy` 会覆盖 `/usr/libexec/iio-sensor-proxy`；
   升级后按第 4 节重装。`dnf update libssc` 不在 Fedora 仓库，不影响。

@@ -1,5 +1,11 @@
 # Kernel patches
 
+基底：`arkylin/y900-linux` 公共分支 `y900/m184-ctty`。推荐 checkout
+`eccf7f8cd`（已含 `759ead12e` 与 `commits/0001..0003`，不要再重复
+`git am`）；若从 `759ead12e` 开始，先应用 `commits/0001..0003`。
+`759` 距旧 origin tip `623188dd0` 有 28 个提交（19 arkylin、
+8 `Codex <codex@localhost>`、1 `y900 <y900@local>`）。
+
 应用顺序：
 
 1. `y900-linux-working.patch`（y900 板级/显示/触摸/相机/音频等主线移植）

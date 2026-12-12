@@ -7,6 +7,14 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 3 秒选择页。请求页清零时默认进 Android；把请求页 target 设为 1 可默认进 UEFI。
 可选的 128G 扩容会缩小 `userdata`，见实验 8 文档。
 
+**与 YARP 的关系**：YARP（recovery gui2）是独立产物。UEFI **不使用
+YARP 的设备树**——YARP 的 TWRP 设备树仓里没有 DTS/DTB/DTBO；UEFI 的
+运行时 FDT 是设备 stock Lenovo/ABL 快照，Linux 板级 DTS 来自
+`arkylin/y900-linux`（BSD-3-Clause）。唯一跨线使用的是 YARP v7 recovery
+镜像的 ramdisk，作为 initramfs 里 toybox/sgdisk/f2fs/e2fs/bionic 的
+二进制来源（YARP 镜像本身不随仓库分发）。来源与许可见
+[THIRD_PARTY.md §0](THIRD_PARTY.md)。
+
 > **⚠️ 128G 风险提示（2026-12-08 复查）**：128G 方案使用 f2fs
 > partial-shrink（WIP）离线缩小 `userdata`。作者机复查**未发现**可归因
 > 的数据损坏；此前“实测清零”的警告已撤回。但该工具没有安全证明，
@@ -71,14 +79,19 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 `repro/REPRODUCE.md` 是构建/刷写/验证总清单，`repro/verify/README.md` 是逐项
 打勾的清单。已做过的 clean-room：
 
-- **2026-12-12 HDR/传感器增量复现**：干净树从 `759ead12e` 按公开顺序应用
-  commit/working/seamless/untracked/touch/hdr 全部通过；initramfs 重建
-  `30f5c658…`（9,266,636 B）与作者机逐字节一致；Image 38,881,792 B、
-  UKI 39,014,400 B 尺寸一致；`msm.ko` 2,098,024 B / `c571cb16…`
-  与设备运行模块**逐字节一致**；Fedora 配置包 39 个文件与设备
-  `/etc`/`/usr/local` 逐文件一致；sensor/HDR 运行态检查通过。
-  Fedora root 从零重装/128G shrink/刷写未做（破坏性，需第二台设备或
-  接受数据丢失风险）。
+- **2026-12-12 HDR/传感器 + Fedora root 复现**：干净树从
+  `arkylin/y900-linux` 公共分支 `y900/m184-ctty` 的 `759ead12e`
+  （或 tip `eccf7f8cd`）按公开顺序应用 working/seamless/untracked/
+  touch/hdr 全部通过；initramfs 重建 `30f5c658…`（9,266,636 B）与
+  作者机逐字节一致；Image 38,881,792 B、UKI 39,014,400 B 尺寸一致；
+  `msm.ko` 2,098,024 B / `c571cb16…` 与设备运行模块**逐字节一致**；
+  Fedora 配置包 38 个常规文件 + wants 链接与设备 `/etc`/`/usr/local` 一致；
+  sensor/HDR 运行态检查通过。Fedora root 在独立 btrfs subvolume 里
+  非破坏重建（1681 RPM / 约 6.3 GiB），配置包、`mojito` 用户、
+  `msm.ko` 和 libssc/hexagonrpc/iio/libcamera 四套自定义用户态均离线
+  验证（自定义二进制哈希不同，非 bit-identical）。128G shrink、覆盖式
+  root 重装和刷写/双启动复验未做（破坏性，需第二台设备或接受数据
+  丢失风险）。
 
 - **内核 / initramfs / UKI / ESP**：干净树从 pin 重建成功，尺寸一致
   （Image 38,881,792 B、UKI 39,014,400 B、ESP 1 GiB）；哈希因构建时间戳/

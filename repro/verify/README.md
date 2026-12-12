@@ -125,21 +125,33 @@ ssh root@10.42.0.1 'drm_info 2>/dev/null | grep -E "max bpc|Colorspace|HDR_OUTPU
   （模块层 bit-reproducible；设备无需重装即可确认）。
 - 干净 `.config` 与作者机 `.config` 只差 `CONFIG_INITRAMFS_SOURCE`
   的临时路径。
-- Fedora 配置包：解包后 39 个文件与设备 `/etc`/`/usr/local` 逐文件
-  sha256 一致；本轮发现并修正设备上两处漂移（iio retry drop-in 曾为
-  空文件、`mojito-boot-fixes.service` 是旧版），修正后 39/39 一致。
+- Fedora 配置包：解包后 38 个常规文件与设备 `/etc`/`/usr/local` 逐文件
+  sha256 一致，3 个 wants 链接目标一致；本轮发现并修正设备上两处漂移
+  （iio retry drop-in 曾为空文件、`mojito-boot-fixes.service` 是旧版），
+  修正后全部一致。
 - 运行态：`mojito-hexagonrpcd`/`iio-sensor-proxy`/`mojito-sensors`
   均 active；gyro 三轴有值；`StepCount` 17（含实走 16）；
   `kscreen-doctor` 报 `HDR: disabled`（不是 incapable），
   `max bpc=10`、`Colorspace` 枚举含 BT2020、HDR metadata blob 为 0；
   运行中的 msm.ko 即上述 bit-identical 的 `c571cb16…`。
-- **未做**：Fedora root 从零重装、128G shrink、刷写/双启动复验；
+- Fedora root（非破坏，2026-12-12）：现有 btrfs 上新建
+  `/repro-fedora-45` subvolume，按 `fedora/packages.txt` 用 dnf
+  `--installroot` 重建 **1681 RPM / 约 6.3 GiB**；创建 `mojito`
+  (uid/gid 1000, wheel/video/audio/input/render)、应用配置包、
+  `make modules_install`（`msm.ko` `c571cb16…`），并在该 root 内重建
+  libssc 0.4.4、hexagonrpc 0.5.0、iio-sensor-proxy 3.9（claim 补丁）、
+  libcamera 0.7.2（两个补丁，IPA 含 `CameraSensorHelperOv02b10`）。
+  `systemctl --root` 显示三个 mojito/iio 服务 enabled；配置包关键文件
+  与当前 root 哈希一致。**未改启动项、未启动这份 root**；自定义用户态
+  版本一致但哈希不同（构建路径/时间戳），不是 bit-identical。
+- **未做**：128G shrink、覆盖式 Fedora root 重装、刷写/双启动复验；
   这些是破坏性步骤，需要清空设备或第二台设备。按复现者自行承担
   数据丢失风险处理。
 
-## clean-room（2026-12-07 已跑 kernel/UKI/ESP + UEFI，未跑 Fedora）
+## 历史 clean-room（2026-12-07 已跑 kernel/UKI/ESP + UEFI）
 
-- 干净目录 + 公开 repro；y900 基底 `759ead12e`；3 个 commit +
+- 干净目录 + 公开 repro；y900 分支 `y900/m184-ctty`：`759ead12e` +
+  `commits/0001..0003`（等价 tip `eccf7f8cd`）+
   `y900-linux-working.patch` + `seamless-refresh.patch` +
   `touch-144-irq-falling.patch` + `hdr-wcg.patch` +
   `repro/kernel/untracked/` 全部未跟踪源；

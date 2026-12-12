@@ -81,6 +81,8 @@ ssh root@10.42.0.1 'timeout 5 monitor-sensor 2>&1 | head -6'
 # 期望两个服务 active；HasAccelerometer=true；LightLevel 非 0；
 # HasProximity=true；monitor-sensor 有 accelerometer + ambient light。
 # 翻转设备后 AccelerometerOrientation 会变化（初始可能 undefined）。
+# Android dumpsys sensorservice 为准：有 accel/gyro/light/proximity/step，
+# 没有磁力计/指南针；gyro 和 step 在 Linux 侧尚未接入。
 
 # 双启动
 # 默认 Android；重启，3s 选择页按音量下+电源 → Fedora

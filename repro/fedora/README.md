@@ -239,8 +239,9 @@ busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy \
 monitor-sensor
 ```
 
-翻转设备后 `AccelerometerOrientation` 会变化；陀螺只有 `ssccli`
-原始接口，指南针/磁力计/计步未暴露。
+翻转设备后 `AccelerometerOrientation` 会变化；Android sensor list 确认
+有 gyro 和计步，但 Linux 侧 gyro 只有 `ssccli`、计步未接入；平板没有
+磁力计/指南针。
 
 ## 时间 / RTC（2026-12-11 实测）
 

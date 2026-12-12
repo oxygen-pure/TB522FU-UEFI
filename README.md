@@ -40,8 +40,9 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
   `pBAA`，raw 抓帧用 `v4l2-ctl`；`ov02b10.yaml` 标定仍未做。
 - **传感器（SSC）**：加速度/方向 + 环境光 + 接近（proximity）实机可用
   （iio-sensor-proxy 3.9 SSC 后端 + libssc + hexagonrpcd；翻转时
-  orientation 会变化，光感约 20–45 lux）；陀螺只有 `ssccli` 原始接口，
-  指南针/磁力计/计步未暴露。步骤与补丁见
+  orientation 会变化，光感约 20–45 lux）。Android sensor list 确认
+  ICM4X6XA gyro 和 QTI step counter 存在；Linux 侧 gyro 只有 `ssccli`
+  原始接口，计步未接入。**没有磁力计/指南针（平板）**。步骤与补丁见
   [`repro/sensors/`](repro/sensors/)。
 - 原厂 Foundation 18 个 DXE 驱动，含 SCMI 时钟链
 - 音量键 / 电源键（SPMI 直读，不依赖驱动）
@@ -121,7 +122,8 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   `mojito-camera.service` 用显式 `modprobe` 加载。
 - **HDR / 传感器剩余 / NPU / USB**：HDR 缺 DSI 的 `max bpc`/
   `HDR_OUTPUT_METADATA`/`Colorspace` 属性；传感器加速度/方向/光感/接近
-  已通，但陀螺只有 `ssccli` 原始接口、指南针/磁力计/计步未暴露；NPU
+  已通，Android 有 gyro/计步但 Linux 侧 gyro 仅 `ssccli`、计步未接入，
+  且没有磁力计/指南针；NPU
   （`remoteproc_cdsp` 在 DTS 里 disabled；vendor QNN/HTP 是 Android
   bionic，Fedora 无 Linux QNN 运行时）；USB host/DP alt 需要外设实测。
   详见矩阵的“大项排查”一节。

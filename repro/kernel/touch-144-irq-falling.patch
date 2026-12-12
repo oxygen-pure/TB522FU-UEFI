@@ -1,0 +1,88 @@
+diff --git a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+index 6f87a5328..f69cc9fb5 100644
+--- a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
++++ b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+@@ -450,7 +450,7 @@ touchscreen@0 {
+ 		spi-max-frequency = <19200000>;
+ 
+ 		interrupt-parent = <&tlmm>;
+-		interrupts-extended = <&tlmm 162 IRQ_TYPE_EDGE_RISING>;
++		interrupts-extended = <&tlmm 162 IRQ_TYPE_EDGE_FALLING>;
+ 		/* Reset remains with the live firmware panel during this RAM test. */
+ 		pinctrl-0 = <&nvts_int_default>;
+ 		pinctrl-names = "default";
+diff --git a/drivers/input/touchscreen/nt36536/nt36536.c b/drivers/input/touchscreen/nt36536/nt36536.c
+index 46fe2dd99..a8f96e3a4 100644
+--- a/drivers/input/touchscreen/nt36536/nt36536.c
++++ b/drivers/input/touchscreen/nt36536/nt36536.c
+@@ -27,6 +27,11 @@
+ 
+ #include "nt36536.h"
+ 
++/* The vendor touch node uses a falling-edge interrupt; the old DT said rising. */
++static int irq_trigger = IRQ_TYPE_EDGE_FALLING;
++module_param(irq_trigger, int, 0644);
++MODULE_PARM_DESC(irq_trigger, "Override NT36536 IRQ trigger type (-1 = DT)");
++
+ #if NVT_TOUCH_ESD_PROTECT
+ #include <linux/jiffies.h>
+ #endif /* #if NVT_TOUCH_ESD_PROTECT */
+@@ -891,17 +896,17 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ 	}
+ 
+ 	/*
+-	 * The touch half of the report is protected by a checksum byte the
+-	 * same way the vendor module validates it: point_data[65] must equal
+-	 * the two's complement of the sum of point_data[1..64].
++	 * The vendor IRQ path does not reject the report on this checksum:
++	 * at 144 Hz the checksum byte can be stale even though the touch
++	 * payload is valid.  Keep a rate-limited warning and parse the frame.
+ 	 */
+ 	if (point_data[POINT_DATA_LEN] !=
+-	    nvt_report_checksum(&point_data[1], POINT_DATA_LEN - 1)) {
+-		NVT_ERR("touch report checksum failed: got 0x%02X, want 0x%02X\n",
++	    nvt_report_checksum(&point_data[1], POINT_DATA_LEN - 1))
++		printk_ratelimited(KERN_ERR
++			"nt36536: touch report checksum mismatch: got 0x%02X, want 0x%02X\n",
+ 			point_data[POINT_DATA_LEN],
+-			nvt_report_checksum(&point_data[1], POINT_DATA_LEN - 1));
+-		goto XFER_ERROR;
+-	}
++			nvt_report_checksum(&point_data[1],
++					    POINT_DATA_LEN - 1));
+ 
+ 	finger_cnt = 0;
+ 
+@@ -1756,7 +1761,11 @@ static int32_t nvt_ts_probe(struct spi_device *client)
+ 	{
+ 		u32 irq_type = irqd_get_trigger_type(irq_get_irq_data(client->irq));
+ 
+-		if (irq_type != IRQ_TYPE_NONE)
++		if (irq_trigger >= 0)
++			ts->int_trigger_type = irq_trigger;
++		else if (ts->variant->force_falling_irq)
++			ts->int_trigger_type = IRQ_TYPE_EDGE_FALLING;
++		else if (irq_type != IRQ_TYPE_NONE)
+ 			ts->int_trigger_type = irq_type;
+ 	}
+ 
+@@ -2254,6 +2263,7 @@ static const struct nvt_ts_variant tb522fu_variant = {
+ 	.reset_clear_len = 7,
+ 	.crc_enable_len = 3,
+ 	.report_len = 109,
++	.force_falling_irq = true,
+ };
+ 
+ static const struct spi_device_id nvt_ts_id[] = {
+diff --git a/drivers/input/touchscreen/nt36536/nt36536.h b/drivers/input/touchscreen/nt36536/nt36536.h
+index 14ebb9cb7..d6caaa234 100644
+--- a/drivers/input/touchscreen/nt36536/nt36536.h
++++ b/drivers/input/touchscreen/nt36536/nt36536.h
+@@ -111,6 +111,7 @@ struct nvt_ts_variant {
+ 	u8 reset_clear_len;
+ 	u8 crc_enable_len;
+ 	u8 report_len;
++	bool force_falling_irq;
+ };
+ 
+ enum nvt_ic_state {

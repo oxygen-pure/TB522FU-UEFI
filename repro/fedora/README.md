@@ -81,7 +81,9 @@ AutoSuspendIdleTimeoutSec=0
   `mojito-wcn-pwrseq-early`、`mojito-wifi-coldplug`、`fake-hwclock-*`、
   `mojito-time-sync`、`tb522fu-bluetooth-address@`（模板已 mask；地址由
   root-only `qca-bdaddr.conf` 提供）、`efi.automount`/`efi.mount`
-  （masked，ESP 是 4K 扇区 FAT）、`unbound-anchor`（masked）。
+  （masked，ESP 是 4K 扇区 FAT）、`unbound-anchor`（masked）、
+  `mojito-hexagonrpcd`（SSC 文件服务）、`iio-sensor-proxy` 的 retry
+  drop-in。
 - 时区：`etc/localtime -> /usr/share/zoneinfo/Asia/Shanghai`（默认 CST）。
 - modprobe：`ath12k-debug`、`cfg80211-regdom`、`firewalld-sysctls`、
   `pwrseq-debug`、`qmi-debug`、`tuned`。
@@ -204,6 +206,39 @@ libcamera 会先尝试 `reserved` CMA heap；把它开放给用户会 4 个
 - 软件 ISP 的真实上限是 1592×1200（debayer 左右各留 4 像素边界）；
   range-max 补丁后 PipeWire 可出该尺寸。1600×1200 需要牺牲边缘插值，
   不是真实全分辨率。
+
+## 传感器（SSC，2026-12-12）
+
+加速度/方向 + 环境光已通过 ADSP SSC 工作；这不是 AP 的 IIO，而是
+QRTR service 400 → `hexagonrpcd` → libssc → iio-sensor-proxy 的 SSC 后端。
+配置包带：
+
+- `etc/systemd/system/mojito-hexagonrpcd.service`
+- `etc/udev/rules.d/81-mojito-ssc-accel.rules`
+- `etc/systemd/system/iio-sensor-proxy.service.d/10-mojito-retry.conf`
+- `etc/ld.so.conf.d/mojito-local.conf`
+
+但 libssc、hexagonrpc、带 SSC 的 iio-sensor-proxy 二进制不随包分发；
+按 [`../sensors/README.md`](../sensors/README.md) 构建/安装，再用
+[`../sensors/extract-sensor-files.sh`](../sensors/extract-sensor-files.sh)
+从自己的设备提取 vendor `sensors/config` 和 persist registry。装好后
+enable 两个服务并重启（SSC/QMI 需要干净启动）。accel 的
+`ACCEL_MOUNT_MATRIX` 也在 udev 规则里（vendor orient 的 180° 旋转，
+`0,1,0;-1,0,0;0,0,1`；原 vendor 矩阵横竖正确但上下反）。
+
+验证：
+
+```bash
+systemctl status mojito-hexagonrpcd iio-sensor-proxy
+busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy \
+  net.hadess.SensorProxy HasAccelerometer   # true
+busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy \
+  net.hadess.SensorProxy LightLevel
+monitor-sensor
+```
+
+翻转设备后 `AccelerometerOrientation` 会变化；陀螺只有 `ssccli`
+原始接口，指南针/接近/计步未暴露。
 
 ## 时间 / RTC（2026-12-11 实测）
 

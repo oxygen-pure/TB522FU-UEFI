@@ -1,0 +1,15 @@
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -525,6 +525,12 @@
+ 		if (driver_type_exists (data, driver_type)) {
+ 			SensorDevice *sensor_device = DEVICE_FOR_TYPE(driver_type);
+ 
++			/* Make sure the driver is actually polling.  On SSC devices a
++			 * client can claim before the driver's asynchronous discovery
++			 * has finished, leaving the sensor stopped even though the
++			 * refcount is non-zero.  set_polling is idempotent. */
++			driver_set_polling (sensor_device, TRUE);
++
+ 			/* No other clients for this sensor? Start it */
+ 			if (g_hash_table_size (ht) == 1) {
+ 				/* Return the dbus invocation only after we receive the first

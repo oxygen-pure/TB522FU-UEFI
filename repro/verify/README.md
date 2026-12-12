@@ -69,6 +69,17 @@ ssh root@10.42.0.1 'runuser -u mojito -- env XDG_RUNTIME_DIR=/run/user/1000 \
   | grep -E "gain 1-15.5|Failed to create camera sensor helper"'
 # 期望 gain 1-15.5；出现 Failed ... 时按 repro/camera/README.md 装 helper
 
+# 传感器（SSC）
+ssh root@10.42.0.1 'systemctl is-active mojito-hexagonrpcd iio-sensor-proxy'
+ssh root@10.42.0.1 'busctl get-property net.hadess.SensorProxy \
+  /net/hadess/SensorProxy net.hadess.SensorProxy HasAccelerometer'
+ssh root@10.42.0.1 'busctl get-property net.hadess.SensorProxy \
+  /net/hadess/SensorProxy net.hadess.SensorProxy LightLevel'
+ssh root@10.42.0.1 'timeout 5 monitor-sensor 2>&1 | head -6'
+# 期望两个服务 active；HasAccelerometer=true；LightLevel 非 0；
+# monitor-sensor 有 accelerometer + ambient light。翻转设备后
+# AccelerometerOrientation 会变化（初始可能 undefined）。
+
 # 双启动
 # 默认 Android；重启，3s 选择页按音量下+电源 → Fedora
 ```
@@ -156,6 +167,9 @@ ssh root@10.42.0.1 'runuser -u mojito -- env XDG_RUNTIME_DIR=/run/user/1000 \
       运行时复验。
 - [ ] 相机应用层（libcamera/PipeWire）clean-room 复验；当前是作者机
       实测，配置已进 `repro/fedora/fedora-configs.tar.gz`。
+- [ ] 传感器 SSC（accel/orientation/light）clean-room 复验；需要
+      libssc/hexagonrpcd 构建、带 SSC 的 iio-sensor-proxy，以及从
+      自己设备提取 vendor/persist 配置（`repro/sensors/`）。
 - [ ] Fedora root 128G、`/home`、sshd（需清空或第二台设备；
       partial-shrink 是 WIP、未证明无损，见页首提示）。
 - [ ] 双启动 + Android 数据的实机复验。

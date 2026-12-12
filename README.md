@@ -40,6 +40,7 @@ HDR 色彩、suspend、NPU、USB host 未完成。逐项证据和“未验证”
 | GPU | ✅ | Adreno 830，freedreno/KWin |
 | Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
 | 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |
+| 电池/充电 | ⚠️ | qcom-battmgr 遥测正常（电量/电压/电流/温度/循环）；PD/快充未专项验证 |
 | USB 设备模式 | ✅ | NCM + SSH root shell |
 | 相机 | ⚠️ | libcamera/PipeWire 1592×1200，AE 已修；未标定，偏暗/偏糊 |
 | 传感器 | ⚠️ | accel/方向/光感/proximity + gyro/计步 D-Bus；无指南针，未标定 |
@@ -55,8 +56,9 @@ HDR 色彩、suspend、NPU、USB host 未完成。逐项证据和“未验证”
 - **NPU**：CDSP 在 DTS 里 `disabled`，vendor QNN/HTP 是 Android bionic。
 - **USB host / DP alt、microSD、磁吸键盘**：缺外设/硬件，未验证。
 - **相机/传感器标定**：`ov02b10.yaml` 和传感器标定未做。
-- **RTC / 充电**：PMIC RTC 对 AP 只读（NTP + fake-hwclock）；电量可读，
-  PD 快充未专项验证。
+- **RTC / 充电**：PMIC RTC 对 AP 只读（NTP + fake-hwclock）；
+  `qcom-battmgr` 电量/电压/电流/温度/循环正常，USB-C/UCSI 输入可见；
+  PD/快充策略由固件处理，未专项验证。
 
 详细证据、哈希和逐项“未验证”列表见
 [`docs/硬件能力矩阵.md`](docs/硬件能力矩阵.md)；

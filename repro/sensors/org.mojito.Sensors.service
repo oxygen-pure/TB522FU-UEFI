@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.mojito.Sensors
+Exec=/usr/local/sbin/mojito-sensors
+User=root

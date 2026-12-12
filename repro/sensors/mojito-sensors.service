@@ -1,0 +1,14 @@
+[Unit]
+Description=mojito SSC gyroscope and pedometer D-Bus service
+After=mojito-hexagonrpcd.service
+Requires=mojito-hexagonrpcd.service
+
+[Service]
+Type=simple
+Environment=GI_TYPELIB_PATH=/usr/local/lib64/girepository-1.0
+ExecStart=/usr/local/sbin/mojito-sensors
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

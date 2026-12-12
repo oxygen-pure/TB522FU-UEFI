@@ -120,10 +120,12 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   色彩/噪声是默认值。GStreamer `v4l2src` 不支持 packed `pBAA`，
   应用请走 PipeWire/libcamera。相机模块被强制 cmdline 黑名单，
   `mojito-camera.service` 用显式 `modprobe` 加载。
-- **HDR / 传感器剩余 / NPU / USB**：HDR 缺 DSI 的 `max bpc`/
-  `HDR_OUTPUT_METADATA`/`Colorspace` 属性；传感器加速度/方向/光感/接近
-  已通，Android 有 gyro/计步但 Linux 侧 gyro 仅 `ssccli`、计步未接入，
-  且没有磁力计/指南针；NPU
+- **HDR 已可开 / 传感器剩余 / NPU / USB**：HDR/WCG 已补齐 DSI 的
+  `max bpc`/`HDR_OUTPUT_METADATA`/`Colorspace` 和面板 EDID，KWin 报
+  capable，开启后 DRM 状态为 10bpc/BT2020/PQ（默认关闭，画质未测量）；
+  传感器加速度/方向/光感/接近已通，gyro 和计步由 `org.mojito.Sensors`
+  D-Bus 服务暴露（计步为本地峰值检测，尚未用实际步行验证），且没有
+  磁力计/指南针；NPU
   （`remoteproc_cdsp` 在 DTS 里 disabled；vendor QNN/HTP 是 Android
   bionic，Fedora 无 Linux QNN 运行时；用户无 Linux QNN SDK，先挂起）；
   USB host/DP alt 需要外设实测。详见矩阵的“大项排查”一节。

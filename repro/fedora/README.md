@@ -83,7 +83,8 @@ AutoSuspendIdleTimeoutSec=0
   root-only `qca-bdaddr.conf` 提供）、`efi.automount`/`efi.mount`
   （masked，ESP 是 4K 扇区 FAT）、`unbound-anchor`（masked）、
   `mojito-hexagonrpcd`（SSC 文件服务）、`iio-sensor-proxy` 的 retry
-  drop-in。
+  drop-in、`mojito-sensors`（gyro/计步 D-Bus；脚本和 D-Bus 策略一并
+  打包在 `usr/local/{sbin,bin}` 与 `etc/dbus-1/system.d`）。
 - 时区：`etc/localtime -> /usr/share/zoneinfo/Asia/Shanghai`（默认 CST）。
 - modprobe：`ath12k-debug`、`cfg80211-regdom`、`firewalld-sysctls`、
   `pwrseq-debug`、`qmi-debug`、`tuned`。

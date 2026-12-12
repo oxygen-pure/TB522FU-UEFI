@@ -22,7 +22,9 @@
 
 实测：KWin 6.8.4 从 `HDR: incapable` 变为可开；开启后 `drm_info` 显示
 `max bpc=10`、`Colorspace=BT2020_RGB`、PQ/BT2020/400 nits 的 HDR
-metadata，系统稳定。默认关闭，面板实际 PQ 响应/亮度未测量。
+metadata，系统稳定。**但画面惨白**：面板/DPU 没有 HDR 色彩处理，仍按
+SDR gamma 解释 PQ；需要厂商面板 HDR 序列或 DPU 色彩管理。默认关闭，
+此时 KWin 把 HDR 内容 tone-map 到 SDR，颜色正常。
 
 `seamless-refresh.patch` 基于 `y900-linux-working.patch` 应用后的树，改动：
 

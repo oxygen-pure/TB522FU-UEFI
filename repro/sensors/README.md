@@ -24,8 +24,8 @@ iio-sensor-proxy (SSC backend)
   SSC 也没有 `mag`/`rotv`，iio 报 “No compass”；
 - **计步**：Android 有 QTI `step_detector`/`pedometer`，但 libssc 和
   iio-sensor-proxy 都没有 step counter 类/属性；`org.mojito.Sensors`
-  用加速度模长的本地峰值检测提供 `StepCount`（代码/服务已装，尚未用
-  实际步行验证）；
+  用加速度模长的本地峰值检测提供 `StepCount`。2026-12-12 实走验证：
+  连续走约 16 步，StepCount 从 0 增到 16，静止后保持 16；
 - 没有做传感器标定。
 
 > vendor `sensors/config` 和 persist `registry` 是设备厂商数据，**不随仓库
@@ -203,8 +203,9 @@ busctl get-property org.mojito.Sensors /org/mojito/Sensors \
 
 计步算法：用加速度模长减慢速重力估计得到动态分量，低于 0.30 重新
 armed，超过 1.20 且距上一步 >0.30 s 记一步；计数持久化到
-`/var/lib/mojito/steps`。**设备静止时 StepCount 为 0 是正常的；需要用
-实际步行验证阈值和误计**。服务日志：`journalctl -u mojito-sensors -b`。
+`/var/lib/mojito/steps`。2026-12-12 实走约 16 步，StepCount 0→16，
+静止后不再增长；阈值对正常步行有效，跑步/手持晃动的误计尚未测试。
+服务日志：`journalctl -u mojito-sensors -b`。
 
 ## 6. 重启并验证
 
@@ -233,7 +234,8 @@ monitor-sensor
 - 指南针/磁力计：Android sensor list 没有这个硬件（平板），SSC 也没有
   `mag`/`rotv`，iio compass 不会启用；proximity 已启用。
 - 计步：Android 有 QTI step detector/counter，但 libssc/iio 没有对应
-  类；`org.mojito.Sensors` 提供的是本地峰值检测，尚未用实际步行验证。
+  类；`org.mojito.Sensors` 提供本地峰值检测，正常步行已验证（16/16），
+  跑步/晃动误计未测。
 - 陀螺仪通过 `org.mojito.Sensors`（libssc）提供，iio-sensor-proxy 没有
   gyro 属性；没有做陀螺零偏/标定。
 - `dnf update iio-sensor-proxy` 会覆盖 `/usr/libexec/iio-sensor-proxy`；

@@ -40,9 +40,9 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
   `pBAA`，raw 抓帧用 `v4l2-ctl`；`ov02b10.yaml` 标定仍未做。
 - **传感器（SSC）**：加速度/方向 + 环境光 + 接近（proximity）实机可用
   （iio-sensor-proxy 3.9 SSC 后端 + libssc + hexagonrpcd；翻转时
-  orientation 会变化，光感约 20–45 lux）。Android sensor list 确认
-  ICM4X6XA gyro 和 QTI step counter 存在；Linux 侧 gyro 只有 `ssccli`
-  原始接口，计步未接入。**没有磁力计/指南针（平板）**。步骤与补丁见
+  orientation 会变化，光感约 20–45 lux）。gyro 和计步由
+  `org.mojito.Sensors` D-Bus 服务暴露（实走 16 步计 16；计步为本地
+  峰值检测）。**没有磁力计/指南针（平板）**。步骤与补丁见
   [`repro/sensors/`](repro/sensors/)。
 - 原厂 Foundation 18 个 DXE 驱动，含 SCMI 时钟链
 - 音量键 / 电源键（SPMI 直读，不依赖驱动）
@@ -66,10 +66,19 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
   144Hz/HDR、视频硬解、NPU、haptics、USB host/OTG、SD、suspend/DPMS、
   RTC 等）。
 
-## 复现包与 clean-room 状态（2026-12-08）
+## 复现包与 clean-room 状态（2026-12-12）
 
 `repro/REPRODUCE.md` 是构建/刷写/验证总清单，`repro/verify/README.md` 是逐项
 打勾的清单。已做过的 clean-room：
+
+- **2026-12-12 HDR/传感器增量复现**：干净树从 `759ead12e` 按公开顺序应用
+  commit/working/seamless/untracked/touch/hdr 全部通过；initramfs 重建
+  `30f5c658…`（9,266,636 B）与作者机逐字节一致；Image 38,881,792 B、
+  UKI 39,014,400 B 尺寸一致；`msm.ko` 2,098,024 B / `c571cb16…`
+  与设备运行模块**逐字节一致**；Fedora 配置包 39 个文件与设备
+  `/etc`/`/usr/local` 逐文件一致；sensor/HDR 运行态检查通过。
+  Fedora root 从零重装/128G shrink/刷写未做（破坏性，需第二台设备或
+  接受数据丢失风险）。
 
 - **内核 / initramfs / UKI / ESP**：干净树从 pin 重建成功，尺寸一致
   （Image 38,881,792 B、UKI 39,014,400 B、ESP 1 GiB）；哈希因构建时间戳/

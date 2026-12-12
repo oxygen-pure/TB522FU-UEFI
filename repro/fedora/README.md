@@ -241,8 +241,8 @@ monitor-sensor
 ```
 
 翻转设备后 `AccelerometerOrientation` 会变化；Android sensor list 确认
-有 gyro 和计步，但 Linux 侧 gyro 只有 `ssccli`、计步未接入；平板没有
-磁力计/指南针。
+有 gyro 和计步。gyro/计步由 `mojito-sensors` D-Bus 服务提供，用
+`mojito-sensorsctl` 读取（实走 16 步计 16）；平板没有磁力计/指南针。
 
 ## 时间 / RTC（2026-12-11 实测）
 

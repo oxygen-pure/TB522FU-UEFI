@@ -9,6 +9,80 @@ Fedora 45 Cloud aarch64，btrfs（`sunuefi_root`，subvol `root`）；128G 方�
 > 想保留 Android 数据的人先做完整块级备份，详见
 > [`../../docs/警告-128G-userdata-风险.md`](../../docs/警告-128G-userdata-风险.md)。
 
+## 2026-12-12 非破坏性 Fedora root 复现
+
+不缩分区、不覆盖现有 root：在现有 btrfs 上新建 subvolume，按作者机
+已装包名重建一份 Fedora 45 root，再应用本目录配置包、干净树内核模块
+和自定义用户态。作者机结果：**1681 个 RPM、约 6.3 GiB**；包版本取自
+复现当天的 Fedora 45 `fedora`/`updates`（不是逐字节同版本），
+`packages.txt` 是作者机包名清单（sha256 `d41ddb2a…`）。
+
+```bash
+# 1) 独立 subvolume；不要动 / 和现有数据
+btrfs subvolume create /repro-fedora-45
+mkdir -p /repro-fedora-45/{proc,sys,dev,run}
+mount --bind /proc /repro-fedora-45/proc
+mount --bind /sys  /repro-fedora-45/sys
+mount --bind /dev  /repro-fedora-45/dev
+mount --bind /run  /repro-fedora-45/run
+cp /etc/resolv.conf /repro-fedora-45/etc/resolv.conf
+
+# 2) 按包名安装（--skip-unavailable 跳过仓库里没有的旧包/第三方包）
+# dnf.conf 里的 proxy 若不可达，复制一份去掉 proxy；同时 unset 代理环境变量
+cp /etc/dnf/dnf.conf /tmp/dnf-noproxy.conf && sed -i '/^proxy=/d' /tmp/dnf-noproxy.conf
+env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+  dnf --config=/tmp/dnf-noproxy.conf --installroot=/repro-fedora-45 \
+  --releasever=45 --use-host-config \
+  --repo=fedora,updates,fedora-cisco-openh264 \
+  --setopt=install_weak_deps=False -y \
+  install --skip-unavailable $(cat packages.txt)
+
+# 3) 用户、配置包、内核模块
+chroot /repro-fedora-45 /usr/sbin/useradd -u 1000 -U -m \
+  -G wheel,video,audio,input,render -s /bin/bash mojito
+tar xzf fedora-configs.tar.gz -C /repro-fedora-45
+# 用干净树构建的模块；推荐直接 make modules_install INSTALL_MOD_PATH=目标
+make -C <y900-linux> O=<out> ARCH=arm64 LLVM=1 \
+  INSTALL_MOD_PATH=/repro-fedora-45 modules_install
+depmod -b /repro-fedora-45 7.3.0-tb522fu-probe01+
+```
+
+注意事项（本轮实际踩到）：
+
+- dnf 安装早期可能报 `/etc/passwd`/`/etc/group` 不存在（包顺序），
+  不影响最终安装；`useradd` 放在 dnf 之后。
+- **不要**把 `tar czf ... -C modstage .` 生成的 `./` 模块包直接以 root
+  解到目标根：`./` 会把目标 root 的属主改成打包用户，并可能用普通
+  目录覆盖 `/lib -> usr/lib` 符号链接。用 `make modules_install`，
+  或 `tar --no-same-owner` 并先确认 `/lib` 是符号链接。
+- 在宿主机上用 `systemctl --root=/repro-fedora-45 is-enabled ...`
+  检查；不要在 chroot 里再传 `--root=/repro-fedora-45`（会变成
+  目标内的 `/repro-fedora-45/repro-fedora-45`）。
+- dnf 还会装一个 Fedora 官方 `7.3.8` 内核并生成它的 initramfs；UEFI
+  Image 用的是自建的 `7.3.0-tb522fu-probe01+`，两者互不影响。
+
+验证（离线，不需要启动这份 root）：
+
+```bash
+chroot /repro-fedora-45 /usr/bin/rpm -qa | wc -l          # 1681
+chroot /repro-fedora-45 /usr/bin/rpm -q plasma-desktop kwin iio-sensor-proxy libcamera
+chroot /repro-fedora-45 /usr/bin/id mojito                 # uid=1000, video/input/render...
+systemctl --root=/repro-fedora-45 is-enabled mojito-sensors mojito-hexagonrpcd iio-sensor-proxy
+sha256sum /repro-fedora-45/usr/lib/modules/7.3.0-tb522fu-probe01+/kernel/drivers/gpu/drm/msm/msm.ko
+# 期望 c571cb16…（与作者机运行模块逐字节一致）
+```
+
+自定义用户态按 [`../sensors/README.md`](../sensors/README.md) 与
+[`../camera/README.md`](../camera/README.md) 在该 root 内构建：
+libssc 0.4.4、hexagonrpc 0.5.0、iio-sensor-proxy 3.9（claim 补丁）、
+libcamera 0.7.2（两个补丁）。本轮四者都在该 root 内编译安装成功；
+libcamera 的 `libcamera.so.0.7.2` 与两个 IPA 文件按 camera README 安装，
+IPA 里确认有 `CameraSensorHelperOv02b10`。**与作者机运行中的二进制
+哈希不同**（libssc/hexagonrpc/iio/libcamera 的构建路径、时间戳和
+编译选项不同；版本号一致），不是 bit-identical。
+**这份 root 没有改启动项、没有启动过**；启动链本身的验证见
+`../REPRODUCE.md` §8/§9。
+
 ## 2026-12-08 修复：tty2 控制台 / 重复会话
 
 作者机曾出现：开机约 2 分钟后屏幕变成启动控制台（不是桌面），KWin 还在
@@ -97,6 +171,9 @@ AutoSuspendIdleTimeoutSec=0
   `mojito_iris_overlay`。
 - NetworkManager/resolved/plasmalogin/systemd-network/udev。
 - ALSA UCM：`sm8750/TB522FU.conf`、`Qualcomm/sm8750/TB522FU/HiFi.conf`。
+- `packages.txt`：作者机 1681 个已装包名清单（sha256 `d41ddb2a…`），
+  用于非破坏性 Fedora root 重建；不含版本号，dnf 取当时的 Fedora 45
+  最新版本。
 
 **不包含**（必须由复现者自己提供）：`qca-bdaddr.conf`（蓝牙地址）、
 `99-mojito-dns.conf`（作者 LAN）、`/etc/shadow`、SSH 公钥、`/home`、

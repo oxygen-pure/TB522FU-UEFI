@@ -87,8 +87,8 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 | SunUEFI 固件补丁 | `patches/firmware/series.json` | 9 个（`apply_firmware_patches.py`） |
 | probe 骨架 | `repro/uefi/mojitoProbePkg/` | 25 个作者文件 |
 | SimpleInit 修复 | `repro/uefi/prepare_simpleinit-ui-hooks.patch` | 1 行 |
-| y900-linux 基底 | https://github.com/arkylin/y900-linux | `759ead12e` |
-| y900 本地提交 | `repro/kernel/commits/0001..0003` | `6a4881cb4`/`9891858db`/`eccf7f8cd` |
+| y900-linux 基底 | https://github.com/arkylin/y900-linux，公共分支 `y900/m184-ctty` | 旧 origin tip `623188dd0` → 28 commits 到 `759ead12e`（19 arkylin + 8 `Codex <codex@localhost>` + 1 `y900 <y900@local>`）→ `0001..0003` 到 `eccf7f8cd` |
+| y900 后续提交 | `repro/kernel/commits/0001..0003` | `6a4881cb4`/`9891858db`/`eccf7f8cd`（均为 `y900 <y900@local>`，分支 tip）；若已 checkout `eccf7f8cd` 则已包含，跳过 |
 | y900 工作区改动 | `repro/kernel/y900-linux-working.patch` | 127 files, 5996+ |
 | y900 无缝刷新 | `repro/kernel/seamless-refresh.patch` | 30/60/90/120/144 async DSI timing |
 | 144 触摸 IRQ | `repro/kernel/touch-144-irq-falling.patch` | falling IRQ 修复 144 风暴 |
@@ -167,8 +167,14 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 
 ## 6. 内核 / initramfs / UKI
 
-1. 基底 `arkylin/y900-linux` `759ead12e`，应用
-   `repro/kernel/commits/0001..0003`、`y900-linux-working.patch`，再应用
+1. 基底 `arkylin/y900-linux` 的公共分支 `y900/m184-ctty`。推荐
+   `git checkout eccf7f8cd`（tip，已含 `759ead12e` 与
+   `0001..0003`，**不要再重复 am 这三个提交**）；若要从
+   `759ead12e` 开始，则先应用 `repro/kernel/commits/0001..0003`。
+   注意 `759` 不是 arkylin 旧默认分支 `y900/diag-7.3` 的 tip
+   （`623188dd0`），而是其后的 28 个提交；这 28 个提交的作者为
+   19×arkylin、8×`Codex <codex@localhost>`、1×`y900 <y900@local>`。
+   然后应用 `y900-linux-working.patch`，再应用
    `repro/kernel/seamless-refresh.patch`（30/60/90/120/144 Hz 无缝刷新）；然后把
    `repro/kernel/untracked/` 里**全部未跟踪源文件**按相对路径放回树
    （camera.dtsi、yoga keyboard、ov02b10、camss、csi2 PHY、pwrseq WCN、
@@ -297,6 +303,15 @@ SDR 下 KWin 会把 HDR 内容正常 tone-map。开启只用于验证信号链�
    `systemctl enable mojito-boot-fixes.service`。不要启用 120s timer：
    它会在图形会话起来后重启 logind，`Relogin=true` 会再开一个 autologin
    落到 tty2，抢走 VT/DRM，屏幕变成启动控制台。
+   **不缩分区重建 Fedora root（2026-12-12 实跑）**：如果只想验证
+   Fedora 侧、不想动现有数据，可在现有 btrfs 上新建 subvolume，按
+   `repro/fedora/packages.txt` 的包名清单用
+   `dnf --installroot=... --releasever=45` 重建（作者机 1681 RPM /
+   约 6.3 GiB），再应用 `fedora-configs.tar.gz`、干净树
+   `make modules_install INSTALL_MOD_PATH=目标`、以及 sensors/camera
+   的自定义用户态。完整命令、坑和离线验证见
+   [`fedora/README.md`](fedora/README.md) 的“非破坏性 Fedora root 复现”。
+   这份 root 可以完全不改启动项，也不需要缩 userdata。
 2. 128G（按复现者自行承担数据丢失风险处理）：
    - **⚠️ 风险（2026-12-08 复查）**：这个 f2fs partial-shrink 是 WIP。
      作者机复查**未发现**可归因的数据损坏：此前列出的搜狗“13 个文件”
@@ -479,11 +494,16 @@ SDR 下 KWin 会把 HDR 内容正常 tone-map。开启只用于验证信号链�
       （133,568 B，哈希不同）；`make modules` 后 `msm.ko`
       2,098,024 B / `c571cb16…`，与设备运行模块逐字节一致。
 - [x] 音频 m4 重建与出货逐字节一致（`87ab7a2b…`）；zram fragment 已补。
-- [x] Fedora 配置包解包后 39 个文件与设备 `/etc`/`/usr/local` 逐文件
-      sha256 一致（本轮修正了设备上两处漂移）；sensor/HDR 运行态检查
+- [x] Fedora 配置包解包后 38 个常规文件与设备 `/etc`/`/usr/local` 逐文件
+      sha256 一致（wants 链接目标也一致）；sensor/HDR 运行态检查
       通过（HDR 只验证 capable/属性，颜色问题见 §6.8）。
-- [ ] §7 Fedora root + 128G（需要清空设备或第二台设备；shrink 风险由
-      复现者自行承担）。
+- [x] §7 非破坏性 Fedora root：在现有 btrfs 新建 subvolume，按
+      `fedora/packages.txt` 重建 1681 RPM / 约 6.3 GiB；`mojito` 用户、
+      配置包、`msm.ko`（`c571cb16…`）与四套自定义用户态
+      （libssc/hexagonrpc/iio/libcamera，版本一致但哈希不同）均离线
+      验证；未改启动项、未启动这份 root。
+- [ ] §7 的 128G shrink / 覆盖式 root 重装（需要清空设备或第二台设备；
+      shrink 风险由复现者自行承担）。
 - [ ] §8 刷写 + 双启动的 clean-room 实机复验。
 - [ ] 外设（Wi-Fi/蓝牙/音频/GPU）与 10.6 s 开机的运行时复验。
 - [x] 结果写进 `verify/README.md`；对外只宣称“构建/尺寸可复现”，

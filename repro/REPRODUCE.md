@@ -325,8 +325,8 @@ vendor `sensors/config` + persist registry）→ libssc → iio-sensor-proxy 3.9
 - 传感器：`systemctl is-active mojito-hexagonrpcd iio-sensor-proxy`；
   `busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy
   net.hadess.SensorProxy HasAccelerometer` = true；`LightLevel` 非 0；
-  `monitor-sensor` 在翻转设备时打印 orientation changed（初始可能是
-  `undefined`，第一次方向变化后才更新）。
+  `HasProximity` = true；`monitor-sensor` 在翻转设备时打印 orientation
+  changed（初始可能是 `undefined`，第一次方向变化后才更新）。
 - `verify/README.md` 有完整清单/哈希。
 
 ## 10. 已知坑（逐条）

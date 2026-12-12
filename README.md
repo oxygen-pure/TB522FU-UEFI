@@ -38,10 +38,11 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
   [`repro/fedora/`](repro/fedora/)，AE/全分辨率补丁与构建见
   [`repro/camera/`](repro/camera/)；GStreamer `v4l2src` 不支持 packed
   `pBAA`，raw 抓帧用 `v4l2-ctl`；`ov02b10.yaml` 标定仍未做。
-- **传感器（SSC）**：加速度/方向 + 环境光实机可用（iio-sensor-proxy 3.9
-  SSC 后端 + libssc + hexagonrpcd；翻转时 orientation 会变化，光感约
-  20–45 lux）；陀螺只有 `ssccli` 原始接口，指南针/接近/计步未暴露。
-  步骤与补丁见 [`repro/sensors/`](repro/sensors/)。
+- **传感器（SSC）**：加速度/方向 + 环境光 + 接近（proximity）实机可用
+  （iio-sensor-proxy 3.9 SSC 后端 + libssc + hexagonrpcd；翻转时
+  orientation 会变化，光感约 20–45 lux）；陀螺只有 `ssccli` 原始接口，
+  指南针/磁力计/计步未暴露。步骤与补丁见
+  [`repro/sensors/`](repro/sensors/)。
 - 原厂 Foundation 18 个 DXE 驱动，含 SCMI 时钟链
 - 音量键 / 电源键（SPMI 直读，不依赖驱动）
 - SimpleInit 中文菜单
@@ -119,9 +120,9 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   应用请走 PipeWire/libcamera。相机模块被强制 cmdline 黑名单，
   `mojito-camera.service` 用显式 `modprobe` 加载。
 - **HDR / 传感器剩余 / NPU / USB**：HDR 缺 DSI 的 `max bpc`/
-  `HDR_OUTPUT_METADATA`/`Colorspace` 属性；传感器加速度/方向/光感已通，
-  但陀螺只有 `ssccli` 原始接口、指南针/接近/计步未暴露；NPU 只有
-  fastrpc secure 节点、没有运行时；USB host/DP alt 需要外设实测。
+  `HDR_OUTPUT_METADATA`/`Colorspace` 属性；传感器加速度/方向/光感/接近
+  已通，但陀螺只有 `ssccli` 原始接口、指南针/磁力计/计步未暴露；NPU
+  只有 fastrpc secure 节点、没有运行时；USB host/DP alt 需要外设实测。
   详见矩阵的“大项排查”一节。
 - **suspend 唤不醒**：s2idle/deep 都会让设备睡死（USB/显示全断，只能强制
   断电）。这也是最初“按电源键黑屏回不来”的根因之一。

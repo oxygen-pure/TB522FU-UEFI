@@ -75,10 +75,12 @@ ssh root@10.42.0.1 'busctl get-property net.hadess.SensorProxy \
   /net/hadess/SensorProxy net.hadess.SensorProxy HasAccelerometer'
 ssh root@10.42.0.1 'busctl get-property net.hadess.SensorProxy \
   /net/hadess/SensorProxy net.hadess.SensorProxy LightLevel'
+ssh root@10.42.0.1 'busctl get-property net.hadess.SensorProxy \
+  /net/hadess/SensorProxy net.hadess.SensorProxy HasProximity'
 ssh root@10.42.0.1 'timeout 5 monitor-sensor 2>&1 | head -6'
 # 期望两个服务 active；HasAccelerometer=true；LightLevel 非 0；
-# monitor-sensor 有 accelerometer + ambient light。翻转设备后
-# AccelerometerOrientation 会变化（初始可能 undefined）。
+# HasProximity=true；monitor-sensor 有 accelerometer + ambient light。
+# 翻转设备后 AccelerometerOrientation 会变化（初始可能 undefined）。
 
 # 双启动
 # 默认 Android；重启，3s 选择页按音量下+电源 → Fedora

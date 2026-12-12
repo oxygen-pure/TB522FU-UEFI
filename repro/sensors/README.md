@@ -17,8 +17,8 @@ iio-sensor-proxy (SSC backend)
   随设备翻转变化（例如 `bottom-up` → `left-up`），KDE 可用来自动旋转；
 - **陀螺仪**：SSC 有 `gyro`，`ssccli --sensor=gyroscope` 能读出数据；
   iio-sensor-proxy 没有 gyro D-Bus 属性；
-- **指南针/接近**：SSC registry 没有可用的 `rotv`/proximity，iio 报
-  “No compass / No proximity”；
+- **接近（proximity）**：SSC 暴露 proximity，iio 的 `HasProximity=true`；
+- **指南针/磁力计**：SSC 没有 `mag`/`rotv` 可用，iio 报 “No compass”；
 - 没有做传感器标定。
 
 > vendor `sensors/config` 和 persist `registry` 是设备厂商数据，**不随仓库
@@ -152,7 +152,8 @@ sudo systemctl enable --now iio-sensor-proxy.service
 
 `81-mojito-ssc-accel.rules` 是必需的：Fedora 的
 `80-iio-sensor-proxy.rules` 只给 fastrpc 设备打 `ssc-light ssc-compass`
-标签，漏了 `ssc-accel`，所以 accel 驱动根本不会被探测。规则同时设置
+标签，漏了 `ssc-accel`/`ssc-proximity`，所以 accel 和 proximity 驱动
+不会被探测。规则同时设置
 `ACCEL_MOUNT_MATRIX="0,1,0;-1,0,0;0,0,1"`。vendor
 `icm4x6xa_0_platform.orient` 的原始映射是 `x=-y, y=+x, z=+z`
 （`0,-1,0;1,0,0;0,0,1`），实测横竖正确但上下反；取它绕 Z 的 180°
@@ -169,6 +170,8 @@ busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy \
   net.hadess.SensorProxy HasAccelerometer       # 期望 true
 busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy \
   net.hadess.SensorProxy LightLevel             # 非 0
+busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy \
+  net.hadess.SensorProxy HasProximity           # true
 monitor-sensor
 ```
 
@@ -180,8 +183,8 @@ monitor-sensor
 ## 6. 已知限制
 
 - 没有 `ov02b10.yaml` 之外的传感器标定；光感/加速度是 SSC 默认标定。
-- 指南针/接近/旋转矢量：SSC 当前不提供 `rotv`/proximity，
-  iio-sensor-proxy 的 compass/proximity 驱动不会启用。
+- 指南针/磁力计：SSC 当前不提供 `mag`/`rotv`，iio-sensor-proxy 的
+  compass 驱动不会启用；proximity 已启用。
 - 陀螺仪只有 libssc 原始接口，iio-sensor-proxy 没有 gyro 属性。
 - `dnf update iio-sensor-proxy` 会覆盖 `/usr/libexec/iio-sensor-proxy`；
   升级后按第 4 节重装。`dnf update libssc` 不在 Fedora 仓库，不影响。
@@ -191,7 +194,8 @@ monitor-sensor
 ## 文件
 
 - `iio-sensor-proxy-ssc-claim.patch`：iio 3.9 的 claim 启动修复；
-- `81-mojito-ssc-accel.rules`：给 fastrpc misc 设备补 `ssc-accel` 标签；
+- `81-mojito-ssc-accel.rules`：给 fastrpc misc 设备补 `ssc-accel`/
+  `ssc-proximity` 标签，并设置 accel mount matrix；
 - `mojito-hexagonrpcd.service`：开机加载 fastrpc 并运行 hexagonrpcd；
 - `iio-sensor-proxy-retry.conf`：iio 启动时传感器未就绪则重试；
 - `extract-sensor-files.sh`：从自己的 super/persist 提取 vendor 配置和 registry。

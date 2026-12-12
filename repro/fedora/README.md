@@ -209,7 +209,7 @@ libcamera 会先尝试 `reserved` CMA heap；把它开放给用户会 4 个
 
 ## 传感器（SSC，2026-12-12）
 
-加速度/方向 + 环境光已通过 ADSP SSC 工作；这不是 AP 的 IIO，而是
+加速度/方向 + 环境光 + 接近（proximity）已通过 ADSP SSC 工作；这不是 AP 的 IIO，而是
 QRTR service 400 → `hexagonrpcd` → libssc → iio-sensor-proxy 的 SSC 后端。
 配置包带：
 
@@ -234,11 +234,13 @@ busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy \
   net.hadess.SensorProxy HasAccelerometer   # true
 busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy \
   net.hadess.SensorProxy LightLevel
+busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy \
+  net.hadess.SensorProxy HasProximity    # true
 monitor-sensor
 ```
 
 翻转设备后 `AccelerometerOrientation` 会变化；陀螺只有 `ssccli`
-原始接口，指南针/接近/计步未暴露。
+原始接口，指南针/磁力计/计步未暴露。
 
 ## 时间 / RTC（2026-12-11 实测）
 

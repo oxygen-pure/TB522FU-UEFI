@@ -235,6 +235,24 @@ soft IPA 会把增益寄存器值 16 当作 16×，导致 AGC 严重欠曝；它
 UKI；`dnf update libcamera` 后需重装。验证：AGC 日志应为
 `gain 1-15.5`，`cam -I` 和 `pw-dump` 应出现 `1592x1200`。
 
+## 6.7 Sensors (SSC)
+
+传感器走 ADSP 的 SSC：QRTR service 400 → `hexagonrpcd`（HexagonFS，
+vendor `sensors/config` + persist registry）→ libssc → iio-sensor-proxy 3.9
+的 SSC 后端。按 [`sensors/README.md`](sensors/README.md)：
+
+1. 构建/安装 libssc 0.4.4 与 hexagonrpc 0.5.0 到 `/usr/local`；
+2. 用 `-Dssc-support=enabled` 重编 iio-sensor-proxy 3.9，应用
+   `sensors/iio-sensor-proxy-ssc-claim.patch`，替换
+   `/usr/libexec/iio-sensor-proxy`；
+3. 安装 `sensors/81-mojito-ssc-accel.rules`、`mojito-hexagonrpcd.service`
+   和 iio retry drop-in；
+4. 用 `sensors/extract-sensor-files.sh` 从自己的 super/persist 提取
+   vendor 配置和 registry（厂商数据，不随仓库分发）；
+5. 重启 Fedora（SSC 需要干净启动）。
+
+`hw_platform` 默认 MTP；若 accel/rotv 不出现，试 QRD 后重启两个服务。
+
 ## 7. Fedora root 与 128G
 
 1. Fedora 45 Cloud aarch64 解到 `sunuefi_root`（btrfs，subvol
@@ -304,6 +322,11 @@ UKI；`dnf update libcamera` 后需重装。验证：AGC 日志应为
   `LIBCAMERA_LOG_LEVELS=IPASoft:DEBUG cam ...` 应显示 `gain 1-15.5`；
   若显示 `gain 16-248` 或 “Failed to create camera sensor helper”，
   按 `repro/camera/README.md` 安装 OV02B10 helper。
+- 传感器：`systemctl is-active mojito-hexagonrpcd iio-sensor-proxy`；
+  `busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy
+  net.hadess.SensorProxy HasAccelerometer` = true；`LightLevel` 非 0；
+  `monitor-sensor` 在翻转设备时打印 orientation changed（初始可能是
+  `undefined`，第一次方向变化后才更新）。
 - `verify/README.md` 有完整清单/哈希。
 
 ## 10. 已知坑（逐条）
@@ -362,6 +385,14 @@ UKI；`dnf update libcamera` 后需重装。验证：AGC 日志应为
     4 个 7.6 MB buffer 就 ENOMEM）。相机模块被强制 cmdline 黑名单，
     `mojito-camera.service` 显式 `modprobe`；GStreamer `v4l2src`
     不支持 packed `pBAA`，应用走 PipeWire/libcamera，raw 用 `v4l2-ctl`。
+
+18. **SSC 传感器**：`fastrpc` 在 blacklist 里，需显式 `modprobe`（服务
+    已做）；Fedora 的 `80-iio-sensor-proxy.rules` 只给 fastrpc 设备打
+    `ssc-light ssc-compass` 标签，必须加 `81-mojito-ssc-accel.rules`；
+    iio 3.9 的 claim 竞争需要 `iio-sensor-proxy-ssc-claim.patch`；
+    vendor `sensors/config` 和 persist registry 不随仓库分发；SSC 需要
+    干净重启。`AccelerometerOrientation` 初始可能是 `undefined`，翻转
+    一次后才更新。
 
 ## 11. 回滚
 

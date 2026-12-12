@@ -1,0 +1,15 @@
+[Unit]
+Description=hexagonrpcd for mojito SSC sensor PD
+After=systemd-modules-load.service systemd-udevd.service
+Before=iio-sensor-proxy.service graphical.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/sbin/modprobe fastrpc
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 50); do [ -e /dev/fastrpc-adsp-secure ] && exit 0; sleep 0.2; done; exit 1'
+ExecStart=/usr/local/bin/hexagonrpcd -f /dev/fastrpc-adsp-secure -d adsp -s -R /usr/share/qcom/sm8750/Lenovo/TB522FU
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

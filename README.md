@@ -28,6 +28,12 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
   `/dev/video16` 编码 H.264/HEVC，实机 testsrc 均验证（`iris_driver`）。
   节点在 DTS 里仍是 `disabled`，当前靠 `repro/iris/` 的运行时 overlay +
   从自己 vendor 提取的 `vpu35_p4.mbn` 启用；VA-API/浏览器集成未测。
+- **相机（OV02B10）**：libcamera simple pipeline + 软件 ISP 已出帧
+  （`cam` 1592×1200 ABGR8888，~32 fps）；PipeWire 暴露
+  “Built-in Back Camera”，GStreamer `pipewiresrc` 640×480/1280×720 已验证。
+  依赖 `system_heap` 与 dma-heap 权限，配置见
+  [`repro/fedora/`](repro/fedora/)；GStreamer `v4l2src` 不支持 packed
+  `pBAA`，raw 抓帧用 `v4l2-ctl`；标定/3A 仍未做。
 - 原厂 Foundation 18 个 DXE 驱动，含 SCMI 时钟链
 - 音量键 / 电源键（SPMI 直读，不依赖驱动）
 - SimpleInit 中文菜单
@@ -45,8 +51,9 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 - **公开复现包**：[`repro/`](repro/) 汇总内核补丁/未跟踪源、UEFI probe 骨架与
   上机补丁、音频 m4、Fedora `/etc` 子集、验证清单与完整 runbook。
 - **硬件能力矩阵**：[docs/硬件能力矩阵.md](docs/硬件能力矩阵.md) 逐项列出
-  设备实际硬件、Fedora 已发挥/未发挥/未验证（相机、传感器、144Hz/HDR、
-  视频硬解、NPU、haptics、USB host/OTG、SD、suspend/DPMS、RTC 等）。
+  设备实际硬件、Fedora 已发挥/未发挥/未验证（相机应用层、传感器、
+  144Hz/HDR、视频硬解、NPU、haptics、USB host/OTG、SD、suspend/DPMS、
+  RTC 等）。
 
 ## 复现包与 clean-room 状态（2026-12-08）
 
@@ -97,6 +104,10 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   FIEMAP 块地址与 shrink 前后 fsck 也正常。但 partial-shrink 仍是
   f2fs-tools WIP，保留数据者请先做完整块级备份。详见
   [docs/警告-128G-userdata-风险.md](docs/警告-128G-userdata-风险.md)。
+- **相机只有未标定的软件 ISP**：libcamera/PipeWire 能出帧，但缺
+  `ov02b10.yaml` 标定和 3A；GStreamer `v4l2src` 不支持 packed `pBAA`，
+  应用请走 PipeWire/libcamera。相机模块被强制 cmdline 黑名单，
+  `mojito-camera.service` 用显式 `modprobe` 加载。
 - **suspend 唤不醒**：s2idle/deep 都会让设备睡死（USB/显示全断，只能强制
   断电）。这也是最初“按电源键黑屏回不来”的根因之一。
 - **DPMS off/on 不稳定**：面板关屏后再开，可能黑屏或花屏。试过把

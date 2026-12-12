@@ -85,9 +85,9 @@ AutoSuspendIdleTimeoutSec=0
 - 时区：`etc/localtime -> /usr/share/zoneinfo/Asia/Shanghai`（默认 CST）。
 - modprobe：`ath12k-debug`、`cfg80211-regdom`、`firewalld-sysctls`、
   `pwrseq-debug`、`qmi-debug`、`tuned`。
-- modules-load：`mojito-audio`、`mojito-camera`（相机 camss/CCI/sensor
-  显式加载；V4L2/media 枚举后可抓 1600×1200 `pBAA` raw 帧，见
-  `docs/硬件能力矩阵.md`；`pBAA` 不能用 `BA81`，格式不匹配会 `EPIPE`）。
+- modules-load：`mojito-audio`、`mojito-camera`（只提前加载
+  `system_heap`；相机 camss/CCI/sensor 由 `mojito-camera.service`
+  显式 `modprobe`，绕过强制 cmdline 的 `modprobe.blacklist`）。
 - Iris 硬解不随配置包提供：模块和 vendor 固件按
   [`../iris/README.md`](../iris/README.md) 构建/提取；装好后
   `/etc/modules-load.d/mojito-iris.conf` 加 `qcom-iris` +
@@ -99,6 +99,100 @@ AutoSuspendIdleTimeoutSec=0
 `99-mojito-dns.conf`（作者 LAN）、`/etc/shadow`、SSH 公钥、`/home`、
 `/etc/ssh`、任何固件二进制。`80-tb522fu-bluetooth.rules` 只触发设置
 地址的服务，不含地址本身。
+
+## 相机（libcamera / PipeWire，2026-12-12）
+
+OV02B10 已经在主线上工作，应用层走 libcamera 的 `simple` pipeline +
+软件 ISP，再由 PipeWire 暴露给应用。作者机实测：
+
+- `cam -c1 -C1 --file=/tmp/cam.ppm` → 1592×1200 ABGR8888，~32 fps；
+- WirePlumber 出现 `media.class=Video/Source`、
+  `node.description="Built-in Back Camera"`；
+- `pipewiresrc` → PNG，640×480/1280×720 已验证。
+
+### 依赖/安装
+
+内核必须有：
+
+```text
+CONFIG_MEDIA_CONTROLLER=y
+CONFIG_VIDEO_DEV=m
+CONFIG_V4L2_SUBDEV_API=y
+CONFIG_VIDEO_QCOM_CAMSS=m
+CONFIG_VIDEO_OV02B10=m
+CONFIG_DMABUF_HEAPS=y
+CONFIG_DMABUF_HEAPS_SYSTEM=m
+```
+
+（`repro/configs/linux-mojito.fragment` 已包含；当前作者机内核还是
+旧 cmdline，相机模块在 `modprobe.blacklist` 里，服务会显式加载。）
+这些是 `=m`，必须把内核模块（`qcom_camss`、`ov02b10`、
+`system_heap` 及依赖）用 `make modules_install` 装进 Fedora root 的
+`/lib/modules/<ver>/`，否则 `modprobe` 找不到。
+
+Fedora 包：
+
+```bash
+dnf install libcamera libcamera-tools pipewire-plugin-libcamera \
+  pipewire-gstreamer gstreamer1-plugins-good
+```
+
+把本目录配置包展开到 `/`（至少包含）：
+
+```text
+etc/systemd/system/mojito-camera.service
+etc/modules-load.d/mojito-camera.conf
+etc/udev/rules.d/90-mojito-dma-heap.rules
+```
+
+```bash
+tar xzf fedora-configs.tar.gz -C /
+systemctl daemon-reload
+systemctl enable --now mojito-camera.service
+udevadm control --reload-rules
+udevadm trigger --subsystem-match=dma_heap
+usermod -aG video mojito   # 已在该组则忽略
+```
+
+`mojito-camera.service` 在 `graphical.target` 之前显式 `modprobe`
+相机模块（绕过 cmdline blacklist）；`90-mojito-dma-heap.rules` 把
+`/dev/dma_heap/system` 设为 `root:video 0660`。
+
+### 验证
+
+```bash
+cam -l
+cam -c1 -C1 --file=/tmp/cam.ppm
+ls -l /tmp/cam.ppm        # 5,731,217 B PPM（1592×1200 RGB）
+
+# PipeWire（在桌面用户的会话里；node 号用 wpctl status 查）
+wpctl status | grep -A2 -B2 'Built-in Back Camera'
+gst-launch-1.0 -v pipewiresrc target-object=<id> num-buffers=1 \
+  ! video/x-raw,width=1280,height=720 ! videoconvert ! pngenc \
+  ! filesink location=/tmp/cam.png
+```
+
+`cam` 需要 `XDG_RUNTIME_DIR=/run/user/1000` 和 EGL/Adreno（Mesa）。
+若 `cam` 报 `dma-heap allocation failure`，检查：
+
+```bash
+ls -l /dev/dma_heap/
+# system 必须是 root:video 0660；reserved/default_cma_region 保持 0600
+```
+
+libcamera 会先尝试 `reserved` CMA heap；把它开放给用户会 4 个
+7.6 MB buffer 就 ENOMEM。不要为了“省事”chmod 666 整个目录。
+
+### 已知限制
+
+- GStreamer `v4l2src` 不能用：它没有 packed 10-bit Bayer 映射，
+  pipeline 是 `pBAA`；`bggr`/`bggr10le` 分别是 `BA81`/`BG10`，
+  格式不匹配会 `EPIPE`。raw 用 `v4l2-ctl` 直接抓 `pBAA`。
+- CSID 980 没有 plain-packing；清 `RDI_CFG1_PACKING_FORMAT_MIPI`
+  走 `_2X8_PADHI_LE`/BG10 实测空帧/卡流。
+- 没有 `ov02b10.yaml` 标定/3A，软件 ISP 回退到
+  `uncalibrated.yaml`；色彩/曝光是默认值。
+- PipeWire 插件只接受 640×480/1280×720（1592×1200/1600×1200 被拒）。
 
 ## 时间 / RTC（2026-12-11 实测）
 

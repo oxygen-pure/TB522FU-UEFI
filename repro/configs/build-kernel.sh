@@ -37,7 +37,8 @@ case "$CMDLINE" in *selinux=0*) ;; *) CMDLINE="$CMDLINE selinux=0" ;; esac
 CMDLINE=${CMDLINE/qcom_scm.probe_edl_return=1/qcom_scm.probe_edl_return=0}
 # Native display/touch stack (msm, dispcc, gpucc, gxclkctl, panel, backlight):
 # the RAM-probe fragment blacklists them to keep fbcon/simpledrm alive.  The
-# desktop build autoloads them at boot instead; camera/ath12k stay blacklisted.
+# desktop build autoloads them at boot instead; camera/ath12k stay blacklisted
+# (camera is loaded explicitly by mojito-camera.service on the Fedora side).
 CMDLINE=$(python3 - "$CMDLINE" <<'PY'
 import sys
 drop = set("msm dispcc_sm8750 ktz8866 panel_novatek_nt36536 "

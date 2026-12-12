@@ -79,3 +79,13 @@ CONFIG_ZRAM_BACKEND_FORCE_LZO=y
 CONFIG_ZRAM_BACKEND_LZO=y
 CONFIG_ZRAM_DEF_COMP_LZORLE=y
 CONFIG_ZRAM_DEF_COMP="lzo-rle"
+# Camera (OV02B10) + libcamera/PipeWire dma-buf heap.  libcamera captures
+# through V4L2_MEMORY_DMABUF, so the system heap must be built; the userspace
+# side is in repro/fedora/ (mojito-camera.service + dma_heap udev rule).
+CONFIG_MEDIA_CONTROLLER=y
+CONFIG_VIDEO_DEV=m
+CONFIG_V4L2_SUBDEV_API=y
+CONFIG_VIDEO_QCOM_CAMSS=m
+CONFIG_VIDEO_OV02B10=m
+CONFIG_DMABUF_HEAPS=y
+CONFIG_DMABUF_HEAPS_SYSTEM=m

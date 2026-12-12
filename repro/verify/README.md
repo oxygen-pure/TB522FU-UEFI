@@ -56,6 +56,15 @@ adb shell 'getprop sys.boot_completed; df -h /data | tail -1'
 ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh /home/mojito'
 # 期望 7.3.0-tb522fu-probe01+；/ 128G；2 devices；/home/mojito 53M
 
+# 相机（libcamera / PipeWire，2026-12-12）
+ssh root@10.42.0.1 'systemctl is-active mojito-camera.service; ls -l /dev/dma_heap/system'
+ssh root@10.42.0.1 'runuser -u mojito -- env XDG_RUNTIME_DIR=/run/user/1000 \
+  cam -l'
+# 期望 active；system 为 root:video 0660；cam -l 列出 OV02B10
+ssh root@10.42.0.1 'runuser -u mojito -- env XDG_RUNTIME_DIR=/run/user/1000 \
+  cam -c1 -C1 --file=/tmp/cam.ppm; ls -l /tmp/cam.ppm'
+# 期望 5,731,217 B PPM（1592×1200 RGB）
+
 # 双启动
 # 默认 Android；重启，3s 选择页按音量下+电源 → Fedora
 ```
@@ -141,6 +150,8 @@ ssh root@10.42.0.1 'uname -r; df -h /; btrfs filesystem show /; ls /home; du -sh
 - [x] zram/zsmalloc 补进 fragment 并重建 clean-room 配置（Image 38,881,792 B）。
 - [ ] 模块 `make modules_install` 到 Fedora root + Wi-Fi/蓝牙/音频/GPU
       运行时复验。
+- [ ] 相机应用层（libcamera/PipeWire）clean-room 复验；当前是作者机
+      实测，配置已进 `repro/fedora/fedora-configs.tar.gz`。
 - [ ] Fedora root 128G、`/home`、sshd（需清空或第二台设备；
       partial-shrink 是 WIP、未证明无损，见页首提示）。
 - [ ] 双启动 + Android 数据的实机复验。

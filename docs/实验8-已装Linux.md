@@ -1,8 +1,9 @@
 # 实验 8：已装 Linux（UKI）—— Fedora 45 经 UEFI 启动
 
-_最后同步：2026-12-11（10.6 s、zram、tty2、suspend/DPMS、boot_a EDL、
-时间/RTC 限制与 Fedora 构建内置的 fake-hwclock/chrony 方案）。原始记录
-2026-12-07，结果：通过。
+_最后同步：2026-12-12（补充 HDR/传感器/计步与 Fedora root 非破坏复现的
+指引；正文的 10.6 s、zram、tty2、suspend/DPMS、boot_a EDL、
+时间/RTC 限制与 Fedora 构建内置的 fake-hwclock/chrony 方案见下文）。
+原始记录 2026-12-07，结果：通过。_
 设备从合体 BOOT 的 UEFI 分支进入产品核心，经
 `sunuefi_esp` 上的标准 UKI（systemd-stub direct entry）启动主线 7.3.0 内核，
 再进入 Fedora 45 Cloud 的 btrfs root（`sunuefi_root`）。USB-NCM/SSH root
@@ -10,7 +11,8 @@ shell 正常；16 GB 标称内存中 13.8 GiB 对 Linux 可用（其余为固件
 KDE Plasma 桌面、Wi-Fi、蓝牙、六扬声器、触控笔与 Adreno 830 GPU 渲染均已
 工作，冷启动到桌面约 **10.6 秒**（kernel 1.9 s + userspace 8.7 s）。
 `userdata`/`super` 当时未动（128G 扩容见下文），只写 `boot_a` 与
-`sunuefi_esp`。_
+`sunuefi_esp`。HDR/WCG、传感器/计步和 2026-12-12 的 Fedora root
+非破坏复现见 [`硬件能力矩阵.md`](硬件能力矩阵.md) 与 [`../repro/`](../repro/)。_
 
 ## 启动链
 

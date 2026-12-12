@@ -104,10 +104,13 @@ YARP 的设备树**——YARP 的 TWRP 设备树仓里没有 DTS/DTB/DTBO；UEFI
   只差 7 字节编译日期/时间。跨机器哈希因 CLANGDWARF 嵌入绝对路径而不同。
 - **音频**：`TB522FU.m4` 已找回（`tb522fu-debian` `e77aeae`），m4 + `alsatplg`
   重建与出货 `TB522FU-tplg.bin` 逐字节一致（`87ab7a2b…`）。
-- **Fedora 用户态/固件未 clean-room**：Wi-Fi/蓝牙/六扬声器依赖设备固件
-  （Peach/BT/ADSP/GPU zap/ACF）、UCM/拓扑与 Fedora root 里的服务配置；
-  这些只在作者机验证过，没有从零重装 Fedora 复现。128G root 的 clean-room
-  重装需要清空设备或第二台设备，仍是待办。
+- **Fedora 用户态**：2026-12-12 已在现有 btrfs 的独立 subvolume 里
+  非破坏重建（1681 RPM / 约 6.3 GiB），并完成配置包、`mojito` 用户、
+  干净树内核模块、libssc/hexagonrpc/iio/libcamera 的离线验证；
+  **没有启动这份 root，也没有覆盖现有 Fedora**。Wi-Fi/蓝牙/六扬声器
+  仍依赖设备固件（Peach/BT/ADSP/GPU zap/ACF）、UCM/拓扑与私有配置，
+  未在 clean-room 启动复验；128G shrink、覆盖式 root 重装和刷写仍是
+  待办（需要清空设备或第二台设备）。
 - **开机速度 10.6 秒**是作者机 Fedora 安装的实测值（zram + 服务调优），
   不是 clean-room 的结果。
 
@@ -169,8 +172,10 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   `Relogin=false`，修复随
   [`repro/fedora/fedora-configs.tar.gz`](repro/fedora/fedora-configs.tar.gz)
   发布。作者机当前禁用了 timer 并设 `Relogin=false`。
-- **Fedora 用户态未 clean-room**：Wi-Fi/蓝牙/扬声器/开机速度是作者机
-  实测，不是从零复现的结果；Fedora root 128G 的 clean-room 仍待办。
+- **Fedora 用户态**：2026-12-12 已在独立 subvolume 非破坏重建 Fedora
+  root（1681 RPM / 6.3 GiB）并离线验证配置/模块/传感器/相机用户态；
+  但 Wi-Fi/蓝牙/扬声器/开机速度仍是作者机实机实测，外设运行时、
+  覆盖式 128G root 重装和启动复验仍未做。
 - 系统 OTA 会重写 `boot_a`，选择页和 UEFI 会一起消失，需要重新刷。
 
 ## 编译

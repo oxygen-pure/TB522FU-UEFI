@@ -20,7 +20,7 @@ Fedora 45 Cloud aarch64，btrfs（`sunuefi_root`，subvol `root`）；128G 方�
 ```bash
 # 1) 独立 subvolume；不要动 / 和现有数据
 btrfs subvolume create /repro-fedora-45
-mkdir -p /repro-fedora-45/{proc,sys,dev,run}
+mkdir -p /repro-fedora-45/{proc,sys,dev,run,etc}
 mount --bind /proc /repro-fedora-45/proc
 mount --bind /sys  /repro-fedora-45/sys
 mount --bind /dev  /repro-fedora-45/dev

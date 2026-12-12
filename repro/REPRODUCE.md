@@ -30,8 +30,10 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
   （非 bit-identical，属预期）。
 - **外设/开机速度不在 clean-room 范围**：Wi-Fi、蓝牙、六扬声器依赖设备
   固件（Peach/BT/ADSP/GPU zap/ACF）和 Fedora root 里的 UCM/服务配置；
-  10.6 秒开机是作者机 Fedora 的实测，clean-room 只验证了内核驱动编译，
-  没有从零重装 Fedora。Fedora root/128G 的 clean-room 重装仍未做
+  10.6 秒开机是作者机 Fedora 的实测，clean-room 只验证了内核驱动编译。
+  2026-12-12 已在独立 subvolume 非破坏重建 Fedora root（1681 RPM /
+  约 6.3 GiB）并离线验证配置/模块/传感器/相机用户态，但**没有启动**
+  这份 root；128G shrink、覆盖式 root 重装和刷写/双启动仍未做
   （需要清空或第二台设备）。
 
 `verify/` 是必须逐项打勾的清单；在 Fedora 项也通过之前，不要对外

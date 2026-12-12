@@ -114,6 +114,11 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   色彩/噪声是默认值。GStreamer `v4l2src` 不支持 packed `pBAA`，
   应用请走 PipeWire/libcamera。相机模块被强制 cmdline 黑名单，
   `mojito-camera.service` 用显式 `modprobe` 加载。
+- **HDR / 传感器 / NPU / USB**：HDR 缺 DSI 的 `max bpc`/
+  `HDR_OUTPUT_METADATA`/`Colorspace` 属性；传感器 SSC 已在 QRTR 上找到，
+  `hexagonrpcd` + libssc 能到 registry discovery，但 `accel` 仍无 UID；
+  NPU 只有 fastrpc secure 节点、没有运行时；USB host/DP alt 需要外设
+  实测。详见矩阵的“大项排查”一节。
 - **suspend 唤不醒**：s2idle/deep 都会让设备睡死（USB/显示全断，只能强制
   断电）。这也是最初“按电源键黑屏回不来”的根因之一。
 - **DPMS off/on 不稳定**：面板关屏后再开，可能黑屏或花屏。试过把

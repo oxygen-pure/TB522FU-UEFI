@@ -8,9 +8,7 @@ device dumps, product FD or boot images.
 Third-party code is listed in THIRD_PARTY.md and keeps its original license
 (BSD-2-Clause-Patent, BSD-3-Clause, GPL-2.0-only, GPL-3.0, LGPL-2.1-or-later,
 LGPL-3.0, Apache-2.0). The project's own code is licensed under GPL-2.0 (see
-LICENSE). The YARP device tree is not used by this project; the only YARP
-artifact used is its recovery ramdisk as an initramfs binary source (see
-THIRD_PARTY.md §0/§4.1).
+LICENSE).
 
 AI assistance (disclosed): GLM-5.3-Flash and DeepSeek Flash contributed under
 human direction. The human owner made all route decisions and performed every

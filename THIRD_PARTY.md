@@ -1,30 +1,5 @@
 # 第三方来源与许可
 
-## 0. 与 YARP 的关系（2026-12-12 审计）
-
-**UEFI 线不使用 YARP 的设备树。** YARP 的 TWRP 设备树仓（本机
-`twrp/device/lenovo/TB522FU`，fork 自 lanweikayu）里没有
-`.dts/.dtsi/.dtb/.dtbo`，也没有 `TARGET_PREBUILT_KERNEL`/DTB 配置；
-UEFI 的公开包、SunUEFI/Mu-Silicium 构建树和 y900 内核树都不读取该仓。
-
-UEFI 的设备树来源是另外三条：
-
-1. **运行时 FDT**：设备 `/sys/firmware/fdt` 的 stock Lenovo/ABL 快照，
-   清掉 `/chosen` 的 bootargs/initrd/kaslr-seed 等后成为
-   `vendor/mojito/dtb/mojito.dtb`（不随仓库分发）；
-2. **`xbl-config.dtb`**：设备 `xbl_config_a` 偏移 `0x8074` 的 stock
-   配置 DTB，仅用于 USB3 PHY 表；
-3. **Linux 板级 DTS**：`arkylin/y900-linux` 的
-   `sm8750-lenovo-y900-acm.dts`（BSD-3-Clause，见 §4），编进内核并与
-   固件 FDT 合并，不是 YARP/lanweikayu 的文件。
-
-唯一跨线使用的 YARP 产物是 **YARP v7 recovery 镜像的 ramdisk**：UEFI
-initramfs 从它取出 toybox/sgdisk/f2fs/e2fs 二进制和 bionic 依赖闭包
-（见 §4.1）。YARP 镜像本身不随本仓库分发；YARP 是独立产物
-（`oxygen-pure/YARP-TB522FU`，Apache-2.0），其设备树 fork 的上游
-lanweikayu/polygraphene 作者应在 YARP 侧按原仓许可署名，UEFI 不复制
-其设备树文件。
-
 ## Project SunUEFI
 
 来源：`https://github.com/slwyts/Project-SunUEFI`，pinned 提交 `cb9518dffce62383e8217e84f4fcc544250e0f05`（2026-12-05）；
@@ -88,7 +63,7 @@ BSD-2-Clause-Patent），这两份文件不复制进本仓库，构建时从 `SU
 ### 4.1 initramfs 内嵌的上游二进制
 
 UEFI 的 Linux `Image` 内嵌 initramfs（`CONFIG_INITRAMFS_SOURCE`），其中
-的用户态来自 **YARP v7 recovery ramdisk**（YARP 产物，不随仓库分发）：
+的用户态来自 recovery ramdisk 构建输入（镜像不随仓库分发）：
 
 | 二进制/库 | 上游 | 许可 |
 |---|---|---|
@@ -100,7 +75,7 @@ UEFI 的 Linux `Image` 内嵌 initramfs（`CONFIG_INITRAMFS_SOURCE`），其中
 
 项目自己的 `init`/`switchroot` 在 `private/linux/initramfs_bin/`（GPL-2.0）。
 因此分发**构建出的 Image** 时，需按上述项目的 GPL/BSD/Apache 许可提供
-对应源码/许可；YARP 镜像本身不在本仓库。
+对应源码/许可；该 recovery 镜像本身不在本仓库。
 
 ### 4.2 Fedora 侧传感器/相机用户态
 
@@ -125,7 +100,6 @@ UEFI 的 Linux `Image` 内嵌 initramfs（`CONFIG_INITRAMFS_SOURCE`），其中
 | AOSP `mkbootimg`（经 Mu-Silicium `Resources/Scripts`） | Apache-2.0 | 生成 boot 镜像 |
 | `bkerler/edl` | GPL-3.0 | 9008 EDL 恢复 |
 | TWRP 工具链 / AOSP clang r522817 预编译 | 各自许可 | 交叉编译（选择器、Shim、产品 FD） |
-| YARP v7 recovery（`oxygen-pure/YARP-TB522FU`，仓库 Apache-2.0） | Apache-2.0（仓库）；镜像内含 TWRP/AOSP 等上游组件，见 §4.1 | **仅**提供 initramfs ramdisk 的二进制来源；镜像不随仓库分发 |
 | f2fs-tools `origin/dev` | GPL-2.0 | 128G partial-shrink 的 `fsck.f2fs`/`resize.f2fs` |
 | systemd-boot stub（Debian `systemd-boot-efi_262.2-1_arm64.deb`） | LGPL-2.1-or-later | UKI 的 `linuxaa64.efi.stub`（不随仓库分发） |
 | Fedora Cloud 45 aarch64 | Fedora 各自许可 | Fedora root 基础镜像（不随仓库分发） |

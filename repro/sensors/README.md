@@ -156,7 +156,7 @@ sudo systemctl enable --now iio-sensor-proxy.service
 `ACCEL_MOUNT_MATRIX="0,1,0;-1,0,0;0,0,1"`。vendor
 `icm4x6xa_0_platform.orient` 的原始映射是 `x=-y, y=+x, z=+z`
 （`0,-1,0;1,0,0;0,0,1`），实测横竖正确但上下反；取它绕 Z 的 180°
-旋转后正常。矩阵行用分号、列用逗号。
+旋转后横竖/上下均实机确认正常。矩阵行用分号、列用逗号。
 
 ## 5. 重启并验证
 

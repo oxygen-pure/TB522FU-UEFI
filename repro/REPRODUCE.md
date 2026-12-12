@@ -89,6 +89,7 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 | y900 本地提交 | `repro/kernel/commits/0001..0003` | `6a4881cb4`/`9891858db`/`eccf7f8cd` |
 | y900 工作区改动 | `repro/kernel/y900-linux-working.patch` | 127 files, 5996+ |
 | y900 无缝刷新 | `repro/kernel/seamless-refresh.patch` | 120/144/60 async DSI timing |
+| 144 触摸重读 | `repro/kernel/touch-144-retry.patch` | NT36536 checksum 撕裂重试 |
 | Iris 视频硬解 | `repro/iris/` | overlay 模块源；固件从自己 vendor 提取 |
 | NT36536 驱动 | `repro/kernel/nt36536/` | 未跟踪源文件 |
 | tb522fu-debian | `sources/uefi_ref/tb522fu-debian` | `e77aeae` |
@@ -170,6 +171,8 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
    （camera.dtsi、yoga keyboard、ov02b10、camss、csi2 PHY、pwrseq WCN、
    aw88461、nt36536 等；`.orig`/构建产物不要）。这些不在 `git diff` 里，
    漏一个 dtb/模块就编不过（2026-12-07 clean-room 实际踩到 camera.dtsi）。
+   **最后**应用 `repro/kernel/touch-144-retry.patch`（144 下触摸报告重读）；
+   它修改 `nt36536.c`，必须在 untracked 触摸源放回之后再应用。
    视频硬解（Iris）不在上述内核 patch 中：按 `repro/iris/README.md` 单独
    构建运行时 overlay 模块，并从**自己的** vendor 分区提取
    `vpu35_p4.mbn`；固件不随仓库分发。

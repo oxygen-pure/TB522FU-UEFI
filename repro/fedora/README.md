@@ -83,6 +83,52 @@ IPA 里确认有 `CameraSensorHelperOv02b10`。**与作者机运行中的二进�
 **这份 root 没有改启动项、没有启动过**；启动链本身的验证见
 `../REPRODUCE.md` §8/§9。
 
+## 系统更新策略（2026-12-12）
+
+dnf 本身可用；`dnf check-update` 返回 100 只是“有更新”，不是错误。
+如果报“could not connect ... over proxy 10.42.0.215”，是旧的宿主代理：
+检查并去掉 `/etc/dnf/dnf.conf` 和 `/etc/profile.d/mojito-proxy.sh` 里的
+不可达 proxy；这台设备直连 Fedora 镜像即可。
+
+**不要直接 `dnf upgrade`。** 下面这些包被本项目替换/自编译，RPM
+更新会覆盖它们：
+
+| 包 | 被覆盖的东西 | 后果 | 恢复 |
+|---|---|---|---|
+| `libcamera` `libcamera-ipa` `libcamera-tools` `pipewire-plugin-libcamera` | 带 `ov02b10` helper + 1592×1200 补丁的 `libcamera.so.0.7.2` 和 IPA | 相机回到欠曝/无全分辨率 | 按 [`../camera/README.md`](../camera/README.md) 重编/安装 |
+| `iio-sensor-proxy` | 带 SSC 后端和 claim 补丁的 `/usr/libexec/iio-sensor-proxy` | accel/光感/接近失效 | 按 [`../sensors/README.md`](../sensors/README.md) 重编/替换 |
+| `kernel*` | Fedora 内核 RPM（UEFI 实际启动的是自定义 7.3.0 UKI） | 多装一个内核、跑 dracut/kernel-install；对 UEFI 启动无帮助 | 排除即可，不需要重装自定义内核 |
+
+`libssc`、`hexagonrpc`、`mojito-sensors` 在 `/usr/local`，不是 RPM，dnf
+不会动；但 `pipewire`/`wireplumber` 大版本更新可能影响相机链路，更新后
+要复验。
+
+推荐的一次性更新命令：
+
+```bash
+sudo dnf --exclude=libcamera,libcamera-ipa,libcamera-tools,pipewire-plugin-libcamera,iio-sensor-proxy,kernel,kernel-core,kernel-modules-core,kernel-modules-extra,kernel-headers upgrade
+```
+
+如果长期固定，可在 `/etc/dnf/dnf.conf` 加一行（glob 会挡住这些包的
+安全更新，按需使用）：
+
+```ini
+exclude=libcamera* iio-sensor-proxy kernel* pipewire-plugin-libcamera
+```
+
+更新后复验：
+
+```bash
+cam -l
+cam -c1 -C1 --file=/tmp/cam.ppm
+/usr/local/bin/mojito-sensorsctl
+kscreen-doctor -o | grep -E "HDR:|Color resolution"
+```
+
+相机/传感器异常时，按上面两个 README 重装对应组件即可；不用重刷
+UEFI/ESP。Fedora 45→46 的大版本升级不支持直接做，等于重跑 Fedora
+配方。
+
 ## 2026-12-08 修复：tty2 控制台 / 重复会话
 
 作者机曾出现：开机约 2 分钟后屏幕变成启动控制台（不是桌面），KWin 还在

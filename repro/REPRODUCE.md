@@ -314,6 +314,9 @@ SDR 下 KWin 会把 HDR 内容正常 tone-map。开启只用于验证信号链�
    的自定义用户态。完整命令、坑和离线验证见
    [`fedora/README.md`](fedora/README.md) 的“非破坏性 Fedora root 复现”。
    这份 root 可以完全不改启动项，也不需要缩 userdata。
+   **系统更新前**先看 [`fedora/README.md`](fedora/README.md) 的
+   “系统更新策略”：至少排除 `libcamera*`、`iio-sensor-proxy` 和
+   `kernel*`，否则会覆盖自编译组件/多装无用内核。
 2. 128G（按复现者自行承担数据丢失风险处理）：
    - **⚠️ 风险（2026-12-08 复查）**：这个 f2fs partial-shrink 是 WIP。
      作者机复查**未发现**可归因的数据损坏：此前列出的搜狗“13 个文件”

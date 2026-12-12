@@ -180,9 +180,13 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 2. 配置：defconfig + `tb522fu-debian/configs/ram-probe.fragment` +
    `repro/configs/linux-mojito.fragment`；`build-kernel.sh` 设
    `INITRAMFS_SOURCE` 并强制 cmdline（`selinux=0`、
-   `probe_edl_return=0`、去掉显示 blacklist）。fragment 现在包含
-   `CONFIG_ZRAM=m`/`CONFIG_ZSMALLOC=m`（8 GiB swap，最终 Fedora 配方的一部分）；
-   2026-12-08 之前这两项只存在于作者机的 `.config`，clean-room 会缺，
+   `probe_edl_return=0`、去掉显示/触摸 blacklist）。相机模块仍保留在
+   cmdline blacklist 里，由 Fedora 侧 `mojito-camera.service` 显式
+   `modprobe` 加载（已验证）。fragment 现在包含
+   `CONFIG_ZRAM=m`/`CONFIG_ZSMALLOC=m`（8 GiB swap，最终 Fedora 配方的一部分）
+   以及相机/dma-heap 项（`CONFIG_VIDEO_QCOM_CAMSS=m`、
+   `CONFIG_VIDEO_OV02B10=m`、`CONFIG_DMABUF_HEAPS_SYSTEM=m`）；
+   2026-12-08 之前 zram 两项只存在于作者机的 `.config`，clean-room 会缺，
    已补进 fragment。
 3. initramfs：`repro/configs/mojito_ramlinux_initramfs.py`（需要
    YARP v7 recovery 镜像作为 ramdisk 来源；用 `YARP_IMG` 指定）。
@@ -278,6 +282,10 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
   `btrfs filesystem show /`=2 devices；`ls /home/mojito`；
   `systemctl is-active sshd`。
 - 双启动：默认 Android；音量下+电源进 Fedora。
+- 相机：`systemctl is-active mojito-camera.service`；`cam -l` 列出
+  OV02B10；`cam -c1 -C1 --file=/tmp/cam.ppm` 生成 1592×1200 帧；
+  `wpctl status` 有 “Built-in Back Camera”；`pipewiresrc` 抓
+  1280×720 PNG（见 `repro/fedora/README.md`）。
 - `verify/README.md` 有完整清单/哈希。
 
 ## 10. 已知坑（逐条）
@@ -328,6 +336,14 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
     模块自写坏、未写入 extent）。但它没有安全证明，保留 Android 数据
     就先做完整块级备份；不要把它当成“已证明无损”。
     详见 [`../docs/警告-128G-userdata-风险.md`](../docs/警告-128G-userdata-风险.md)。
+
+17. **相机 dma-buf**：libcamera 走 `V4L2_MEMORY_DMABUF`，必须加载
+    `system_heap`（`CONFIG_DMABUF_HEAPS_SYSTEM=m`）并让
+    `/dev/dma_heap/system` 对 `video` 组可读写；不要把 `reserved`/
+    `default_cma_region` 开放给用户（libcamera 会先选 CMA heap，
+    4 个 7.6 MB buffer 就 ENOMEM）。相机模块被强制 cmdline 黑名单，
+    `mojito-camera.service` 显式 `modprobe`；GStreamer `v4l2src`
+    不支持 packed `pBAA`，应用走 PipeWire/libcamera，raw 用 `v4l2-ctl`。
 
 ## 11. 回滚
 

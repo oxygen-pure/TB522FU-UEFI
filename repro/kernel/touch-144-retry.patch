@@ -1,0 +1,50 @@
+diff --git a/drivers/input/touchscreen/nt36536/nt36536.c b/drivers/input/touchscreen/nt36536/nt36536.c
+index 46fe2dd99..7b9ae0fb7 100644
+--- a/drivers/input/touchscreen/nt36536/nt36536.c
++++ b/drivers/input/touchscreen/nt36536/nt36536.c
+@@ -855,6 +855,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ 	uint8_t press_id[TOUCH_MAX_FINGER_NUM] = {0};
+ #endif /* MT_PROTOCOL_B */
+ 	int32_t i = 0;
++	int32_t retry = 0;
+ 	int32_t finger_cnt = 0;
+ 	uint8_t pen_format_id = 0;
+ 	uint32_t pen_x = 0;
+@@ -897,10 +898,33 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ 	 */
+ 	if (point_data[POINT_DATA_LEN] !=
+ 	    nvt_report_checksum(&point_data[1], POINT_DATA_LEN - 1)) {
+-		NVT_ERR("touch report checksum failed: got 0x%02X, want 0x%02X\n",
+-			point_data[POINT_DATA_LEN],
+-			nvt_report_checksum(&point_data[1], POINT_DATA_LEN - 1));
+-		goto XFER_ERROR;
++		/*
++		 * At 144 Hz the controller can update EVENT_BUF while the
++		 * threaded IRQ is reading it, so a single frame may be torn.
++		 * Re-read a couple of times before dropping the report.
++		 */
++		for (retry = 0; retry < 2; retry++) {
++			usleep_range(1000, 1500);
++			ret = CTP_SPI_READ(ts->client, point_data,
++					   ts->variant->report_len);
++			if (ret < 0) {
++				NVT_ERR("CTP_SPI_READ retry failed.(%d)\n", ret);
++				goto XFER_ERROR;
++			}
++			if (point_data[POINT_DATA_LEN] ==
++			    nvt_report_checksum(&point_data[1],
++						 POINT_DATA_LEN - 1))
++				break;
++		}
++
++		if (point_data[POINT_DATA_LEN] !=
++		    nvt_report_checksum(&point_data[1], POINT_DATA_LEN - 1)) {
++			NVT_ERR("touch report checksum failed: got 0x%02X, want 0x%02X\n",
++				point_data[POINT_DATA_LEN],
++				nvt_report_checksum(&point_data[1],
++						    POINT_DATA_LEN - 1));
++			goto XFER_ERROR;
++		}
+ 	}
+ 
+ 	finger_cnt = 0;

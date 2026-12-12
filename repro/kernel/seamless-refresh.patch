@@ -194,7 +194,7 @@ index a8babf1db..6d694d888 100644
  		ret = kms->funcs->check_mode_changed(kms, state);
  	if (ret)
 diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36536.c b/drivers/gpu/drm/panel/panel-novatek-nt36536.c
-index c04830482..1353835a5 100644
+index c04830482..2ac7c9182 100644
 --- a/drivers/gpu/drm/panel/panel-novatek-nt36536.c
 +++ b/drivers/gpu/drm/panel/panel-novatek-nt36536.c
 @@ -37,8 +37,14 @@ struct novatek {
@@ -261,7 +261,7 @@ index c04830482..1353835a5 100644
  	dev_dbg(panel->dev, "DISPLAY_OUTPUT unprepare prepared=%d\n", panel->prepared);
  	if (ctx->reset_gpio)
  		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-@@ -714,6 +734,32 @@ static const struct drm_display_mode y900_boe_nt36536e_modes[] = {
+@@ -714,6 +734,58 @@ static const struct drm_display_mode y900_boe_nt36536e_modes[] = {
  		.vsync_end = 2560 + 26 + 2,
  		.vtotal = 2560 + 26 + 2 + 272,
  	},
@@ -273,6 +273,19 @@ index c04830482..1353835a5 100644
 +		.hsync_start = (1920 + 40) * 2,
 +		.hsync_end = (1920 + 40 + 16) * 2,
 +		.htotal = (1920 + 40 + 16 + 48) * 2,
++		.vdisplay = 2560,
++		.vsync_start = 2560 + 26,
++		.vsync_end = 2560 + 26 + 2,
++		.vtotal = 2560 + 26 + 2 + 52,
++	},
++	/* 90 Hz: vendor dfps dtiming@2 (hfp 240, hsa 16, hbp 218, vfp 26, vbp 52). */
++	{
++		.clock = (1920 + 240 + 16 + 218) * 2 *
++			 (2560 + 26 + 2 + 52) * 90 / 1000,
++		.hdisplay = 1920 * 2,
++		.hsync_start = (1920 + 240) * 2,
++		.hsync_end = (1920 + 240 + 16) * 2,
++		.htotal = (1920 + 240 + 16 + 218) * 2,
 +		.vdisplay = 2560,
 +		.vsync_start = 2560 + 26,
 +		.vsync_end = 2560 + 26 + 2,
@@ -290,6 +303,19 @@ index c04830482..1353835a5 100644
 +		.vsync_start = 2560 + 2886,
 +		.vsync_end = 2560 + 2886 + 2,
 +		.vtotal = 2560 + 2886 + 2 + 272,
++	},
++	/* 30 Hz: vendor dfps dtiming@4 (vfp 8606, vbp 272). */
++	{
++		.clock = (1920 + 80 + 26 + 64) * 2 *
++			 (2560 + 8606 + 2 + 272) * 30 / 1000,
++		.hdisplay = 1920 * 2,
++		.hsync_start = (1920 + 80) * 2,
++		.hsync_end = (1920 + 80 + 26) * 2,
++		.htotal = (1920 + 80 + 26 + 64) * 2,
++		.vdisplay = 2560,
++		.vsync_start = 2560 + 8606,
++		.vsync_end = 2560 + 8606 + 2,
++		.vtotal = 2560 + 8606 + 2 + 272,
 +	},
  };
  static const struct panel_desc y900_boe_nt36536e_desc = {

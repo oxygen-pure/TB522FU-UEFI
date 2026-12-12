@@ -22,8 +22,8 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 ## 目前可用
 
 - 3840×2560 显示继承（直接用 ABL 初始化好的屏幕，不重新初始化）
-- **刷新率 120/144/60**：KDE 设置里可切；refresh-only commit 走 seamless
-  async DSI timing，不关 panel/link（90/30 尚未暴露）。
+- **刷新率 30/60/90/120/144**：KDE 设置里可切；refresh-only commit 走
+  seamless async DSI timing，不关 panel/link；5 档显示与触控均已实机验证。
 - **视频编解码（Iris）**：`/dev/video15` 解码 H.264/HEVC/VP9/AV1，
   `/dev/video16` 编码 H.264/HEVC，实机 testsrc 均验证（`iris_driver`）。
   节点在 DTS 里仍是 `disabled`，当前靠 `repro/iris/` 的运行时 overlay +

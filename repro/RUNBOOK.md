@@ -124,6 +124,8 @@ python3 tools/mojito_usb_proxy.py --bind 0.0.0.0 --port 8899
 
 ```bash
 # 设备上（root 权限）：
+# packages.txt 要在设备上（serve 目录里带一份）：
+install -m600 /var/tmp/cleanroom-serve/packages.txt /root/packages.txt
 PROXY=http://10.42.0.215:8899 NEW=/mnt/top/root-new PKGS=/root/packages.txt \
   bash build-root-on-device.sh                 # 1683 包，末尾 DNF_EXIT=0
 SRC=/tmp bash finish-root-on-device.sh         # 用户/配置包/模块/GPU fw/shadow 基线

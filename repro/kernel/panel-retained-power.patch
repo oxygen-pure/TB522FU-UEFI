@@ -1,0 +1,44 @@
+--- a/drivers/gpu/drm/panel/panel-novatek-nt36536.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36536.c
+@@ -159,8 +159,16 @@
+ 	struct drm_dsc_picture_parameter_set pps;
+ 	int ret;
+ 
+-	if ((keep_panel_on || y900_dsi_refresh_only()) && ctx->keep_on_ready)
++	if ((keep_panel_on || y900_dsi_refresh_only()) && ctx->keep_on_ready) {
++		/*
++		 * Retained panel/link policy: a real screen-off only blanked
++		 * the backlight (see novatek_disable), so just unblank it.
++		 * A refresh-only modeset never touched the backlight.
++		 */
++		if (keep_panel_on && !y900_dsi_refresh_only())
++			return backlight_enable(ctx->backlight);
+ 		return 0;
++	}
+ 
+ 	dev_dbg(panel->dev,
+ 		"DISPLAY_OUTPUT enable prepared=%d enabled=%d flags=%#lx\n",
+@@ -229,12 +237,22 @@
+ 	struct device *dev = &dsi->dev;
+ 	int ret;
+ 
+-	if (keep_panel_on || y900_dsi_refresh_only())
++	if (y900_dsi_refresh_only())
+ 		return 0;
+ 
+ 	dev_dbg(panel->dev, "DISPLAY_OUTPUT disable enabled=%d\n", panel->enabled);
+ 	backlight_disable(ctx->backlight);
+ 
++	/*
++	 * Retained power policy: keep the panel initialized and the DSI link
++	 * running, only blank the backlight.  The panel has no Linux-accessible
++	 * reset (GPIO 98/86 are TUIC-secure pages), so its init sequence cannot
++	 * be replayed reliably after a power cycle; a cold boot works only
++	 * because ABL initialized it.
++	 */
++	if (keep_panel_on)
++		return 0;
++
+ 	if (ctx->desc->exit_sequence)
+ 		ret = ctx->desc->exit_sequence(&dsi_ctx);
+ 	else

@@ -15,6 +15,7 @@
    `untracked/drivers/input/touchscreen/nt36536/` 放回之后应用）
 5. `hdr-wcg.patch`（HDR/WCG：DSI 属性、BT2020 Colorspace、面板 EDID）
 6. `battmgr-current-sign.patch`（qcom-battmgr 快充电流符号归一化；可独立应用）
+7. `panel-retained-power.patch`（熄屏只关背光、保留面板/DSI；依赖第 1 步后的面板驱动）
 
 `hdr-wcg.patch`（基于 `touch-144-irq-falling.patch` 之后的树）：
 
@@ -44,6 +45,22 @@ SDR gamma 解释 PQ；需要厂商面板 HDR 序列或 DPU 色彩管理。默认
   `CURRENT_NOW` / `POWER_NOW` 取绝对值。
 - 实测（2026-12-13，原厂充电器）：9.6 V、`current_now` +10.5–11.5 A、
   70%→74%、UPower 全程 `charging`；修前同条件报 `discharging`。
+
+`panel-retained-power.patch`（依赖 `y900-linux-working.patch` 后的面板驱动）：
+
+- TB522FU 的面板 reset（GPIO 98）和 TE（GPIO 86）是 **TUIC-secure** 的
+  TLMM 页，Linux 不能 request；驱动里 `reset_gpio` 为空，冷启动能亮是
+  因为 ABL 已经初始化了面板。
+- 面板一旦被 DSI/供电真正断电再上电，驱动自己的初始化序列无法可靠地把
+  它救回来：KWin 报 DPMS On、合成器截图正常，物理屏却是带背光的黑。
+  参考项目 tb522fu-debian 也把这个记为公开遗留项。
+- 修法：`keep_link_on=1` + `keep_panel_on=1`（`/etc/modprobe.d/mojito-display.conf`，
+  由 `finish-root-on-device.sh` 写入）让熄屏保留 DSI 链路和面板初始化
+  状态；本补丁把面板 disable/enable 的提前返回改成“只 blank/unblank
+  背光”，refresh-only 模式切换不受影响。
+- 实测（2026-12-14）：30 s 空闲 DPMS 熄屏→触摸唤醒，屏幕正常恢复；
+  重启后 modprobe.d 自动生效。代价：熄屏时面板/DSI 仍供电，只省背光；
+  真正的 suspend/resume 仍是独立遗留项。
 
 `seamless-refresh.patch` 基于 `y900-linux-working.patch` 应用后的树，改动：
 

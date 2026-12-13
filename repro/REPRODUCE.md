@@ -1,6 +1,6 @@
 # TB522FU（mojito）完整复现指南
 
-_最后同步：2026-12-12。这是本项目的构建/刷写/验证总清单。硬件细节见
+_最后同步：2026-12-13。这是本项目的构建/刷写/验证总清单；**从缩分区之后（合体 BOOT + Fedora）的线性标准流程见 [`RUNBOOK.md`](RUNBOOK.md)**（9008/缩分区路径见其附录 A）。硬件细节见
 [`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与
 [`../README.md`](../README.md)。_
 
@@ -32,9 +32,37 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
   固件（Peach/BT/ADSP/GPU zap/ACF）和 Fedora root 里的 UCM/服务配置；
   10.6 秒开机是作者机 Fedora 的实测，clean-room 只验证了内核驱动编译。
   2026-12-12 已在独立 subvolume 非破坏重建 Fedora root（1681 RPM /
-  约 6.3 GiB）并离线验证配置/模块/传感器/相机用户态，但**没有启动**
-  这份 root；128G shrink、覆盖式 root 重装和刷写/双启动仍未做
-  （需要清空或第二台设备）。
+  约 6.3 GiB）并离线验证配置/模块/传感器/相机用户态；128G shrink、
+  覆盖式 root 重装仍未做（需要清空或第二台设备）。
+- **2026-12-13 设备侧 clean-room 全链路走通（非破坏式，未复用作者 root）**：
+  在设备上用 `fedora/packages.txt` 经 USB-NCM 代理 `dnf --installroot` 重建
+  1683 包到顶层 subvolume；主机从 pin 重建 Image/initramfs/UKI/ESP
+  （Image 38,881,792 B / `cc35f3f5…`）并刷入；安装干净树模块
+  （`zram`/`zsmalloc` 是 `=m`，必须 `make modules` 再装入，否则开机慢）、
+  用本机 `super` 的 lpunpack 提取 GPU zap（`80eeed4d…`）与 ACF
+  （`6cfebc68…`）；子卷切换后实机启动并自动登录 KDE：kwin
+  `freedreno / Adreno 830 / OpenGL ES 3.2 Mesa 26.2.8`，DSI
+  3840×2560@144 Hz，zram0 8 GiB swap，usb0 10.42.0.1/24，userspace
+  12.8 s。`powerdevil-safe.conf` **必装**（见 `fedora/README.md`）。
+  本次新增坑与修法：
+  1. 旧 initramfs 生成器用 `echo "root:$6$…"`，双引号让 shell 展开
+     `$6` 等变量，root 行被截断；生成器已改单引号，并新增
+     `fedora/mojito-shadow-restore` 兜底服务。PAM 读不到用户时
+     plasmalogin 会报 “Authentication service cannot retrieve
+     authentication info”。
+  2. 自动登录失败后**不要只 restart plasmalogin**：tty1 的残留会话
+     让 helper `TIOCSCTTY` EPERM、exit 4；改完 shadow/配置要整机重启。
+  3. `powerdevil-safe.conf` 不是可选项：空闲 DPMS 关屏会把面板留在
+     黑屏或半黑半花状态，暖重启不恢复，需长按电源 10–15 s 冷复位
+     （或强制切一次时序重建 DSC）。
+  4. `snd-seq` 缺失会让 `systemd-modules-load` 失败（模块安装规则
+     `snd_pcm` 触发），不影响桌面。
+  5. 外设同轮打通：Wi-Fi（七件套固件 + 两服务，`wlp1s0` 可扫描）、
+     蓝牙（boot LUN 的 bluetooth 分区 + `hci_uart.qca_bdaddr` 地址，
+     见 `fedora/README.md` 末节）、音频（Internal speakers 默认）、
+     触摸（驱动补丁链含 ESD/IRQ 风暴自愈；`fedora-configs.tar.gz`
+     自带 `mojito-touch-init` + `mojito-touch-watchdog` 两个 user
+     unit 及 wants 链接，解包即启用；keepalive 已按用户决定移除）。
 
 `verify/` 是必须逐项打勾的清单；在 Fedora 项也通过之前，不要对外
 声称“完全可复现”。
@@ -94,6 +122,7 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 | y900 工作区改动 | `repro/kernel/y900-linux-working.patch` | 127 files, 5996+ |
 | y900 无缝刷新 | `repro/kernel/seamless-refresh.patch` | 30/60/90/120/144 async DSI timing |
 | 144 触摸 IRQ | `repro/kernel/touch-144-irq-falling.patch` | falling IRQ 修复 144 风暴 |
+| 触摸 ESD/风暴自愈 | `repro/kernel/touch-esd-idle-keep-irq.patch` | follower 空闲重下固件 + IRQ 风暴(>300/s)自愈；仅改 nt36536.c/.h，必须在 144 补丁之后 |
 | HDR/WCG | `repro/kernel/hdr-wcg.patch` | post-reset DSI props + 面板合成 EDID；信号通、面板色彩惨白 |
 | Iris 视频硬解 | `repro/iris/` | overlay 模块源；固件从自己 vendor 提取 |
 | NT36536 驱动 | `repro/kernel/nt36536/` | 未跟踪源文件 |
@@ -182,10 +211,12 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
    （camera.dtsi、yoga keyboard、ov02b10、camss、csi2 PHY、pwrseq WCN、
    aw88461、nt36536 等；`.orig`/构建产物不要）。这些不在 `git diff` 里，
    漏一个 dtb/模块就编不过（2026-12-07 clean-room 实际踩到 camera.dtsi）。
-   **最后**应用 `repro/kernel/touch-144-irq-falling.patch`（触摸 IRQ 改
+   然后应用 `repro/kernel/touch-144-irq-falling.patch`（触摸 IRQ 改
    falling、checksum 改为告警）；它修改 `nt36536.c`/`nt36536.h` 和 y900 DTS，
-   必须在 untracked 触摸源放回之后再应用。触摸补丁之后应用
-   `repro/kernel/hdr-wcg.patch`（只改 `msm_kms.c`）：在
+   必须在 untracked 触摸源放回之后再应用。**接着**应用
+   `repro/kernel/touch-esd-idle-keep-irq.patch`（follower 空闲/IRQ 风暴时
+   重下固件的自愈；只改 `nt36536.c`/`nt36536.h`，必须在 144 补丁之后）。
+   触摸补丁之后应用 `repro/kernel/hdr-wcg.patch`（只改 `msm_kms.c`）：在
    `drm_mode_config_reset()` 后给 DSI 挂 `max bpc`/`Colorspace`/
    `HDR_OUTPUT_METADATA`，并给无 EDID 的内屏补合成 EDID。**注意**：
    KWin 会因此报 HDR/WCG capable 并可开启，但面板/DPU 没有 HDR 色彩
@@ -506,11 +537,18 @@ SDR 下 KWin 会把 HDR 内容正常 tone-map。开启只用于验证信号链�
       `fedora/packages.txt` 重建 1681 RPM / 约 6.3 GiB；`mojito` 用户、
       配置包、`msm.ko`（`c571cb16…`）与四套自定义用户态
       （libssc/hexagonrpc/iio/libcamera，版本一致但哈希不同）均离线
-      验证；未改启动项、未启动这份 root。
+      验证。
+- [x] 2026-12-13 设备侧全链路（非破坏式）：1683 包 dnf 到顶层 subvolume、
+      干净树 Image/initramfs/UKI/ESP 刷入、`make modules` 装入、
+      lpunpack 提 GPU/音频固件、子卷切换、实机启动 + mojito 自动登录
+      KDE（freedreno Adreno 830、3840×2560@144、zram 8G、12.8 s
+      userspace）。见 §0 新增条目。
 - [ ] §7 的 128G shrink / 覆盖式 root 重装（需要清空设备或第二台设备；
       shrink 风险由复现者自行承担）。
-- [ ] §8 刷写 + 双启动的 clean-room 实机复验。
-- [ ] 外设（Wi-Fi/蓝牙/音频/GPU）与 10.6 s 开机的运行时复验。
+- [ ] §8 刷写 + 双启动的 clean-room 复验（本次只验证了 UEFI 默认启动；
+      selector 的 Android 分支未重跑）。
+- [ ] 外设（Wi-Fi/蓝牙/音频/相机/传感器）的运行时复验；GPU/显示/触控
+      链路本次已随桌面验证。
 - [x] 结果写进 `verify/README.md`；对外只宣称“构建/尺寸可复现”，
       不宣称“逐字节可复现”。
 - [ ] 任何一步与本文不一致：先修文档/脚本，再重跑；**不要**在

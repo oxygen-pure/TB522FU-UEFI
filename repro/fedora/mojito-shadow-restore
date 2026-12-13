@@ -1,0 +1,17 @@
+#!/bin/sh
+# Restore the full /etc/shadow database after the initramfs boot step.
+#
+# Why: the initramfs unlocks the root account by rewriting /etc/shadow on
+# every boot.  With the double-quoted echo in early builds the root hash was
+# truncated ("$6$..." expanded by the shell), and if grep/cat of the copied
+# shadow fails the file can collapse to the root line only, which makes PAM
+# reject every user (plasmalogin autologin fails with "Authentication service
+# cannot retrieve authentication info").
+#
+# Fix at the source: repro/configs/mojito_ramlinux_initramfs.py now uses
+# single quotes for the root line.  This service is the runtime belt-and-
+# braces for images built from older initramfs generators: keep a pristine
+# /etc/shadow.mojito-base (mode 0000) and copy it back before the display
+# manager starts.
+[ -f /etc/shadow.mojito-base ] && cat /etc/shadow.mojito-base > /etc/shadow
+chmod 0000 /etc/shadow

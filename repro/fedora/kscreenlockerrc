@@ -1,0 +1,4 @@
+[Daemon]
+Autolock=false
+LockOnStart=false
+Timeout=0

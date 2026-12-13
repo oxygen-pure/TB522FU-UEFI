@@ -28,7 +28,7 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
 | ESP | 1 GiB，FAT32，4K 扇区 |
 | dual2 合体 BOOT | 100,663,296 B（boot_a 整分区） |
 | Fedora root | 官方 Cloud 基底原位 dnf 1240 包（总 1737），`/` 128G |
-| `fedora-configs.tar.gz` | 本轮 `e4b730d1…` |
+| `fedora-configs.tar.gz` | 本轮 `c48afa38…` |
 | 第三方源码 | libssc `ca672ff0…`、hexagonrpc `9a0d218e…`、libcamera 0.7.2 `edc431e9…` |
 
 ## 1. 主机侧：下载与构建
@@ -177,7 +177,8 @@ sync; reboot
 ```
 
 UEFI → UKI → initramfs → sda17 `subvol=root`；plasmalogin 自动登录
-`mojito`（Relogin=false），`mojito-touch-init`/`watchdog` 用户单元启动。
+`mojito`（Relogin=false），`mojito-touch-init` 用户单元启动（touch
+watchdog 自 2026-12-13 起不自动启用，见 §5）。
 验收见 §4。相机取帧：
 
 ```bash
@@ -248,7 +249,7 @@ bash hwcheck.sh     # 设备上 root
 | `pkill -f` 自匹配 | 用 `[p]attern` 或 fuser |
 | `sudo sh -c` 里 `$u` 被外层展开 | 写字面量或转义 |
 | scp 相对路径 | 工具 cwd 会变，用绝对路径 |
-| 触摸空闲风暴 | 驱动 host-read 空闲读帧已实测预防（15 分钟 0 风暴）；风暴时自愈重下；动画 keepalive 已移除 |
+| 触摸空闲风暴 | 驱动 host-read 空闲读帧已实测预防（15 分钟 0 风暴）；风暴时自愈重下；动画 keepalive 已移除。userspace watchdog 也不再自动启用：它的 DSI 切换会重置驱动 ESD 预算并触发下一轮风暴，形成 ~30 s 自持循环（2026-12-13 clean-room 实测）；停用后 boot 期 3 次风暴内自愈，随后 IRQ 静止 |
 | 屏幕自动锁屏后“睡死” | 禁用 kscreenlocker 自动锁屏（`kscreenlockerrc`），面板 off 时 TDDI 会风暴；touch user unit 必须带 XDG_RUNTIME_DIR/DBUS_SESSION_BUS_ADDRESS |
 | Cloud 基底 dnf 整笔失败（openh264） | dnf5 对 plain-http 源不读 `http_proxy`，设备此时无 DNS；加 `--setopt=proxy=http://10.42.0.215:8899` |
 | 串口无自动登录 | Cloud 基底只有 `/usr/bin/agetty`；生成器自动探测，不要写死 `/sbin/agetty` |

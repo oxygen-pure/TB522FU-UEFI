@@ -1,0 +1,128 @@
+--- a/drivers/input/touchscreen/nt36536/nt36536.c
++++ b/drivers/input/touchscreen/nt36536/nt36536.c
+@@ -30,6 +30,30 @@
+ /* The vendor touch node uses a falling-edge interrupt; the old DT said rising. */
+ static int irq_trigger = IRQ_TYPE_EDGE_FALLING;
+ module_param(irq_trigger, int, 0644);
++/*
++ * Bring-up diagnostics for the idle IRQ storm.  Novatek's own SPI interrupt
++ * handler reads point(65) + pen(14) + 1 = 80 bytes, while this variant asks
++ * for 109.  A read length the firmware does not expect can leave the chip
++ * re-asserting INT, so make the length runtime-tunable and allow dumping the
++ * raw report.
++ */
++static int report_len_override;
++module_param(report_len_override, int, 0644);
++MODULE_PARM_DESC(report_len_override, "Report read length per interrupt (0 = variant default)");
++
++static bool report_dump;
++module_param(report_dump, bool, 0644);
++MODULE_PARM_DESC(report_dump, "Dump the first 96 report bytes (rate-limited)");
++
++/*
++ * Firmware-watchdog detection, mirroring the vendor nt36xxx driver
++ * (nvt_spi_wdt_fw_recovery): while the touch firmware is stuck in its WDT
++ * reset state the chip answers 0xFD/0xFE in the report header and keeps
++ * asserting INT.  Count those frames and let the ESD work (process context)
++ * re-download the firmware.
++ */
++static uint8_t wdt_recovery_cnt;
++static bool wdt_recover_pending;
+ MODULE_PARM_DESC(irq_trigger, "Override NT36536 IRQ trigger type (-1 = DT)");
+ 
+ #if NVT_TOUCH_ESD_PROTECT
+@@ -91,6 +115,14 @@
+ 	}
+ }
+ 
++static u16 nvt_report_len(struct nvt_ts_data *ts)
++{
++	int len = report_len_override;
++
++	if (len < 1 || len > NVT_REPORT_LEN)
++		len = ts->variant->report_len;
++	return len;
++}
+ 
+ static inline int32_t spi_read_write(struct spi_device *client, uint8_t *buf, size_t len , NVT_SPI_RW rw)
+ {
+@@ -834,13 +866,28 @@
+ 
+ 			mutex_lock(&ts->lock);
+ 			rret = CTP_SPI_READ(ts->client, buf,
+-					    ts->variant->report_len);
++					    nvt_report_len(ts));
+ 			mutex_unlock(&ts->lock);
+ 			if (rret < 0)
+ 				NVT_ERR("idle host read failed: %d\n", rret);
+ 		}
+ 	}
+ 
++	if (wdt_recover_pending) {
++		wdt_recover_pending = false;
++		mutex_lock(&ts->lock);
++		NVT_ERR("firmware WDT state: re-downloading firmware\n");
++		if (ts->is_panel_follower) {
++			if (!nvt_update_firmware_no_eng_reset(ts->fw_name))
++				nvt_restore_pen_scan();
++		} else {
++			if (!nvt_update_firmware(ts->fw_name))
++				nvt_restore_pen_scan();
++		}
++		mutex_unlock(&ts->lock);
++		irq_timer = jiffies;
++	}
++
+ 	if ((timer > NVT_TOUCH_ESD_CHECK_PERIOD) && esd_check) {
+ 		/*
+ 		 * A follower normally recovers only on the next panel
+@@ -948,12 +995,48 @@
+ 		}
+ 	}
+ 
+-	ret = CTP_SPI_READ(ts->client, point_data, ts->variant->report_len);
++	ret = CTP_SPI_READ(ts->client, point_data, nvt_report_len(ts));
+ 	if (ret < 0) {
+ 		NVT_ERR("CTP_SPI_READ failed.(%d)\n", ret);
+ 		goto XFER_ERROR;
+ 	}
+ 
++	if (report_dump) {
++		static unsigned long next_dump;
++
++		if (time_after(jiffies, next_dump)) {
++			char line[3 * 96 + 1];
++			int n = min_t(int, nvt_report_len(ts), 96), k;
++
++			for (k = 0; k < n; k++)
++				snprintf(line + 3 * k, 4, "%02x ", point_data[k]);
++			line[3 * n] = 0;
++			NVT_ERR("report len=%d: %s\n", n, line);
++			next_dump = jiffies + 2 * HZ;
++		}
++	}
++
++	/* Firmware WDT reset?  bytes 1..6 are 0xFD/0xFE while it is stuck. */
++	if (point_data[1] == 0xFD || point_data[1] == 0xFE) {
++		bool wdt_state = true;
++		int w;
++
++		for (w = 2; w < 7; w++) {
++			if (point_data[w] != 0xFD && point_data[w] != 0xFE) {
++				wdt_state = false;
++				break;
++			}
++		}
++		if (wdt_state) {
++			if (++wdt_recovery_cnt > 10) {
++				wdt_recovery_cnt = 0;
++				wdt_recover_pending = true;
++			}
++			goto XFER_ERROR;
++		}
++	}
++	wdt_recovery_cnt = 0;
++
+ 	/* ESD protect by FW handshake */
+ 	if (nvt_fw_recovery(point_data)) {
+ #if NVT_TOUCH_ESD_PROTECT

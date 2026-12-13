@@ -278,7 +278,7 @@ bash hwcheck.sh     # 设备上 root
 | 开机 X11 helper 全崩（kaccess/xembedsniproxy/gmenudbusmenuproxy/xwaylandvideobridge SIGABRT） | `/`、`/etc`、`/usr` 被误 chown 给桌面用户 → tmpfiles 不建 `/tmp/.X11-unix` → KWin 报 `Failed to create Xwayland connection sockets`，Xwayland 起不来。finish 修复顶层属主并写 tmpfiles；检查 `pgrep Xwayland` |
 | accounts-daemon 226/NAMESPACE | 缺 `/run/systemd/seats`；`/usr/lib/tmpfiles.d/mojito-runtime.conf` 创建 |
 | 登录后闪屏 / DPU vblank/frame-done 卡死 | `mojito-touch-init` 的 120/144 循环；触摸不需要它。finish 已 mask 用户单元，需要时手动跑（脚本头有说明） |
-| 系统监视器报“缺少部分传感器”、GPU 无读数 | KDE 的 GPU 插件只枚举 PCI 设备（AMD/Intel/NVIDIA vendor ID），msm GPU 是 platform device 且没有 `gpu_busy_percent`，所以永远没有 `gpu/all/usage`。可把 `~/.local/share/plasma-systemmonitor/overview.page` 里的 GPU pie（`Face-*` + 对应 section）改成 `isSeparator=true` 消除警告（先备份）；实时状态用 `/usr/local/bin/mojito-gpu-stat`（频率、GPU 温度区、devfreq 驻留估算） |
+| 系统监视器报“缺少部分传感器”、GPU 无读数 | KDE 的 GPU 插件只枚举 PCI 设备（AMD/Intel/NVIDIA vendor ID），msm GPU 是 platform device 且没有 `gpu_busy_percent`，所以永远没有 `gpu/all/usage`。可把 `~/.local/share/plasma-systemmonitor/overview.page` 里的 GPU pie（`Face-*` + 对应 section）改成 `isSeparator=true` 消除警告（先备份）；否则忽略该警告即可 |
 | 电池健康显示 0% | UPower 比 qcom_battmgr 早启动，读到 `charge_full=0`/无电压（日志 `no valid voltage ... assuming 10V`）后把 `energy-full` 锁成 0；内核侧 `state_of_health`/`charge_full` 正常。`mojito-upower-refresh.service` 在电池报出真实 `charge_full` 后重启一次 upower（finish 写入并 enable）；手动 `systemctl restart upower` 也可立即恢复 |
 | 任何 sleep 尝试都会卡死 | s2idle 卡在 `PM: suspend entry`（journald 已冻结、`console=tty0`、无 pstore，挂起点不可见）；deep 还会掉电面板、无 reset 可恢复。finish 已 mask `sleep/suspend/hibernate/hybrid-sleep` target；电源键熄屏走 DPMS，不受影响 |
 | Cloud 基底 dnf 整笔失败（openh264） | dnf5 对 plain-http 源不读 `http_proxy`，设备此时无 DNS；加 `--setopt=proxy=http://10.42.0.215:8899` |

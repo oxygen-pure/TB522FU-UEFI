@@ -141,6 +141,7 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 | 触摸 ESD/风暴自愈 | `repro/kernel/touch-esd-idle-keep-irq.patch` | follower 空闲重下固件 + IRQ 风暴(>300/s)自愈；仅改 nt36536.c/.h，必须在 144 补丁之后 |
 | HDR/WCG | `repro/kernel/hdr-wcg.patch` | post-reset DSI props + 面板合成 EDID；信号通、面板色彩惨白 |
 | 快充电流符号 | `repro/kernel/battmgr-current-sign.patch` | 充电状态把固件的负电流归一化为正；否则 UPower/KDE 把快充误报成放电 |
+| 面板保留供电 | `repro/kernel/panel-retained-power.patch` | 面板无 Linux 可用 reset；熄屏只 blank 背光，保留面板/DSI（配合 keep_link_on/keep_panel_on） |
 | Iris 视频硬解 | `repro/iris/` | overlay 模块源，装进 `modules.tar.gz` 的 `extra/`；固件从自己 vendor 提取 |
 | NT36536 驱动 | `repro/kernel/nt36536/` | 未跟踪源文件 |
 | tb522fu-debian | `sources/uefi_ref/tb522fu-debian` | `e77aeae` |
@@ -469,11 +470,16 @@ SDR 下 KWin 会把 HDR 内容正常 tone-map。开启只用于验证信号链�
     基 ID；不要手动 rebind msm-mdss。
 12. **USB**：NCM configfs 必须相对链接；不要运行时 unbind；串口
     第一命令常失败，重试。
-13. **suspend / DPMS**：这台机器的 s2idle/deep 都唤不醒；面板 DPMS
-    off/on 也不稳定（黑屏/花屏）。作者机的安全配置是电源键 NoAction、
-    关闭空闲熄屏/调暗/自动休眠（完整文件
-    `repro/fedora/powerdevil-safe.conf`）；关机用长按电源。不要把
-    “能熄屏再亮屏”当作已验证功能。
+13. **suspend / DPMS**：这台机器的 s2idle/deep 都唤不醒；面板 reset
+    （GPIO 98）和 TE（GPIO 86）是 TUIC-secure，Linux 没有硬件复位手段。
+    **熄屏→亮屏已修复**：`keep_link_on=1` + `keep_panel_on=1`
+    （`/etc/modprobe.d/mojito-display.conf`，finish 脚本写入）+
+    `repro/kernel/panel-retained-power.patch`——熄屏只关背光、保留面板
+    和 DSI 链路，触摸唤醒即可恢复（2026-12-14 实机验证，含重启后
+    modprobe.d 自动生效）。代价是熄屏时面板/DSI 仍供电；真正的
+    suspend/resume 仍未解决。作者机的安全配置（电源键 NoAction、关闭
+    空闲熄屏/调暗/自动休眠，`repro/fedora/powerdevil-safe.conf`）仍是
+    默认；现在也可以自行在 KDE 里开启空闲熄屏。关机用长按电源。
 14. **tty2 控制台**：`mojito-boot-fixes.timer` 的 120s logind 重启 +
     plasmalogin `Relogin=true` 会在开机约 2 分钟后把活动 VT 切到 tty2，
     屏幕只剩启动日志。按 §7 的修正配置处理（删 timer、service 提前、

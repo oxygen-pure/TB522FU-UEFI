@@ -58,6 +58,7 @@ git apply touch-144-irq-falling.patch      # 必须在 untracked 之后
 git apply touch-esd-idle-keep-irq.patch    # 必须在 touch-144 之后
 git apply hdr-wcg.patch
 git apply battmgr-current-sign.patch
+git apply panel-retained-power.patch
 # repro/configs/build-kernel.sh：defconfig + 两个 fragment，产出 Image + dtb
 ```
 

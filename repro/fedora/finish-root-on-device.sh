@@ -25,6 +25,13 @@ tar xzf "$SRC/gpu-fw.tar.gz" -C "$NEW/usr/lib/firmware"
 # (vpu35_p4.mbn) comes from extract-vendor-fw.sh.
 mkdir -p "$NEW/etc/modules-load.d"
 printf 'mojito_iris_overlay\nqcom_iris\n' > "$NEW/etc/modules-load.d/mojito-iris.conf"
+# Retained panel/DSI power: screen-off only blanks the backlight.  The panel
+# has no Linux-accessible reset (GPIO 98/86 are TUIC-secure pages) and its
+# init sequence cannot be replayed reliably after a power cycle, which is how
+# a display-off/on used to end in a backlit black screen.
+mkdir -p "$NEW/etc/modprobe.d"
+printf 'options msm keep_link_on=1\noptions panel_novatek_nt36536 keep_panel_on=1\n' \
+  > "$NEW/etc/modprobe.d/mojito-display.conf"
 chroot "$NEW" /usr/sbin/depmod -a 7.3.0-tb522fu-probe01+
 # Import the distro keys into the target rpmdb (dnf --installroot only
 # imports one): otherwise rpm logs Header OpenPGP BAD for many packages.

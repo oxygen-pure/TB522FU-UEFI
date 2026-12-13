@@ -158,11 +158,15 @@ systemctl enable mojito-boot-fixes.service
 service）。如果某次启动出现 WiFi/蓝牙/会话创建失败，手工跑一次
 `/usr/local/sbin/mojito-boot-fixes` 即可。
 
-## 作者机安全配置（可选，2026-12-08）
+## 安全配置：必装，不是可选（2026-12-08，2026-12-13 clean-room 证实）
 
 这台机器的 suspend/DPMS 恢复不可靠：电源键默认会 Sleep 或 PromptLogout，
-而面板关屏后再开可能黑屏/花屏。作者机把电源键设为 NoAction 并关闭空闲
-熄屏/自动休眠，避免再进入坏状态。完整文件见本目录
+而面板关屏后再开可能黑屏/花屏。**2026-12-13 的 clean-room 复现踩到了
+这个坑**：没装本配置时，桌面空转几分钟后 powerdevil 空闲关屏，面板进入
+“全黑”或“半黑半花”状态；暖重启不恢复，只能长按电源 10–15 秒冷复位
+（或强制切一次显示时序重建 DSC）。因此本文件是**装完 root 的必做步骤**，
+应在首次启动前就位。作者机把电源键设为 NoAction 并关闭空闲熄屏/自动
+休眠，避免再进入坏状态。完整文件见本目录
 [`powerdevil-safe.conf`](powerdevil-safe.conf)；安装：
 
 ```bash
@@ -430,3 +434,161 @@ RTC 真持久化，需要改 PMIC/UEFI 固件权限或提供可写 nvmem/EFI off
 
 见 `../REPRODUCE.md` §7、§9。`df /` = 128G；
 `btrfs filesystem show /` 两个设备；`/home/mojito` 在 root 上。
+
+## 2026-12-13 设备侧 clean-room 实测（非破坏式子卷）
+
+按本 README 的非破坏式流程，在设备上从 `packages.txt` 重建了一份
+Fedora 45 root（1683 RPM，dnf 退出 0），装入干净树内核模块与 GPU/
+音频固件，子卷切换后直接启动到 KDE。关键补充步骤：
+
+1. **root 建在顶层 subvolume**：`dnf --installroot` 的目标必须是
+   top-level 的子卷（`mount -t btrfs -o subvolid=5 ...` 后创建），
+   最后 `mv root root-old && mv root-new root`；initramfs 只认
+   `subvol=root`。
+2. **initramfs 的 shadow 处理**：老旧生成器的 `echo "root:$6$…"` 会
+   被 shell 展开导致 root 行截断；生成器已改单引号。为兼容旧镜像，
+   安装本目录的 `mojito-shadow-restore` 与一份
+   `/etc/shadow.mojito-base`，并 enable 配置包里的
+   `mojito-shadow-restore.service`（sysinit 阶段恢复完整用户库，早于
+   plasmalogin）。否则 PAM 报 “Authentication service cannot retrieve
+   authentication info”，autologin 失败。
+3. **自动登录失败后整机重启**：只 `systemctl restart plasmalogin`
+   会因 tty1 残留会话让 helper `TIOCSCTTY` EPERM（exit 4），一直
+   restart 循环；改 shadow/配置后必须 reboot。
+4. **powerdevil-safe.conf 必装**（见上一节）。
+5. GPU 固件：`qcom/gen80000_{gmu.bin,sqe.fw,aqe.fw}` 需**解压后**放入
+   （本内核未开 `CONFIG_FW_LOADER_COMPRESS`，不能直接用 Fedora 的
+   `.zst`）；zap 用本机 `super` 提取的 `gen80000_zap.mbn`。
+6. `zram`/`zsmalloc` 是模块：必须 `make modules` 后
+   `INSTALL_MOD_PATH=<root> modules_install`，并在新 root 里 depmod；
+   缺失时 zram-generator 会拖慢启动。
+
+实测结果：mojito 自动登录 KDE；kwin `freedreno / Adreno 830 /
+OpenGL ES 3.2 Mesa 26.2.8`；DSI 3840×2560@144 Hz；zram0 8 GiB；
+usb0 10.42.0.1/24（NCM）；userspace 12.8 s。`systemd-modules-load`
+因缺 `snd-seq` 报错，属已知 cosmetic。
+
+### 触摸：TE 维持 + 风暴自愈（2026-12-13，实机定稿）
+
+记录依据：`docs/设计说明.md:115`——“固件只在屏幕刷新时扫描，所以每帧
+翻转右下角一个像素维持 TE”；`docs/UEFI-实验7` 另有 144 Hz 下降沿 IRQ。
+Linux 侧的坏状态特征：`nt36536` 中断 **~700–800 次/秒但没有触点事件**，
+面板仍在显示；一次 DSI mode cycle（unprepare/prepare + 固件重下）能清掉。
+好状态空闲时 IRQ 计数几乎不增长。`powerdevil-safe.conf` 关掉了空闲 DPMS，
+所以必须由用户态主动维持帧流/自愈。
+
+- 驱动（按 §6 的补丁顺序）：`touch-144-irq-falling.patch` 之后应用
+  [`touch-esd-idle-keep-irq.patch`](../kernel/touch-esd-idle-keep-irq.patch)。
+  后者把 follower 的“1.5 s 无中断就停 IRQ”改为：不再停 IRQ，并在
+  无中断时最多重下固件 3 次（resume 用的 no-eng-reset 路径）后回退；
+  同时统计 IRQ 速率，检测到 >300/s 的持续风暴也重下固件（每次
+  panel cycle 内带退避）；另在“1.5 s 无中断”时做一次**丢弃式报文读取**
+  （host-read keepalive）。**2026-12-13 实测**：风暴 798/790/779 次/秒
+  连续三次触发重下后中断计数停住；随后 15 分钟隔离测试（无 keepalive、
+  无 watchdog）只出现 boot 初期 2 次风暴，之后约 14 分钟 0 次、IRQ 平稳、
+  读失败 0 —— 根因是固件需要主机周期读报文，host-read 即可预防。
+- 用户态（`fedora-configs.tar.gz` 已带，`default.target.wants` 自动启用，
+  解包即生效，无需手工 enable）：
+  - `mojito-touch-init.service`：登录后 8 s 强制 `144→120→144`，
+    完成首次 panel cycle，触摸 IC 才会初始化；
+  - `mojito-touch-watchdog.service`：[`mojito-touch-watchdog.py`](mojito-touch-watchdog.py)
+    每 2 s 采样 `/proc/interrupts` 的 `nt36536` 速率，>300/s 即切
+    `120→144` 一次把 IC 拉回（约 5 s 内恢复），作为驱动自愈失败时的兜底。
+- **不放 keepalive（2026-12-13 用户决定）**：此前用“右下角 4×4 像素每
+  16 ms 翻转”预防空闲风暴；用户不接受常驻动画窗口，已从配置包移除。
+  根因已定位并改在驱动里：固件需要主机周期性读报文，`touch-esd` 补丁在
+  1.5 s 无中断时做一次丢弃式读取，即替代了像素 keepalive。15 分钟隔离
+  实测（无 keepalive/无 watchdog）boot 后 14 分钟 0 风暴、IRQ 平稳。
+- 验证：
+  ```bash
+  grep " nt36536" /proc/interrupts   # 空闲应几乎不增长；>300/s 为坏状态
+  systemctl --user is-active mojito-touch-init mojito-touch-keepalive mojito-touch-watchdog
+  journalctl -b -k | grep 'follower resume'   # 登录后应有 resume + 固件成功
+  ```
+
+### 屏幕锁屏也会“睡死”（2026-12-13 实机）
+
+`kscreenlocker` 的默认空闲自动锁屏会在十几分钟后锁屏并关掉面板；面板 off
+时触摸 IC 进入 ~800/s 风暴，host-read 也救不了（20:52–20:56 实测，风暴
+每 ~27 s 一次）。同时 touch 的 user unit 里 `kscreen-doctor` 如果缺
+`XDG_RUNTIME_DIR`/`DBUS_SESSION_BUS_ADDRESS`，会以 Qt fatal abort
+（SIGABRT），watchdog 的恢复动作失败，屏幕就黑在那里。
+
+处理（已纳入 `finish-root-on-device.sh` 与配置包）：
+
+- `~/.config/kscreenlockerrc`：`Autolock=false`、`LockOnStart=false`、
+  `Timeout=0`（本机安全配置的一部分）。
+- 两个 touch user unit 都带
+  `Environment=XDG_RUNTIME_DIR=/run/user/1000` 与
+  `Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus`。
+- 已锁屏时：`loginctl unlock-session <id>`（root）。
+
+### 蓝牙：分区、固件路径与地址（2026-12-13）
+
+- `bluetooth_a/b` 在 **UFS boot LUN**（本机 `/dev/sde7` / `/dev/sde41`，
+  8 MiB FAT），**没有** `/dev/disk/by-partlabel` 链接；用
+  `lsblk -o NAME,SIZE,PARTLABEL` 找。
+- 固件：`brhbtfw20.tlv` → `qca/`；`brhbtnv20.bin` →
+  `qca/lenovo/tb522fu/`；`brhperifw20.tlv` → `qca/`；
+  **`brhperinv20.bin` → `qca/` 根**（放子目录会 `Peripheral setup
+  failed: -2`）；`tmel_peach_20.elf` → `qca/`。
+- 地址：内核 `hci_qca.c` 的 `qca_bdaddr` 参数属于 **`hci_uart`** 模块：
+  `/etc/modprobe.d/qca-bdaddr.conf` 写
+  `options hci_uart qca_bdaddr=XX:XX:XX:XX:XX:XX`（0600，不进仓）。
+  写成 `options btqca ...` 会被忽略（unknown parameter）。
+- 换固件/改地址必须**整机重启**；`modprobe -r` 热重载会 `-110` 超时。
+- 验证：`bluetoothctl show` 有 `Controller <addr> (public)`、
+  `Powered: yes`；`bluetoothctl --timeout 10 scan on` 能发现设备。
+
+### 传感器补装实测（2026-12-13，clean-room root）
+
+前置：ADSP `remoteproc0` running；`extract-sensor-files.sh` 已把 vendor/persist
+文件放到 `/usr/share/qcom/sm8750/Lenovo/TB522FU/`（138 个 config、registry、
+`hw_platform=MTP`）。
+
+- 源码：libssc（Codeberg `main`）、hexagonrpc（GitHub `main`）。**设备直连
+  Codeberg 只有 ~1 KB/s**，在主机下载后用 USB-NCM scp 过去更快；GitHub 走
+  主机系统代理下载。
+- 构建：两者都是 `meson setup build --prefix=/usr/local && ninja -C build &&
+  meson install -C build`；然后
+  `echo /usr/local/lib64 > /etc/ld.so.conf.d/mojito-local.conf; ldconfig`。
+- iio-sensor-proxy 3.9：`dnf download --source --enablerepo=fedora-source
+  iio-sensor-proxy`，`rpm2cpio | cpio -idm`，解包 3.9 源码，应用
+  [`iio-sensor-proxy-ssc-claim.patch`](iio-sensor-proxy-ssc-claim.patch)，
+  `PKG_CONFIG_PATH=/usr/local/lib64/pkgconfig meson setup build
+  -Dssc-support=enabled -Dtests=false && ninja -C build src/iio-sensor-proxy`；
+  备份系统二进制后 `install` 到 `/usr/libexec/iio-sensor-proxy`。
+- rules/服务：`81-mojito-ssc-accel.rules`、`iio-sensor-proxy` retry drop-in、
+  `mojito-hexagonrpcd`、`mojito-sensors` 都在配置包里；`udevadm
+  control --reload-rules; udevadm trigger --subsystem-match=misc`，
+  `systemctl enable --now mojito-hexagonrpcd iio-sensor-proxy mojito-sensors`。
+- 需要一次干净重启初始化 SSC/QMI。
+- 验证：三个服务 active；`HasAccelerometer=true`、`HasProximity=true`；
+  `/usr/local/bin/mojito-sensorsctl` 的 gyro 三轴有真实数值、
+  `AccelerometerX≈7.75`；`LightLevel` 属性存在（暗环境可为 0）。
+  **注意**：`monitor-sensor` 从 SSH 会话运行会因 polkit 没有本地 seat 报
+  “Sensor claim not allowed”，在桌面会话里正常。
+
+### 相机补装实测（2026-12-13，clean-room root）
+
+- 内核模块已随树构建：`qcom_camss`、`ov02b10`、`camcc_sm8750`、
+  `i2c_qcom_cci`、`phy_qcom_mipi_csi2`；`/dev/dma_heap/system` 由
+  `90-mojito-dma-heap.rules` 提供。cmdline 的 blacklist 只拦自动加载，
+  `mojito-camera.service` 显式 modprobe。
+- **补进配置包的坑**：`mojito-camera.service` 原先没有 enable 链接，clean-room
+  会只有单元不启动；本轮已把 `multi-user.target.wants/mojito-camera.service`
+  加进 tar。
+- libcamera：v0.7.2 源码 + `libcamera-ov02b10-helper.patch` +
+  `libcamera-software-isp-max-size.patch`；构建参数见
+  [`../camera/README.md`](../camera/README.md)。安装：
+  `libcamera.so.0.7.2` → `/usr/lib64/`（先备份到
+  `/var/lib/mojito/libcamera-ipa-backup/`），IPA 的 `.so`/`.sign` →
+  `/usr/local/lib64/libcamera/ipa/`，`uncalibrated.yaml` →
+  `/usr/local/share/libcamera/ipa/simple/`，`ldconfig`，重启用户
+  `wireplumber`。
+- 验证：`cam -l` 不再出现 “Failed to create camera sensor helper for
+  ov02b10”；`cam -c1 -I` 列出 **1592x1200**；`cam -c1 -C5 --file=...`
+  得到 5,731,217 B PPM（1592×1200 ABGR8888，~32 fps），AE 日志
+  `Exposure 4-1215, gain 1-15.5`；PipeWire 出现
+  `ov02b10 [libcamera]` / `Built-in Back Camera` 且 `1592x1200` 在
+  尺寸表里。镜头被桌面遮住时画面全黑是正常现象，需对着亮处再拍。

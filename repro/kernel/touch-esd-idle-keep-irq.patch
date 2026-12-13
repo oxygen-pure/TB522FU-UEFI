@@ -1,0 +1,141 @@
+diff --git a/drivers/input/touchscreen/nt36536/nt36536.c b/drivers/input/touchscreen/nt36536/nt36536.c
+index a8f96e3a4..a1dc90834 100644
+--- a/drivers/input/touchscreen/nt36536/nt36536.c
++++ b/drivers/input/touchscreen/nt36536/nt36536.c
+@@ -788,29 +788,91 @@ static void nvt_esd_check_func(struct work_struct *work)
+ {
+ 	unsigned int timer = jiffies_to_msecs(jiffies - irq_timer);
+ 
++	/*
++	 * IRQ-storm watchdog.  The TDDI can end up looping at ~700-800
++	 * interrupts/s with no touch data; the no-interrupt ESD path below
++	 * cannot see that, and only a firmware reload clears it.  Sample the
++	 * handler counter once per period and reload (resume's no-eng-reset
++	 * path) after two consecutive storm windows.
++	 */
++	if (ts->is_panel_follower) {
++		u32 count = READ_ONCE(ts->irq_count);
++		u32 rate;
++
++		WRITE_ONCE(ts->irq_count, 0);
++		rate = count * 1000 / NVT_TOUCH_ESD_CHECK_PERIOD;
++		if (ts->storm_backoff) {
++			ts->storm_backoff--;
++			ts->storm_windows = 0;
++		} else if (rate > 300) {
++			if (++ts->storm_windows >= 2) {
++				mutex_lock(&ts->lock);
++				NVT_ERR("irq storm %u/s: reload firmware\n", rate);
++				if (!nvt_update_firmware_no_eng_reset(ts->fw_name))
++					nvt_restore_pen_scan();
++				mutex_unlock(&ts->lock);
++				ts->storm_windows = 0;
++				ts->storm_backoff = 3;
++				irq_timer = jiffies;
++			}
++		} else {
++			ts->storm_windows = 0;
++		}
++
++		/*
++		 * Host-read keepalive: the TDDI firmware appears to require
++		 * periodic report reads while the panel is idle.  Without them
++		 * it enters the ~800 IRQ/s storm after one to three minutes.
++		 * Read and discard a frame when no interrupt arrived for a
++		 * period; a real touch in that window is lost, but the next
++		 * interrupt delivers it.
++		 */
++		if (timer > NVT_TOUCH_ESD_CHECK_PERIOD) {
++			u8 buf[NVT_REPORT_LEN + DUMMY_BYTES];
++			int32_t rret;
++
++			mutex_lock(&ts->lock);
++			rret = CTP_SPI_READ(ts->client, buf,
++					    ts->variant->report_len);
++			mutex_unlock(&ts->lock);
++			if (rret < 0)
++				NVT_ERR("idle host read failed: %d\n", rret);
++		}
++	}
++
+ 	if ((timer > NVT_TOUCH_ESD_CHECK_PERIOD) && esd_check) {
+ 		/*
+-		 * A follower may only recover after the panel has re-established
+-		 * ownership of the shared TDDI.  Stop input and wait for the next
+-		 * unprepare/prepare cycle instead of downloading behind the panel.
++		 * A follower normally recovers only on the next panel
++		 * unprepare/prepare cycle, which never comes once
++		 * powerdevil-safe disables idle DPMS.  The resume path proves
++		 * that the no-eng-reset download works while the panel is
++		 * prepared, so use it here to self-heal a stuck TDDI instead
++		 * of disabling input until a manual mode change.
+ 		 */
+-		if (ts->is_panel_follower) {
+-			nvt_irq_enable(false);
+-			nvt_set_touch_awake_state(ts, false);
+-			nvt_esd_check_enable(false);
+-			NVT_ERR("ESD signature: follower stopped until panel cycle\n");
+-			return;
++		/*
++		 * A follower cannot reach the die until the panel is prepared,
++		 * but once it is, the resume download path works.  Try at most
++		 * three self-heals per panel cycle: a genuinely idle TDDI also
++		 * stops interrupting, and unbounded retries would download
++		 * firmware every 1.5 s for nothing.
++		 */
++		if (ts->is_panel_follower && esd_retry >= 3) {
++			irq_timer = jiffies;
++		} else {
++			mutex_lock(&ts->lock);
++			NVT_ERR("do ESD recovery, timer = %d, retry = %d, follower=%d\n",
++				timer, esd_retry, ts->is_panel_follower);
++			if (ts->is_panel_follower) {
++				if (!nvt_update_firmware_no_eng_reset(ts->fw_name))
++					nvt_restore_pen_scan();
++			} else {
++				if (!nvt_update_firmware(ts->fw_name))
++					nvt_restore_pen_scan();
++			}
++			mutex_unlock(&ts->lock);
++			irq_timer = jiffies;
++			esd_retry++;
+ 		}
+-		mutex_lock(&ts->lock);
+-		NVT_ERR("do ESD recovery, timer = %d, retry = %d\n", timer, esd_retry);
+-		/* do esd recovery, reload fw */
+-		if (!nvt_update_firmware(ts->fw_name))
+-			nvt_restore_pen_scan();
+-		mutex_unlock(&ts->lock);
+-		/* update interrupt timer */
+-		irq_timer = jiffies;
+-		/* update esd_retry counter */
+-		esd_retry++;
+ 	}
+ 
+ 	queue_delayed_work(nvt_esd_check_wq, &nvt_esd_check_work,
+@@ -849,6 +911,10 @@ static uint8_t nvt_report_checksum(const uint8_t *data, size_t len)
+ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ {
+ 	int32_t ret = -1;
++
++	if (ts)
++		WRITE_ONCE(ts->irq_count, READ_ONCE(ts->irq_count) + 1);
++
+ 	uint8_t point_data[NVT_REPORT_LEN + DUMMY_BYTES] = {0};
+ 	uint32_t position = 0;
+ 	uint32_t input_x = 0;
+diff --git a/drivers/input/touchscreen/nt36536/nt36536.h b/drivers/input/touchscreen/nt36536/nt36536.h
+index d6caaa234..75bfa1631 100644
+--- a/drivers/input/touchscreen/nt36536/nt36536.h
++++ b/drivers/input/touchscreen/nt36536/nt36536.h
+@@ -169,6 +169,10 @@ struct nvt_ts_data {
+ 	u32 eng_reset_count;
+ 	u32 resume_count;
+ 	u32 firmware_update_count;
++	/* IRQ-storm watchdog: reload firmware when the TDDI loops at high rate */
++	u32 irq_count;
++	u32 storm_windows;
++	u32 storm_backoff;
+ 	uint8_t report_format;
+ 	bool pen_support;
+ 	uint8_t x_gang_num;

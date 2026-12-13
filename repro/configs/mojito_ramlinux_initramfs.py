@@ -221,8 +221,11 @@ say "scanning block devices"
         echo "# mojito: cloud-image fstab disabled (device UUIDs differ)" > /newroot/etc/fstab
         # Cloud images ship a locked root; unlock it with a known password so
         # sulogin/getty/logins work (grep+cat exist, mv/sed do not).
+        # NOTE: single quotes are required.  With double quotes the shell
+        # expands "$6$m5Qk..." as positional/variable references and writes a
+        # truncated root line (found in the 2026-12-13 clean-room run).
         if [ -f /newroot/etc/shadow ]; then
-          (grep -v "^root:" /newroot/etc/shadow; echo "root:$6$m5QkofJjP6CvO82o$xc7AXecVFq3MSB2FOGMyFbEZdK/KCqS8DRq63SdNIC5GuhXL71GUmY9n.cxnQzKPOZ4mDiEho11rJI9CQVL6U0:19000:0:99999:7:::") > /newroot/etc/shadow.mojito
+          (grep -v "^root:" /newroot/etc/shadow; echo 'root:$6$m5QkofJjP6CvO82o$xc7AXecVFq3MSB2FOGMyFbEZdK/KCqS8DRq63SdNIC5GuhXL71GUmY9n.cxnQzKPOZ4mDiEho11rJI9CQVL6U0:19000:0:99999:7:::') > /newroot/etc/shadow.mojito
           cat /newroot/etc/shadow.mojito > /newroot/etc/shadow
           echo "root unlocked (password: mojito)"
         fi

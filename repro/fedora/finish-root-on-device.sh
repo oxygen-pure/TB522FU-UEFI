@@ -1,0 +1,37 @@
+#!/bin/bash
+# Phase 3b: users + config bundle + kernel modules + GPU firmware.
+# Run as root with the root built by build-root-on-device.sh.
+#
+#   NEW=/mnt/top/root-new SRC=/path/to/serve ./finish-root-on-device.sh
+#
+# SRC must contain fedora-configs.tar.gz, modules.tar.gz and gpu-fw.tar.gz
+# (see RUNBOOK; modules.tar.gz is `make modules_install INSTALL_MOD_PATH=...`
+# packaged from /lib/modules, gpu-fw is the decompressed gen80000_* set).
+set -e
+NEW=${NEW:-/mnt/top/root-new}
+SRC=${SRC:-/tmp}
+[ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
+chroot "$NEW" /usr/sbin/useradd -u 1000 -U -m \
+  -G wheel,video,audio,input,render -s /bin/bash mojito || true
+printf 'mojito:mojito\n' | chroot "$NEW" /usr/sbin/chpasswd
+tar xzf "$SRC/fedora-configs.tar.gz" -C "$NEW"
+mkdir -p "$NEW/usr/lib"
+tar xzf "$SRC/modules.tar.gz" -C "$NEW/usr/lib" --no-same-owner
+tar xzf "$SRC/gpu-fw.tar.gz" -C "$NEW/usr/lib/firmware"
+chroot "$NEW" /usr/sbin/depmod -a 7.3.0-tb522fu-probe01+
+# Full shadow snapshot for the initramfs-truncation recovery service.
+install -m 0000 "$NEW/etc/shadow" "$NEW/etc/shadow.mojito-base"
+# User-side safety configs: no idle DPMS (panel state) and no auto-lock
+# (the locker blanks the panel and the TDDI storms while it is off).
+if [ -f "$SRC/powerdevilrc" ]; then
+  install -Dm644 "$SRC/powerdevilrc" "$NEW/home/mojito/.config/powerdevilrc"
+elif [ -f "$SRC/powerdevil-safe.conf" ]; then
+  install -Dm644 "$SRC/powerdevil-safe.conf" "$NEW/home/mojito/.config/powerdevilrc"
+fi
+install -Dm644 "$SRC/kscreenlockerrc" "$NEW/home/mojito/.config/kscreenlockerrc"
+chown -R 1000:1000 "$NEW/home/mojito/.config"
+chroot "$NEW" /usr/bin/systemctl set-default graphical.target
+chroot "$NEW" /usr/bin/systemctl enable plasmalogin.service systemd-networkd sshd
+chroot "$NEW" /usr/bin/systemctl disable mojito-boot-fixes.timer || true
+chroot "$NEW" /usr/bin/systemctl enable mojito-boot-fixes.service || true
+echo FINISH_EXIT=0

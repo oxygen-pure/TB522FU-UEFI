@@ -17,6 +17,7 @@ printf 'mojito:mojito\n' | chroot "$NEW" /usr/sbin/chpasswd
 tar xzf "$SRC/fedora-configs.tar.gz" -C "$NEW"
 mkdir -p "$NEW/usr/lib"
 tar xzf "$SRC/modules.tar.gz" -C "$NEW/usr/lib" --no-same-owner
+mkdir -p "$NEW/usr/lib/firmware"
 tar xzf "$SRC/gpu-fw.tar.gz" -C "$NEW/usr/lib/firmware"
 chroot "$NEW" /usr/sbin/depmod -a 7.3.0-tb522fu-probe01+
 # Import the distro keys into the target rpmdb (dnf --installroot only

@@ -212,9 +212,12 @@ say "scanning block devices"
         mkdir -p /newroot/etc/systemd/system/getty.target.wants 2>/dev/null
         ln -sf /usr/lib/systemd/system/serial-getty@.service /newroot/etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service 2>/dev/null
         mkdir -p /newroot/etc/systemd/system/serial-getty@ttyGS0.service.d 2>/dev/null
+        # agetty lives in /usr/bin on current Fedora (the Cloud base has no
+        # /sbin/agetty); pick whichever exists so the serial console works.
+        if [ -x /newroot/usr/bin/agetty ]; then AG=/usr/bin/agetty; else AG=/sbin/agetty; fi
         echo "[Service]" > /newroot/etc/systemd/system/serial-getty@ttyGS0.service.d/autologin.conf
         echo "ExecStart=" >> /newroot/etc/systemd/system/serial-getty@ttyGS0.service.d/autologin.conf
-        echo "ExecStart=-/sbin/agetty --autologin root --noclear %I \$TERM" >> /newroot/etc/systemd/system/serial-getty@ttyGS0.service.d/autologin.conf
+        echo "ExecStart=-$AG --autologin root --noclear %I \$TERM" >> /newroot/etc/systemd/system/serial-getty@ttyGS0.service.d/autologin.conf
         # The cloud image fstab references UUIDs of the original cloud ESP;
         # overwrite it (toybox here has no mv) so systemd does not fail
         # local-fs.target on missing devices.

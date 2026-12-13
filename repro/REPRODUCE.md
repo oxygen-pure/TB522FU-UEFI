@@ -19,7 +19,8 @@ RUNBOOK v3 的原位流程）**；下文 §6/§8 仍保留旧的“32G + 96G 两
 > shrink 的安全性背书，也不会再为它做额外防护。
 
 本机（作者设备）已经验证：Android + UEFI 双启动、Fedora 45 128G
-root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
+root（btrfs，当前单分区 `sda17`；旧 sda17+sda19 两设备方案见 §6）、
+Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
 2026-12-07 的 clean-room 进展：
 
 - 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
@@ -48,7 +49,7 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
   （`6cfebc68…`）；子卷切换后实机启动并自动登录 KDE：kwin
   `freedreno / Adreno 830 / OpenGL ES 3.2 Mesa 26.2.8`，DSI
   3840×2560@144 Hz，zram0 8 GiB swap，usb0 10.42.0.1/24，userspace
-  12.8 s。`powerdevil-safe.conf` **必装**（见 `fedora/README.md`）。
+  12.8 s。`powerdevil-safe.conf` 建议安装（2026-12-14 前为必装；熄屏→亮屏修好后仍推荐，见 `fedora/README.md`）。
   本次新增坑与修法：
   1. 旧 initramfs 生成器用 `echo "root:$6$…"`，双引号让 shell 展开
      `$6` 等变量，root 行被截断；生成器已改单引号，并新增

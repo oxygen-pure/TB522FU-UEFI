@@ -480,7 +480,7 @@ Fedora 45 root（1683 RPM，dnf 退出 0），装入干净树内核模块与 GPU
 3. **自动登录失败后整机重启**：只 `systemctl restart plasmalogin`
    会因 tty1 残留会话让 helper `TIOCSCTTY` EPERM（exit 4），一直
    restart 循环；改 shadow/配置后必须 reboot。
-4. **powerdevil-safe.conf 必装**（见上一节）。
+4. **powerdevil-safe.conf 建议安装**（历史原因是 DPMS 黑屏，2026-12-14 已修；仍推荐用于统一电源策略/电源键行为，见上一节）。
 5. GPU 固件：`qcom/gen80000_{gmu.bin,sqe.fw,aqe.fw}` 需**解压后**放入
    （本内核未开 `CONFIG_FW_LOADER_COMPRESS`，不能直接用 Fedora 的
    `.zst`）；zap 用本机 `super` 提取的 `gen80000_zap.mbn`。

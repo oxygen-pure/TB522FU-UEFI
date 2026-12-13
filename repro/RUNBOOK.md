@@ -130,7 +130,7 @@ SRC=/tmp bash finish-root-on-device.sh         # 用户/配置包/模块/GPU fw/
 bash extract-vendor-fw.sh                      # GPU zap / ACF / 触摸固件
 mount -o ro /dev/disk/by-partlabel/modem_b /mnt/modem
 mkdir -p /mnt/bt
-mount -o ro "$(lsblk -no NAME,SIZE,PARTLABEL | awk '/bluetooth_a/{print "/dev/"$1; exit}')" /mnt/bt
+mount -o ro "/dev/$(lsblk -lno NAME,PARTLABEL | awk '$2=="bluetooth_a"{print $1; exit}')" /mnt/bt
 MODEM=/mnt/modem BT_PART=/mnt/bt TPLG=/tmp/TB522FU-tplg.bin \
   bash provision-peripherals.sh                # WiFi/ADSP/BT/音频 + 服务
 bash extract-sensor-files.sh                   # vendor/persist 传感器文件

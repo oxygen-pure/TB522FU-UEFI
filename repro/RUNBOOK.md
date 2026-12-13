@@ -271,6 +271,9 @@ bash hwcheck.sh     # 设备上 root
 | scp 相对路径 | 工具 cwd 会变，用绝对路径 |
 | 触摸空闲风暴 | 驱动 host-read 空闲读帧已实测预防（15 分钟 0 风暴）；风暴时自愈重下；动画 keepalive 已移除。userspace watchdog 也不再自动启用：它的 DSI 切换会重置驱动 ESD 预算并触发下一轮风暴，形成 ~30 s 自持循环（2026-12-13 clean-room 实测）；停用后 boot 期 3 次风暴内自愈，随后 IRQ 静止 |
 | 屏幕自动锁屏后“睡死” | 禁用 kscreenlocker 自动锁屏（`kscreenlockerrc`），面板 off 时 TDDI 会风暴；touch user unit 必须带 XDG_RUNTIME_DIR/DBUS_SESSION_BUS_ADDRESS |
+| 开机 X11 helper 全崩（kaccess/xembedsniproxy/gmenudbusmenuproxy/xwaylandvideobridge SIGABRT） | `/`、`/etc`、`/usr` 被误 chown 给桌面用户 → tmpfiles 不建 `/tmp/.X11-unix` → KWin 报 `Failed to create Xwayland connection sockets`，Xwayland 起不来。finish 修复顶层属主并写 tmpfiles；检查 `pgrep Xwayland` |
+| accounts-daemon 226/NAMESPACE | 缺 `/run/systemd/seats`；`/usr/lib/tmpfiles.d/mojito-runtime.conf` 创建 |
+| 登录后闪屏 / DPU vblank/frame-done 卡死 | `mojito-touch-init` 的 120/144 循环；触摸不需要它。finish 已 mask 用户单元，需要时手动跑（脚本头有说明） |
 | Cloud 基底 dnf 整笔失败（openh264） | dnf5 对 plain-http 源不读 `http_proxy`，设备此时无 DNS；加 `--setopt=proxy=http://10.42.0.215:8899` |
 | 串口没有 root（首启停在 login） | 旧 initramfs 依赖目标 systemd 的 serial-getty，未启动即失联；现由 initramfs 自持救援壳（switch_root 前启动，chroot /proc/1/root），不依赖目标 systemd |
 | 首启 systemd 停在 initializing | 基底没有本内核 zram.ko，`dev-zram0.device` 卡启动队列；解 modules.tar.gz + `depmod` + `modprobe zram` 即恢复，或用串口救援壳直接跑 setup |

@@ -5,6 +5,12 @@
 # always settle the controller; it kept storming at ~780 IRQ/s every 27 s
 # (driver reloaded firmware each time) until a second cycle was issued by
 # hand.  Measure the IRQ rate after each cycle and repeat, up to 3 times.
+#
+# NOT auto-enabled since 2026-12-14: the touch controller initializes without
+# this cycle (verified), while the 120/144 switches make the panel flicker at
+# every login and have wedged the DPU (vblank/frame-done timeouts, then a
+# backlit black screen).  finish-root-on-device.sh masks the user unit; keep
+# this script for a manual storm-window experiment only.
 set -u
 OUT=DSI-1
 KSCREEN=/usr/bin/kscreen-doctor

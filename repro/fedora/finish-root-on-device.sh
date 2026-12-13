@@ -47,6 +47,28 @@ elif [ -f "$SRC/powerdevil-safe.conf" ]; then
 fi
 install -Dm644 "$SRC/kscreenlockerrc" "$NEW/home/mojito/.config/kscreenlockerrc"
 chown -R 1000:1000 "$NEW/home/mojito/.config"
+# The in-place Cloud-base flow can leave /, /etc and /usr owned by the desktop
+# user.  tmpfiles then refuses to create /tmp/.X11-unix (KWin cannot start
+# Xwayland, and every X11 helper -- kaccess, xembedsniproxy,
+# gmenudbusmenuproxy, xwaylandvideobridge -- aborts at QGuiApplication init
+# with "could not connect to display"), and accounts-daemon fails its mount
+# namespace with 226/NAMESPACE on a missing /run/systemd/seats.  Repair the
+# top-level ownership and seed the runtime directories.
+chown root:root "$NEW" "$NEW/etc" "$NEW/usr"
+chmod 755 "$NEW" "$NEW/etc" "$NEW/usr"
+install -d "$NEW/usr/lib/tmpfiles.d"
+cat > "$NEW/usr/lib/tmpfiles.d/mojito-runtime.conf" <<'EOF'
+d /run/systemd/seats 0755 root root -
+d /tmp/.X11-unix 1777 root root -
+d /tmp/.ICE-unix 1777 root root -
+EOF
+# The DSI mode cycle (mojito-touch-init) is not required for touch: it flicks
+# the panel through 120/144 at every login and its mode switches have wedged
+# the DPU (vblank/frame-done timeouts, then a backlit black screen).  Mask the
+# user unit; the touch controller initializes on its own after boot.
+install -d -o 1000 -g 1000 "$NEW/home/mojito/.config/systemd/user"
+ln -sf /dev/null \
+  "$NEW/home/mojito/.config/systemd/user/mojito-touch-init.service"
 chroot "$NEW" /usr/bin/systemctl set-default graphical.target
 chroot "$NEW" /usr/bin/systemctl enable plasmalogin.service systemd-networkd sshd
 chroot "$NEW" /usr/bin/systemctl enable mojito-shadow-restore.service || true

@@ -40,8 +40,15 @@ FWROOT=/usr/lib/firmware NEW=/ MODEM=/mnt/modem BT_PART=/mnt/bt \
   TPLG=$S/TB522FU-tplg.bin bash $S/provision-peripherals.sh
 DEST=/usr/share/qcom/sm8750/Lenovo/TB522FU bash $S/extract-sensor-files.sh
 mkdir -p /etc/modprobe.d
-printf 'options hci_uart qca_bdaddr=7C:A0:5E:F0:56:F7\n' > /etc/modprobe.d/qca-bdaddr.conf
-chmod 600 /etc/modprobe.d/qca-bdaddr.conf
+# Use YOUR OWN device's Bluetooth address (the vendor firmware writes it once).
+# Pass it as BT_ADDR=... or put it in $S/bt_addr; never commit a real address.
+BT_ADDR=${BT_ADDR:-$(cat "$S/bt_addr" 2>/dev/null)}
+if [ -n "$BT_ADDR" ]; then
+  printf 'options hci_uart qca_bdaddr=%s\n' "$BT_ADDR" > /etc/modprobe.d/qca-bdaddr.conf
+  chmod 600 /etc/modprobe.d/qca-bdaddr.conf
+else
+  echo "BT_ADDR not set; skipping qca_bdaddr (Bluetooth will use the default address)"
+fi
 # The sensor/camera build scripts read their sources from /var/tmp.
 cp $S/libssc.tar.gz $S/hexagonrpc.tar.gz $S/iio-sensor-proxy-ssc-claim.patch /var/tmp/
 cp $S/libcamera-0.7.2.tar.gz $S/libcamera-ov02b10-helper.patch \

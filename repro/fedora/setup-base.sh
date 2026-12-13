@@ -18,14 +18,27 @@ curl -o /var/tmp/serve.tar.gz http://10.42.0.215:8001/serve.tar.gz || exit 1
 mkdir -p $S && tar xzf /var/tmp/serve.tar.gz -C $S
 cp /etc/dnf/dnf.conf /tmp/dnf-clean.conf
 sed -i '/^proxy=/d' /tmp/dnf-clean.conf
+# The Cloud base has no usable clock (no RTC; it boots on the image build
+# date).  Fedora 45's release key only becomes valid on 2026-10-16, so with
+# the stale date rpm rejects every package ("signature is not live, not
+# live until ...").  Take the time from the host's HTTP Date header.
+HOST_DATE=$(curl -sI http://10.42.0.215:8001/ | sed -n 's/^Date: //p' | tr -d '\r')
+if [ -n "$HOST_DATE" ]; then
+  date -s "$HOST_DATE" >/dev/null 2>&1 || true
+  echo "clock set from host: $(date)"
+fi
 # dnf5 does not reliably apply http_proxy to plain-http repos (the openh264
 # repo is http, and the device has no DNS); force the proxy for everything.
-if dnf --config=/tmp/dnf-clean.conf --releasever=45 --use-host-config \
-  --repo=fedora,updates,fedora-cisco-openh264 \
-  --setopt=proxy="$https_proxy" \
-  --setopt=install_weak_deps=False -y \
-  install --skip-unavailable $(cat $S/packages.txt); then
+# The openh264 mirror (codecs/ciscobinary) is often unreachable through the
+# NCM relay, so fall back to the Fedora repos only; those two packages are
+# skipped by --skip-unavailable and can be installed later.
+DNF_COMMON="--config=/tmp/dnf-clean.conf --releasever=45 --use-host-config
+  --setopt=proxy=$https_proxy --setopt=install_weak_deps=False -y
+  install --skip-unavailable $(cat $S/packages.txt)"
+if dnf $DNF_COMMON --repo=fedora,updates,fedora-cisco-openh264; then
   echo DNF_EXIT=0
+elif dnf $DNF_COMMON --repo=fedora,updates; then
+  echo "DNF_EXIT=0 (openh264 repo skipped)"
 else
   echo DNF_EXIT=$?
   exit 1

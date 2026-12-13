@@ -150,6 +150,7 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
 | 面板保留供电 | `repro/kernel/panel-retained-power.patch` | 面板无 Linux 可用 reset；熄屏只 blank 背光，保留面板/DSI（配合 keep_link_on/keep_panel_on） |
 | DPU 视频停止顺序 | `repro/kernel/dpu-video-stop-order.patch` | cleanup 先于停 timing；否则下次 enable 的 SSPP fetch 不重启（寄存器对、屏幕黑） |
 | DSI disable_video | `repro/kernel/dsi-disable-video.patch` | 停 video 后保留控制器发 DCS；修 SET_DISPLAY_OFF -22 |
+| 触摸固件 WDT 恢复 | `repro/kernel/touch-wdt-recovery.patch` | 识别 `fd fd fd…`（固件 WDT 态）并重下；带 report_len/dump 诊断参数 |
 | Iris 视频硬解 | `repro/iris/` | overlay 模块源，装进 `modules.tar.gz` 的 `extra/`；固件从自己 vendor 提取 |
 | NT36536 驱动 | `repro/kernel/nt36536/` | 未跟踪源文件 |
 | tb522fu-debian | `sources/uefi_ref/tb522fu-debian` | `e77aeae` |

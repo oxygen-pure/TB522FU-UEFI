@@ -18,6 +18,7 @@
 7. `panel-retained-power.patch`（熄屏只关背光、保留面板/DSI；依赖第 1 步后的面板驱动）
 8. `dpu-video-stop-order.patch`（DPU 视频 disable 先 cleanup 再停 timing；修黑屏）
 9. `dsi-disable-video.patch`（停视频后保留控制器发 DCS；修 SET_DISPLAY_OFF -22）
+10. `touch-wdt-recovery.patch`（触摸固件 WDT 态检测 + 重下；含诊断参数）
 
 `hdr-wcg.patch`（基于 `touch-144-irq-falling.patch` 之后的树）：
 
@@ -104,6 +105,21 @@ SDR gamma 解释 PQ；需要厂商面板 HDR 序列或 DPU 色彩管理。默认
   `msm_dsi_host_async_timing_update()`：重算 link clock 并原位重写两条 DSI 的 timing；
 - panel 驱动在该状态下跳过 disable/unprepare/re-init；
 - panel mode 表加入 144/90/60/30 Hz（120 仍为默认 preferred）。
+
+`touch-wdt-recovery.patch`：
+
+- 风暴时触摸芯片上报 `fd fd fd…`（`byte1..6 ∈ {0xFD,0xFE}`），这是
+  Novatek 固件看门狗复位态；厂商驱动 `nvt_spi_wdt_fw_recovery()` 连续
+  >10 帧即判定并重下固件。本驱动此前只按 IRQ 速率兜底，会白等约 3 秒。
+- 现在按同样规则计数，交给 ESD 工作线程（进程上下文）重下固件
+  （follower 走 `nvt_update_firmware_no_eng_reset()`），日志
+  `firmware WDT state: re-downloading firmware`；速率兜底保留。
+- 附带两个默认关闭的诊断参数：`report_len_override`（厂商 SPI 处理函数
+  读 80 字节，本变体写 109，可运行时对比）与 `report_dump`（限速打印
+  前 96 字节，用于确认 FD 模式）。
+- 2026-12-15 实测：10 分钟屏幕常亮 + 3.5 分钟熄屏，IRQ 均 0/s、无风暴；
+  `report_len_override=65/121` 会立即诱发中断（长度语义敏感），但 80 与
+  109 都能保持安静，说明读长度不是风暴的唯一诱因。
 
 `touch-144-irq-falling.patch`：
 

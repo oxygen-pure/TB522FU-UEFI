@@ -59,6 +59,8 @@ git apply touch-esd-idle-keep-irq.patch    # 必须在 touch-144 之后
 git apply hdr-wcg.patch
 git apply battmgr-current-sign.patch
 git apply panel-retained-power.patch
+git apply dpu-video-stop-order.patch
+git apply dsi-disable-video.patch
 # repro/configs/build-kernel.sh：defconfig + 两个 fragment，产出 Image + dtb
 ```
 

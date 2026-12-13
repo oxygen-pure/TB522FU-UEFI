@@ -204,6 +204,22 @@ AutoSuspendIdleTimeoutSec=0
 sleep/suspend/hibernate/hybrid-sleep target 由 finish 脚本 mask：s2idle
 卡在 `PM: suspend entry`、deep 无法恢复，DPMS 熄屏不受影响。
 
+### 三个电源挡位（KDE / PPD）
+
+`tuned-ppd` 提供 `net.hadess.PowerProfiles` 接口，KDE 的三个挡位映射到
+tuned：
+
+| 挡位 | tuned profile | 实际效果 |
+|---|---|---|
+| 节能 | `mojito-powersave` | CPU 小核 2.2GHz、大核 2.8GHz、GPU 832MHz |
+| 平衡 | `balanced` | schedutil 全频（3.53/4.09GHz、GPU 1.1GHz） |
+| 性能 | `throughput-performance` | performance governor（锁高频） |
+
+stock 的 `powersave` profile 在通用 cpufreq 上不会限制最大频率，所以
+`power-saver` 和 `balanced` 原本没有区别；kit 写入
+`/etc/tuned/profiles/mojito-powersave/` 并在 `/etc/tuned/ppd.conf` 里把
+`power-saver` 指过去。三个挡位在 KDE 电源设置里切换即生效。
+
 ## 配置包
 
 `fedora-configs.tar.gz` 是作者机 `/etc` 的安全子集，外加

@@ -486,6 +486,9 @@ SDR 下 KWin 会把 HDR 内容正常 tone-map。开启只用于验证信号链�
     **sleep/suspend/hibernate/hybrid-sleep target 已 mask**（s2idle 卡在
     `PM: suspend entry`，deep 无法恢复；电源键熄屏走 DPMS，不受影响）；
     以后调试挂起时先解除 mask 并把内核 console 挪到串口/netconsole。
+    KDE 三个电源挡位经 tuned-ppd 映射：power-saver 使用
+    `mojito-powersave`（CPU 小核 2.2GHz/大核 2.8GHz、GPU 832MHz），
+    balanced/performance 保持 stock（schedutil 全频 / performance governor）。
 14. **tty2 控制台**：`mojito-boot-fixes.timer` 的 120s logind 重启 +
     plasmalogin `Relogin=true` 会在开机约 2 分钟后把活动 VT 切到 tty2，
     屏幕只剩启动日志。按 §7 的修正配置处理（删 timer、service 提前、

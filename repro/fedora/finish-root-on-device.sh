@@ -72,6 +72,41 @@ EOF
 install -d -o 1000 -g 1000 "$NEW/home/mojito/.config/systemd/user"
 ln -sf /dev/null \
   "$NEW/home/mojito/.config/systemd/user/mojito-touch-init.service"
+# Make the PPD/KDE power-saver gear actually save power.  tuned-ppd provides
+# the ppd API, but its stock "powersave" profile leaves schedutil at full
+# frequencies.  Map power-saver to a profile that caps CPU little/big and GPU;
+# balanced keeps full schedutil and performance keeps throughput-performance.
+install -d "$NEW/etc/tuned/profiles/mojito-powersave"
+cat > "$NEW/etc/tuned/profiles/mojito-powersave/tuned.conf" <<'EOF'
+[main]
+summary=mojito power-saver: cap CPU little/big and GPU
+
+[script]
+script=${i:PROFILE_DIR}/script.sh
+EOF
+cat > "$NEW/etc/tuned/profiles/mojito-powersave/script.sh" <<'EOF'
+#!/bin/bash
+P0=/sys/devices/system/cpu/cpufreq/policy0
+P6=/sys/devices/system/cpu/cpufreq/policy6
+GPU=/sys/class/devfreq/3d00000.gpu
+case "$1" in
+start)
+  echo 2227200 > $P0/scaling_max_freq 2>/dev/null
+  echo 2841600 > $P6/scaling_max_freq 2>/dev/null
+  echo 832000000 > $GPU/max_freq 2>/dev/null
+  ;;
+stop)
+  echo 3532800 > $P0/scaling_max_freq 2>/dev/null
+  echo 4089600 > $P6/scaling_max_freq 2>/dev/null
+  echo 1100000000 > $GPU/max_freq 2>/dev/null
+  ;;
+esac
+EOF
+chmod +x "$NEW/etc/tuned/profiles/mojito-powersave/script.sh"
+if [ -f "$NEW/etc/tuned/ppd.conf" ]; then
+  sed -i 's/^power-saver=.*/power-saver=mojito-powersave/' "$NEW/etc/tuned/ppd.conf"
+fi
+chroot "$NEW" /usr/bin/systemctl try-restart tuned-ppd || true
 chroot "$NEW" /usr/bin/systemctl set-default graphical.target
 chroot "$NEW" /usr/bin/systemctl enable plasmalogin.service systemd-networkd sshd
 chroot "$NEW" /usr/bin/systemctl enable mojito-shadow-restore.service || true

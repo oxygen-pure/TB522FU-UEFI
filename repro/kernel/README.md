@@ -64,6 +64,11 @@ SDR gamma 解释 PQ；需要厂商面板 HDR 序列或 DPU 色彩管理。默认
   初始化（`clk_status=0x8047c3`），桌面恢复。
 - 实测（2026-12-14）：连续 3 次 30 s 空闲 DPMS 熄屏→触摸唤醒均恢复；
   无 `SET_DISPLAY_OFF`/`vdds`/vblank 错误；重启后 modprobe.d 自动生效。
+- **2026-12-15 补充**：空闲熄屏（PowerDevil `TurnOffDisplayWhenIdle`，
+  作者机 30 min）会让 DSI 链路断电；链路重启时 DDIC 可能把输出锁在
+  关闭状态——背光正常、KWin 报 On，物理屏却黑。现在亮屏时补发一次
+  `SET_DISPLAY_ON`（不重跑初始化、不切供电），实测电源键正常节奏与
+  1 秒内连按都能恢复。
 - 全保留 fallback：再设 `msm.keep_link_on=1`（DSI 链路也不断电）。
 - 代价：熄屏时面板供电仍保留（省背光、PHY/PLL/DPU）；真正的
   suspend/resume 仍是独立遗留项。

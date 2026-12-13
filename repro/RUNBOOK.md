@@ -276,6 +276,7 @@ bash hwcheck.sh     # 设备上 root
 | 开机 X11 helper 全崩（kaccess/xembedsniproxy/gmenudbusmenuproxy/xwaylandvideobridge SIGABRT） | `/`、`/etc`、`/usr` 被误 chown 给桌面用户 → tmpfiles 不建 `/tmp/.X11-unix` → KWin 报 `Failed to create Xwayland connection sockets`，Xwayland 起不来。finish 修复顶层属主并写 tmpfiles；检查 `pgrep Xwayland` |
 | accounts-daemon 226/NAMESPACE | 缺 `/run/systemd/seats`；`/usr/lib/tmpfiles.d/mojito-runtime.conf` 创建 |
 | 登录后闪屏 / DPU vblank/frame-done 卡死 | `mojito-touch-init` 的 120/144 循环；触摸不需要它。finish 已 mask 用户单元，需要时手动跑（脚本头有说明） |
+| 任何 sleep 尝试都会卡死 | s2idle 卡在 `PM: suspend entry`（journald 已冻结、`console=tty0`、无 pstore，挂起点不可见）；deep 还会掉电面板、无 reset 可恢复。finish 已 mask `sleep/suspend/hibernate/hybrid-sleep` target；电源键熄屏走 DPMS，不受影响 |
 | Cloud 基底 dnf 整笔失败（openh264） | dnf5 对 plain-http 源不读 `http_proxy`，设备此时无 DNS；加 `--setopt=proxy=http://10.42.0.215:8899` |
 | 串口没有 root（首启停在 login） | 旧 initramfs 依赖目标 systemd 的 serial-getty，未启动即失联；现由 initramfs 自持救援壳（switch_root 前启动，chroot /proc/1/root），不依赖目标 systemd |
 | 首启 systemd 停在 initializing | 基底没有本内核 zram.ko，`dev-zram0.device` 卡启动队列；解 modules.tar.gz + `depmod` + `modprobe zram` 即恢复，或用串口救援壳直接跑 setup |

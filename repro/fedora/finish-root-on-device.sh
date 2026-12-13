@@ -88,6 +88,14 @@ chroot "$NEW" /usr/bin/systemctl disable mojito-boot-fixes.service || true
 # Known-harmless: firewalld cannot start on this kernel (no nftables); the
 # author root keeps it stopped, so don't leave a failed unit behind.
 chroot "$NEW" /usr/bin/systemctl disable firewalld || true
+# Suspend does not resume on this port: s2idle hangs at "PM: suspend entry"
+# (journald is already frozen, and the kernel console is tty0 with no pstore,
+# so the hang point is invisible) and deep powers down a panel that Linux
+# cannot reset.  Mask the sleep targets until a serial/netconsole debug
+# channel and the PM driver work land.  The power button still toggles the
+# screen through DPMS, which is independent of system suspend.
+chroot "$NEW" /usr/bin/systemctl mask sleep.target suspend.target \
+  hibernate.target hybrid-sleep.target || true
 # The Cloud image strips some empty package-owned directories; logrotate
 # fails with "error creating stub state file" without this one.
 mkdir -p "$NEW/var/lib/logrotate"

@@ -201,6 +201,8 @@ AutoSuspendIdleTimeoutSec=0
 
 `Battery`/`LowBattery` 两个 profile 同样设置。短按电源键 = 屏幕开/关
 （不是挂起）；长按 10–15 秒或系统菜单关机；锁屏用 `Meta+L`。
+sleep/suspend/hibernate/hybrid-sleep target 由 finish 脚本 mask：s2idle
+卡在 `PM: suspend entry`、deep 无法恢复，DPMS 熄屏不受影响。
 
 ## 配置包
 

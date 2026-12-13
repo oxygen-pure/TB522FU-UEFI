@@ -19,6 +19,9 @@ mkdir -p "$NEW/usr/lib"
 tar xzf "$SRC/modules.tar.gz" -C "$NEW/usr/lib" --no-same-owner
 tar xzf "$SRC/gpu-fw.tar.gz" -C "$NEW/usr/lib/firmware"
 chroot "$NEW" /usr/sbin/depmod -a 7.3.0-tb522fu-probe01+
+# Import the distro keys into the target rpmdb (dnf --installroot only
+# imports one): otherwise rpm logs Header OpenPGP BAD for many packages.
+chroot "$NEW" /bin/sh -c 'for k in /usr/share/pki/rpm-gpg/RPM-GPG-KEY-*; do rpm --import "$k" 2>/dev/null || true; done' || true
 # Full shadow snapshot for the initramfs-truncation recovery service.
 install -m 0000 "$NEW/etc/shadow" "$NEW/etc/shadow.mojito-base"
 # User-side safety configs: no idle DPMS (panel state) and no auto-lock

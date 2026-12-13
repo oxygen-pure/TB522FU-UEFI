@@ -23,12 +23,12 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
 | 产物 | 检查点 |
 |---|---|
 | 内核 Image | 38,881,792 B |
-| initramfs | 9,267,096 B |
+| initramfs | 9,267,504 B |
 | UKI BOOTAA64.EFI | 39,014,400 B |
 | ESP | 1 GiB，FAT32，4K 扇区 |
 | dual2 合体 BOOT | 100,663,296 B（boot_a 整分区） |
 | Fedora root | 官方 Cloud 基底原位 dnf 1240 包（总 1737），`/` 128G |
-| `fedora-configs.tar.gz` | 本轮 `c48afa38…` |
+| `fedora-configs.tar.gz` | 本轮 `4d3069d3…` |
 | 第三方源码 | libssc `ca672ff0…`、hexagonrpc `9a0d218e…`、libcamera 0.7.2 `edc431e9…` |
 
 ## 1. 主机侧：下载与构建
@@ -73,6 +73,8 @@ python3 tools/mojito_uki.py --stub linuxaa64.efi.stub --image Image \
   --cmdline-file uki_cmdline.txt --out BOOTAA64.EFI
 # ESP: truncate 1G; mkfs.vfat -S 4096 -F 32 -n SUNUEFI_ESP; EFI/BOOT/BOOTAA64.EFI
 python3 tools/mojito_boot_combined.py    # dual2；校验 (SEL_KREL, STEXT, SHIM_KREL)
+# 替换已有 ESP 里的 UKI（4K 扇区 FAT，mount/mtools 不可用）：
+python3 tools/fat32.py replace esp.img /EFI/BOOT/BOOTAA64.EFI BOOTAA64.EFI
 ```
 
 **必须** `make clean OUT=<实际目录>` 后再构建选择器，否则复用旧内核的
@@ -132,13 +134,18 @@ root 分区切片写进 `/dev/sda17`（128G 分区；**不要**把整盘镜像�
 ### 3.3 启动基底并拿到 root
 
 合体 BOOT/ESP 已按 §2 刷好（请求页 target=1）。initramfs 会建 ACM+NCM
-gadget（usb0 = 10.42.0.1/24），注入 `serial-getty@ttyGS0` 自动登录 root
-（agetty 路径自动探测 `/usr/bin/agetty`；Cloud 基底没有 `/sbin/agetty`），
-修正 `/etc/shadow` 的 root 行，并挂载 sda17 的 `subvol=root`。
+gadget（usb0 = 10.42.0.1/24），修正 `/etc/shadow` 的 root 行，并挂载
+sda17 的 `subvol=root`。
 
-串口（`/dev/ttyACM0`，115200）应出现 `[root@localhost ~]#`。主机可选：
-把 SSH 公钥追加到 `/root/.ssh/authorized_keys`，之后直接
-`ssh root@10.42.0.1`（本轮全程这样驱动，无需用户在设备上敲命令）。
+串口 root 由 **initramfs 自持的救援壳**提供：它在 `switch_root` 之前就在
+ttyGS0 上启动，等目标 PID 1 出现后 `chroot /proc/1/root` 进入目标 root。
+它不依赖目标 root 可写，也不依赖目标 systemd 启动 getty；即使目标卡在
+`initializing`（Cloud 基底首启常见：基底没有本内核的 zram.ko，
+`dev-zram0.device` 会卡住启动队列），串口仍能进 root。
+
+串口（`/dev/ttyACM0`，115200）应出现 `bash-5.x#`（Fedora）或 `#`。
+主机把 SSH 公钥追加到 `/root/.ssh/authorized_keys`，之后直接
+`ssh root@10.42.0.1`（本轮全程这样驱动）。
 
 ### 3.4 原位安装（setup-base.sh）
 
@@ -148,6 +155,10 @@ gadget（usb0 = 10.42.0.1/24），注入 `serial-getty@ttyGS0` 自动登录 root
 mkdir -p /var/tmp/serve
 curl -o /var/tmp/serve.tar.gz http://10.42.0.215:8001/serve.tar.gz
 tar xzf /var/tmp/serve.tar.gz -C /var/tmp/serve
+# 首启 systemd 可能停在 initializing（基底无本内核 zram.ko，
+# dev-zram0.device 卡队列）。先装模块并加载 zram，队列即恢复：
+tar xzf /var/tmp/serve/modules.tar.gz -C /usr/lib --no-same-owner
+depmod -a 7.3.0-tb522fu-probe01+ && modprobe zram
 bash /var/tmp/serve/setup-base.sh
 ```
 
@@ -223,7 +234,7 @@ bash hwcheck.sh     # 设备上 root
 | 会话 | `mojito` 自动登录，tty1 |
 | 渲染 | `freedreno / Adreno 830 / OpenGL ES 3.2` |
 | 显示 | 3840×2560@144，brightness>0，DPMS On |
-| 触控 | nt36536 空闲 IRQ 几乎不增长；`follower resume` + 固件成功；异常时驱动有 `irq storm ... reload firmware` |
+| 触控 | nt36536 空闲 IRQ 几乎不增长；登录后 `mojito-touch-init` 自动做 DSI 循环并在 25 s 窗口测 IRQ，>300/s 最多再试 3 次；异常时驱动有 `irq storm ... reload firmware` |
 | 音频 | Internal speakers，`paplay` 返回 0 |
 | WiFi | `wlp1s0` 已连 SSID（密码用户提供） |
 | 蓝牙 | `Controller <addr> (public)`，Powered，可扫描 |
@@ -232,7 +243,9 @@ bash hwcheck.sh     # 设备上 root
 | 相机 | `cam -l` 无 helper 警告；`-I` 有 1592×1200；PPM 5,731,217 B |
 
 已知无害：`systemd-modules-load` 缺 `snd-seq`；`firewalld` 已停；
-`monitor-sensor` 从 SSH 跑被 polkit 拒（无本地 seat）。
+`monitor-sensor` 从 SSH 跑被 polkit 拒（无本地 seat）；
+`iio-sensor-proxy` 首启可能没 claim 到加速度计（`HasAccelerometer=false`），
+`systemctl restart iio-sensor-proxy` 即可。
 
 ## 5. 坑表
 
@@ -252,7 +265,8 @@ bash hwcheck.sh     # 设备上 root
 | 触摸空闲风暴 | 驱动 host-read 空闲读帧已实测预防（15 分钟 0 风暴）；风暴时自愈重下；动画 keepalive 已移除。userspace watchdog 也不再自动启用：它的 DSI 切换会重置驱动 ESD 预算并触发下一轮风暴，形成 ~30 s 自持循环（2026-12-13 clean-room 实测）；停用后 boot 期 3 次风暴内自愈，随后 IRQ 静止 |
 | 屏幕自动锁屏后“睡死” | 禁用 kscreenlocker 自动锁屏（`kscreenlockerrc`），面板 off 时 TDDI 会风暴；touch user unit 必须带 XDG_RUNTIME_DIR/DBUS_SESSION_BUS_ADDRESS |
 | Cloud 基底 dnf 整笔失败（openh264） | dnf5 对 plain-http 源不读 `http_proxy`，设备此时无 DNS；加 `--setopt=proxy=http://10.42.0.215:8899` |
-| 串口无自动登录 | Cloud 基底只有 `/usr/bin/agetty`；生成器自动探测，不要写死 `/sbin/agetty` |
+| 串口没有 root（首启停在 login） | 旧 initramfs 依赖目标 systemd 的 serial-getty，未启动即失联；现由 initramfs 自持救援壳（switch_root 前启动，chroot /proc/1/root），不依赖目标 systemd |
+| 首启 systemd 停在 initializing | 基底没有本内核 zram.ko，`dev-zram0.device` 卡启动队列；解 modules.tar.gz + `depmod` + `modprobe zram` 即恢复，或用串口救援壳直接跑 setup |
 | `mojito-boot-fixes` 203/EXEC | 辅助脚本不随包分发；finish 明确 disable（timer 也禁） |
 | `firewalld` failed | 本内核起不来；finish disable（作者机同样是停的） |
 | `logrotate` failed（stub state file） | Cloud 镜像裁掉空的 `/var/lib/logrotate`；finish 建目录 |

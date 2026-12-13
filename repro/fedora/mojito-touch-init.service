@@ -1,5 +1,5 @@
 [Unit]
-Description=One-time DSI mode cycle so the NT36536 touch controller initializes
+Description=DSI mode cycle to initialize the NT36536 touch (retry if storming)
 After=default.target
 
 [Service]
@@ -7,10 +7,7 @@ Type=oneshot
 Environment=WAYLAND_DISPLAY=wayland-1
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
-ExecStartPre=/bin/sleep 8
-ExecStart=/usr/bin/kscreen-doctor output.DSI-1.mode.3840x2560@120
-ExecStart=/bin/sleep 2
-ExecStart=/usr/bin/kscreen-doctor output.DSI-1.mode.3840x2560@144
+ExecStart=/usr/local/bin/mojito-touch-init.sh
 RemainAfterExit=yes
 
 [Install]

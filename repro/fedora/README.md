@@ -160,15 +160,20 @@ enable 它，每次启动都会 203/EXEC 失败（2026-12-13 clean-room 实测�
 `finish-root-on-device.sh` 明确 disable。确实需要早期修复时，重启对应服务
 （NetworkManager/bluetooth），不要重启 systemd-logind。
 
-## 安全配置：必装，不是可选（2026-12-08，2026-12-13 clean-room 证实）
+## 电源策略：必装（2026-12-08 初版，2026-12-14 修订）
 
-这台机器的 suspend/DPMS 恢复不可靠：电源键默认会 Sleep 或 PromptLogout，
-而面板关屏后再开可能黑屏/花屏。**2026-12-13 的 clean-room 复现踩到了
-这个坑**：没装本配置时，桌面空转几分钟后 powerdevil 空闲关屏，面板进入
-“全黑”或“半黑半花”状态；暖重启不恢复，只能长按电源 10–15 秒冷复位
-（或强制切一次显示时序重建 DSC）。因此本文件是**装完 root 的必做步骤**，
-应在首次启动前就位。作者机把电源键设为 NoAction 并关闭空闲熄屏/自动
-休眠，避免再进入坏状态。完整文件见本目录
+`suspend`（s2idle/deep）仍不能恢复，所以策略保持禁用自动挂起、默认不做
+空闲熄屏/调暗。**熄屏/亮屏本身已经修好**（2026-12-14）：面板保持供电和
+初始化，DSI 链路和 DPU 正常断电/上电（`keep_panel_on=1`，见
+`repro/kernel/panel-retained-power.patch`），实测连续 3 次熄屏→触摸唤醒
+恢复。因此电源键可以安全地做“切换屏幕开关”：
+
+- `PowerButtonAction=128`（ToggleScreenOnOff）：短按熄屏，再按或触摸亮屏；
+- 长按 10–15 秒仍是硬件强制关机；
+- 自动挂起、空闲熄屏/调暗默认关闭；需要空闲熄屏可在 KDE 里自行开启。
+
+`finish-root-on-device.sh` 会把本文件装到 `~mojito/.config/powerdevilrc`
+（首次启动前就位）。完整文件见本目录
 [`powerdevil-safe.conf`](powerdevil-safe.conf)；安装：
 
 ```bash
@@ -189,14 +194,13 @@ TurnOffDisplayIdleTimeoutWhenLockedSec=0
 LockBeforeTurnOffDisplay=false
 
 [AC][SuspendAndShutdown]
-PowerButtonAction=0
+PowerButtonAction=128
 AutoSuspendAction=0
 AutoSuspendIdleTimeoutSec=0
 ```
 
-`Battery`/`LowBattery` 两个 profile 同样设置。之后关机用长按电源
-10–15 秒或系统菜单；锁屏用 `Meta+L`。这是作者机的安全折中，不是
-“电源键熄屏/亮屏已修好”的声明。
+`Battery`/`LowBattery` 两个 profile 同样设置。短按电源键 = 屏幕开/关
+（不是挂起）；长按 10–15 秒或系统菜单关机；锁屏用 `Meta+L`。
 
 ## 配置包
 

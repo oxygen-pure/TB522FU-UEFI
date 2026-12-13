@@ -91,6 +91,8 @@ P6=/sys/devices/system/cpu/cpufreq/policy6
 GPU=/sys/class/devfreq/3d00000.gpu
 case "$1" in
 start)
+  echo schedutil > $P0/scaling_governor 2>/dev/null
+  echo schedutil > $P6/scaling_governor 2>/dev/null
   echo 2227200 > $P0/scaling_max_freq 2>/dev/null
   echo 2841600 > $P6/scaling_max_freq 2>/dev/null
   echo 832000000 > $GPU/max_freq 2>/dev/null

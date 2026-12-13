@@ -53,6 +53,12 @@ printf 'qcom-iris\nmojito_iris_overlay\n' |
 device 时驱动后绑定，驱动先加载时等 device 出现。内核升级后必须按新内核
 重建模块。
 
+clean-room 原位流程（`repro/fedora/`）：`finish-root-on-device.sh` 会写
+同样的 `modules-load.d/mojito-iris.conf`，所以 `modules.tar.gz` 必须包含
+`extra/mojito_iris_overlay.ko`（RUNBOOK §1.4）；固件由
+`extract-vendor-fw.sh` 从本机 vendor 分区提取到
+`/usr/lib/firmware/qcom/vpu/vpu35_p4.mbn`。
+
 ## 验证
 
 ```bash

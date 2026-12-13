@@ -160,6 +160,10 @@ chroot "$NEW" /usr/bin/systemctl disable mojito-boot-fixes.service || true
 # Known-harmless: firewalld cannot start on this kernel (no nftables); the
 # author root keeps it stopped, so don't leave a failed unit behind.
 chroot "$NEW" /usr/bin/systemctl disable firewalld || true
+# uresourced aborts on this kernel (SIGABRT) and its core dump then makes
+# drkonqi-coredump-processor@* fail every boot; keep it disabled like the
+# author root.
+chroot "$NEW" /usr/bin/systemctl disable uresourced || true
 # Suspend does not resume on this port: s2idle hangs at "PM: suspend entry"
 # (journald is already frozen, and the kernel console is tty0 with no pstore,
 # so the hang point is invisible) and deep powers down a panel that Linux

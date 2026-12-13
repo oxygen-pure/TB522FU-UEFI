@@ -16,7 +16,8 @@ echo "== TOUCH"
 grep " nt36536" /proc/interrupts
 journalctl -b -k | grep -c "irq storm"
 journalctl -b -k | grep -c "idle host read failed"
-for u in mojito-touch-init mojito-touch-watchdog; do printf "%s: " "$u"; R systemctl --user is-active "$u" 2>/dev/null; done
+printf "mojito-touch-init: "; R systemctl --user is-active mojito-touch-init 2>/dev/null
+printf "mojito-touch-watchdog: "; R systemctl --user is-enabled mojito-touch-watchdog 2>/dev/null || echo disabled
 echo "== AUDIO"
 cat /proc/asound/cards | head -2
 R DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus wpctl status 2>/dev/null \

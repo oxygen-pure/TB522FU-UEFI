@@ -489,13 +489,18 @@ Linux 侧的坏状态特征：`nt36536` 中断 **~700–800 次/秒但没有触�
   连续三次触发重下后中断计数停住；随后 15 分钟隔离测试（无 keepalive、
   无 watchdog）只出现 boot 初期 2 次风暴，之后约 14 分钟 0 次、IRQ 平稳、
   读失败 0 —— 根因是固件需要主机周期读报文，host-read 即可预防。
-- 用户态（`fedora-configs.tar.gz` 已带，`default.target.wants` 自动启用，
-  解包即生效，无需手工 enable）：
+- 用户态（`fedora-configs.tar.gz` 已带；只有 `touch-init` 在
+  `default.target.wants` 里，解包即生效）：
   - `mojito-touch-init.service`：登录后 8 s 强制 `144→120→144`，
     完成首次 panel cycle，触摸 IC 才会初始化；
   - `mojito-touch-watchdog.service`：[`mojito-touch-watchdog.py`](mojito-touch-watchdog.py)
     每 2 s 采样 `/proc/interrupts` 的 `nt36536` 速率，>300/s 即切
-    `120→144` 一次把 IC 拉回（约 5 s 内恢复），作为驱动自愈失败时的兜底。
+    `120→144` 一次把 IC 拉回。**2026-12-13 原位 clean-room 起不再自动
+    启用**：实测它的 DSI 切换会重置驱动的 ESD 重试预算（每 cycle
+    3 次重下），切换本身又触发下一轮风暴，形成约 30 秒一次的自持循环，
+    用户看到触控周期性中断。停用后 boot 初期约 3 次风暴内自愈，随后
+    3 分钟 IRQ 完全静止、0 风暴；驱动 host-read + 风暴重载已足够。
+    需要时手工 `systemctl --user start mojito-touch-watchdog`。
 - **不放 keepalive（2026-12-13 用户决定）**：此前用“右下角 4×4 像素每
   16 ms 翻转”预防空闲风暴；用户不接受常驻动画窗口，已从配置包移除。
   根因已定位并改在驱动里：固件需要主机周期性读报文，`touch-esd` 补丁在
@@ -504,7 +509,8 @@ Linux 侧的坏状态特征：`nt36536` 中断 **~700–800 次/秒但没有触�
 - 验证：
   ```bash
   grep " nt36536" /proc/interrupts   # 空闲应几乎不增长；>300/s 为坏状态
-  systemctl --user is-active mojito-touch-init mojito-touch-keepalive mojito-touch-watchdog
+  systemctl --user is-active mojito-touch-init
+  systemctl --user is-enabled mojito-touch-watchdog   # expected: disabled
   journalctl -b -k | grep 'follower resume'   # 登录后应有 resume + 固件成功
   ```
 

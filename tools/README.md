@@ -52,14 +52,18 @@
 9. `mojito_uki.py`（用 systemd stub 生成 `\EFI\BOOT\BOOTAA64.EFI` 标准 UKI；
    ESP 写入用你自己的 EDL/fastbootd 通道）
 10. `../repro/configs/mojito_ramlinux_initramfs.py`（生成内核内嵌 initramfs；
-    需要 YARP v7 recovery 镜像作 ramdisk；128G root 必须显式
-    `device=/dev/sda19`）
+    需要 YARP v7 recovery 镜像作 ramdisk；**两设备** 128G（sda17+sda19）
+    需要显式 `device=/dev/sda19`，**单分区** sda17 方案不需要——生成器
+    先试多设备挂载，失败后回退到普通 `subvol=root`）
 11. `../repro/configs/build-kernel.sh`（y900-linux + 补丁 + config +
     initramfs；`ROOT=` 指向你的工作区；fragment 已含 zram/zsmalloc）
 
 ## 注意
 
 - 所有脚本只在本机生成/校验镜像，不自动刷写设备。
+- 文档里的 `tools/edl.sh` 是作者工作区的 EDL 封装（bkerler/edl + 本机
+  programmer），**不随本仓库分发**；请用你自己的 EDL 流程等价替换
+  （`edl w/r/printgpt`、LUN 0/4 的用法不变）。
 - `mojito_boot_repack.py` 生成/解析请求页（boot_a 内 4 KiB 区域的前
   512B，sector 73352）。写 `boot_a` 必须走 EDL（LUN 4）/fastbootd；
   Fedora/Linux 的 dd 会被 UFS boot LUN 静默丢弃，写后要用 `edl.sh r`

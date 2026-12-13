@@ -13,7 +13,8 @@ Fedora 45 Cloud aarch64，btrfs（`sunuefi_root`，subvol `root`）；128G 方�
 
 不缩分区、不覆盖现有 root：在现有 btrfs 上新建 subvolume，按作者机
 已装包名重建一份 Fedora 45 root，再应用本目录配置包、干净树内核模块
-和自定义用户态。作者机结果：**1681 个 RPM、约 6.3 GiB**；包版本取自
+和自定义用户态。作者机 2026-12-12 subvolume 流程结果：**1681 个 RPM、约 6.3 GiB**
+（原位流程的总包数是 1737，2026-12-15 实测 1761）；包版本取自
 复现当天的 Fedora 45 `fedora`/`updates`（不是逐字节同版本），
 `packages.txt` 是作者机包名清单（sha256 `d41ddb2a…`）。
 

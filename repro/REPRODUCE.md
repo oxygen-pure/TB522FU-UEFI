@@ -1,6 +1,10 @@
 # TB522FU（mojito）完整复现指南
 
-_最后同步：2026-12-13。这是本项目的构建/刷写/验证总清单；**从缩分区之后（合体 BOOT + Fedora）的线性标准流程见 [`RUNBOOK.md`](RUNBOOK.md)**（9008/缩分区路径见其附录 A）。硬件细节见
+_最后同步：2026-12-15。这是本项目的构建/刷写/验证总清单；**从缩分区之后
+（合体 BOOT + Fedora）的线性标准流程见 [`RUNBOOK.md`](RUNBOOK.md)**（9008/缩分区
+路径见其附录 A）。注意两代 root 方案：**当前标准是单分区 128G（`sda17`，
+RUNBOOK v3 的原位流程）**；下文 §6/§8 仍保留旧的“32G + 96G 两设备”
+（`sda17`+`sda19`）变体，涉及 `device=/dev/sda19` 的段落只适用于后者。硬件细节见
 [`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与
 [`../README.md`](../README.md)。_
 
@@ -33,7 +37,8 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
   10.6 秒开机是作者机 Fedora 的实测，clean-room 只验证了内核驱动编译。
   2026-12-12 已在独立 subvolume 非破坏重建 Fedora root（1681 RPM /
   约 6.3 GiB）并离线验证配置/模块/传感器/相机用户态；128G shrink、
-  覆盖式 root 重装仍未做（需要清空或第二台设备）。
+  覆盖式 root 重装仍未做（需要清空或第二台设备）；2026-12-13 已改用官方
+  Cloud 基底原位安装并启动，见下文。
 - **2026-12-13 设备侧 clean-room 全链路走通（非破坏式，未复用作者 root）**：
   在设备上用 `fedora/packages.txt` 经 USB-NCM 代理 `dnf --installroot` 重建
   1683 包到顶层 subvolume；主机从 pin 重建 Image/initramfs/UKI/ESP
@@ -68,7 +73,7 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
   Fedora 45 Cloud aarch64 基底的 root 分区切片写到 `sda17`，经
   UEFI/UKI/initramfs 启动（串口 root 自动登录、usb0 10.42.0.1），在设备上
   直接跑 `fedora/setup-base.sh`：btrfs 扩到 128G、原位 dnf 1240 包
-  （总 1737）、finish、厂商固件、WiFi/ADSP/BT/音频、传感器文件、
+  （总 1737；2026-12-15 实测 1761）、finish、厂商固件、WiFi/ADSP/BT/音频、传感器文件、
   iio/libssc 与 libcamera 0.7.2。重启后 plasmalogin 自动登录 KDE；
   显示 3840×2560@144 / Adreno 830、触控（风暴 0）、音频、BT（使用你
   自己的地址）、传感器、相机 5×5,731,217 B PPM、WiFi 均通过，

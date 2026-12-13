@@ -27,7 +27,7 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
 | UKI BOOTAA64.EFI | 39,014,400 B |
 | ESP | 1 GiB，FAT32，4K 扇区 |
 | dual2 合体 BOOT | 100,663,296 B（boot_a 整分区） |
-| Fedora root | 官方 Cloud 基底原位 dnf 1240 包（总 1737），`/` 128G |
+| Fedora root | 官方 Cloud 基底原位 dnf 约 1240 包（总 1737；2026-12-15 实测 1761），`/` 128G |
 | `fedora-configs.tar.gz` | 本轮 `4d3069d3…` |
 | 第三方源码 | libssc `ca672ff0…`、hexagonrpc `9a0d218e…`、libcamera 0.7.2 `edc431e9…` |
 
@@ -264,7 +264,7 @@ bash hwcheck.sh     # 设备上 root
 |---|---|
 | initramfs `echo "root:$6$..."` 展开截断 | 生成器已改单引号；配置包带 shadow-restore |
 | autologin 失败后只 restart plasmalogin | tty1 残留致 TIOCSCTTY EPERM；整机重启 |
-| 不装 powerdevil-safe | 空闲 DPMS 留下黑/半黑半花；必装 |
+| 不装 powerdevil-safe | 历史上空闲 DPMS 会留下黑/半黑半花；2026-12-14 起熄屏→亮屏已修好，但仍建议装（统一电源策略与电源键行为） |
 | 面板坏状态 | 长按电源 10–15 s 冷复位，或强制切一次时序 |
 | BT 固件路径 | `brhperinv20.bin` 放 `qca/` 根；地址参数属 `hci_uart` |
 | 改 BT 固件后热重载 | `-110` 超时，必须整机重启 |
@@ -273,14 +273,14 @@ bash hwcheck.sh     # 设备上 root
 | `pkill -f` 自匹配 | 用 `[p]attern` 或 fuser |
 | `sudo sh -c` 里 `$u` 被外层展开 | 写字面量或转义 |
 | scp 相对路径 | 工具 cwd 会变，用绝对路径 |
-| 触摸空闲风暴 | 驱动 host-read 空闲读帧已实测预防（15 分钟 0 风暴）；风暴时自愈重下；动画 keepalive 已移除。userspace watchdog 也不再自动启用：它的 DSI 切换会重置驱动 ESD 预算并触发下一轮风暴，形成 ~30 s 自持循环（2026-12-13 clean-room 实测）；停用后 boot 期 3 次风暴内自愈，随后 IRQ 静止 |
+| 触摸空闲风暴 | 2026-12-15 定位：风暴时芯片上报 `fd fd fd…`，即固件进了看门狗复位态（厂商驱动对此有专门判断）。驱动现在按厂商做法检测该模式并重下固件（`firmware WDT state:`），失败的兜底仍是 `irq storm ... reload firmware`。空闲 host-read 不能可靠预防（仍有间歇风暴），动画 keepalive 与 userspace watchdog 都保持移除 |
 | 屏幕自动锁屏后“睡死” | 禁用 kscreenlocker 自动锁屏（`kscreenlockerrc`），面板 off 时 TDDI 会风暴；touch user unit 必须带 XDG_RUNTIME_DIR/DBUS_SESSION_BUS_ADDRESS |
 | 开机 X11 helper 全崩（kaccess/xembedsniproxy/gmenudbusmenuproxy/xwaylandvideobridge SIGABRT） | `/`、`/etc`、`/usr` 被误 chown 给桌面用户 → tmpfiles 不建 `/tmp/.X11-unix` → KWin 报 `Failed to create Xwayland connection sockets`，Xwayland 起不来。finish 修复顶层属主并写 tmpfiles；检查 `pgrep Xwayland` |
 | accounts-daemon 226/NAMESPACE | 缺 `/run/systemd/seats`；`/usr/lib/tmpfiles.d/mojito-runtime.conf` 创建 |
 | 登录后闪屏 / DPU vblank/frame-done 卡死 | `mojito-touch-init` 的 120/144 循环；触摸不需要它。finish 已 mask 用户单元，需要时手动跑（脚本头有说明） |
 | 系统监视器报“缺少部分传感器”、GPU 无读数 | KDE 的 GPU 插件只枚举 PCI 设备（AMD/Intel/NVIDIA vendor ID），msm GPU 是 platform device 且没有 `gpu_busy_percent`，所以永远没有 `gpu/all/usage`。可把 `~/.local/share/plasma-systemmonitor/overview.page` 里的 GPU pie（`Face-*` + 对应 section）改成 `isSeparator=true` 消除警告（先备份）；否则忽略该警告即可 |
 | 电池健康显示 0% | UPower 比 qcom_battmgr 早启动，读到 `charge_full=0`/无电压（日志 `no valid voltage ... assuming 10V`）后把 `energy-full` 锁成 0；内核侧 `state_of_health`/`charge_full` 正常。`mojito-upower-refresh.service` 在电池报出真实 `charge_full` 后重启一次 upower（finish 写入并 enable）；手动 `systemctl restart upower` 也可立即恢复 |
-| 任何 sleep 尝试都会卡死 | s2idle 卡在 `PM: suspend entry`（journald 已冻结、`console=tty0`、无 pstore，挂起点不可见）；deep 还会掉电面板、无 reset 可恢复。finish 已 mask `sleep/suspend/hibernate/hybrid-sleep` target；电源键熄屏走 DPMS，不受影响 |
+| 任何 sleep 尝试都会卡死 | 2026-12-15 分层：`freezer`/`devices` 通过，`platform`（noirq 之后）卡死，RTC 闹钟和电源键都唤不醒；Wi-Fi/ADSP/cpuidle 已排除。无持久内核日志（ramoops 写不进、pstore_blk 在 panic 上下文不可用），继续排查需先修日志通道。deep 还会掉电面板、无 reset 可恢复。finish 已 mask `sleep/suspend/hibernate/hybrid-sleep`；电源键熄屏走 DPMS，不受影响 |
 | Cloud 基底 dnf 整笔失败（openh264） | dnf5 对 plain-http 源不读 `http_proxy`，设备此时无 DNS；加 `--setopt=proxy=http://10.42.0.215:8899` |
 | 串口没有 root（首启停在 login） | 旧 initramfs 依赖目标 systemd 的 serial-getty，未启动即失联；现由 initramfs 自持救援壳（switch_root 前启动，chroot /proc/1/root），不依赖目标 systemd |
 | 首启 systemd 停在 initializing | 基底没有本内核 zram.ko，`dev-zram0.device` 卡启动队列；解 modules.tar.gz + `depmod` + `modprobe zram` 即恢复，或用串口救援壳直接跑 setup |

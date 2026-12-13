@@ -199,8 +199,8 @@ sync; reboot
 ```
 
 UEFI → UKI → initramfs → sda17 `subvol=root`；plasmalogin 自动登录
-`mojito`（Relogin=false），`mojito-touch-init` 用户单元启动（touch
-watchdog 自 2026-12-13 起不自动启用，见 §5）。
+`mojito`（Relogin=false）；`mojito-touch-init` 与 `mojito-touch-watchdog`
+都被 mask（触摸不需要 DSI 模式循环，见 §5）。
 验收见 §4。相机取帧：
 
 ```bash
@@ -245,7 +245,7 @@ bash hwcheck.sh     # 设备上 root
 | 会话 | `mojito` 自动登录，tty1 |
 | 渲染 | `freedreno / Adreno 830 / OpenGL ES 3.2` |
 | 显示 | 3840×2560@144，brightness>0，DPMS On |
-| 触控 | nt36536 空闲 IRQ 几乎不增长；登录后 `mojito-touch-init` 自动做 DSI 循环并在 25 s 窗口测 IRQ，>300/s 最多再试 3 次；异常时驱动有 `irq storm ... reload firmware` |
+| 触控 | nt36536 空闲 IRQ 几乎不增长；无需登录时的 DSI 循环（`touch-init` 已 mask）。若出现风暴，驱动会检测固件 WDT 态并重下固件，同时有 `irq storm ... reload firmware` 兜底 |
 | 音频 | Internal speakers，`paplay` 返回 0 |
 | WiFi | `wlp1s0` 已连 SSID（密码用户提供） |
 | 蓝牙 | `Controller <addr> (public)`，Powered，可扫描 |

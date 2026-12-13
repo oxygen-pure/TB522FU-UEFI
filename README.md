@@ -148,14 +148,17 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   USB host/DP alt 需要外设实测。详见矩阵的“大项排查”一节。
 - **suspend 唤不醒**：s2idle/deep 都会让设备睡死（USB/显示全断，只能强制
   断电）。这也是最初“按电源键黑屏回不来”的根因之一。
-- **DPMS off/on 不稳定**：面板关屏后再开，可能黑屏或花屏。试过把
-  `set_display_on` 移到 DSC PPS 之后的 panel 模块补丁，只做到偶尔成功，
-  不可靠。
-- **作者机因此采用安全配置**：电源键动作设为 NoAction（按了不动作），
-  空闲熄屏/调暗/自动休眠全部关闭。完整配置在
-  [`repro/fedora/powerdevil-safe.conf`](repro/fedora/powerdevil-safe.conf)，
-  安装方法见 `repro/fedora/README.md`。要关机请**长按电源 10–15 秒**或
-  用系统菜单；锁屏用 `Meta+L`。此配置不随公开包强制，复现者可按需改回。
+- **熄屏/亮屏已修好（2026-12-14/15）**：面板没有 Linux 可用的复位
+  （GPIO 98/86 是 TUIC-secure），所以改为“保留面板供电和初始化状态、
+  DSI 链路与 DPU 正常断电上电”（`keep_panel_on=1`），亮屏时补发一次
+  `SET_DISPLAY_ON`。连续熄屏→唤醒已验证，模式切换与 1 秒内连按也正常；
+  补丁见 [`repro/kernel/`](repro/kernel/README.md)。
+- **电源键**：短按切换屏幕开/关（`PowerButtonAction=128`），长按
+  10–15 秒强制关机；空闲熄屏/自动挂起默认关闭，可在 KDE 里自行开启。
+  完整配置在
+  [`repro/fedora/powerdevil-safe.conf`](repro/fedora/powerdevil-safe.conf)。
+- **sleep/suspend target 已 mask**：s2idle 走不完挂起、也不会被 RTC 或
+  电源键唤醒，deep 不可行（面板无法复位）。详见下方 suspend 条目。
 - **tty2 控制台问题**：`mojito-boot-fixes.timer`（`OnBootSec=120s`）会在
   图形会话起来后重启 logind，配合 plasmalogin `Relogin=true` 会再开一个
   autologin 会话到 tty2，抢走 VT/DRM，屏幕变成启动控制台。`repro/fedora/`

@@ -60,10 +60,10 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
   5. 外设同轮打通：Wi-Fi（七件套固件 + 两服务，`wlp1s0` 可扫描）、
      蓝牙（boot LUN 的 bluetooth 分区 + `hci_uart.qca_bdaddr` 地址，
      见 `fedora/README.md` 末节）、音频（Internal speakers 默认）、
-     触摸（驱动补丁链含 ESD/IRQ 风暴自愈；`fedora-configs.tar.gz`
-     自带 `mojito-touch-init` 并自动启用；`mojito-touch-watchdog`
-     仍随包但不再自动启用——2026-12-13 clean-room 证实它的 DSI 切换
-     会造成 ~30 s 自持风暴循环；keepalive 已按用户决定移除）。
+     触摸（驱动补丁链含 ESD/IRQ 风暴自愈与固件 WDT 检测；`touch-init`
+     与 `touch-watchdog` 都随包但**不自动启用**：2026-12-15 实测触摸
+     不需要 DSI 模式循环，而循环本身会造成登录闪屏并可能把 DPU 卡死，
+     `finish-root-on-device.sh` 直接 mask 用户单元）。
 - **2026-12-13 缩分区后原位 clean-room（本轮最终形态）**：把官方
   Fedora 45 Cloud aarch64 基底的 root 分区切片写到 `sda17`，经
   UEFI/UKI/initramfs 启动（串口 root 自动登录、usb0 10.42.0.1），在设备上

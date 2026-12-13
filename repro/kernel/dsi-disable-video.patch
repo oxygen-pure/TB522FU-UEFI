@@ -1,0 +1,91 @@
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -1271,6 +1271,18 @@
+ 	dsi_write(msm_host, REG_DSI_CTRL, dsi_ctrl);
+ }
+ 
++/* Keep the controller available for DMA commands without a timing engine. */
++static void dsi_video_idle(struct msm_dsi_host *msm_host)
++{
++	u32 dsi_ctrl = dsi_read(msm_host, REG_DSI_CTRL);
++
++	dsi_ctrl &= ~(DSI_CTRL_VID_MODE_EN | DSI_CTRL_CMD_MODE_EN);
++	dsi_ctrl |= DSI_CTRL_ENABLE;
++	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_CMD_MDP_DONE |
++				DSI_IRQ_MASK_VIDEO_DONE, 0);
++	dsi_write(msm_host, REG_DSI_CTRL, dsi_ctrl);
++}
++
+ static void dsi_set_tx_power_mode(int mode, struct msm_dsi_host *msm_host)
+ {
+ 	u32 data;
+@@ -2663,6 +2675,28 @@
+ 		dsi_read(msm_host, REG_DSI_LANE_STATUS));
+ }
+ 
++int msm_dsi_host_disable_video(struct mipi_dsi_host *host)
++{
++	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
++
++	mutex_lock(&msm_host->dev_mutex);
++	if (!msm_host->power_on)
++		goto unlock;
++	/*
++	 * Stop video before INTF stops; the reset removes its command-engine
++	 * block.  Keep the controller enabled so the panel's later disable()
++	 * can still send its display-off/sleep DCS over the link.  This is
++	 * what makes SET_DISPLAY_OFF work instead of returning -EINVAL.
++	 */
++	dsi_op_mode_config(msm_host, true, false);
++	dsi_sw_reset(msm_host);
++	dsi_video_idle(msm_host);
++	msm_host->video_engine_started = false;
++unlock:
++	mutex_unlock(&msm_host->dev_mutex);
++	return 0;
++}
++
+ int msm_dsi_host_disable(struct mipi_dsi_host *host)
+ {
+ 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
+@@ -2805,6 +2839,8 @@
+ 	DBG("-");
+ 
+ 	msm_host->power_on = false;
++	msm_host->enabled = false;
++	msm_host->video_engine_started = false;
+ 
+ unlock_ret:
+ 	mutex_unlock(&msm_host->dev_mutex);
+--- a/drivers/gpu/drm/msm/dsi/dsi.h
++++ b/drivers/gpu/drm/msm/dsi/dsi.h
+@@ -72,6 +72,7 @@
+ void msm_dsi_host_cmd_xfer_commit(struct mipi_dsi_host *host,
+ 					u32 dma_base, u32 len);
+ int msm_dsi_host_enable(struct mipi_dsi_host *host);
++int msm_dsi_host_disable_video(struct mipi_dsi_host *host);
+ int msm_dsi_host_disable(struct mipi_dsi_host *host);
+ void msm_dsi_host_enable_irq(struct mipi_dsi_host *host);
+ void msm_dsi_host_video_engine_enable(struct mipi_dsi_host *host);
+--- a/drivers/gpu/drm/msm/dsi/dsi_manager.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_manager.c
+@@ -461,14 +461,16 @@
+ 	 * Stop the video engine while the link is still powered so that the
+ 	 * panel can send its DCS display-off sequence in its own ->disable().
+ 	 * Doing this in post_disable() is too late: the panel bridge runs
+-	 * after the DSI bridge there, when the host is already off.
++	 * after the DSI bridge there, when the host is already off.  Keep the
++	 * controller enabled for that DCS (disable_video, not full disable):
++	 * a fully disabled host rejects SET_DISPLAY_OFF with -EINVAL.
+ 	 */
+-	ret = msm_dsi_host_disable(host);
++	ret = msm_dsi_host_disable_video(host);
+ 	if (ret)
+ 		pr_err("%s: host %d disable failed, %d\n", __func__, id, ret);
+ 
+ 	if (is_bonded_dsi && msm_dsi1) {
+-		ret = msm_dsi_host_disable(msm_dsi1->host);
++		ret = msm_dsi_host_disable_video(msm_dsi1->host);
+ 		if (ret)
+ 			pr_err("%s: host1 disable failed, %d\n", __func__, ret);
+ 	}

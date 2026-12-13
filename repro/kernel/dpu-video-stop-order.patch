@@ -1,0 +1,40 @@
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+@@ -627,11 +627,28 @@
+ 		return;
+ 	}
+ 
+-	spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+ 	/* Disconnect the slave's master-timing mux before pipeline teardown. */
+ 	if (phys_enc->split_role == ENC_ROLE_SLAVE &&
+ 	    phys_enc->hw_intf->ops.enable_dpu_sync_ctrl)
+ 		phys_enc->hw_intf->ops.enable_dpu_sync_ctrl(phys_enc->hw_intf, false);
++
++	/*
++	 * Tear the pipeline down while the timing engine is still running.
++	 * The cleanup ends in a CTL flush, and in video mode a flush is only
++	 * consumed at a frame boundary.  Doing this after the timing engine
++	 * has been stopped leaves the flush to be swallowed by the CTL_START
++	 * that follows it, which video mode does not otherwise use, and the
++	 * teardown then only reaches the shadow registers.  The stale active
++	 * configuration survives into the next enable and the SSPP fetch
++	 * never restarts: every register reads back correctly while the
++	 * layer mixer keeps emitting its border colour.
++	 *
++	 * From Project-SunUEFI 0229 (Junhao Xie), same SM8750 bonded-DSI
++	 * bring-up.
++	 */
++	dpu_encoder_helper_phys_cleanup(phys_enc);
++
++	spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+ 	phys_enc->hw_intf->ops.enable_timing(phys_enc->hw_intf, 0);
+ 	if (dpu_encoder_phys_vid_is_master(phys_enc))
+ 		dpu_encoder_phys_inc_pending(phys_enc);
+@@ -675,7 +692,6 @@
+ 		}
+ 	}
+ 
+-	dpu_encoder_helper_phys_cleanup(phys_enc);
+ 	phys_enc->enable_state = DPU_ENC_DISABLED;
+ }
+ 

@@ -16,6 +16,8 @@
 5. `hdr-wcg.patch`（HDR/WCG：DSI 属性、BT2020 Colorspace、面板 EDID）
 6. `battmgr-current-sign.patch`（qcom-battmgr 快充电流符号归一化；可独立应用）
 7. `panel-retained-power.patch`（熄屏只关背光、保留面板/DSI；依赖第 1 步后的面板驱动）
+8. `dpu-video-stop-order.patch`（DPU 视频 disable 先 cleanup 再停 timing；修黑屏）
+9. `dsi-disable-video.patch`（停视频后保留控制器发 DCS；修 SET_DISPLAY_OFF -22）
 
 `hdr-wcg.patch`（基于 `touch-144-irq-falling.patch` 之后的树）：
 
@@ -54,13 +56,40 @@ SDR gamma 解释 PQ；需要厂商面板 HDR 序列或 DPU 色彩管理。默认
 - 面板一旦被 DSI/供电真正断电再上电，驱动自己的初始化序列无法可靠地把
   它救回来：KWin 报 DPMS On、合成器截图正常，物理屏却是带背光的黑。
   参考项目 tb522fu-debian 也把这个记为公开遗留项。
-- 修法：`keep_link_on=1` + `keep_panel_on=1`（`/etc/modprobe.d/mojito-display.conf`，
-  由 `finish-root-on-device.sh` 写入）让熄屏保留 DSI 链路和面板初始化
-  状态；本补丁把面板 disable/enable 的提前返回改成“只 blank/unblank
-  背光”，refresh-only 模式切换不受影响。
-- 实测（2026-12-14）：30 s 空闲 DPMS 熄屏→触摸唤醒，屏幕正常恢复；
-  重启后 modprobe.d 自动生效。代价：熄屏时面板/DSI 仍供电，只省背光；
-  真正的 suspend/resume 仍是独立遗留项。
+- 修法：`keep_panel_on=1`（`/etc/modprobe.d/mojito-display.conf`，由
+  `finish-root-on-device.sh` 写入）让面板保持供电和初始化状态；DSI 链路
+  和 DPU 仍正常断电/上电，本补丁把面板 disable/enable 的提前返回改成
+  “只 blank/unblank 背光”，refresh-only 模式切换不受影响。
+- 链路重启是可行的：面板保留后，DPMS off 只关背光和链路；on 时链路重新
+  初始化（`clk_status=0x8047c3`），桌面恢复。
+- 实测（2026-12-14）：连续 3 次 30 s 空闲 DPMS 熄屏→触摸唤醒均恢复；
+  无 `SET_DISPLAY_OFF`/`vdds`/vblank 错误；重启后 modprobe.d 自动生效。
+- 全保留 fallback：再设 `msm.keep_link_on=1`（DSI 链路也不断电）。
+- 代价：熄屏时面板供电仍保留（省背光、PHY/PLL/DPU）；真正的
+  suspend/resume 仍是独立遗留项。
+
+`dpu-video-stop-order.patch`（来自 Project-SunUEFI 0229）：
+
+- `dpu_encoder_phys_vid_disable()` 原来先停 timing engine、等 vsync，最后才
+  `dpu_encoder_helper_phys_cleanup()`。video 模式的 CTL flush 只在帧边界被
+  消费；停掉 timing 后 cleanup 的 flush 会被随后的 CTL_START 吞掉，旧配置
+  留在 shadow 寄存器里，下次 enable 时 SSPP fetch 不重启——寄存器读回全对，
+  屏幕只出 mixer 的 border 色（黑）。
+- 修法：cleanup 提前到停 timing engine 之前（仍先断开 slave 的 master-timing
+  mux），让 flush 在帧边界消费。
+
+`dsi-disable-video.patch`：
+
+- DPMS 关屏时 `dsi_mgr_bridge_disable()` 先调用 `msm_dsi_host_disable()`，
+  把控制器整个关掉；随后面板的 `novatek_disable()` 再发
+  `SET_DISPLAY_OFF` 就会以 -EINVAL(-22) 失败，面板收不到关屏/睡眠命令。
+- 新增 `msm_dsi_host_disable_video()`：停 video、sw reset，再
+  `dsi_video_idle()` 让控制器保持 ENABLE 但无 timing engine，面板的 DCS
+  仍可发出；真正的关控制器留到 post_disable/power_off。
+- `power_off` 里清 `enabled`/`video_engine_started`，避免下次 power_on 的
+  状态残留。
+- 注意：这修的是 DCS 可达性；y900 面板真正的“断电→上电”仍依赖
+  `keep_panel_on`（见 panel 补丁），因为面板没有 Linux 可用的 reset。
 
 `seamless-refresh.patch` 基于 `y900-linux-working.patch` 应用后的树，改动：
 

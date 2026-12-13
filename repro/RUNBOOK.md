@@ -61,6 +61,7 @@ git apply battmgr-current-sign.patch
 git apply panel-retained-power.patch
 git apply dpu-video-stop-order.patch
 git apply dsi-disable-video.patch
+git apply touch-wdt-recovery.patch
 # repro/configs/build-kernel.sh：defconfig + 两个 fragment，产出 Image + dtb
 ```
 

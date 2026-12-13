@@ -63,6 +63,19 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
      触摸（驱动补丁链含 ESD/IRQ 风暴自愈；`fedora-configs.tar.gz`
      自带 `mojito-touch-init` + `mojito-touch-watchdog` 两个 user
      unit 及 wants 链接，解包即启用；keepalive 已按用户决定移除）。
+- **2026-12-13 缩分区后原位 clean-room（本轮最终形态）**：把官方
+  Fedora 45 Cloud aarch64 基底的 root 分区切片写到 `sda17`，经
+  UEFI/UKI/initramfs 启动（串口 root 自动登录、usb0 10.42.0.1），在设备上
+  直接跑 `fedora/setup-base.sh`：btrfs 扩到 128G、原位 dnf 1240 包
+  （总 1737）、finish、厂商固件、WiFi/ADSP/BT/音频、传感器文件、
+  iio/libssc 与 libcamera 0.7.2。重启后 plasmalogin 自动登录 KDE；
+  显示 3840×2560@144 / Adreno 830、触控（风暴 0）、音频、BT
+  `7C:A0:5E:F0:56:F7`、传感器、相机 5×5,731,217 B PPM、WiFi 均通过，
+  `systemctl --failed` 为空。新增坑：dnf5 对 plain-http 源不读
+  `http_proxy`（openh264 源需 `--setopt=proxy=`）；Cloud 基底无
+  `/sbin/agetty`（生成器自动探测 `/usr/bin/agetty`）；Cloud 镜像裁掉
+  `/var/lib/logrotate`；`mojito-boot-fixes` 辅助脚本不随包（disable）；
+  `firewalld` 停用。详见 `RUNBOOK.md` §3 与坑表。
 
 `verify/` 是必须逐项打勾的清单；在 Fedora 项也通过之前，不要对外
 声称“完全可复现”。

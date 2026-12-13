@@ -151,12 +151,14 @@ tty1 但活动 VT 变成 tty2。根因是：
 
 ```bash
 systemctl disable --now mojito-boot-fixes.timer 2>/dev/null
-systemctl enable mojito-boot-fixes.service
+systemctl disable mojito-boot-fixes.service   # 辅助脚本不随包分发
 ```
 
-作者机当前采用的最小修复是：禁用 timer + `Relogin=false`（未启用早期
-service）。如果某次启动出现 WiFi/蓝牙/会话创建失败，手工跑一次
-`/usr/local/sbin/mojito-boot-fixes` 即可。
+作者机当前采用的最小修复是：禁用 timer + `Relogin=false`，**不启用**早期
+service。配置包只带 unit、不带 `/usr/local/sbin/mojito-boot-fixes`；如果
+enable 它，每次启动都会 203/EXEC 失败（2026-12-13 clean-room 实测），所以
+`finish-root-on-device.sh` 明确 disable。确实需要早期修复时，重启对应服务
+（NetworkManager/bluetooth），不要重启 systemd-logind。
 
 ## 安全配置：必装，不是可选（2026-12-08，2026-12-13 clean-room 证实）
 
@@ -592,3 +594,23 @@ Linux 侧的坏状态特征：`nt36536` 中断 **~700–800 次/秒但没有触�
   `Exposure 4-1215, gain 1-15.5`；PipeWire 出现
   `ov02b10 [libcamera]` / `Built-in Back Camera` 且 `1592x1200` 在
   尺寸表里。镜头被桌面遮住时画面全黑是正常现象，需对着亮处再拍。
+
+## 2026-12-13 原位 Cloud 基底复现（post-shrink，最终形态）
+
+本轮不再用 `dnf --installroot` 建 root-new，而是把官方 Fedora 45 Cloud
+aarch64 的 root 分区切片写到 `sunuefi_root`，经 UEFI/UKI/initramfs 启动后
+在设备上原位执行 `setup-base.sh`（RUNBOOK §3）。结果：1737 包、`/` 128G、
+plasmalogin 自动登录 KDE，显示/触控/音频/WiFi/BT/传感器/相机全部通过，
+`systemctl --failed` 为空。
+
+新踩的坑（都已进脚本）：
+
+| 现象 | 原因/修法 |
+|---|---|
+| dnf 在 openh264 处 "All mirrors were tried"，整笔事务中止 | dnf5 对 plain-http 源不读 `http_proxy`；设备此时无 DNS。加 `--setopt=proxy=http://10.42.0.215:8899` |
+| 串口没有 root 自动登录 | Cloud 基底只有 `/usr/bin/agetty`；initramfs 生成器探测路径，不要写死 `/sbin/agetty` |
+| `mojito-boot-fixes` 203/EXEC | 辅助脚本不随包分发；finish 明确 disable（timer 也禁） |
+| `firewalld` failed | 本内核起不来；finish disable（作者机也是停的） |
+| `logrotate` "stub state file" | Cloud 镜像裁掉空 `/var/lib/logrotate`；finish 建目录 |
+| 传感器/相机脚本报 missing `/var/tmp/*.tar.gz` | 两个脚本只认 `/var/tmp`；setup-base 负责复制 |
+| GPU fw 解包失败 `//usr/lib/firmware` | 基底还没有该目录；finish 先 `mkdir -p` |

@@ -23,12 +23,12 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
 | 产物 | 检查点 |
 |---|---|
 | 内核 Image | 38,881,792 B |
-| initramfs | 9,266,636 B |
+| initramfs | 9,267,096 B |
 | UKI BOOTAA64.EFI | 39,014,400 B |
 | ESP | 1 GiB，FAT32，4K 扇区 |
 | dual2 合体 BOOT | 100,663,296 B（boot_a 整分区） |
-| Fedora root | `dnf --installroot` 1683 包，`/` 128G |
-| `fedora-configs.tar.gz` | 本轮 `137e1717…` |
+| Fedora root | 官方 Cloud 基底原位 dnf 1240 包（总 1737），`/` 128G |
+| `fedora-configs.tar.gz` | 本轮 `e4b730d1…` |
 | 第三方源码 | libssc `ca672ff0…`、hexagonrpc `9a0d218e…`、libcamera 0.7.2 `edc431e9…` |
 
 ## 1. 主机侧：下载与构建
@@ -84,7 +84,9 @@ selector（stale stext）会让 Android 跳飞。请求页 target=1 = UEFI 默�
 `fedora-configs.tar.gz`、`modules.tar.gz`（`make modules_install
 INSTALL_MOD_PATH=/tmp/stage` 后打包 `/lib/modules`）、`gpu-fw.tar.gz`
 （解压后的 `qcom/gen80000_{gmu.bin,sqe.fw,aqe.fw}`）、`packages.txt`、
-`fedora/*.sh`、`sensors/extract-sensor-files.sh`、`camera/*.patch`。
+`fedora/*.sh`（入口 `setup-base.sh`）、`sensors/extract-sensor-files.sh`、
+`camera/*.patch`、`libssc.tar.gz`、`hexagonrpc.tar.gz`、
+`libcamera-0.7.2.tar.gz`、`TB522FU-tplg.bin`。
 
 主机起 HTTP 服务（绑定 NCM 地址）供设备 curl：
 
@@ -98,78 +100,115 @@ python3 -m http.server 8000 --bind 10.42.0.215 --directory .
 2. `sunuefi_esp` 写 1 GiB ESP（主 LUN，`sda18`），回读哈希。
 3. 请求页保持 target=1。重启进 UEFI → UKI → initramfs。
 
-## 3. 设备侧：Fedora root + 外设
+## 3. 设备侧：Fedora root + 外设（原位，官方 Cloud 基底）
 
-### 3.1 NCM（无需 sudo 的主机配置）
+本轮（2026-12-13）验证的标准路径：先把官方 Fedora Cloud aarch64 基底
+写到 `sunuefi_root`，经 UEFI/UKI/initramfs 启动，再在设备上原位执行
+`setup-base.sh`。不需要外部构建宿主，也不需要 root-new 子卷切换；
+§3.6 保留旧的 root-new 路径作备选。
+
+### 3.1 NCM 与 serve（主机，无需 sudo）
 
 ```bash
 nmcli device set enx021122334466 managed yes
 nmcli connection add type ethernet ifname enx021122334466 con-name mojito-ncm \
   ipv4.method manual ipv4.addresses 10.42.0.215/24 ipv6.method link-local
 nmcli connection up mojito-ncm
-python3 tools/mojito_usb_proxy.py --bind 0.0.0.0 --port 8899
+python3 tools/mojito_usb_proxy.py --bind :: --port 8899
+python3 -m http.server 8001 --bind 0.0.0.0 --directory <含 serve.tar.gz 的目录>
 ```
 
-### 3.2 root 构建方式（二选一）
+### 3.2 写入官方 Cloud 基底
 
-- **保留现有 Fedora 作宿主（推荐）**：启动当前 root，建顶层 `root-new`，
-  构建完成后 `mv root root-old && mv root-new root`；失败可回滚。
-- **空盘重建**：需要外部 Fedora 作构建宿主（USB/容器）；把
-  `sunuefi_root`（`/dev/sda17`）格式化为 btrfs，建顶层 `root`，直接把
-  `NEW=/mnt/top/root` 作为目标；无需 swap。
+主机下载 Fedora 45 Cloud Base aarch64 磁盘镜像（5 GiB GPT），只取 Linux
+root 分区切片写进 `/dev/sda17`（128G 分区；**不要**把整盘镜像写进分区）：
 
-`build-root-on-device.sh` 两个场景都支持（`NEW` 指向目标子卷）。
+- 从 YARP/adb：`adb push fedora45-lxroot.img /data/local/tmp/`；YARP 内
+  `dd if=/data/local/tmp/fedora45-lxroot.img of=/dev/block/by-name/sunuefi_root
+  bs=4M conv=fsync`，回读 5 GiB 校验 sha256（本轮 `41d37d8b…`）。
+- 或在任意 Linux：`dd if=fedora45-lxroot.img of=<sunuefi_root> bs=4M
+  conv=fsync`。
 
-### 3.3 构建与配置
+### 3.3 启动基底并拿到 root
+
+合体 BOOT/ESP 已按 §2 刷好（请求页 target=1）。initramfs 会建 ACM+NCM
+gadget（usb0 = 10.42.0.1/24），注入 `serial-getty@ttyGS0` 自动登录 root
+（agetty 路径自动探测 `/usr/bin/agetty`；Cloud 基底没有 `/sbin/agetty`），
+修正 `/etc/shadow` 的 root 行，并挂载 sda17 的 `subvol=root`。
+
+串口（`/dev/ttyACM0`，115200）应出现 `[root@localhost ~]#`。主机可选：
+把 SSH 公钥追加到 `/root/.ssh/authorized_keys`，之后直接
+`ssh root@10.42.0.1`（本轮全程这样驱动，无需用户在设备上敲命令）。
+
+### 3.4 原位安装（setup-base.sh）
+
+设备（root）：
 
 ```bash
-# 设备上（root 权限）：
-# packages.txt 要在设备上（serve 目录里带一份）：
-install -m600 /var/tmp/cleanroom-serve/packages.txt /root/packages.txt
-PROXY=http://10.42.0.215:8899 NEW=/mnt/top/root-new PKGS=/root/packages.txt \
-  bash build-root-on-device.sh                 # 1683 包，末尾 DNF_EXIT=0
-SRC=/tmp bash finish-root-on-device.sh         # 用户/配置包/模块/GPU fw/shadow 基线
-bash extract-vendor-fw.sh                      # GPU zap / ACF / 触摸固件
-mount -o ro /dev/disk/by-partlabel/modem_b /mnt/modem
-mkdir -p /mnt/bt
-mount -o ro "/dev/$(lsblk -lno NAME,PARTLABEL | awk '$2=="bluetooth_a"{print $1; exit}')" /mnt/bt
-MODEM=/mnt/modem BT_PART=/mnt/bt TPLG=/tmp/TB522FU-tplg.bin \
-  bash provision-peripherals.sh                # WiFi/ADSP/BT/音频 + 服务
-bash extract-sensor-files.sh                   # vendor/persist 传感器文件
+mkdir -p /var/tmp/serve
+curl -o /var/tmp/serve.tar.gz http://10.42.0.215:8001/serve.tar.gz
+tar xzf /var/tmp/serve.tar.gz -C /var/tmp/serve
+bash /var/tmp/serve/setup-base.sh
 ```
 
-传感器/相机的用户态（libssc/hexagonrpc/iio、libcamera）**装到运行中的
-root**，所以安排在首次启动之后（§3.5）；现在只把 serve 目录放到持久位置：
+脚本依次做：
+
+- `btrfs filesystem resize max /`（4.9G → 128G）；
+- `dnf install` 1240 包。**必须**带
+  `--setopt=proxy=http://10.42.0.215:8899`：dnf5 对 plain-http 源不读
+  `http_proxy`，而设备此时没有 DNS；fedora-cisco-openh264 是 http 源，
+  失败会让整笔事务中止（本轮实测）。失败即退出，不继续后面的步骤；
+- `finish-root-on-device.sh`：mojito 用户、配置包、内核模块、GPU fw、
+  shadow 快照；禁用 `mojito-boot-fixes`（辅助脚本不随包分发，enable 会
+  203/EXEC）和 `firewalld`（本内核起不来，作者机也是停的）；补
+  `/var/lib/logrotate`（Cloud 镜像裁掉了这个空目录）；
+- 厂商固件：`lpunpack -p vendor_a` 取 GPU zap / ACF / 触摸固件；
+- WiFi 七件套 / ADSP / BT / TPLG；传感器配置与 persist registry；
+- libssc + hexagonrpc + 打补丁的 iio-sensor-proxy，libcamera 0.7.2
+  （源码包由 setup-base 复制到 `/var/tmp`，两个构建脚本只认那里）。
+
+末尾必须是 `DNF_EXIT=0`、`FINISH_EXIT=0`、`VENDOR_FW_DONE`、
+`provisioned`、`SENSORS_DONE`、`CAMERA_DONE`、`SETUP_DONE`。
+
+### 3.5 首次启动与验收
 
 ```bash
-mkdir -p /var/tmp/cleanroom-serve
-cp -a /tmp/cleanroom-serve/. /var/tmp/cleanroom-serve/
-```
-
-BT 地址（私有）：`/etc/modprobe.d/qca-bdaddr.conf`
-`options hci_uart qca_bdaddr=XX:XX:XX:XX:XX:XX`（0600）；
-`brhperinv20.bin` 必须放 `qca/` 根。
-
-### 3.4 切换并首次启动
-
-```bash
-sync
-mv /mnt/top/root /mnt/top/root-old    # 空盘重建时跳过
-mv /mnt/top/root-new /mnt/top/root    # 空盘重建时无此步
 sync; reboot
 ```
 
-首次启动：plasmalogin 自动登录 `mojito`；登录后 8 s
-`mojito-touch-init` 做一次 144→120→144 初始化触摸；
-`mojito-touch-watchdog` 兜底。配置包已含这两个 user unit 和相机 enable。
-
-### 3.5 首次启动后：传感器/相机用户态
+UEFI → UKI → initramfs → sda17 `subvol=root`；plasmalogin 自动登录
+`mojito`（Relogin=false），`mojito-touch-init`/`watchdog` 用户单元启动。
+验收见 §4。相机取帧：
 
 ```bash
-# 在新 root 里（root 权限）：
-SRC=/var/tmp/cleanroom-serve bash build-sensors-on-device.sh
-bash build-camera-on-device.sh
-# 两个脚本都会安装到当前运行的系统；完成后按 §4 验收
+LIBCAMERA_LOG_LEVELS=IPASoft:DEBUG cam -c1 -C5 --file=/tmp/cam-#.ppm
+# 每帧 5,731,217 B；IPASoft: Exposure 4-1215, gain 1-15.5
+```
+
+WiFi 凭据是用户私有数据，新 root 里没有：由用户在桌面里连接（本轮连上
+后 `wlp1s0` 192.168.1.120，直连 HTTPS 正常）。设备无 RTC，时钟由
+`mojito-time-sync` 在起网后校正。
+
+### 3.6 备选：以现有 Fedora 作宿主（root-new）
+
+启动现有 root，建顶层 `root-new`，用 `build-root-on-device.sh` 以
+`dnf --installroot` 构建，完成后 `mv root root-old && mv root-new root`；
+失败可回滚。`packages.txt` 先放到设备上：
+
+```bash
+install -m600 /var/tmp/serve/packages.txt /root/packages.txt
+PROXY=http://10.42.0.215:8899 NEW=/mnt/top/root-new PKGS=/root/packages.txt \
+  bash build-root-on-device.sh
+SRC=/var/tmp/serve bash finish-root-on-device.sh
+```
+
+之后的固件/provision/传感器步骤与 §3.4 相同；切换：
+
+```bash
+sync
+mv /mnt/top/root /mnt/top/root-old
+mv /mnt/top/root-new /mnt/top/root
+sync; reboot
 ```
 
 ## 4. 验收
@@ -211,6 +250,12 @@ bash hwcheck.sh     # 设备上 root
 | scp 相对路径 | 工具 cwd 会变，用绝对路径 |
 | 触摸空闲风暴 | 驱动 host-read 空闲读帧已实测预防（15 分钟 0 风暴）；风暴时自愈重下；动画 keepalive 已移除 |
 | 屏幕自动锁屏后“睡死” | 禁用 kscreenlocker 自动锁屏（`kscreenlockerrc`），面板 off 时 TDDI 会风暴；touch user unit 必须带 XDG_RUNTIME_DIR/DBUS_SESSION_BUS_ADDRESS |
+| Cloud 基底 dnf 整笔失败（openh264） | dnf5 对 plain-http 源不读 `http_proxy`，设备此时无 DNS；加 `--setopt=proxy=http://10.42.0.215:8899` |
+| 串口无自动登录 | Cloud 基底只有 `/usr/bin/agetty`；生成器自动探测，不要写死 `/sbin/agetty` |
+| `mojito-boot-fixes` 203/EXEC | 辅助脚本不随包分发；finish 明确 disable（timer 也禁） |
+| `firewalld` failed | 本内核起不来；finish disable（作者机同样是停的） |
+| `logrotate` failed（stub state file） | Cloud 镜像裁掉空的 `/var/lib/logrotate`；finish 建目录 |
+| 传感器/相机脚本报 missing `/var/tmp/*.tar.gz` | 两个脚本只认 `/var/tmp`；由 `setup-base.sh` 复制源码包 |
 
 ## 6. 回滚
 

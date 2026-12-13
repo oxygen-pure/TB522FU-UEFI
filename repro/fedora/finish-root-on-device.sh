@@ -139,6 +139,14 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 EOF
 chroot "$NEW" /usr/bin/systemctl enable mojito-upower-refresh.service || true
+# The msm GPU is a platform device with no PCI vendor ID and no
+# gpu_busy_percent attribute, so KDE's system-monitor GPU plugin (AMD/Intel/
+# NVIDIA only) can never show it; its "gpu/all/usage" reference is what makes
+# the overview page warn about missing sensors.  Ship a small status tool
+# instead (frequency, GPU thermal zones, devfreq residency estimate).
+if [ -f "$SRC/mojito-gpu-stat.sh" ]; then
+  install -Dm755 "$SRC/mojito-gpu-stat.sh" "$NEW/usr/local/bin/mojito-gpu-stat"
+fi
 chroot "$NEW" /usr/bin/systemctl set-default graphical.target
 chroot "$NEW" /usr/bin/systemctl enable plasmalogin.service systemd-networkd sshd
 chroot "$NEW" /usr/bin/systemctl enable mojito-shadow-restore.service || true

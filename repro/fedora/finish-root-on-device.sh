@@ -19,6 +19,12 @@ mkdir -p "$NEW/usr/lib"
 tar xzf "$SRC/modules.tar.gz" -C "$NEW/usr/lib" --no-same-owner
 mkdir -p "$NEW/usr/lib/firmware"
 tar xzf "$SRC/gpu-fw.tar.gz" -C "$NEW/usr/lib/firmware"
+# Iris video: load the runtime overlay first; udev then autoloads qcom_iris
+# and the decoder/encoder nodes appear.  The overlay module is part of
+# modules.tar.gz (built from repro/iris, see RUNBOOK 1.4); the firmware
+# (vpu35_p4.mbn) comes from extract-vendor-fw.sh.
+mkdir -p "$NEW/etc/modules-load.d"
+printf 'mojito_iris_overlay\nqcom_iris\n' > "$NEW/etc/modules-load.d/mojito-iris.conf"
 chroot "$NEW" /usr/sbin/depmod -a 7.3.0-tb522fu-probe01+
 # Import the distro keys into the target rpmdb (dnf --installroot only
 # imports one): otherwise rpm logs Header OpenPGP BAD for many packages.

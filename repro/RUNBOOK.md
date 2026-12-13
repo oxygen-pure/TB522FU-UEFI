@@ -85,7 +85,11 @@ selector（stale stext）会让 Android 跳飞。请求页 target=1 = UEFI 默�
 ### 1.4 打包给设备的 serve 目录
 
 `fedora-configs.tar.gz`、`modules.tar.gz`（`make modules_install
-INSTALL_MOD_PATH=/tmp/stage` 后打包 `/lib/modules`）、`gpu-fw.tar.gz`
+INSTALL_MOD_PATH=/tmp/stage`；再把 `repro/iris` 构建的
+`mojito_iris_overlay.ko` 装进
+`/tmp/stage/lib/modules/7.3.0-tb522fu-probe01+/extra/`，否则 Iris 视频
+不会随系统启动——`finish-root-on-device.sh` 只写 modules-load 配置）、
+`gpu-fw.tar.gz`
 （解压后的 `qcom/gen80000_{gmu.bin,sqe.fw,aqe.fw}`）、`packages.txt`、
 `fedora/*.sh`（入口 `setup-base.sh`）、`sensors/extract-sensor-files.sh`、
 `camera/*.patch`、`libssc.tar.gz`、`hexagonrpc.tar.gz`、
@@ -174,7 +178,8 @@ bash /var/tmp/serve/setup-base.sh
   shadow 快照；禁用 `mojito-boot-fixes`（辅助脚本不随包分发，enable 会
   203/EXEC）和 `firewalld`（本内核起不来，作者机也是停的）；补
   `/var/lib/logrotate`（Cloud 镜像裁掉了这个空目录）；
-- 厂商固件：`lpunpack -p vendor_a` 取 GPU zap / ACF / 触摸固件；
+- 厂商固件：`lpunpack -p vendor_a` 取 GPU zap / ACF / 触摸固件，以及
+  Iris 视频固件（`vpu35_4v.mbn` → `qcom/vpu/vpu35_p4.mbn`）；
 - WiFi 七件套 / ADSP / BT / TPLG；传感器配置与 persist registry；
 - libssc + hexagonrpc + 打补丁的 iio-sensor-proxy，libcamera 0.7.2
   （源码包由 setup-base 复制到 `/var/tmp`，两个构建脚本只认那里）。

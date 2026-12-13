@@ -31,7 +31,7 @@
 |---|---|---|
 | `MOJITO_ROOT` | 仓库根 | 项目根目录 |
 | `SUNUEFI_ROOT` | `<root>/sources/uefi_ref/Project-SunUEFI` | SunUEFI 参考树 |
-| `MOJITO_STOCK_BOOT` | `<root>/private/backup/yarp_backup/boot_a.img` | 原厂 boot_a 基座（作者机实际在 `private/backup_HA2FCBGD_20261205/yarp_backup/`；按自己的备份路径设置） |
+| `MOJITO_STOCK_BOOT` | `<root>/private/backup/yarp_backup/boot_a.img` | 原厂 boot_a 基座（作者机在自己的备份目录里；按你的备份路径设置） |
 | `MOJITO_TOOLCHAIN` | `<root>/build/host-tools/usr/bin` | clang/lld/objcopy/nm |
 | `MOJITO_SERIAL` | 空 | `adb -s` 目标序列号（可选） |
 

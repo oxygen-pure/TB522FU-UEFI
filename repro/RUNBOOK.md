@@ -167,7 +167,9 @@ tar xzf /var/tmp/serve.tar.gz -C /var/tmp/serve
 # dev-zram0.device 卡队列）。先装模块并加载 zram，队列即恢复：
 tar xzf /var/tmp/serve/modules.tar.gz -C /usr/lib --no-same-owner
 depmod -a 7.3.0-tb522fu-probe01+ && modprobe zram
-bash /var/tmp/serve/setup-base.sh
+# 蓝牙地址是你设备的私有数据：用 BT_ADDR=... 传入，或放到
+# /var/tmp/serve/bt_addr。不提供也能继续，只是 BT 用默认地址。
+BT_ADDR=<你的蓝牙地址> bash /var/tmp/serve/setup-base.sh
 ```
 
 脚本依次做：
@@ -206,8 +208,8 @@ LIBCAMERA_LOG_LEVELS=IPASoft:DEBUG cam -c1 -C5 --file=/tmp/cam-#.ppm
 # 每帧 5,731,217 B；IPASoft: Exposure 4-1215, gain 1-15.5
 ```
 
-WiFi 凭据是用户私有数据，新 root 里没有：由用户在桌面里连接（本轮连上
-后 `wlp1s0` 192.168.1.120，直连 HTTPS 正常）。设备无 RTC，时钟由
+WiFi 凭据是用户私有数据，新 root 里没有：由用户在桌面里连接（连上后
+`wlp1s0` 获得路由器地址，直连 HTTPS 正常）。设备无 RTC，时钟由
 `mojito-time-sync` 在起网后校正。
 
 ### 3.6 备选：以现有 Fedora 作宿主（root-new）

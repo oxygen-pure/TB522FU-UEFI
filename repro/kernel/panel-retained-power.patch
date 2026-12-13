@@ -1,6 +1,6 @@
 --- a/drivers/gpu/drm/panel/panel-novatek-nt36536.c
 +++ b/drivers/gpu/drm/panel/panel-novatek-nt36536.c
-@@ -159,8 +159,16 @@
+@@ -159,8 +159,27 @@
  	struct drm_dsc_picture_parameter_set pps;
  	int ret;
  
@@ -8,17 +8,28 @@
 +	if ((keep_panel_on || y900_dsi_refresh_only()) && ctx->keep_on_ready) {
 +		/*
 +		 * Retained panel/link policy: a real screen-off only blanked
-+		 * the backlight (see novatek_disable), so just unblank it.
-+		 * A refresh-only modeset never touched the backlight.
++		 * the backlight (see novatek_disable) and the DSI link can power
++		 * down.  When the link restarts the DDIC can come back with its
++		 * display output latched off, which shows as a backlit black
++		 * screen with the backlight and KWin both reporting "on".
++		 * Re-issue display-on; it is cheap and does not replay the panel
++		 * init sequence or power-cycle the rails.
 +		 */
-+		if (keep_panel_on && !y900_dsi_refresh_only())
++		if (keep_panel_on && !y900_dsi_refresh_only()) {
++			mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
++			mipi_dsi_msleep(&dsi_ctx, 20);
++			if (dsi_ctx.accum_err)
++				dev_err(panel->dev,
++					"Failed to re-enable panel output: %d\n",
++					dsi_ctx.accum_err);
 +			return backlight_enable(ctx->backlight);
++		}
  		return 0;
 +	}
  
  	dev_dbg(panel->dev,
  		"DISPLAY_OUTPUT enable prepared=%d enabled=%d flags=%#lx\n",
-@@ -229,12 +237,22 @@
+@@ -229,12 +248,22 @@
  	struct device *dev = &dsi->dev;
  	int ret;
  

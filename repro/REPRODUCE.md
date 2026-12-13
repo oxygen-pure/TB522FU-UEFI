@@ -478,7 +478,9 @@ SDR 下 KWin 会把 HDR 内容正常 tone-map。开启只用于验证信号链�
     （`/etc/modprobe.d/mojito-display.conf`，finish 脚本写入）+
     `repro/kernel/panel-retained-power.patch`——面板保持供电/初始化，
     DSI 链路和 DPU 正常断电/上电，背光关闭；触摸唤醒后链路以
-    `clk_status=0x8047c3` 重启，连续 3 次验证恢复。全保留 fallback：
+    `clk_status=0x8047c3` 重启，连续 3 次验证恢复。亮屏时会补发一次
+    `SET_DISPLAY_ON`（熄屏让 DSI 链路断电后 DDIC 可能锁住输出，表现为
+    背光亮+KWin 报 On 但屏黑）。全保留 fallback：
     再加 `msm.keep_link_on=1`。代价：熄屏时面板供电保留；真正的
     suspend/resume 仍未解决。作者机的安全配置（电源键切换屏幕开关、
     关闭空闲熄屏/调暗/自动休眠，`repro/fedora/powerdevil-safe.conf`）

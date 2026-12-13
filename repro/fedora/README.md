@@ -511,13 +511,13 @@ Linux 侧的坏状态特征：`nt36536` 中断 **~700–800 次/秒但没有触�
   连续三次触发重下后中断计数停住；随后 15 分钟隔离测试（无 keepalive、
   无 watchdog）只出现 boot 初期 2 次风暴，之后约 14 分钟 0 次、IRQ 平稳、
   读失败 0 —— 根因是固件需要主机周期读报文，host-read 即可预防。
-- 用户态（`fedora-configs.tar.gz` 已带；只有 `touch-init` 在
-  `default.target.wants` 里，解包即生效）：
-  - `mojito-touch-init.service`：登录后 20 s 强制 `144→120→144`，
-    完成首次 panel cycle，触摸 IC 才会初始化。2026-12-13 原位复现发现
-    单次循环有时不够：控制器会在空闲 ~27 s 后以 ~780/s 风暴，驱动每 27 s
-    重下固件。改为循环后等 25 s、测 3 s 的 IRQ 速率，>300/s 最多重试
-    3 次（脚本 `mojito-touch-init.sh`）；实测自动收敛后 IRQ 90 s 零增长。
+- 用户态（`fedora-configs.tar.gz` 已带，但两个 unit 都**不再自动启用**）：
+  - `mojito-touch-init.service`：登录后 20 s 强制 `144→120→144`，原本用于
+    让触摸 IC 初始化。**2026-12-15 起 mask**：实测触摸不需要这个循环，
+    而循环会让登录时闪屏、并可能把 DPU 拖进 vblank 超时后的黑屏。脚本
+    保留在包内，仅供手工风暴实验（`systemctl --user start` 前需先
+    `unmask`）；`finish-root-on-device.sh` 写入 `~/.config/systemd/user`
+    的 `/dev/null` 链接。
   - `mojito-touch-watchdog.service`：[`mojito-touch-watchdog.py`](mojito-touch-watchdog.py)
     每 2 s 采样 `/proc/interrupts` 的 `nt36536` 速率，>300/s 即切
     `120→144` 一次把 IC 拉回。**2026-12-13 原位 clean-room 起不再自动

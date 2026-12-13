@@ -249,7 +249,7 @@ dd 返回成功、cache 读回也变，但重启后仍是旧值（2026-12-08 实
   不是 Fedora 配置能解决的。
 - 扬声器音量上限按参考保护限制在 767/1023；DSP speaker protection 未启用。
 - **suspend / DPMS 仍不可靠**：s2idle/deep 都唤不醒，面板 DPMS off/on
-  可能黑屏/花屏。作者机的安全配置是电源键 NoAction、关闭空闲熄屏/调暗/
+  可能黑屏/花屏。作者机的安全配置是电源键 NoAction（**历史记录**：2026-12-15 起电源键已改为切换屏幕开关，见 README）、关闭空闲熄屏/调暗/
   自动休眠（`repro/fedora/powerdevil-safe.conf`），关机用长按电源。
   笔的长期压感/倾斜精度仍待进一步验证。
 - **128G 是 btrfs 总量**：`sunuefi_root`（32G）与 `sunuefi_extra`（96G）

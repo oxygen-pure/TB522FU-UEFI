@@ -483,6 +483,9 @@ SDR 下 KWin 会把 HDR 内容正常 tone-map。开启只用于验证信号链�
     suspend/resume 仍未解决。作者机的安全配置（电源键切换屏幕开关、
     关闭空闲熄屏/调暗/自动休眠，`repro/fedora/powerdevil-safe.conf`）
     仍是默认；现在也可以自行在 KDE 里开启空闲熄屏。关机用长按电源。
+    **sleep/suspend/hibernate/hybrid-sleep target 已 mask**（s2idle 卡在
+    `PM: suspend entry`，deep 无法恢复；电源键熄屏走 DPMS，不受影响）；
+    以后调试挂起时先解除 mask 并把内核 console 挪到串口/netconsole。
 14. **tty2 控制台**：`mojito-boot-fixes.timer` 的 120s logind 重启 +
     plasmalogin `Relogin=true` 会在开机约 2 分钟后把活动 VT 切到 tty2，
     屏幕只剩启动日志。按 §7 的修正配置处理（删 timer、service 提前、

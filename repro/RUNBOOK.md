@@ -134,8 +134,14 @@ mount -o ro "$(lsblk -no NAME,SIZE,PARTLABEL | awk '/bluetooth_a/{print "/dev/"$
 MODEM=/mnt/modem BT_PART=/mnt/bt TPLG=/tmp/TB522FU-tplg.bin \
   bash provision-peripherals.sh                # WiFi/ADSP/BT/音频 + 服务
 bash extract-sensor-files.sh                   # vendor/persist 传感器文件
-SRC=/tmp bash build-sensors-on-device.sh       # libssc/hexagonrpc/iio 3.9
-bash build-camera-on-device.sh                 # libcamera 0.7.2 + 两补丁
+```
+
+传感器/相机的用户态（libssc/hexagonrpc/iio、libcamera）**装到运行中的
+root**，所以安排在首次启动之后（§3.5）；现在只把 serve 目录放到持久位置：
+
+```bash
+mkdir -p /var/tmp/cleanroom-serve
+cp -a /tmp/cleanroom-serve/. /var/tmp/cleanroom-serve/
 ```
 
 BT 地址（私有）：`/etc/modprobe.d/qca-bdaddr.conf`
@@ -154,6 +160,15 @@ sync; reboot
 首次启动：plasmalogin 自动登录 `mojito`；登录后 8 s
 `mojito-touch-init` 做一次 144→120→144 初始化触摸；
 `mojito-touch-watchdog` 兜底。配置包已含这两个 user unit 和相机 enable。
+
+### 3.5 首次启动后：传感器/相机用户态
+
+```bash
+# 在新 root 里（root 权限）：
+SRC=/var/tmp/cleanroom-serve bash build-sensors-on-device.sh
+bash build-camera-on-device.sh
+# 两个脚本都会安装到当前运行的系统；完成后按 §4 验收
+```
 
 ## 4. 验收
 

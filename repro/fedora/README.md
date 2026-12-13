@@ -212,7 +212,7 @@ tuned：
 
 | 挡位 | tuned profile | 实际效果 |
 |---|---|---|
-| 节能 | `mojito-powersave` | CPU 小核 2.2GHz、大核 2.8GHz、GPU 832MHz |
+| 节能 | `mojito-powersave` | governor 回 `schedutil`，CPU 小核 2.2GHz、大核 2.8GHz、GPU 832MHz |
 | 平衡 | `balanced` | schedutil 全频（3.53/4.09GHz、GPU 1.1GHz） |
 | 性能 | `throughput-performance` | performance governor（锁高频） |
 

@@ -5,7 +5,7 @@
 
 UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留，开机先出
 3 秒选择页。请求页清零时默认进 Android；把请求页 target 设为 1 可默认进 UEFI。
-可选的 128G 扩容会缩小 `userdata`，见实验 8 文档。
+128G 方案会缩小 `userdata`（当前标准起点），见实验 8 文档。
 
 > **⚠️ 128G 风险提示（2026-12-08 复查）**：128G 方案使用 f2fs
 > partial-shrink（WIP）离线缩小 `userdata`。作者机复查**未发现**可归因
@@ -21,9 +21,9 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 
 ## 目前状态
 
-日常桌面已经可用：显示/触摸、UEFI 菜单、Fedora 启动与双启动、GPU、
-Wi-Fi/蓝牙、六扬声器、USB 设备模式。相机、传感器、视频硬解是部分可用；
-HDR 色彩、suspend、NPU、USB host 未完成。逐项证据和“未验证”项见
+日常桌面已经可用：显示/触摸（含熄屏→亮屏）、UEFI 菜单、Fedora 启动与
+双启动、GPU、Wi-Fi/蓝牙、六扬声器、USB 设备模式、视频硬解、电源挡位。
+相机、传感器、快充是部分可用；HDR 色彩、suspend、NPU、USB host 未完成。逐项证据和“未验证”项见
 [硬件能力矩阵](docs/硬件能力矩阵.md)。
 
 | 功能 | 状态 | 说明 |
@@ -34,13 +34,13 @@ HDR 色彩、suspend、NPU、USB host 未完成。逐项证据和“未验证”
 | UEFI 菜单/输入 | ✅ | SimpleInit 中文菜单，触屏 + 音量/电源键；USB fastboot、UFS/GPT |
 | UEFI 基础 | ✅ | 原厂 Foundation 18 个 DXE 驱动（含 SCMI 时钟链）；音量/电源键 SPMI 直读 |
 | UEFI 调试 | ✅ | `fastboot oem ramlog` + `fastboot get_staged` |
-| Linux 启动 | ✅ | ESP UKI direct entry，Fedora 45 + KDE；16 GB 标称 / 13.8 GiB 可用；冷启动约 10.6 s |
-| 根文件系统 | ✅ | 128G btrfs（32G + 96G 两设备）；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
-| 双启动 | ✅ | 默认 Android；音量下+电源进 Fedora；`boot_a` 写入只走 EDL |
+| Linux 启动 | ✅ | ESP UKI direct entry，Fedora 45 + KDE；16 GB 标称 / 约 13 GiB 可用；冷启动约 10.6 s |
+| 根文件系统 | ✅ | 128G btrfs 单分区（`/dev/sda17`，`subvol=root`）；旧 32G+96G 两设备方案已取代；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
+| 双启动 | ✅ | kit 请求页 target=1（默认 UEFI）；清零则默认 Android；`boot_a` 写入只走 EDL |
 | GPU | ✅ | Adreno 830，freedreno/KWin |
 | Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
 | 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |
-| 电池/充电 | ⚠️ | qcom-battmgr 遥测正常（电量/电压/电流/温度/循环）；PD/快充未专项验证 |
+| 电池/充电 | ⚠️ | qcom-battmgr 遥测正常；原厂充电器 PD 9.6 V / 约 49 W 已验证（2026-12-13）；UPower 健康度约 95%（启动竞态已修） |
 | USB 设备模式 | ✅ | NCM + SSH root shell |
 | 相机 | ⚠️ | libcamera/PipeWire 1592×1200，AE 已修；未标定，偏暗/偏糊 |
 | 传感器 | ⚠️ | accel/方向/光感/proximity + gyro/计步 D-Bus；无指南针，未标定 |
@@ -51,8 +51,9 @@ HDR 色彩、suspend、NPU、USB host 未完成。逐项证据和“未验证”
 
 - **HDR/WCG**：信号链可开（10 bpc/BT2020/PQ），但面板/DPU 没有 HDR
   色彩处理，画面惨白；默认关闭，等 OEM 面板 HDR 序列。
-- **suspend / DPMS**：s2idle/deep 会睡死，DPMS off/on 可能黑屏/花屏；
-  作者机用安全电源策略规避。
+- **suspend**：s2idle 走不完挂起、RTC 闹钟和电源键都唤不醒，deep 不可行
+  （面板无 Linux 可用的复位）；sleep 相关 target 已 mask。熄屏→亮屏本身
+  已修好（见下）。
 - **NPU**：CDSP 在 DTS 里 `disabled`，vendor QNN/HTP 是 Android bionic。
 - **USB host / DP alt、microSD、磁吸键盘**：缺外设/硬件，未验证。
 - **相机/传感器标定**：`ov02b10.yaml` 和传感器标定未做。
@@ -65,7 +66,7 @@ HDR 色彩、suspend、NPU、USB host 未完成。逐项证据和“未验证”
 构建/刷写/复现见 [`repro/REPRODUCE.md`](repro/REPRODUCE.md)，
 安装记录见 [`docs/实验8-已装Linux.md`](docs/实验8-已装Linux.md)。
 
-## 复现包与 clean-room 状态（2026-12-12）
+## 复现包与 clean-room 状态（2026-12-12 起，2026-12-15 更新）
 
 `repro/REPRODUCE.md` 是构建/刷写/验证总清单，`repro/verify/README.md` 是逐项
 打勾的清单。已做过的 clean-room：
@@ -98,7 +99,8 @@ HDR 色彩、suspend、NPU、USB host 未完成。逐项证据和“未验证”
 - **Fedora 用户态**：2026-12-12 已在现有 btrfs 的独立 subvolume 里
   非破坏重建（1681 RPM / 约 6.3 GiB），并完成配置包、`mojito` 用户、
   干净树内核模块、libssc/hexagonrpc/iio/libcamera 的离线验证；
-  **没有启动这份 root，也没有覆盖现有 Fedora**。Wi-Fi/蓝牙/六扬声器
+  该 subvolume 实验没有启动它；2026-12-13 已改用官方 Cloud 基底在设备上
+  原位安装并启动（见下）。Wi-Fi/蓝牙/六扬声器
   仍依赖设备固件（Peach/BT/ADSP/GPU zap/ACF）、UCM/拓扑与私有配置，
   未在 clean-room 启动复验；128G shrink、覆盖式 root 重装和刷写仍是
   待办（需要清空设备或第二台设备）。
@@ -166,10 +168,12 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   `Relogin=false`，修复随
   [`repro/fedora/fedora-configs.tar.gz`](repro/fedora/fedora-configs.tar.gz)
   发布。作者机当前禁用了 timer 并设 `Relogin=false`。
-- **Fedora 用户态**：2026-12-12 已在独立 subvolume 非破坏重建 Fedora
-  root（1681 RPM / 6.3 GiB）并离线验证配置/模块/传感器/相机用户态；
-  但 Wi-Fi/蓝牙/扬声器/开机速度仍是作者机实机实测，外设运行时、
-  覆盖式 128G root 重装和启动复验仍未做。
+- **Fedora 用户态（2026-12-13 起，原位流程）**：官方 Cloud 基底写到
+  `/dev/sda17`，经 UEFI/UKI/initramfs 启动后在设备上跑 `setup-base.sh`，
+  dnf 约 1240 包（总 1737；2026-12-15 实测 1761，随更新增长），KDE 自动
+  登录，外设（WiFi/BT/音频/相机/传感器/电源挡位）实机验收。2026-12-15
+  另修：UPower 健康度、熄屏→亮屏、开机报错（Xwayland/accounts-daemon）、
+  登录闪屏与触摸 DSI 循环。
 - 系统 OTA 会重写 `boot_a`，选择页和 UEFI 会一起消失，需要重新刷。
 
 ## 编译
@@ -181,7 +185,7 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
 
 ## 刷入与恢复
 
-合体镜像写到 `boot_a`，默认进 Android（请求页清零）。刷之前务必备份原厂
+合体镜像写到 `boot_a`；kit 把请求页 target 设为 1（默认 UEFI），清零则默认 Android。刷之前务必备份原厂
 `boot_a` 并确认能进 9008 EDL。**不要从 Fedora/Linux 用 dd 写 `boot_a`**：
 UFS boot LUN 会静默丢弃写入（dd 返回成功但重启后仍是旧值），请求页和
 分区写入请走 EDL LUN 4（见 `repro/REPRODUCE.md` §8/§10）。步骤见
@@ -196,7 +200,6 @@ UFS boot LUN 会静默丢弃写入（dd 返回成功但重启后仍是旧值）�
 - 未签名 AVB，只适用于已解锁设备。
 - 触摸屏固件是厂商二进制，不随仓库分发；要自己从设备的 vendor 分区里取
   `novatek_ts_38_new_fw.bin`（见 tools/README.md）。
-- 触摸服务目前纯轮询，未接 GIC 中断。
 - 官方磁吸键盘配件是存在的（作者没有购置，因此未验证）。内核树里有
   `lenovo-yoga-keyboard` 驱动（`CONFIG_INPUT_LENOVO_YOGA_KEYBOARD=m`），
   但 cmdline 里 blacklist 了 `lenovo_yoga_keyboard`，UEFI 侧也未接；
@@ -205,7 +208,7 @@ UFS boot LUN 会静默丢弃写入（dd 返回成功但重启后仍是旧值）�
   需要保留 `linux,uefi-*` FDT 属性（见实验 8 文档）。
 - 产品核的内存契约在无 cold-HOB 时是 bring-up 降级状态，正式做法是移植
   SunUEFI 的 early-memory/SMEM 生产者。
-- suspend 与 DPMS 恢复仍不可靠，见上节。
+- suspend 仍不可用（s2idle 走不完、deep 不可行），见上节。
 
 ## 致谢
 

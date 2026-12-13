@@ -140,6 +140,7 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
 | 144 触摸 IRQ | `repro/kernel/touch-144-irq-falling.patch` | falling IRQ 修复 144 风暴 |
 | 触摸 ESD/风暴自愈 | `repro/kernel/touch-esd-idle-keep-irq.patch` | follower 空闲重下固件 + IRQ 风暴(>300/s)自愈；仅改 nt36536.c/.h，必须在 144 补丁之后 |
 | HDR/WCG | `repro/kernel/hdr-wcg.patch` | post-reset DSI props + 面板合成 EDID；信号通、面板色彩惨白 |
+| 快充电流符号 | `repro/kernel/battmgr-current-sign.patch` | 充电状态把固件的负电流归一化为正；否则 UPower/KDE 把快充误报成放电 |
 | Iris 视频硬解 | `repro/iris/` | overlay 模块源；固件从自己 vendor 提取 |
 | NT36536 驱动 | `repro/kernel/nt36536/` | 未跟踪源文件 |
 | tb522fu-debian | `sources/uefi_ref/tb522fu-debian` | `e77aeae` |

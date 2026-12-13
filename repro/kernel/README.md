@@ -14,6 +14,7 @@
 4. `touch-144-irq-falling.patch`（触摸 IRQ 改为厂商的 falling；必须在
    `untracked/drivers/input/touchscreen/nt36536/` 放回之后应用）
 5. `hdr-wcg.patch`（HDR/WCG：DSI 属性、BT2020 Colorspace、面板 EDID）
+6. `battmgr-current-sign.patch`（qcom-battmgr 快充电流符号归一化；可独立应用）
 
 `hdr-wcg.patch`（基于 `touch-144-irq-falling.patch` 之后的树）：
 
@@ -31,6 +32,18 @@
 metadata，系统稳定。**但画面惨白**：面板/DPU 没有 HDR 色彩处理，仍按
 SDR gamma 解释 PQ；需要厂商面板 HDR 序列或 DPU 色彩管理。默认关闭，
 此时 KWin 把 HDR 内容 tone-map 到 SDR，颜色正常。
+
+`battmgr-current-sign.patch`（可独立应用）：
+
+- SM8750 的 ADSP 在快充（PD 9 V、约 50 W）时把 `current_now` 报成负值，
+  而 `status` 仍是 `Charging`。UPower 1.91 的
+  `up-device-supply-battery.c` 有一条 workaround：`status=charging` 但
+  `current_now < 0` 时改判 `discharging`，于是 KDE 电池图标显示“正在放电
+  49 W”。
+- `qcom_battmgr_bat_get_property()` 在 `status == CHARGING` 且值为负时对
+  `CURRENT_NOW` / `POWER_NOW` 取绝对值。
+- 实测（2026-12-13，原厂充电器）：9.6 V、`current_now` +10.5–11.5 A、
+  70%→74%、UPower 全程 `charging`；修前同条件报 `discharging`。
 
 `seamless-refresh.patch` 基于 `y900-linux-working.patch` 应用后的树，改动：
 

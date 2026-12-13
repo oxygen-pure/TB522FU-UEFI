@@ -9,8 +9,9 @@
 # vendor partitions.
 set -e
 MODEM=${MODEM:-/mnt/modem}
-A=/usr/lib/firmware/ath12k/PEACH/hw2.0
-Q=/usr/lib/firmware/qcom/sm8750/lenovo/tb522fu
+FWROOT=${FWROOT:-/usr/lib/firmware}
+A=$FWROOT/ath12k/PEACH/hw2.0
+Q=$FWROOT/qcom/sm8750/lenovo/tb522fu
 P=$MODEM/image/peach
 mkdir -p "$A" "$Q"
 
@@ -31,7 +32,7 @@ cp "$MODEM"/image/adsp_dtb.mdt "$MODEM"/image/adsp_dtb.b* "$Q"/
 # --- Audio topology (binary from repro/audio, 87ab7a2b) ------------------
 # Pass TPLG=<path> or pre-place it at /usr/lib/firmware/qcom/sm8750/.
 if [ -n "${TPLG:-}" ]; then
-  cp "$TPLG" /usr/lib/firmware/qcom/sm8750/TB522FU-tplg.bin
+  cp "$TPLG" "$FWROOT/qcom/sm8750/TB522FU-tplg.bin"
 fi
 
 # --- Bluetooth (WCN7861 / brh*) ------------------------------------------
@@ -50,7 +51,13 @@ cp "$B/image/brhperinv20.bin" /usr/lib/firmware/qca/
 cp "$MODEM/image/tmel_peach_20.elf" /usr/lib/firmware/qca/
 
 # --- Services (units come from fedora-configs.tar.gz) --------------------
-systemctl enable mojito-wcn-pwrseq-early.service mojito-wifi-coldplug.service
-systemctl enable NetworkManager bluetooth
+if [ -n "${NEW:-}" ]; then
+  chroot "$NEW" /usr/bin/systemctl enable \
+    mojito-wcn-pwrseq-early.service mojito-wifi-coldplug.service \
+    NetworkManager bluetooth
+else
+  systemctl enable mojito-wcn-pwrseq-early.service mojito-wifi-coldplug.service
+  systemctl enable NetworkManager bluetooth
+fi
 
 echo "provisioned; reboot required for ath12k/Bluetooth to probe with the new firmware"

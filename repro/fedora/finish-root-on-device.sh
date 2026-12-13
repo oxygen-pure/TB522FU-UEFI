@@ -32,6 +32,10 @@ install -Dm644 "$SRC/kscreenlockerrc" "$NEW/home/mojito/.config/kscreenlockerrc"
 chown -R 1000:1000 "$NEW/home/mojito/.config"
 chroot "$NEW" /usr/bin/systemctl set-default graphical.target
 chroot "$NEW" /usr/bin/systemctl enable plasmalogin.service systemd-networkd sshd
+chroot "$NEW" /usr/bin/systemctl enable NetworkManager bluetooth \
+  mojito-wcn-pwrseq-early.service mojito-wifi-coldplug.service \
+  mojito-camera.service mojito-hexagonrpcd.service iio-sensor-proxy.service \
+  mojito-sensors.service || true
 chroot "$NEW" /usr/bin/systemctl disable mojito-boot-fixes.timer || true
 chroot "$NEW" /usr/bin/systemctl enable mojito-boot-fixes.service || true
 echo FINISH_EXIT=0

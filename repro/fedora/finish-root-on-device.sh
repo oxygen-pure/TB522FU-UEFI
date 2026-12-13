@@ -41,6 +41,16 @@ chroot "$NEW" /usr/bin/systemctl enable NetworkManager bluetooth \
   mojito-wcn-pwrseq-early.service mojito-wifi-coldplug.service \
   mojito-camera.service mojito-hexagonrpcd.service iio-sensor-proxy.service \
   mojito-sensors.service || true
+# The helper script for mojito-boot-fixes is not shipped in the bundle; the
+# verified minimal fix is the timer disabled plus Relogin=false.  Enabling
+# the service would fail with 203/EXEC (missing /usr/local/sbin helper) on
+# every boot, so keep the unit but leave it disabled.
 chroot "$NEW" /usr/bin/systemctl disable mojito-boot-fixes.timer || true
-chroot "$NEW" /usr/bin/systemctl enable mojito-boot-fixes.service || true
+chroot "$NEW" /usr/bin/systemctl disable mojito-boot-fixes.service || true
+# Known-harmless: firewalld cannot start on this kernel (no nftables); the
+# author root keeps it stopped, so don't leave a failed unit behind.
+chroot "$NEW" /usr/bin/systemctl disable firewalld || true
+# The Cloud image strips some empty package-owned directories; logrotate
+# fails with "error creating stub state file" without this one.
+mkdir -p "$NEW/var/lib/logrotate"
 echo FINISH_EXIT=0

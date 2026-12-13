@@ -207,17 +207,35 @@ say "scanning block devices"
     if mount $opt "$p" /newroot 2>/dev/null; then
       if [ -e /newroot/etc/os-release ]; then
         say "root $p mounted ($opt)"
-        # Give the USB gadget console a login channel inside the target OS:
-        # serial-getty on ttyGS0 with root autologin (no keyboard on the tablet).
-        mkdir -p /newroot/etc/systemd/system/getty.target.wants 2>/dev/null
-        ln -sf /usr/lib/systemd/system/serial-getty@.service /newroot/etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service 2>/dev/null
-        mkdir -p /newroot/etc/systemd/system/serial-getty@ttyGS0.service.d 2>/dev/null
-        # agetty lives in /usr/bin on current Fedora (the Cloud base has no
-        # /sbin/agetty); pick whichever exists so the serial console works.
-        if [ -x /newroot/usr/bin/agetty ]; then AG=/usr/bin/agetty; else AG=/sbin/agetty; fi
-        echo "[Service]" > /newroot/etc/systemd/system/serial-getty@ttyGS0.service.d/autologin.conf
-        echo "ExecStart=" >> /newroot/etc/systemd/system/serial-getty@ttyGS0.service.d/autologin.conf
-        echo "ExecStart=-$AG --autologin root --noclear %I \$TERM" >> /newroot/etc/systemd/system/serial-getty@ttyGS0.service.d/autologin.conf
+        # Serial console: a shell started HERE survives switch_root and enters
+        # the target via /proc/1/root.  It must not depend on the target root
+        # being writable or on its systemd starting a getty: the 2026-12-13
+        # in-place clean room booted to the panel login with no serial console
+        # when the injected serial-getty unit did not start.  The shell is
+        # started before the switch and retries until the target's PID 1 root
+        # appears, then chroots into it.
+        if [ -c /dev/ttyGS0 ]; then
+          (
+            sleep 15
+            i=0
+            while [ $i -lt 60 ]; do
+              [ -x /proc/1/root/bin/bash ] && break
+              [ -x /proc/1/root/bin/sh ] && break
+              sleep 2
+              i=$((i+1))
+            done
+            if [ -x /proc/1/root/bin/bash ]; then
+              exec /system/bin/toybox chroot /proc/1/root /bin/bash -c 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; exec /bin/bash -i'
+            fi
+            if [ -x /proc/1/root/bin/sh ]; then
+              exec /system/bin/toybox chroot /proc/1/root /bin/sh -i
+            fi
+            exec sh -i
+          ) < /dev/ttyGS0 > /dev/ttyGS0 2>&1 &
+          say "rescue console armed on ttyGS0"
+        fi
+        mkdir -p /newroot/var/log 2>/dev/null
+        echo "mojito-initramfs root=$p opt=$opt ttyGS0=$(ls /dev/ttyGS0 2>/dev/null)" >> /newroot/var/log/mojito-initramfs.log 2>/dev/null
         # The cloud image fstab references UUIDs of the original cloud ESP;
         # overwrite it (toybox here has no mv) so systemd does not fail
         # local-fs.target on missing devices.
@@ -232,7 +250,7 @@ say "scanning block devices"
           cat /newroot/etc/shadow.mojito > /newroot/etc/shadow
           echo "root unlocked (password: mojito)"
         fi
-        say "serial getty prepared"
+        say "rescue console prepared"
         sync
         exec /switchroot
       fi

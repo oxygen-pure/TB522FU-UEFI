@@ -491,8 +491,11 @@ Linux 侧的坏状态特征：`nt36536` 中断 **~700–800 次/秒但没有触�
   读失败 0 —— 根因是固件需要主机周期读报文，host-read 即可预防。
 - 用户态（`fedora-configs.tar.gz` 已带；只有 `touch-init` 在
   `default.target.wants` 里，解包即生效）：
-  - `mojito-touch-init.service`：登录后 8 s 强制 `144→120→144`，
-    完成首次 panel cycle，触摸 IC 才会初始化；
+  - `mojito-touch-init.service`：登录后 20 s 强制 `144→120→144`，
+    完成首次 panel cycle，触摸 IC 才会初始化。2026-12-13 原位复现发现
+    单次循环有时不够：控制器会在空闲 ~27 s 后以 ~780/s 风暴，驱动每 27 s
+    重下固件。改为循环后等 25 s、测 3 s 的 IRQ 速率，>300/s 最多重试
+    3 次（脚本 `mojito-touch-init.sh`）；实测自动收敛后 IRQ 90 s 零增长。
   - `mojito-touch-watchdog.service`：[`mojito-touch-watchdog.py`](mojito-touch-watchdog.py)
     每 2 s 采样 `/proc/interrupts` 的 `nt36536` 速率，>300/s 即切
     `120→144` 一次把 IC 拉回。**2026-12-13 原位 clean-room 起不再自动
@@ -614,7 +617,8 @@ plasmalogin 自动登录 KDE，显示/触控/音频/WiFi/BT/传感器/相机全�
 | 现象 | 原因/修法 |
 |---|---|
 | dnf 在 openh264 处 "All mirrors were tried"，整笔事务中止 | dnf5 对 plain-http 源不读 `http_proxy`；设备此时无 DNS。加 `--setopt=proxy=http://10.42.0.215:8899` |
-| 串口没有 root 自动登录 | Cloud 基底只有 `/usr/bin/agetty`；initramfs 生成器探测路径，不要写死 `/sbin/agetty` |
+| 串口没有 root（首启停在 login） | 旧 initramfs 依赖目标 systemd 的 serial-getty；现由 initramfs 自持救援壳（switch_root 前启动，chroot /proc/1/root） |
+| 首启 systemd 停在 initializing | 基底没有本内核 zram.ko，dev-zram0.device 卡队列；解 modules.tar.gz + depmod + modprobe zram |
 | `mojito-boot-fixes` 203/EXEC | 辅助脚本不随包分发；finish 明确 disable（timer 也禁） |
 | `firewalld` failed | 本内核起不来；finish disable（作者机也是停的） |
 | `logrotate` "stub state file" | Cloud 镜像裁掉空 `/var/lib/logrotate`；finish 建目录 |

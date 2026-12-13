@@ -73,8 +73,10 @@ root（btrfs 两设备）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启
   显示 3840×2560@144 / Adreno 830、触控（风暴 0）、音频、BT
   `7C:A0:5E:F0:56:F7`、传感器、相机 5×5,731,217 B PPM、WiFi 均通过，
   `systemctl --failed` 为空。新增坑：dnf5 对 plain-http 源不读
-  `http_proxy`（openh264 源需 `--setopt=proxy=`）；Cloud 基底无
-  `/sbin/agetty`（生成器自动探测 `/usr/bin/agetty`）；Cloud 镜像裁掉
+  `http_proxy`（openh264 源需 `--setopt=proxy=`）；Cloud 基底首启时
+  systemd 会因缺少本内核 zram.ko 卡在 initializing（先解 modules 并
+  `modprobe zram`）；串口 root 改为 initramfs 自持救援壳（chroot
+  /proc/1/root，不依赖目标 getty/systemd）；Cloud 镜像裁掉
   `/var/lib/logrotate`；`mojito-boot-fixes` 辅助脚本不随包（disable）；
   `firewalld` 停用。详见 `RUNBOOK.md` §3 与坑表。
 

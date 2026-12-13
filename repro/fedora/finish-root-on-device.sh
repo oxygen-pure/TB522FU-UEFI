@@ -107,6 +107,38 @@ if [ -f "$NEW/etc/tuned/ppd.conf" ]; then
   sed -i 's/^power-saver=.*/power-saver=mojito-powersave/' "$NEW/etc/tuned/ppd.conf"
 fi
 chroot "$NEW" /usr/bin/systemctl try-restart tuned-ppd || true
+# UPower starts ~1 s after boot, before qcom_battmgr has ADSP data.  It then
+# reads charge_full=0 with no voltage ("no valid voltage ... assuming 10V"),
+# latches energy-full/design to 0 and reports battery health 0% for the whole
+# boot (KDE shows 0%).  Re-read the battery once it reports a real value.
+install -Dm755 /dev/stdin "$NEW/usr/local/sbin/mojito-upower-refresh" <<'EOF'
+#!/bin/bash
+B=/sys/class/power_supply/qcom-battmgr-bat
+for _ in $(seq 1 60); do
+  v=$(cat "$B/charge_full" 2>/dev/null || echo 0)
+  if [ "${v:-0}" -gt 0 ] 2>/dev/null; then
+    sleep 2
+    systemctl restart upower
+    exit 0
+  fi
+  sleep 2
+done
+exit 0
+EOF
+cat > "$NEW/etc/systemd/system/mojito-upower-refresh.service" <<'EOF'
+[Unit]
+Description=Re-read the battery once qcom_battmgr has ADSP data (UPower boots too early)
+After=multi-user.target upower.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mojito-upower-refresh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+chroot "$NEW" /usr/bin/systemctl enable mojito-upower-refresh.service || true
 chroot "$NEW" /usr/bin/systemctl set-default graphical.target
 chroot "$NEW" /usr/bin/systemctl enable plasmalogin.service systemd-networkd sshd
 chroot "$NEW" /usr/bin/systemctl enable mojito-shadow-restore.service || true

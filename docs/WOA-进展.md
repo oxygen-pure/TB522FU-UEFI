@@ -1,0 +1,142 @@
+# WOA 进展（Windows on ARM / WinPE）
+
+> 记录 2026-12-14 的调试里程碑。目标是在本机 UEFI（合体 BOOT，`boot_a`）上
+> 用同一套固件启动 Windows on ARM（WinPE 起步），与 Linux/Fedora 双启动并存。
+> 本文只记录可公开的固件侧事实与复现步骤；镜像、备份和序列号在 `private/`，
+> 不进仓库。
+
+## 当前状态（2026-12-14 17:50）
+
+- **ExitBootServices 成功**：`EBS 1 S0`、`RET S0 N1`，传入 MapKey 与当前
+  MapKey 一致（实机打印 `MK IN 3BED CUR 3BED`）。
+- **卡点**：winload 在 EBS 之后、调用 `SetVirtualAddressMap` 之前停住；
+  最小诊断构建（去掉内存图/事件/钩子）现象相同，可排除诊断代码干扰。
+- **已能采样卡死位置**：定时器中断采样器工作，实机输出
+  `H <n> I1E ELR <addr>`，ELR 稳定在 `0xD7091200`（不是 winload 的
+  `0x834C0000`，疑似 bootmgfw/BDS/DXE 模块内的循环，正在确认归属）。
+
+## 关键结论（复现时不要重复踩坑）
+
+### 1. 内存图是好的，不要按“16 GiB 连续”去改 DRAM 行
+
+`MemoryMapLib.c` 里的高 DRAM 行来自 `mojito.dtb` 的 `/memory` 节点，正确值是：
+
+| 行 | 基址 | 长度 |
+|---|---|---|
+| DRAM_08 | `0x880000000` | `0x2F6FD000` |
+| DRAM_09 | `0x8B0000000` | `0x5500000` |
+| DRAM_10 | `0x8C0000000` | `0x140000000` |
+| DRAM_11 | `0xA00000000` | `0x200000000` |
+
+这是 **低窗口 2–4 GB + 高窗口 34–48 GB** 的 16 GB 布局，不是 0–16 GB。
+曾按“减去 0x780000000 拼成连续 16 GiB”去改，结果把不存在的 7.8 GB 标成
+RAM，DxeCore 的 `CopyMem` 写内存图缓冲区时触发**外部中止**（ESR `0x96000010`）。
+最终内存图实测：`MAP N164 D48 V1 TOT14188M OVL0 Z0 UAL0`（干净）。
+
+### 2. EBS 之后固件自己关掉了 GIC，需要重新打开
+
+`Mu_Basecore/ArmPkg/Drivers/ArmGicDxe/GicV3/ArmGicV3Dxe.c` 的
+ExitBootServices 回调会：禁用所有 SPI/PPI、`ArmGicV3DisableInterruptInterface()`
+（清 `ICC_IGRPEN1`）、`ArmGicDisableDistributor()`（清 GICD 组使能）。
+
+要在 EBS 之后继续收中断（调试采样用），必须依次恢复：
+
+1. **GICR 唤醒**：`GICR_WAKER`（RD base + 0x14）清 `ProcessorSleep`（bit1），
+   等 `ChildrenAsleep`（bit2）为 0。
+2. **CPU 接口**：`ICC_PMR_EL1 = 0xF0`、`ICC_IGRPEN1_EL1 = 1`。
+   `ICC_SRE_EL1` 应为 `7`。
+3. **Distributor**：本机 `GICD_CTLR` 的 **DS=1（单安全态）**，组使能位是
+   **bit0**（不是 bit1）。写 `GICD_CTLR |= bit0|bit1` 后要**轮询 RWP（bit31）**
+   直到清零。实测读回 `0xD3` 表示生效。
+4. **PPI 使能**：在 GICR 的 SGI 帧（GICR base + 0x10000）的
+   `GICR_ISENABLER0`（+0x100）写对应 bit；优先级在 `+0x400+intid`。
+
+### 3. 本机定时器中断是 PPI 30，不是架构默认的 14
+
+`Gtdt.aslc` 写的是：
+
+- Secure PL1 timer GSIV = 29
+- **Non-Secure PL1 timer GSIV = 30**
+- Virtual timer GSIV = 27
+- NS PL2 timer GSIV = 26
+
+采样器要同时使能 PPI 14 和 30，IRQ handler 接受任意 PPI（INTID < 32），
+实机中断号显示 `I1E`（30）。GTDT 的值与硬件一致。
+
+### 4. IRQ 向量不要早装；EBS 前会被写坏
+
+诊断驱动曾在 driver entry 就改写 `VBAR+0x280` 的 IRQ 槽并跳到一个裸函数
+`IrqEntry`。实机多次出现 `IrqEntry` 的第一条指令被改写
+（`D102C3FF` → `8000C3FF` / `D6DF0E08`），EBS 前的中断一进就未定义指令。
+
+可靠做法：
+
+- entry 时只做备份（`CopyMem(backup, IrqEntry, 0x60)`）；
+- **EBS 成功返回后**再从备份修复 `IrqEntry`、刷 I-cache、安装 IRQ 跳板
+  （同时装 `VBAR+0x080` 和 `+0x280`，兼容 SP_EL0/SP_ELx），然后 arm 定时器。
+
+### 5. DEBUG 构建的 ASSERT 会静默死循环
+
+`SiliciumPkg.dsc.inc` 里 DEBUG 的 `PcdDebugPropertyMask` 原为 `0x2F`
+（assert + deadloop）。定位阶段曾出现“EBS→SVAM 后无异常卡死”，与 ASSERT
+死循环特征一致。诊断构建可临时改为 `0x02`（只保留打印）排除干扰；
+正式构建是否恢复需单独评估。
+
+## 复现步骤
+
+### 构建
+
+```bash
+S=/home/oxygen/Desktop/YARP/sources/uefi_ref/Project-SunUEFI
+P=$S/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProductPkg
+export PATH=$S/build/host-tools/usr/bin:$S/.venv/bin:$PATH
+cd $P && $S/.venv/bin/python $P/DeviceBuild.py build
+# 产物: $S/upstream/Mu-Silicium/Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+```
+
+### 合体镜像 + 请求页
+
+```bash
+cd /home/oxygen/Desktop/YARP
+python3 tools/mojito_boot_combined.py \
+  --fd $S/upstream/Mu-Silicium/Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd \
+  --out private/analysis/wrapped_boot_dual2_acpiNN.img
+# 在文件偏移 37556224 写 16 字节请求页: "MOJREQ1\0" + u32 target=1 + u32 seq=NN
+```
+
+### 刷写（EDL，boot_a 在 LUN 4）
+
+```bash
+tools/edl.sh w boot_a --lun=4 /abs/path/wrapped_boot_dual2_acpiNN_uefi.img
+tools/edl.sh reset
+```
+
+设备进 9008：长按电源关机 → 音量上+下 → 插 USB。
+
+## 诊断驱动（EbsMarkerDxe）速查
+
+位置：`mojitoProductPkg/Drivers/EbsMarkerDxe/`，`DXE_RUNTIME_DRIVER`。
+
+- 阶段色块：白 ReadyToBoot、红 ExitBootServices、绿 VirtualAddressChange、
+  品红 SVAM 钩子、橙 EBS 返回、EBS 成功绿方块。
+- 文本：`EBS n S<status>`、`RET S<status> N<calls>`、`ARM t<ctl> f<frq> LR<lr>`、
+  `TST c/i/g/h/p/m/s/d`、`GIC f<c>d<t>i`、`H <n> I<intid> ELR <addr>`、
+  `E <w0> <w1> <w2> <w3>`。
+- 内存图：EBS 前在屏幕上方画 `MAP n/d/v TOT/OVL/Z/UAL` 和全部描述符，
+  黑底、20 秒停留，便于拍照（`DumpMemoryMap`）。
+- 镜像描述符：`IMG <base> <size> D<idx> t<Type> a<Attr>`。
+- 采样器 arm 时机：`mOriginalExitBootServices` 返回成功后（只一次）。
+
+## 已知失败码线索
+
+winload 在 EBS 后的 runtime 描述符重定位循环里，若某个指针不在
+`RuntimeServicesCode/Data + EFI_MEMORY_RUNTIME` 区间内，会走
+`RVA 0x17678` 返回 **`0xC00000BB`（STATUS_NOT_SUPPORTED）**。
+后续确认 `0xD7091200` 的归属后，沿这条路径继续。
+
+## 下一步
+
+1. 确认 `0xD7091200` 所属模块（用 `E` 行四个指令字比对 bootmgfw/BdsDxe/
+   DxeCore/诊断驱动镜像）。
+2. 定位该循环的退出条件，判断是等待某个固件状态还是链表成环。
+3. 修正后继续推进到 SVAM / TransferToKernel。

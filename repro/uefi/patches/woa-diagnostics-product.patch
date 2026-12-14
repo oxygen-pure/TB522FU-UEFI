@@ -1,0 +1,35 @@
+diff -ruN woa-base/Platforms/Xiaomi/mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c woa-cur/Platforms/Xiaomi/mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c
+--- a/Platforms/Xiaomi/mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c	2026-12-14 17:57:00.799271685 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c	2026-12-14 16:12:41.725390346 +0800
+@@ -55,6 +55,9 @@
+   {"DRAM_05", 0xA6180000, 0xE80000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+   {"DRAM_06", 0xE3720000, 0x190E0000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+   {"DRAM_07", 0xFF300000, 0x500000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  // LLCC LPI: sm8750.dtsi llcc-lpi@ff800000 (0xFF800000 + 0x800000). Windows
++  // early boot writes LLCC registers; without a device mapping this faults.
++  {"LLCC_LPI", 0xFF800000, 0x800000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+   {"DRAM_08", 0x880000000, 0x2F6FD000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+   {"DRAM_09", 0x8B0000000, 0x5500000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+   {"DRAM_10", 0x8C0000000, 0x140000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+diff -ruN woa-base/Platforms/Xiaomi/mojitoProductPkg/mojitoProduct.dsc woa-cur/Platforms/Xiaomi/mojitoProductPkg/mojitoProduct.dsc
+--- a/Platforms/Xiaomi/mojitoProductPkg/mojitoProduct.dsc	2026-12-14 17:57:00.799205059 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/mojitoProduct.dsc	2026-12-14 12:45:55.319564044 +0800
+@@ -124,6 +124,7 @@
+   }
+   mojitoProductPkg/Applications/SimpleInitBoot/SimpleInitBoot.inf
+   mojitoProductPkg/Applications/AcpiProbe/AcpiProbe.inf
++  mojitoProductPkg/Drivers/EbsMarkerDxe/EbsMarkerDxe.inf
+ 
+ [BuildOptions]
+   GCC:*_CLANGPDB_AARCH64_CC_FLAGS = -DPIANO_USB_SERVICE=1 -DPIANO_USB_EP0=1 -DPIANO_USB_FASTBOOT=1 -DPIANO_USB_SCREENSHOT=1 -DPIANO_USB_UFS_FETCH=1 -DPIANO_USB_RAM_BOOT=1 -DPIANO_USB_POWER_PROBE=1 -DPIANO_UFS_BLOCKIO=1 -DPIANO_UFS_PRODUCT_STORAGE=1 -DPIANO_PRODUCT_NATIVE_LATE=1 -DPIANO_USB_HOST=1 -DPIANO_USB_CONSOLE_BASE=0xA8200000
+diff -ruN woa-base/Platforms/Xiaomi/mojitoProductPkg/mojitoProduct.fdf woa-cur/Platforms/Xiaomi/mojitoProductPkg/mojitoProduct.fdf
+--- a/Platforms/Xiaomi/mojitoProductPkg/mojitoProduct.fdf	2026-12-14 17:57:00.799242951 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/mojitoProduct.fdf	2026-12-14 12:45:55.319653162 +0800
+@@ -97,6 +97,7 @@
+   INF mojitoProductPkg/Applications/SimpleInitBoot/SimpleInitBoot.inf
+   INF MdeModulePkg/Logo/LogoDxe.inf
+   INF mojitoProductPkg/Applications/ProductCore/ProductCore.inf
++  INF mojitoProductPkg/Drivers/EbsMarkerDxe/EbsMarkerDxe.inf
+   INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
+   INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
+   INF RuleOverride = ACPITABLE mojitoProductPkg/AcpiTables/AcpiTables.inf

@@ -41,6 +41,37 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
+## WOA 诊断固件（2026-12-14）
+
+Windows/WinPE 线的诊断驱动与产品侧改动不在 `mojitoProbePkg` 里，需在
+`mojito_product_prepare.py` **生成产品包之后**叠加：
+
+```bash
+SUN=/path/to/Project-SunUEFI
+MU=$SUN/upstream/Mu-Silicium
+KIT=/path/to/TB522FU-UEFI
+
+# 1) 放入诊断驱动源码（生成步骤会 rmtree 产品目录，必须放在生成之后）
+cp -a "$KIT/repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe" \
+      "$MU/Platforms/Xiaomi/mojitoProductPkg/Drivers/"
+
+# 2) 产品包改动：DSC/FDF 集成 + MemoryMapLib 的 LLCC_LPI 行
+cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-product.patch"
+
+# 3) 产品包之外的诊断改动：DEBUG ASSERT 关死循环 + DxeCore 内存图排序
+cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-outside.patch"
+
+# 4) 构建与刷写见 docs/WOA-进展.md
+```
+
+说明：
+
+- 两个补丁已在“先回退、再正向应用”的基线副本上验证 `patch -p1` 干净通过。
+- 第 3 个补丁里的 `PcdDebugPropertyMask=0x02` 是**诊断期**策略；正式构建是否
+  恢复 `0x2F` 需单独评估。
+- `GTDT` 的 GSIV（NS PL1 = 30）由 `mojitoProductPkg/AcpiTables/Gtdt.aslc`
+  直接带入，不是补丁改动；复现时用 `grep NonSecurePL1TimerGSIV` 核对即可。
+
 ## Pin
 
 | 组件 | pin |

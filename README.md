@@ -108,6 +108,19 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 - **开机速度 10.6 秒**是作者机 Fedora 安装的实测值（zram + 服务调优），
   不是 clean-room 的结果。
 
+## WOA（Windows on ARM）实验线
+
+2026-12-14 起在同一条合体 BOOT 固件上推进 Windows/WinPE，与 Linux 线并行、
+互不改动：
+
+- 已达到 **ExitBootServices 成功**（`EBS 1 S0`，MapKey 一致），winload 在
+  EBS 之后、`SetVirtualAddressMap` 之前停住，卡死位置已在实机采样。
+- 诊断固件（阶段色块、内存图 dump、EBS 后定时器中断采样）与完整复现步骤
+  见 [docs/WOA-进展.md](docs/WOA-进展.md)。
+- 该线的产品侧改动以 `repro/uefi/patches/woa-diagnostics-*.patch` +
+  `repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe/` 提供，在
+  `tools/mojito_product_prepare.py` 生成产品包之后应用。
+
 ## 怎么工作
 
 `boot_a` 里依次是：原厂 BOOT 头 → 原厂 GKI（只改了 code1 的跳转）→ 请求页 →

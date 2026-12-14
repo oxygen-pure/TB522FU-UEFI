@@ -159,6 +159,37 @@ winload 在 EBS 后的 runtime 描述符重定位循环里，若某个指针不�
 | `Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc` | 诊断期 DEBUG 的 `PcdDebugPropertyMask` 由 `0x2F` 改 `0x02`（关 ASSERT deadloop）；正式构建需评估 |
 | `Mu_Basecore/MdeModulePkg/Core/Dxe/Mem/Page.c` | `CoreGetMemoryMap` 在 `MergeMemoryMap` 前按 `PhysicalStart` 排序（UEFI 规范要求升序） |
 
-> 注：`mojitoProductPkg` 由 `mojitoProbePkg` 经
-> `tools/mojito_product_prepare.py` 生成后再打补丁；上述改动要同步进生成流程
-> 或补丁集，否则 clean-room 重建会丢。
+### 生成后补丁（已验证可正向应用）
+
+`mojitoProductPkg` 由 `mojitoProbePkg` 经
+`tools/mojito_product_prepare.py` 生成，生成脚本会 `rmtree` 产品目录，
+因此诊断驱动和产品改动必须在生成之后叠加：
+
+```bash
+SUN=/path/to/Project-SunUEFI
+MU=$SUN/upstream/Mu-Silicium
+KIT=/path/to/TB522FU-UEFI
+
+# 1) 驱动源码（生成之后复制）
+cp -a "$KIT/repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe" \
+      "$MU/Platforms/Xiaomi/mojitoProductPkg/Drivers/"
+
+# 2) 产品包：DSC/FDF 集成 + MemoryMapLib LLCC_LPI 行
+cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-product.patch"
+
+# 3) 产品包之外：DEBUG ASSERT 关死循环 + DxeCore 内存图排序
+cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-outside.patch"
+```
+
+两个补丁均在“先回退到基线、再正向应用”的副本上验证过 `patch -p1` 干净通过
+（2026-12-14）。`GTDT` 的 GSIV 由产品自带的 `AcpiTables/Gtdt.aslc` 带入，
+不需要补丁。
+
+### 验证状态（避免过度声称）
+
+- 已验证：当前工作树构建成功；合体镜像生成与 EDL 刷写链路；实机输出
+  `EBS 1 S0`、`RET S0 N1`、`GIC F0 C0 D3 T1 I4000`、`H … I1E ELR …`；
+  两个补丁在基线副本上正向应用通过。
+- **未完整重跑**：从零 clean-room（新树 + 生成产品 + 打补丁 + 构建 + 刷机）
+  尚未在当前会话完整执行一遍。下次复现时按上面的顺序跑，若有差异以实机
+  输出为准并回写本文。

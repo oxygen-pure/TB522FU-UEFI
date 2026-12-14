@@ -1,0 +1,67 @@
+diff -ruN woa-base2/Mu_Basecore/MdeModulePkg/Core/Dxe/Mem/Page.c woa-cur2/Mu_Basecore/MdeModulePkg/Core/Dxe/Mem/Page.c
+--- a/Mu_Basecore/MdeModulePkg/Core/Dxe/Mem/Page.c	2026-12-14 17:57:26.336355255 +0800
++++ b/Mu_Basecore/MdeModulePkg/Core/Dxe/Mem/Page.c	2026-12-14 17:57:26.325128851 +0800
+@@ -1809,6 +1809,39 @@
+   }
+ }
+ 
++STATIC
++VOID
++SortMemoryMapByPhysicalStart (
++  IN OUT EFI_MEMORY_DESCRIPTOR  *MemoryMap,
++  IN UINTN                      MemoryMapSize,
++  IN UINTN                      DescriptorSize
++  )
++{
++  UINT64  Tmp[8];
++  UINTN   Count;
++  UINTN   Index;
++  UINTN   Walk;
++
++  if (DescriptorSize > sizeof (Tmp)) {
++    return;
++  }
++
++  Count = MemoryMapSize / DescriptorSize;
++  for (Index = 1; Index < Count; Index++) {
++    CopyMem (Tmp, (UINT8 *)MemoryMap + Index * DescriptorSize, DescriptorSize);
++    Walk = Index;
++    while (Walk > 0) {
++      EFI_MEMORY_DESCRIPTOR  *Prev = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)MemoryMap + (Walk - 1) * DescriptorSize);
++      if (Prev->PhysicalStart <= ((EFI_MEMORY_DESCRIPTOR *)Tmp)->PhysicalStart) {
++        break;
++      }
++      CopyMem ((UINT8 *)MemoryMap + Walk * DescriptorSize, Prev, DescriptorSize);
++      Walk--;
++    }
++    CopyMem ((UINT8 *)MemoryMap + Walk * DescriptorSize, Tmp, DescriptorSize);
++  }
++}
++
+ /**
+   This function returns a copy of the current memory map. The map is an array of
+   memory descriptors, each of which describes a contiguous block of memory.
+@@ -2309,6 +2342,11 @@
+     MemoryMap             = NEXT_MEMORY_DESCRIPTOR (MemoryMap, Size);
+   }
+ 
++  // The UEFI spec requires descriptors in ascending PhysicalStart order. The
++  // GCD append above places low reserved/MMIO ranges after high DRAM ranges;
++  // Windows' loader builds its descriptor list on the sorted invariant.
++  SortMemoryMapByPhysicalStart (MemoryMapStart, BufferSize, Size);
++
+   MergeMemoryMap (MemoryMapStart, &BufferSize, Size);
+   MemoryMapEnd = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)MemoryMapStart + BufferSize);
+ 
+diff -ruN woa-base2/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc woa-cur2/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc
+--- a/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc	2026-12-14 17:57:26.336150590 +0800
++++ b/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc	2026-12-14 17:57:26.323128827 +0800
+@@ -66,7 +66,7 @@
+   gEfiMdePkgTokenSpaceGuid.PcdReportStatusCodePropertyMask|0x00
+   gEfiMdePkgTokenSpaceGuid.PcdPerformanceLibraryPropertyMask|0
+ !if $(TARGET) == DEBUG
+-  gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x2F
++  gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x02
+   gEfiMdePkgTokenSpaceGuid.PcdDebugClearMemoryValue|0xAF
+   gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x8007EE0F
+ !else

@@ -40,7 +40,8 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 | GPU | ✅ | Adreno 830，freedreno/KWin |
 | Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
 | 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |
-| 电池/充电 | ⚠️ | qcom-battmgr 遥测正常；原厂充电器 PD 9.6 V / 约 49 W 已验证（2026-12-13）；UPower 健康度约 95%（启动竞态已修） |
+| 电池/充电（基础） | ✅ | qcom-battmgr 遥测（电量/电压/电流/温度/循环/健康度）；主机 USB 5 V 与 PD 快充（9.1–9.6 V，电池侧约 48 W）实机验证；热插拔两次均重新协商 PD；UPower 健康度约 97%（启动竞态已修） |
+| 充电细节 | ⚠️ | 阈值被固件量化到 5% 步进；`qcom-battmgr-usb`/UCSI 的输入电压/电流不可用（输入功率无法读，48 W 为电池侧 V×I 估算）；无线充电、关机充电、PDO/PPS 档位、长时间充电的 taper 未验证 |
 | USB 设备模式 | ✅ | NCM + SSH root shell |
 | 相机 | ⚠️ | libcamera/PipeWire 1592×1200，AE 已修；未标定，偏暗/偏糊 |
 | 传感器 | ⚠️ | accel/方向/光感/proximity + gyro/计步 D-Bus；无指南针，未标定 |

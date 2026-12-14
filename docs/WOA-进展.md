@@ -140,3 +140,25 @@ winload 在 EBS 后的 runtime 描述符重定位循环里，若某个指针不�
    DxeCore/诊断驱动镜像）。
 2. 定位该循环的退出条件，判断是等待某个固件状态还是链表成环。
 3. 修正后继续推进到 SVAM / TransferToKernel。
+
+## 本仓库内的复现素材
+
+- `repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe/`：诊断驱动的当前源代码
+  （`EbsMarkerDxe.c/.inf`）。它是 `DXE_RUNTIME_DRIVER`，提供阶段色块、
+  `EBS/RET/ARM/TST/GIC/H/E` 文本、内存图 dump 和定时器中断采样。
+- `tools/mojito_boot_combined.py`：合体镜像装配（原厂 BOOT + 选择器 +
+  BootShim + FD + APP），母本在 `private/`，不进仓库。
+
+产品侧还需要这些改动（均在本机工作树，按路径核对）：
+
+| 路径 | 改动 |
+|---|---|
+| `mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c` | 新增 `LLCC_LPI` 行（`0xFF800000/0x800000`，reserved/uncached）；DRAM 行保持 DTB 原值 |
+| `mojitoProductPkg/AcpiTables/Gtdt.aslc` | 定时器 GSIV：Secure 29 / **NS PL1 30** / Virtual 27 / NS PL2 26；Flags=ALWAYS_ON |
+| `mojitoProductPkg/mojitoProduct.dsc` + `.fdf` | 把 `EbsMarkerDxe` 编进产品 FV |
+| `Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc` | 诊断期 DEBUG 的 `PcdDebugPropertyMask` 由 `0x2F` 改 `0x02`（关 ASSERT deadloop）；正式构建需评估 |
+| `Mu_Basecore/MdeModulePkg/Core/Dxe/Mem/Page.c` | `CoreGetMemoryMap` 在 `MergeMemoryMap` 前按 `PhysicalStart` 排序（UEFI 规范要求升序） |
+
+> 注：`mojitoProductPkg` 由 `mojitoProbePkg` 经
+> `tools/mojito_product_prepare.py` 生成后再打补丁；上述改动要同步进生成流程
+> 或补丁集，否则 clean-room 重建会丢。

@@ -1,0 +1,43 @@
+## @file
+#  Diagnostic framebuffer markers across ExitBootServices/SetVirtualAddressMap.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = EbsMarkerDxe
+  FILE_GUID      = 6D1F8C42-3B7A-4E55-9C0D-2A8E5F71B3D9
+  MODULE_TYPE    = DXE_RUNTIME_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = EbsMarkerEntry
+
+[Sources]
+  EbsMarkerDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  UefiDriverEntryPoint
+  DebugLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  MemoryAllocationLib
+  PrintLib
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiLoadedImageProtocolGuid
+
+[Guids]
+  gEfiEventReadyToBootGuid
+  gEfiEventExitBootServicesGuid
+  gEfiEventVirtualAddressChangeGuid
+
+[Depex]
+  TRUE

@@ -117,7 +117,8 @@ ssh root@10.42.0.1 'drm_info 2>/dev/null | grep -E "max bpc|Colorspace|HDR_OUTPU
 
 - 补丁顺序：`commits/0001..0003` → `y900-linux-working.patch` →
   `seamless-refresh.patch` → `untracked/` 全部文件 →
-  `touch-144-irq-falling.patch` → `hdr-wcg.patch`；全部
+  `touch-144-irq-falling.patch` → `hdr-wcg.patch` → `hdr-color.patch`；
+  全部
   `git apply --check` 通过。
 - initramfs：用 `repro/configs/mojito_ramlinux_initramfs.py` +
   YARP v7 镜像重建，**9,266,636 B，sha256 `30f5c658…`，与作者机逐字节
@@ -159,7 +160,7 @@ ssh root@10.42.0.1 'drm_info 2>/dev/null | grep -E "max bpc|Colorspace|HDR_OUTPU
 - 干净目录 + 公开 repro；y900 分支 `y900/m184-ctty`：`759ead12e` +
   `commits/0001..0003`（等价 tip `eccf7f8cd`）+
   `y900-linux-working.patch` + `seamless-refresh.patch` +
-  `touch-144-irq-falling.patch` + `hdr-wcg.patch` +
+  `touch-144-irq-falling.patch` + `hdr-wcg.patch` + `hdr-color.patch` +
   `repro/kernel/untracked/` 全部未跟踪源；
   initramfs 9,266,636 B；Image 38,881,792 B；UKI 39,014,400 B；
   ESP 1 GiB（FAT 4K）。

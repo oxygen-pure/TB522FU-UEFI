@@ -19,6 +19,8 @@
 8. `dpu-video-stop-order.patch`（DPU 视频 disable 先 cleanup 再停 timing；修黑屏）
 9. `dsi-disable-video.patch`（停视频后保留控制器发 DCS；修 SET_DISPLAY_OFF -22）
 10. `touch-wdt-recovery.patch`（触摸固件 WDT 态检测 + 重下；含诊断参数）
+11. `hdr-color.patch`（DPU 输出色彩：REGDMA3 + IGCv5/GCv2/Gamut v4.3 +
+    校准加载；必须在 `hdr-wcg.patch` 之后）
 
 `hdr-wcg.patch`（基于 `touch-144-irq-falling.patch` 之后的树）：
 
@@ -32,10 +34,35 @@
   超出 EDID 字段），KWin 不从 EDID 取模式。
 
 实测：KWin 6.8.4 从 `HDR: incapable` 变为可开；开启后 `drm_info` 显示
-`max bpc=10`、`Colorspace=BT2020_RGB`、PQ/BT2020/400 nits 的 HDR
-metadata，系统稳定。**但画面惨白**：面板/DPU 没有 HDR 色彩处理，仍按
-SDR gamma 解释 PQ；需要厂商面板 HDR 序列或 DPU 色彩管理。默认关闭，
-此时 KWin 把 HDR 内容 tone-map 到 SDR，颜色正常。
+`max bpc=10`、`Colorspace=BT2020_RGB`、PQ/BT2020 的 HDR metadata，
+系统稳定。只应用本补丁时画面会惨白（信号是 PQ，但 DPU 没有色彩处理）；
+`hdr-color.patch` 会接上 DPU 色彩块，并把这份 EDID 的 HDR 静态元数据
+从 497/400 nits 修正为真实面板的 1207/604 nits。默认关闭，此时 KWin
+把 HDR 内容 tone-map 到 SDR，颜色正常。
+
+`hdr-color.patch`（依赖 `hdr-wcg.patch` 及前面的面板/DPU 补丁）：
+
+- `sm8750.dtsi` 补 `regdma` 内存区（`0x0af80000/0x7000`）。没有这个
+  region，`dpu_lutdma_init()` 返回 NULL，三块色彩全部旁路——这是
+  本机 HDR 一直“信号通、画面不对”的直接原因之一。
+- 新增 REGDMA3 `dpu_lutdma`、GCv2、IGCv5、Gamut v4.3 和
+  `dpu_output_color`，并在 DSPP/CTL/catalog/atomic_check 里接好：
+  PQ（or BT2020 SDR）→ IGC 反 gamma → Gamut 17³（BT2020→P3）→
+  GC 面板 gamma → DSC/DSI。
+- `dpu_output_color_init()` 从 `msm_drm_kms_init()` 的 connector 循环
+  调用（reset 之前 connector 没有 state），识别
+  `lenovo,y900-boe-nt36536e` 并加载 panel id 3 的
+  `qcom/sm8750/mojito-boe-display.bin`。
+- 校准固件由 `repro/display/build_mojito_display.py` 从设备自带 QDCM
+  的 `VividHDRe` 模式生成（peak 1199.92 nit、min 0.920、GC Custom 0、
+  Gamut Custom 2）；QDCM 是厂商数据，不随仓库分发。
+
+实机验证（2026-12-14，原生 PQ 片源，见 `repro/display/README.md`）：
+0–1000 nit 灰阶阶梯顺序/区分正确；BT2020 原色饱和、同亮度 sRGB 原色
+落在其内；SDR 路径（HDR 关闭）色彩块保持旁路。**浏览器的 HDR 测试页
+在 Linux 上不成立**（TestUFO 官方：Firefox 仅 macOS 支持 WCG/HDR），
+不要用它判断。默认关闭，需要时
+`kscreen-doctor output.DSI-1.wcg.enable output.DSI-1.hdr.enable`。
 
 `battmgr-current-sign.patch`（可独立应用）：
 

@@ -145,7 +145,8 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
 | y900 无缝刷新 | `repro/kernel/seamless-refresh.patch` | 30/60/90/120/144 async DSI timing |
 | 144 触摸 IRQ | `repro/kernel/touch-144-irq-falling.patch` | falling IRQ 修复 144 风暴 |
 | 触摸 ESD/风暴自愈 | `repro/kernel/touch-esd-idle-keep-irq.patch` | follower 空闲重下固件 + IRQ 风暴(>300/s)自愈；仅改 nt36536.c/.h，必须在 144 补丁之后 |
-| HDR/WCG | `repro/kernel/hdr-wcg.patch` | post-reset DSI props + 面板合成 EDID；信号通、面板色彩惨白 |
+| HDR/WCG 属性 | `repro/kernel/hdr-wcg.patch` | post-reset DSI props + 面板合成 EDID（信号链） |
+| HDR 输出色彩 | `repro/kernel/hdr-color.patch` | REGDMA3 + IGCv5/GCv2/Gamut v4.3 + 校准加载；修好“惨白”，默认关闭 |
 | 快充电流符号 | `repro/kernel/battmgr-current-sign.patch` | 充电状态把固件的负电流归一化为正；否则 UPower/KDE 把快充误报成放电 |
 | 面板保留供电 | `repro/kernel/panel-retained-power.patch` | 面板无 Linux 可用 reset；熄屏只 blank 背光，保留面板/DSI（配合 keep_link_on/keep_panel_on） |
 | DPU 视频停止顺序 | `repro/kernel/dpu-video-stop-order.patch` | cleanup 先于停 timing；否则下次 enable 的 SSPP fetch 不重启（寄存器对、屏幕黑） |
@@ -245,9 +246,11 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
    重下固件的自愈；只改 `nt36536.c`/`nt36536.h`，必须在 144 补丁之后）。
    触摸补丁之后应用 `repro/kernel/hdr-wcg.patch`（只改 `msm_kms.c`）：在
    `drm_mode_config_reset()` 后给 DSI 挂 `max bpc`/`Colorspace`/
-   `HDR_OUTPUT_METADATA`，并给无 EDID 的内屏补合成 EDID。**注意**：
-   KWin 会因此报 HDR/WCG capable 并可开启，但面板/DPU 没有 HDR 色彩
-   处理，开启后画面惨白；默认保持关闭，等 OEM 开放面板 HDR 序列。
+   `HDR_OUTPUT_METADATA`，并给无 EDID 的内屏补合成 EDID。再应用
+   `repro/kernel/hdr-color.patch`（DPU 输出色彩：DTS regdma 区、
+   REGDMA3/IGCv5/GCv2/Gamut v4.3、校准加载和 EDID 亮度修正）。
+   只打 hdr-wcg 时开启 HDR 会惨白；两个补丁都打后按
+   `repro/display/README.md` 生成/安装校准固件，HDR 才可用（默认关闭）。
    视频硬解（Iris）不在上述内核 patch 中：按 `repro/iris/README.md` 单独
    构建运行时 overlay 模块，装进 `modules.tar.gz` 的
    `.../extra/`；`finish-root-on-device.sh` 写
@@ -344,14 +347,23 @@ detector/counter；**没有磁力计/指南针**（平板）。按
 
 ## 6.8 HDR / WCG
 
-按 §6 应用 `hdr-wcg.patch` 后，KWin 6.8.4 会把 DSI 判为 HDR/WCG
-capable，可开 10bpc/BT2020/PQ；`drm_info` 应显示 `max bpc=10`、
-`Colorspace=BT2020_RGB` 和 PQ HDR metadata。**但面板/DPU 仍按 SDR
-gamma 解释 PQ，开启后画面惨白**；这不是 EDID/KWin 参数能修的，需要
-厂商面板 HDR 序列或 DPU 色彩管理（等 OEM 开源）。默认关闭 HDR/WCG，
-SDR 下 KWin 会把 HDR 内容正常 tone-map。开启只用于验证信号链，不要
-作为可用 HDR 宣称。EDID 的 DTD 是 1080p60 占位（面板真实 pixel clock
-1.4346 GHz 超出 EDID 字段），KWin 不从 EDID 取模式。
+按 §6 应用 `hdr-wcg.patch` + `hdr-color.patch` 后，KWin 6.8.4 会把 DSI
+判为 HDR/WCG capable，可开 10bpc/BT2020/PQ；`drm_info` 应显示
+`max bpc=10`、`Colorspace=BT2020_RGB` 和 PQ HDR metadata。DPU 侧由
+REGDMA3 把 IGCv5（PQ/γ2.2 反 gamma）、Gamut v4.3（17³ BT2020→P3）和
+GCv2（1280 点面板 gamma）写进两个 DSPP；校准来自设备自带 QDCM，
+按 `repro/display/README.md` 生成
+`/lib/firmware/qcom/sm8750/mojito-boe-display.bin`。
+
+验证必须用原生 PQ 片源（`repro/display/make_hdr_test_clips.py` + mpv
+`--target-colorspace-hint=yes`）：灰阶 0–1000 nit 应清晰分阶，BT2020
+原色应饱和、同亮度 sRGB 原色落在其内。**浏览器 HDR 测试页在 Linux 上
+不成立**（TestUFO：Firefox 仅 macOS 支持 WCG/HDR；Chromium 需实验
+特性），不要作为判据。HDR 默认关闭；开启后桌面是“SDR 内容映射进
+PQ”，SDR 亮度设得太低会显得发灰，可用
+`kscreen-doctor output.DSI-1.sdr-brightness.1000` 调整。EDID 的 DTD
+仍是 1080p60 占位（真实 pixel clock 1.4346 GHz 超出字段），KWin 不从
+EDID 取模式。
 
 ## 7. Fedora root 与 128G
 
@@ -535,9 +547,11 @@ SDR 下 KWin 会把 HDR 内容正常 tone-map。开启只用于验证信号链�
     `drm_mode_config_reset()` 之后。放在 `msm_dsi_manager_connector_init()`
     里会因 bridge connector `state == NULL` 空指针，`oops=panic` 直接
     硬复位；DSI 也没有 `colorspace_property`，要先
-    `drm_mode_create_dp_colorspace_property()`。补完后 KWin 可开
-    HDR/WCG、DRM 状态也正确，但这块面板没有 HDR gamma/色域处理，
-    画面会惨白；默认关闭。等 OEM 开源面板序列前不要把它当可用功能。
+    `drm_mode_create_dp_colorspace_property()`。属性之后还必须有
+    `hdr-color.patch` + 校准固件：DPU 没有 `regdma` DT 区时
+    `dpu_lutdma_init()` 返回 NULL，三个 DSPP 色彩块全旁路，表现为
+    “PQ 当 SDR、画面惨白”。浏览器 HDR 测试页在 Linux 上不成立，
+    验证用 `repro/display/` 的原生 PQ 片源。
 
 ## 11. 回滚
 

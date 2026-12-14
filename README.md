@@ -22,13 +22,15 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 ## 目前状态
 
 日常桌面已经可用：显示/触摸（含熄屏→亮屏）、UEFI 菜单、Fedora 启动与
-双启动、GPU、Wi-Fi/蓝牙、六扬声器、USB 设备模式、视频硬解、电源挡位。
-相机、传感器、快充是部分可用；HDR 色彩、suspend、NPU、USB host 未完成。逐项证据和“未验证”项见
+双启动、GPU、Wi-Fi/蓝牙、六扬声器、USB 设备模式、视频硬解、电源挡位、
+HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快充是部分
+可用；suspend、NPU、USB host 未完成。逐项证据和“未验证”项见
 [硬件能力矩阵](docs/硬件能力矩阵.md)。
 
 | 功能 | 状态 | 说明 |
 |---|---|---|
 | 显示 | ✅ | 3840×2560，30/60/90/120/144 Hz 无缝切换，10-bit |
+| HDR / WCG | ✅ | DPU DSPP 输出色彩（REGDMA3 + IGCv5/GCv2/Gamut v4.3，QDCM 校准）；原生 PQ 片源实测灰阶/广色域正确；默认关闭，浏览器测试页不可作判据，详见 `repro/display/` |
 | 触摸 | ✅ | NT36536E，四角标定；144 Hz 下 IRQ 已改 falling |
 | 触控笔 | ⚠️ | 基本可用；长期压感/倾斜精度未验证 |
 | UEFI 菜单/输入 | ✅ | SimpleInit 中文菜单，触屏 + 音量/电源键；USB fastboot、UFS/GPT |
@@ -50,8 +52,6 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 
 ### 尚未完成 / 挂起
 
-- **HDR/WCG**：信号链可开（10 bpc/BT2020/PQ），但面板/DPU 没有 HDR
-  色彩处理，画面惨白；默认关闭，等 OEM 面板 HDR 序列。
 - **suspend**：s2idle 走不完挂起、RTC 闹钟和电源键都唤不醒，deep 不可行
   （面板无 Linux 可用的复位）；sleep 相关 target 已 mask。熄屏→亮屏本身
   已修好（见下）。
@@ -139,16 +139,21 @@ stub 从 `DEVICE_TREE_GUID` 配置表取 FDT，ExitBootServices 前由产品核�
   色彩/噪声是默认值。GStreamer `v4l2src` 不支持 packed `pBAA`，
   应用请走 PipeWire/libcamera。相机模块被强制 cmdline 黑名单，
   `mojito-camera.service` 用显式 `modprobe` 加载。
-- **HDR 信号通但色彩不对 / 传感器剩余 / NPU / USB**：HDR/WCG 已补齐
-  DSI 的 `max bpc`/`HDR_OUTPUT_METADATA`/`Colorspace` 和面板 EDID，
-  KWin 报 capable，开启后 DRM 状态为 10bpc/BT2020/PQ；**但画面惨白**，
-  面板/DPU 仍按 SDR gamma 解释 PQ，默认关闭（SDR 下 HDR 内容由 KWin
-  正常 tone-map）；传感器加速度/方向/光感/接近已通，gyro 和计步由
-  `org.mojito.Sensors` D-Bus 服务暴露（实走 16 步计 16），且没有
-  磁力计/指南针；NPU
-  （`remoteproc_cdsp` 在 DTS 里 disabled；vendor QNN/HTP 是 Android
-  bionic，Fedora 无 Linux QNN 运行时；用户无 Linux QNN SDK，先挂起）；
-  USB host/DP alt 需要外设实测。详见矩阵的“大项排查”一节。
+- **HDR/WCG 已可用（默认关闭）**：DSI 属性/EDID 之外，DPU 侧用
+  REGDMA3 驱动 DSPP 的 IGCv5（PQ/γ2.2 反 gamma）、Gamut v4.3
+  （17³ BT2020→P3）和 GCv2（1280 点面板 gamma），校准来自设备自带
+  QDCM。原生 PQ 片源实测 0–1000 nit 灰阶分阶与 BT2020/sRGB 原色关系
+  正确；HDR 关闭时色彩块旁路，SDR 行为不变。**浏览器的 HDR 测试页在
+  Linux 上不成立**（Firefox 仅 macOS 支持 WCG/HDR），验证用
+  `repro/display/make_hdr_test_clips.py` + mpv
+  `--target-colorspace-hint=yes`。HDR 模式下桌面是“SDR 内容映射进
+  PQ”，SDR 亮度太低会显得发灰，可用 `sdr-brightness` 调整。
+- **传感器剩余 / NPU / USB**：传感器加速度/方向/光感/接近已通，
+  gyro 和计步由 `org.mojito.Sensors` D-Bus 服务暴露（实走 16 步计
+  16），且没有磁力计/指南针；NPU（`remoteproc_cdsp` 在 DTS 里
+  disabled；vendor QNN/HTP 是 Android bionic，Fedora 无 Linux QNN
+  运行时；用户无 Linux QNN SDK，先挂起）；USB host/DP alt 需要外设
+  实测。详见矩阵的“大项排查”一节。
 - **suspend 唤不醒**：s2idle/deep 都会让设备睡死（USB/显示全断，只能强制
   断电）。这也是最初“按电源键黑屏回不来”的根因之一。
 - **熄屏/亮屏已修好（2026-12-14/15）**：面板没有 Linux 可用的复位

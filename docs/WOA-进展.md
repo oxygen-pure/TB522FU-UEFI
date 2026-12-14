@@ -193,3 +193,49 @@ cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-outside.patch"
 - **未完整重跑**：从零 clean-room（新树 + 生成产品 + 打补丁 + 构建 + 刷机）
   尚未在当前会话完整执行一遍。下次复现时按上面的顺序跑，若有差异以实机
   输出为准并回写本文。
+
+## 2026-12-14 晚间进展：winload 越过 EBS 后处理
+
+### 已验证的调用链
+
+用“停机探针”（把 winload 指令改成 `b <stub>`，stub 在 .text 零填充处把整屏
+填成纯绿后 `b .`）逐点验证：
+
+- **EBS 返回点 `0x173C4`：命中**（整屏绿）→ winload 确实从
+  `ExitBootServices` 返回。
+- **`0x17440` / `0x17488` / `0x173D8`：不命中** → 流程在
+  `0x173C4`–`0x173D8` 之间停住，且无异常。
+- 原因：`w19 != 1` 时，EBS 返回后会先调用 `bl 0x180044D20`（控制台状态机），
+  该调用在 EBS 之后**死等且不触发异常**。
+- **修复**：把 `0x173D4` 的 `bl 0x180044D20` 改成 `NOP`。改后 `0x173D8`
+  命中（整屏绿），winload 继续执行。
+
+### SVAM 调用点
+
+winload 调用 `SetVirtualAddressMap` 用的是它**自己的 RT 表副本**
+（`gRT` 表里换指针无效；`SVH` 打印原指针与钩子相同但钩子从未被调用）。
+直接改调用点才有效：
+
+- `0x17A10`: `ldr x8,[x8,#56]` → `ldr x15,[pc,#lit]`（lit = 钩子地址）
+- `0x17A14`: `mov x15,x8` → `NOP`
+
+### 探针实现要点
+
+- 停机探针：`b <stub>`（相对位移按 `(stub-site)>>2` 编码）；
+  填充循环要写 `subs wRd,wRd,#1` 时 **Rd 不能用 31**（Rd=31 是 `cmp`，
+  计数器不递减，会写穿 framebuffer 到 4 GB 边界触发外部中止）。
+- 本机 `EFI_MEMORY_ATTRIBUTE_PROTOCOL` 不存在（`MAP 0`），但 winload
+  `.text` 仍可写（内存保护未启用），无需解只读。
+- 探针填充的是 `mFrameBuffer`（`0xFC800000`）+ `y*mPitch + x*4`。
+
+### 新的卡点
+
+越过上述两点后，winload 在 **RVA `0x6EFFC`**（boot option 表查找）出错：
+
+```
+ELR 8352EFFC  INS F9400668 (ldr x8,[x19,#8])
+FAR FFFFFFF800232B18F8   ← 传入的指针被污染
+```
+
+函数原型处 `x19 = x1`，即调用者传入的 boot option 缓冲区指针是垃圾值。
+下一步：回溯该指针来源（调用者/loader block 中的 BCD 数据）。

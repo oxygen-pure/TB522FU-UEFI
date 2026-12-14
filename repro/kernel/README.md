@@ -13,13 +13,15 @@
 3. 把 `repro/kernel/untracked/` 的全部未跟踪源文件按相对路径放回树
 4. `touch-144-irq-falling.patch`（触摸 IRQ 改为厂商的 falling；必须在
    `untracked/drivers/input/touchscreen/nt36536/` 放回之后应用）
-5. `hdr-wcg.patch`（HDR/WCG：DSI 属性、BT2020 Colorspace、面板 EDID）
-6. `battmgr-current-sign.patch`（qcom-battmgr 快充电流符号归一化；可独立应用）
-7. `panel-retained-power.patch`（熄屏只关背光、保留面板/DSI；依赖第 1 步后的面板驱动）
-8. `dpu-video-stop-order.patch`（DPU 视频 disable 先 cleanup 再停 timing；修黑屏）
-9. `dsi-disable-video.patch`（停视频后保留控制器发 DCS；修 SET_DISPLAY_OFF -22）
-10. `touch-wdt-recovery.patch`（触摸固件 WDT 态检测 + 重下；含诊断参数）
-11. `hdr-color.patch`（DPU 输出色彩：REGDMA3 + IGCv5/GCv2/Gamut v4.3 +
+5. `touch-esd-idle-keep-irq.patch`（follower 空闲/IRQ 风暴时重下固件；
+   必须在 144 补丁之后，`REPRODUCE.md` §6 也列了这一步）
+6. `hdr-wcg.patch`（HDR/WCG：DSI 属性、BT2020 Colorspace、面板 EDID）
+7. `battmgr-current-sign.patch`（qcom-battmgr 快充电流符号归一化；可独立应用）
+8. `panel-retained-power.patch`（熄屏只关背光、保留面板/DSI；依赖第 1 步后的面板驱动）
+9. `dpu-video-stop-order.patch`（DPU 视频 disable 先 cleanup 再停 timing；修黑屏）
+10. `dsi-disable-video.patch`（停视频后保留控制器发 DCS；修 SET_DISPLAY_OFF -22）
+11. `touch-wdt-recovery.patch`（触摸固件 WDT 态检测 + 重下；含诊断参数）
+12. `hdr-color.patch`（DPU 输出色彩：REGDMA3 + IGCv5/GCv2/Gamut v4.3 +
     校准加载；必须在 `hdr-wcg.patch` 之后）
 
 `hdr-wcg.patch`（基于 `touch-144-irq-falling.patch` 之后的树）：

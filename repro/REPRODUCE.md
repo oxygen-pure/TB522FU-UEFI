@@ -153,7 +153,7 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
 | DSI disable_video | `repro/kernel/dsi-disable-video.patch` | 停 video 后保留控制器发 DCS；修 SET_DISPLAY_OFF -22 |
 | 触摸固件 WDT 恢复 | `repro/kernel/touch-wdt-recovery.patch` | 识别 `fd fd fd…`（固件 WDT 态）并重下；带 report_len/dump 诊断参数 |
 | Iris 视频硬解 | `repro/iris/` | overlay 模块源，装进 `modules.tar.gz` 的 `extra/`；固件从自己 vendor 提取 |
-| NT36536 驱动 | `repro/kernel/nt36536/` | 未跟踪源文件 |
+| NT36536 驱动 | `repro/kernel/nt36536/` | 未跟踪源文件（与 `repro/kernel/untracked/` 下同名文件一致；apply 时用后者） |
 | tb522fu-debian | `sources/uefi_ref/tb522fu-debian` | `e77aeae` |
 | f2fs-tools | https://github.com/jaegeuk/f2fs-tools | `origin/dev`（含 partial shrink） |
 | Fedora Cloud 45 | Fedora Cloud Base aarch64 | 45 |
@@ -454,12 +454,13 @@ EDID 取模式。
   更新）。`mojito-sensorsctl` 的 `HasGyroscope` = true、`GyroscopeX/Y/Z`
   有数值；拿起设备走十余步，`StepCount` 应从 0 增长并保持（作者机
   16/16）；`journalctl -u mojito-sensors -b` 无报错。
-- HDR/WCG（仅信号链，不是可用 HDR）：`kscreen-doctor -o` 应显示
+- HDR/WCG（默认关闭，可用）：`kscreen-doctor -o` 应显示
   `HDR: disabled`（而非 `incapable`）、`Color resolution ... [8; 10]`；
   `drm_info` 的 DSI connector 有 `max bpc`、`Colorspace`、
   `HDR_OUTPUT_METADATA`。开启 HDR/WCG 后 `drm_info` 应为
-  `max bpc=10`、`Colorspace=BT2020_RGB`、PQ metadata；但画面惨白，
-  验证完必须关闭。
+  `max bpc=10`、`Colorspace=BT2020_RGB`、PQ metadata；再用
+  `repro/display/` 的原生 PQ 片源确认 0–1000 nit 灰阶顺序正确、
+  BT2020 原色饱和。浏览器 HDR 测试页在 Linux 上不成立。
 - `verify/README.md` 有完整清单/哈希。
 
 ## 10. 已知坑（逐条）

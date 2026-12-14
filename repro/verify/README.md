@@ -19,11 +19,12 @@
 | dual2 boot_a（2026-12-11 branding，已刷入） | `c94461b6b700155a` |
 | 产品 FD（改名前的出货） | `075ee657f91dfca2` |
 | 产品 FD（2026-12-11 branding 后，已随 dual2 刷入） | `284308a256333cd1` |
-| APP payload | `397046e9749896f6` |
+| APP payload（未 branding 构建） | `397046e9749896f6` |
 | 128G Image | 38,881,792 B |
 | ESP（128G fix，旧） | `a8efcd12f6360299` |
-| ESP（救援壳版，当前；1 GiB / 4K 扇区 FAT） | `45be411b…` |
-| UKI（救援壳版，当前；39,014,400 B） | `135de0a8…` |
+| ESP（救援壳基线，2026-12-13；1 GiB / 4K 扇区 FAT） | `45be411b…` |
+| UKI（救援壳基线，2026-12-13；39,014,400 B） | `135de0a8…` |
+| UKI（HDR 输出色彩版，2026-12-14 作者机；39,014,400 B） | `a9af752d…` |
 | dual2 合体 BOOT（当前设备；100,663,296 B） | `1a09633d…` |
 | Fedora root 备份 | 作者机曾生成 `6be2633c18c2864a`（8.28 GB），未随包保留 |
 | YARP v7 镜像 | `3a8e2b5ae29758a2` |
@@ -36,9 +37,11 @@
 > `284308a2…`、APP `086ba75d…`。**dual2 已在作者机用 EDL 刷入
 > `boot_a`，回读哈希一致并进入 Fedora 45；UEFI-only 镜像未刷。**
 > `075ee657…` 是改名前的出货 FD，用于对照，不要把两个哈希混用。
-> 2026-12-13/15 的当前设备另有：救援壳 ESP `45be411b…`、UKI `135de0a8…`、
+> 2026-12-13/15 的救援壳基线：ESP `45be411b…`、UKI `135de0a8…`、
 > initramfs `0d7d6121…`（9,267,504 B）、dual2 `1a09633d…`（请求页 target=1）。
 > `c94461b6…` 是 Android 默认的同代 dual2 变体。
+> 2026-12-14 加入 `hdr-color.patch` 后作者机 UKI 为 `a9af752d…`（含
+> regdma DTB）；干净重建因构建路径/时间戳不同，哈希预期会变。
 
 branding 检查（构建后，`SUN` 指向 SunUEFI 树）：
 
@@ -100,9 +103,10 @@ ssh root@10.42.0.1 'runuser -u mojito -- env XDG_RUNTIME_DIR=/run/user/1000 \
 # 期望 HDR: disabled（不是 incapable）、Color resolution range [8; 10]
 ssh root@10.42.0.1 'drm_info 2>/dev/null | grep -E "max bpc|Colorspace|HDR_OUTPUT_METADATA"'
 # 期望三个属性都存在；HDR 关闭时 Colorspace=Default
-# 可选信号链检查：kscreen-doctor output.DSI-1.hdr.enable
-# output.DSI-1.wcg.enable 后应为 Colorspace=BT2020_RGB、max bpc=10、
-# PQ metadata，但画面惨白；随后立即 disable。
+# 可选 HDR 检查：kscreen-doctor output.DSI-1.wcg.enable
+# output.DSI-1.hdr.enable 后应为 Colorspace=BT2020_RGB、max bpc=10、
+# PQ metadata；再用 repro/display/ 的原生 PQ 片源验证灰阶/色块
+# （浏览器测试页在 Linux 上无效）。默认保持关闭。
 
 # Android dumpsys sensorservice 为准：有 accel/gyro/light/proximity/step，
 # 没有磁力计/指南针。

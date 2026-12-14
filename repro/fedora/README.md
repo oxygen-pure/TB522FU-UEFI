@@ -588,7 +588,7 @@ Linux 侧的坏状态特征：`nt36536` 中断 **~700–800 次/秒但没有触�
   `echo /usr/local/lib64 > /etc/ld.so.conf.d/mojito-local.conf; ldconfig`。
 - iio-sensor-proxy 3.9：`dnf download --source --enablerepo=fedora-source
   iio-sensor-proxy`，`rpm2cpio | cpio -idm`，解包 3.9 源码，应用
-  [`iio-sensor-proxy-ssc-claim.patch`](iio-sensor-proxy-ssc-claim.patch)，
+  [`iio-sensor-proxy-ssc-claim.patch`](../sensors/iio-sensor-proxy-ssc-claim.patch)，
   `PKG_CONFIG_PATH=/usr/local/lib64/pkgconfig meson setup build
   -Dssc-support=enabled -Dtests=false && ninja -C build src/iio-sensor-proxy`；
   备份系统二进制后 `install` 到 `/usr/libexec/iio-sensor-proxy`。

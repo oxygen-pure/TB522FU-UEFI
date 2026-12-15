@@ -953,10 +953,26 @@ acpi177 指纹：
        `HwFindAdapter` 入口全部正常；冻结点在 FindAdapter 后半段
        （`StorPortGetDeviceBase` / `StorPortGetUncachedExtension` /
        `StorPortGetPhysicalAddress`）或 `HwInitialize`。
-   - **下一步 ufs14**：恢复 ufs12 全量 `HwFindAdapter`，但在
-     `StorPortGetDeviceBase` 成功（`FaMmioOk=1`、`FaMapBus`）后立即写
-     `FaStep=0x98` 返回 `SP_RETURN_BAD_CONFIG`，先判定映射本身是否安全；
-     若该步也正常，再逐项恢复 UncachedExtension / HwInitialize。
+   - **ufs14 实测结果（2026-12-15 23:30）**：恢复全量 `HwFindAdapter`，但在
+     `StorPortGetDeviceBase` 成功（写 `FaMmioOk=1`、`FaMapBus`）后立即写
+     `FaStep=0x98` 返回 `SP_RETURN_BAD_CONFIG`；post-probe 正常出现：
+     - `UpdateDriver` 返回成功（`done=1 ret=1`），
+       `prob=10 / ProbStatus=0xC0000182`
+     - `Entry=1 Stage=2 InitStatus=0`
+     - `FaStep=152 (0x98)`、`FaNb=1`、`FaBus=17`（ACPIBus）、
+       `FaMmio=1`、`FaMapBus=15`（PNPBus）
+     - `HwStep/HwErr/CAP...` 均缺失（按设计未进 HwInitialize）
+     - **结论**：`StorPortGetDeviceBase` 映射 ACPI `_CRS` 资源正常（映射
+       0x1D84000 起 0x31000，bus type ACPIBus→PNPBus 同 storufs 约定）。
+   - **下一步 ufs15**：恢复完整 HwFindAdapter（含
+     `StorPortGetUncachedExtension`、`StorPortGetPhysicalAddress`、返回
+     `SP_RETURN_FOUND`），但 `HwInitialize` 入口只写 `HwStep=1/HwErr=0x99`
+     就返回 FALSE（不做任何 UFS MMIO 读）。用于判定：
+     - 若 post-probe 出现且 `FaStep=4`、`HwStep=1`、`HwErr=153` →
+       UncachedExtension/PhysicalAddress/返回 FOUND/Storport 调用
+       HwInitialize 都正常；下一轮再测首次 MMIO 读（CAP）；
+     - 若 post-probe 不出现 → 冻结在 UncachedExtension/PhysicalAddress/
+       返回 FOUND 后的 Storport 启动阶段（含资源/中断配置）。
 
 ### 3. 相关 UEFI UFS 交接事实（源码阅读记录）
 
@@ -975,6 +991,7 @@ acpi177 指纹：
 | `esp_touch_ufs12.img`（去 FbMark，加 Stage=1/2；系统冻结） | `ff9ea6bdf52b8e3f6f27331c534d7183b03a31224ff2a56f2ff855d1781c7dea` |
 | `esp_touch_ufs13.img`（HwFindAdapter 入口早返回判别） | `45c772a262895ddfb4720e586e598e978e263fa181ef75ef5a24f2390dae41c6` |
 | `esp_touch_ufs14.img`（GetDeviceBase 后早返回判别） | `215a14404881e368d911dab1d19ac57f19e20c2b71b9fcc29c1c1c651b0541b6` |
+| `esp_touch_ufs15.img`（HwInitialize 入口早返回判别，待实机） | `f14ecb14a018f3a8a90cc107b23ec66b78db28970883b14527d50e06b1345180` |
 
 （ufs3–ufs9 中间镜像、helper 版本与完整日志在作者机 `private/woa/`，不入库；
 当前源码快照与构建步骤已收进 `repro/woa/ufs-winpe/`。）

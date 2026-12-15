@@ -35,10 +35,16 @@
   `Install Device: Starting device ACPI\MJT8750` 不返回。
 - ufs11（DriverEntry 在 `Entry=1` 后先调用 `MmMapIoSpaceEx` 画帧缓冲标记）
   post-probe 可显示 `Entry=1` 但 `InitStatus` 缺失；ufs12 去掉帧缓冲映射后
-  驱动继续执行、post-probe 不再出现（系统硬冻结）；ufs13 用
-  `HwFindAdapter` 入口写 `FaStep=0x99` 即返回 `SP_RETURN_BAD_CONFIG` 的
-  判别实验，用于区分冻结在 `StorPortInitialize`/AddDevice/StartDevice 还是
-  FindAdapter 后半段/HwInitialize。详细实验与当前源码快照见
+  驱动继续执行、post-probe 不再出现（系统硬冻结）。
+- 二分进展：ufs13（`HwFindAdapter` 入口写 `FaStep=0x99` 即返回
+  `SP_RETURN_BAD_CONFIG`）post-probe 正常出现，证明
+  `StorPortInitialize`/AddDevice/StartDevice/HwFindAdapter 入口均正常；
+  ufs14 进一步证明 `StorPortGetDeviceBase` 映射 ACPI 资源正常
+  （`FaMmio=1/FaMapBus=15`）；ufs15（返回 FOUND 但 `HwInitialize` 入口
+  早返回 FALSE）post-probe 不出现 → 冻结点在 GetDeviceBase 之后：
+  `StorPortGetUncachedExtension`/`StorPortGetPhysicalAddress`/返回 FOUND
+  后的 Storport 启动链路或 `HwInitialize` 返回 FALSE 的处理路径。详细
+  实验与当前源码快照见
   [`repro/woa/ufs-winpe/README.md`](../repro/woa/ufs-winpe/README.md) 与
   本文末尾「2026-12-15 深夜」章节。
 
@@ -175,13 +181,14 @@ acpi173–175 解决。历史细节见下方按时间排序章节与 `repro/uefi
 
 ## 下一步（2026-12-15 深夜）
 
-1. **完成 UFS 驱动启动冻结定位（当前）**：等 ufs13 判别结果。
-   - 若 post-probe 出现且 `Entry=1 Stage=2 InitStatus=0 FaStep=153` →
-     `StorPortInitialize`/AddDevice/StartDevice 正常，冻结在 FindAdapter
-     后半段或 HwInitialize；逐项恢复 `StorPortGetDeviceBase`、
-     `StorPortGetUncachedExtension`、`HwInitialize` 的 MMIO/队列初始化。
-   - 若仍无 post-probe → 冻结在 `StorPortInitialize`/AddDevice/StartDevice
-     或 PnP 资源配置；对照 haotian 的可用 UFS0 DSDT/INF 与 `_CRS` 继续排查。
+1. **继续 UFS 驱动启动冻结定位（当前，下一轮 ufs16+）**：已知
+   `StorPortGetDeviceBase` 正常（ufs14）；ufs15 在返回 FOUND +
+   `HwInitialize` 早返回 FALSE 时无 post-probe。下一步在
+   `HwFindAdapter` 内部继续二分：先测
+   `StorPortGetUncachedExtension` 成功后早返回（`FaStep=0x97`），再测
+   `StorPortGetPhysicalAddress` 成功后早返回（`FaStep=0x96`），最后区分
+   返回 FOUND 后 Storport 启动阶段（资源/中断/DMA/SMMU）与 HwInitialize
+   路径。详见 `docs/WOA-进展.md` 末尾与 `repro/woa/ufs-winpe/README.md`。
 2. 驱动成功启动并暴露 `\\.\PhysicalDrive0` 后，处理 UFS SMMU/IORT
    与 Windows 安装分区规划，再推进首次启动到桌面。
 3. 后续正式驱动：多指触摸 HID、键盘、显示/亮度、Wi-Fi、音频、电池/休眠等。
@@ -964,15 +971,28 @@ acpi177 指纹：
      - `HwStep/HwErr/CAP...` 均缺失（按设计未进 HwInitialize）
      - **结论**：`StorPortGetDeviceBase` 映射 ACPI `_CRS` 资源正常（映射
        0x1D84000 起 0x31000，bus type ACPIBus→PNPBus 同 storufs 约定）。
-   - **下一步 ufs15**：恢复完整 HwFindAdapter（含
+   - **ufs15 实测结果（2026-12-15 23:36）**：恢复完整 HwFindAdapter（含
      `StorPortGetUncachedExtension`、`StorPortGetPhysicalAddress`、返回
-     `SP_RETURN_FOUND`），但 `HwInitialize` 入口只写 `HwStep=1/HwErr=0x99`
-     就返回 FALSE（不做任何 UFS MMIO 读）。用于判定：
-     - 若 post-probe 出现且 `FaStep=4`、`HwStep=1`、`HwErr=153` →
-       UncachedExtension/PhysicalAddress/返回 FOUND/Storport 调用
-       HwInitialize 都正常；下一轮再测首次 MMIO 读（CAP）；
-     - 若 post-probe 不出现 → 冻结在 UncachedExtension/PhysicalAddress/
-       返回 FOUND 后的 Storport 启动阶段（含资源/中断配置）。
+     `SP_RETURN_FOUND`），`HwInitialize` 入口只写 `HwStep=1/HwErr=0x99`
+     就返回 FALSE（不做任何 UFS MMIO 读）。**post-probe 未出现**（pre 框
+     正常，之后系统冻结）。说明冻结点在：
+     - `StorPortGetDeviceBase` 之后、`HwInitialize` 入口之前/返回 FALSE 的
+       Storport 启动链路内：`StorPortGetUncachedExtension`、
+       `StorPortGetPhysicalAddress`、返回 `SP_RETURN_FOUND` 后的 Storport
+       资源/中断/队列初始化；或
+     - Storport 对 `HwInitialize` 返回 FALSE 的处理路径。
+     （`StorPortGetDeviceBase` 映射本身已由 ufs14 证明正常。）
+   - **下一步（次日继续，ufs16 起的二分计划）**：从 ufs12 全量
+     HwFindAdapter 出发，逐项早返回以夹出具体调用：
+     1. 在 `StorPortGetUncachedExtension` 成功（写 `FaStep=0x97`）后立即
+        返回 `SP_RETURN_BAD_CONFIG`；若 post-probe 出现则问题在该调用之后；
+        若不出现则卡在 UncachedExtension 内部。
+     2. 在 `StorPortGetPhysicalAddress` 成功后写 `FaStep=0x96` 返回
+        `SP_RETURN_BAD_CONFIG`；区分该调用与返回 FOUND 后的 Storport 启动。
+     3. 返回 `SP_RETURN_FOUND` + `HwInitialize` 早返回 FALSE（即 ufs15 对照）
+        可再拆出 Storport 启动阶段（资源/中断/DPC 等）。
+     4. 若全部调用正常，再逐步恢复 HwInitialize 的 MMIO 读（CAP/VER/HCS/
+        HCE）与 UFS 队列初始化。
 
 ### 3. 相关 UEFI UFS 交接事实（源码阅读记录）
 
@@ -991,7 +1011,7 @@ acpi177 指纹：
 | `esp_touch_ufs12.img`（去 FbMark，加 Stage=1/2；系统冻结） | `ff9ea6bdf52b8e3f6f27331c534d7183b03a31224ff2a56f2ff855d1781c7dea` |
 | `esp_touch_ufs13.img`（HwFindAdapter 入口早返回判别） | `45c772a262895ddfb4720e586e598e978e263fa181ef75ef5a24f2390dae41c6` |
 | `esp_touch_ufs14.img`（GetDeviceBase 后早返回判别） | `215a14404881e368d911dab1d19ac57f19e20c2b71b9fcc29c1c1c651b0541b6` |
-| `esp_touch_ufs15.img`（HwInitialize 入口早返回判别，待实机） | `f14ecb14a018f3a8a90cc107b23ec66b78db28970883b14527d50e06b1345180` |
+| `esp_touch_ufs15.img`（HwInitialize 入口早返回；无 post-probe/冻结） | `f14ecb14a018f3a8a90cc107b23ec66b78db28970883b14527d50e06b1345180` |
 
 （ufs3–ufs9 中间镜像、helper 版本与完整日志在作者机 `private/woa/`，不入库；
 当前源码快照与构建步骤已收进 `repro/woa/ufs-winpe/`。）

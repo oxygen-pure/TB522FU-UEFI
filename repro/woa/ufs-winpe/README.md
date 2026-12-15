@@ -68,12 +68,14 @@ Storport miniport `mojito_ufs`（源码源自 `haotianufs`/Windows 11 ARM64
      - `FaStep=152 (0x98)、FaNb=1、FaBus=17、FaMmio=1、FaMapBus=15`
      - `prob=10 / ProbStatus=0xC0000182`（预期失败码）
      - **结论**：`StorPortGetDeviceBase` 映射正常（ACPIBus→PNPBus）。
-   - **ufs15 判别实验（已构建，30 分钟后台等 EDL，待实机）**：恢复完整
-     HwFindAdapter（含 `StorPortGetUncachedExtension`/
-     `StorPortGetPhysicalAddress`/返回 FOUND），但 `HwInitialize` 入口只写
-     `HwStep=1/HwErr=0x99` 就返回 FALSE（不做 UFS MMIO 读）；用于区分冻结是
-     在 UncachedExtension/Storport 启动阶段，还是在 HwInitialize 的 MMIO
-     初始化。
+   - **ufs15 判别结果（2026-12-15 23:36）**：恢复完整 HwFindAdapter
+     （含 `StorPortGetUncachedExtension`/`StorPortGetPhysicalAddress`/
+     返回 FOUND），但 `HwInitialize` 入口只写 `HwStep=1/HwErr=0x99` 就
+     返回 FALSE；**post-probe 不出现**（pre 框正常，之后系统冻结）。
+     结论：冻结在 `StorPortGetDeviceBase` 之后、`HwInitialize` 入口前/返回
+     FALSE 的链路内，重点怀疑 `StorPortGetUncachedExtension`、
+     `StorPortGetPhysicalAddress`、返回 FOUND 后 Storport 启动（资源/中断/
+     DMA/SMMU）或 HwInitialize 返回 FALSE 处理路径。
 6. **UEFI 侧 UFS 交接事实**（供后续参考）：`PianoUfsReadOnlyDma.c` 的
    `PianoUfsExitBoot` 调用 `HaltService()`（`Quiesce()` 停 legacy 队列、
    清 `IE=0`），并保留 DMA/SMMU 映射与时钟（`PianoUfsRetainClocks()`）；
@@ -173,20 +175,22 @@ EOF
 | ufs12 ESP（无 post-probe，系统冻结） | `ff9ea6bdf52b8e3f6f27331c534d7183b03a31224ff2a56f2ff855d1781c7dea` |
 | ufs13 ESP（HwFindAdapter 早返回判别实验） | `45c772a262895ddfb4720e586e598e978e263fa181ef75ef5a24f2390dae41c6` |
 | ufs14 ESP（GetDeviceBase 后早返回） | `215a14404881e368d911dab1d19ac57f19e20c2b71b9fcc29c1c1c651b0541b6` |
-| ufs15 ESP（HwInitialize 入口早返回，待实机） | `f14ecb14a018f3a8a90cc107b23ec66b78db28970883b14527d50e06b1345180` |
+| ufs15 ESP（HwInitialize 入口早返回；无 post-probe/冻结） | `f14ecb14a018f3a8a90cc107b23ec66b78db28970883b14527d50e06b1345180` |
 
 注：ufs10/ufs11 等中间镜像与日志在作者机 `private/woa/`（不入库）；
-`esp_touch_ufs15.img` 的结果在本文写作时待实机回报，结果会先回写
-`docs/WOA-进展.md` 与本节。
+`esp_touch_ufs15.img` 的结果已回写 `docs/WOA-进展.md`（2026-12-15 午夜）；
+下一轮从 ufs16 继续。
 
 ## 下一步
 
-1. 根据 ufs15 的 post-probe 结果继续二分：
-   - 若 ufs15 正常（`FaStep=4`、`HwStep=1`、`HwErr=153`）：下一轮恢复
-     `HwInitialize` 的首次 MMIO 读（CAP/VER/HCS/HCE）再定位；
-   - 若 ufs15 冻结：问题在 `StorPortGetUncachedExtension` /
-     `StorPortGetPhysicalAddress` / 返回 FOUND 后的 Storport 启动阶段
-     （可能是 SMMU/DMA 或中断资源）。
+1. 次日继续（ufs16+）：从 ufs12 全量 HwFindAdapter 逐项早返回二分：
+   - 在 `StorPortGetUncachedExtension` 成功后写 `FaStep=0x97` 返回
+     `SP_RETURN_BAD_CONFIG`；
+   - 在 `StorPortGetPhysicalAddress` 成功后写 `FaStep=0x96` 返回
+     `SP_RETURN_BAD_CONFIG`；
+   - 再区分返回 FOUND 后 Storport 启动阶段（资源/中断/DMA/SMMU）与
+     HwInitialize 路径；之后逐步恢复 HwInitialize 的 MMIO 读（CAP/VER/HCS/
+     HCE）与 UFS 队列初始化。
 2. 驱动成功启动并暴露 `PhysicalDrive0` 后：
    - 处理 UFS SMMU/IORT（之前 UEFI 保留的 SMMU 域可能影响 DMA）；
    - 让 Windows Setup 识别磁盘并规划安装分区（注意现有 Android/Fedora

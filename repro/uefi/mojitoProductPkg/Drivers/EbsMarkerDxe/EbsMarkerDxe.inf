@@ -33,6 +33,7 @@
   gEfiSimpleFileSystemProtocolGuid
   gEfiBlockIoProtocolGuid
   gEfiLoadedImageProtocolGuid
+  gEfiMemoryAttributeProtocolGuid
 
 [Guids]
   gEfiEventReadyToBootGuid

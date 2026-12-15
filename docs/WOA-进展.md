@@ -256,3 +256,358 @@ FAR FFFFFFF800232B18F8   ← 传入的指针被污染
 1. 探针 dump `0x1CE48` 处的两个返回指针（x9/x8），确认是否为 PAC 中毒值；
 2. 查 Gunyah 是否 trap PAC（HCR_EL2.API/APK）或密钥不一致；
 3. 若确认 PAC，可尝试在 winload 里绕过该认证（风险高，需单独评估）。
+
+## 2026-12-14 22:00 晚间：boot option 越过，加载器 VA 成为新卡点
+
+### 已越过 boot option 查询（0x6EFFC）
+
+winload 的 boot option 存储在 **EBS 之前** 就由早段初始化写好（EBS 钩子里的
+`EP` 快照与故障时全局 `0x31E520` 字段一致），指针是加载器空间的带标签 VA
+（形如 `0xFFFFF8xx_xxxxxxxx`，高 32 位随启动变化，低 32 位不一定等于物理地址；
+有一次低 32 位指向的是 `0xAF` 填充的已释放池，证明不能简单剥标签）。
+
+绕过办法：把 boot option 存储查询函数入口（winload RVA `0x5C290`）改成直接返回
+`STATUS_OBJECT_NAME_NOT_FOUND`：
+
+```
+movz w0,#0x34 ; movk w0,#0xC000,lsl16 ; ret
+```
+
+改后 winload 认为 BCD 选项全部不存在，用内置默认值继续，**越过了 0x6EFFC**，
+推进到 RVA `0x17488`（加载器块解引用）。
+
+### 新卡点：加载器块本身是带标签 VA
+
+`0x17488` 是 `ldr x9,[x20,#0xF0]`，`x20` 是 `TransferToKernel` 类函数的
+loader block 参数（`0xFFFFF8xx_xxxxxxxx` 形态）。固件页表无法翻译它 ——
+`ESR 0x96000004`（translation fault level 0）。
+
+### 决定性证据：固件从未启用过高位 VA 页表
+
+诊断驱动在**驱动加载时**和 **EBS 前后**分别采样页表寄存器：
+
+| 时刻 | TTBR0 | TTBR1 | T0SZ | T1SZ | EPD1 |
+|---|---|---|---|---|---|
+| 驱动加载（固件基线） | `0xD7FFF000` | `0` | 20 | 0 | 1 |
+| EBS 前 | `0xD7FFF000` | `0` | 20 | 48 | 1 |
+| EBS 后 | `0xD7FFF000` | `0` | 20 | 48 | 1 |
+
+`EPD1=1` 表示 TTBR1 查表被禁用，`TTBR1` 始终为 0，TTBR0 只覆盖 44 位低地址。
+也就是说：**在这个 UEFI 环境里，`0xFFFFF8…` 这些加载器 VA 从来没有可翻译的
+页表**。Windows 的 boot 代码把它们当作“稍后由加载器页表映射”的地址保存和传递，
+但在这台机器的流程里，解引用发生在映射建立之前。要让 WOA 继续，需要补上
+“加载器 VA 空间”这一层（或改写 winload 的加载器块/选项指针为物理地址）。
+
+### 诊断陷阱：不要随手解引用物理地址
+
+固件的 identity map **不保证覆盖整段 DRAM**。探针读 `0xDF168FE0`（在内存图
+DRAM 窗口内）触发了 level-2 translation fault，异常落回我们自己的驱动
+（`SizeOfImage 0x50000`）。任何“读某个物理地址看看内容”的探针都必须先确认
+页表映射，否则会把调试器自己打崩。
+
+### 当前状态
+
+- 固件演进：`acpi98`（OPT NF + SVAM 重定向 + 全局快照）→ `acpi112-114`
+  （页表根/表项 dump、上下文探测）→ `acpi115/116`（`AllocatePages` +
+  `GetMemoryMap` 钩子，抓 EBS 前“加载器世界”的页表寄存器）。
+- **设备当前 `boot_a` 内是 `acpi115`**（2026-12-15 凌晨后台 watcher 实际写入成功，
+  镜像 `wrapped_boot_dual2_acpi115.img`，FD `45930bca…`）；改进版 `acpi116`
+  （FD `54b6d573…`，镜像 SHA256 前缀 `63292cbf…`）已装配未刷。
+- 已知能推进到 `0x17488`，卡在 loader block 的带标签 VA。
+- 下一步选项：给 winload 补“加载器 VA 空间”（页表/映射），或在
+  `TransferToKernel` 前把 loader block 及其内部指针改成物理地址。
+
+## 2026-12-15 凌晨：同 SoC 参考项目与“加载器世界”定位
+
+### 参考项目（关键）
+
+发现同 SoC（SM8750）的一加平板 2 Pro（erhai）WOA 项目：
+<https://github.com/zlj857857-alt/onepluspad-2pro-woa>。它用 **Mu-UEFI 派生固件**
+（发布二进制 `erhai-uefi-v21.img`，SHA256 `bd09447e…`，`fastboot boot` 内存引导）
+把 Windows 11 ARM64（tiny11core 25H2）跑通，仓库另附技术总账
+（TECHNICAL.md，记录装机/驱动/BCD 卡点）。
+
+对其固件的离线分析（2026-12-15 凌晨）：
+
+- FV 为 6 MB LZMA 压缩（外层是 Android boot image + gzip 的 bootshim）。
+- 内含自研 EFI 应用 `WindowsBoot`：初始化 PCIe WCN7860、USB Host、ADSP/CDSP/GPU ZAP，
+  更新 SMBIOS，打一个 “AMU kernel patch”，然后 `LoadImage`/`StartImage`
+  `\EFI\Microsoft\Boot\bootmgfw.efi`。
+- 固件内有完整 ACPI（FACP/DSDT/GTDT/APIC/PPTT/DBG2）与 SMBIOS 支持；
+  ACPI 里 `GPU0.ZPRD` 等设备节点供 Windows 驱动匹配。
+- 未发现 `ntoskrnl`/`winload`/`System32` 路径字符串——其“kernel patch”不是改
+  磁盘上的 Windows 内核文件；驱动源码未公开。
+
+结论：同 SoC 上 Mu 系 UEFI **可以**引导 Windows；差异不在“Mu 不可能”，
+而在固件/引导流程的具体实现（ACPI、SMBIOS、设备初始化、以及 winload 运行环境）。
+
+### 已排除：hypervisorlaunchtype
+
+参考项目的 BCD 显式设置 `hypervisorlaunchtype off`。解析我们 WinPE 的 BCD
+（`private/woa/esp_winpe/EFI/Microsoft/Boot/bcd`，regf 解析）确认两个启动对象的
+元素 `250000F0`（即 `BcdOSLoaderInteger_HypervisorLaunchType`，见 phnt `ntbcd.h`：
+Class=2/Format=5/Subtype=240 → 0x250000F0）值均为 **0（Off）**，
+与参考项目一致。**排除该因素。**
+
+### winload 的上下文切换（新线索）
+
+winload 在 EBS 前后维护两套 CPU 上下文：
+
+- `0x44E00` 读取当前状态值 w19；EBS 前若 `w19 != 1`，调用 `0x44D20(1)`
+  **切到固件上下文**（TTBR0=D7FFF000、TTBR1=0、TCR=0x480803514）；
+- EBS 返回后若 `w19 != 1`，调用 `0x44D20(w19)` **恢复原上下文**；
+- 实测：EBS 前切换成功，**EBS 后恢复挂死**（我们此前用 NOP 跳过，导致后续
+  在固件页表下解引用加载器 VA 而缺页）。
+
+恢复函数 `0x438C8` 会写 TTBR0/TTBR1/MAIR/TCR、执行 TLBI，并在必要时
+读写 **HCR_EL2**、调用 `hvc #1`（0x10D4 处），即涉及 **EL2/Hypervisor 上下文**。
+Gunyah 占据 EL2，这类切换在本机可能被 trap/挂死。
+
+### 页表树事实（离线核对）
+
+- 上下文 D（[[0x31F420]]）保存 TTBR0=0x81AEA000、TTBR1=0x81AEA800、
+  TCR=0x5A5112511（T0SZ/T1SZ=17、EPD1=0、IPS=5）。
+- 其根表 0x81AEA000 的非零 L0 槽：`0=identity`、`F`、`1ED`（→ PTE_BASE 区
+  0xFFFFF680…）、`1EF`（→ 0xFFFFF780…）。这是**内核交接树**。
+- 而加载器 VA（0xFFFFF800/1/2/3…）的 L0 索引是 **0x1F0**，**不在该树中**。
+- 因此“加载器世界”的页表树另有其根，需在 EBS 前捕获。
+
+### 下一步实验（设备上线后）
+
+1. **acpi115（已构建，FD `45930bca`）**：驱动入口挂钩 `gBS->AllocatePages`，
+   记录每次分配时的 TTBR0/TTBR1/TCR 变化（屏幕粉色 `AP` 行）。winload 堆扩容
+   必然经过它，可抓到“加载器世界”的真实页表寄存器与树根。
+2. 用抓到的树根/上下文复现 0x44D20 的恢复：先手动验证其树映射加载器 VA 与
+   帧缓冲（AT 探测），再让 winload 自己恢复。
+3. 若恢复路径确实卡在 HCR_EL2/hvc（Gunyah），考虑在 EBS 后由驱动直接写入
+   TTBR0/TTBR1/TCR 切到加载器世界（我们的 `LocalSwitch` 已具备该能力），
+   并只在需要绘制时切回固件世界。
+
+## 2026-12-15 上午：进入加载器世界，SVAM + 内核页表切换全部通过
+
+上下文切换问题已解决，winload 连续越过多道关卡（每次用一个 UDF 故障探针
+定位，异常处理先切回固件世界再画屏）：
+
+- **上下文 D 确认**：EBS 前在 winload 的 `0x173A4`（`bl 0x44D20`）前装寄存器级
+  跳板，捕获到切换前状态 `SWC TTBR0=81AEA000 TTBR1=81AEA800 TCR=15B5513511
+  SCTLR=30D0595D`。上下文 D 确实是加载器世界（但它在 `0x6320` 之后被 0x440E0
+  换成内核交接树；`SWC` 行在 acpi126 屏幕上可读）。
+- **策略**：NOP 掉 `0x173D4`（winload 自己的上下文恢复）→ 在 EBS 钩子最末尾
+  （所有画屏之后）执行 `LocalSwitch(D0,D1,Dt,Ds,Dm)` 手动切到加载器世界。
+  注意：上下文 D 中 **帧缓冲 0xFC800000 未映射**，任何画屏必须发生在切换之前，
+  异常处理里也要先用 `mFwMm` 切回固件世界再画（否则自己写 FB 又会 fault）。
+- **acpi124**：故障探针放在 SVAM 返回点 `0x17A20` → 命中（ELR `834D7A20`，
+  `SV 1 S0`，HookedSvam 被调用一次且成功）。
+- **acpi125**：探针放在 `0x6324`（`0x6320 bl 0x440E0` 之后）→ 命中
+  （ELR `834C6324`，`PREV D2800042 2A0003F6`，`T1 81AEA800`）：
+  **内核页表切换调用已执行并返回**。
+- **acpi126（11:22 实机照片）**：探针放在 `0x634C`（`0x6338 bl 0x2a290`
+  之后）→ 命中：`EXC ESR 2000000 ELR 834C634C FAR 0 SPSR 800003C5`，
+  `FA WINLOAD.SYS B834C0000 0634C S3276K`，`INS 0`，
+  `PREV 2A0003F6 36F80076 T1 81AEA800 E 0`，`CPU 80000000 EB 1 S0 SV 1 S0`，
+  `CB FFFFFF8023F6BD160 834C62C4`，`MM T0 D7FFF000 T1 0 TCR 480803514
+  SCTLR 30D0198D`（异常处理已切回固件世界，故 MM 显示固件值）。
+  结论：**`bl 0x2a290` 已返回，winload 进入 loader block (`x26`) 的
+  boot-entry 列表迭代（`[x26,#240]` → `+0xea0` 表头，逐项调用
+  `0x15910`/`0x5bbf0`）**。
+- **acpi127（已构建，FD `ed2d3dda…`，镜像 `9933426b…`）**：探针移到
+  `0x6478`（boot-entry 循环汇合点 `mov w22,w0`，空表/迭代结束都会到达），
+  异常屏新增 `F6` 行打印 `[Wl+0x31E580]`（`0x6720` 处通过
+  `guard_dispatch_icall` 调用的函数指针，启动前为 BSS 0）。
+  流程后续：`0x6488` 检查 `[x21+304]` → `0x6720` 调该函数指针
+  （w0=1,x1=0,x2=0）→ 返回后 `0x6740` 清理 → `0x683c` 存 cntvct 并
+  `bl 0x1080(x26, [Wl+0x31F738])`（0x1080 换栈后 `mov x0,x19; br x20`，
+  即调用 `[Wl+0x31F738]`；该指针在 `0x12c80` 由某结构 `[x10+0x38]` 写入）。
+  若 `F6` 为 0 或不合理，需查 `0x6720` 的跳转是否落入 0 地址。
+
+- **acpi127（11:30 实机照片）**：探针 `0x6478` 命中（`ELR 834C6478`，
+  `SPSR 600003C5`），说明 boot-entry 列表迭代完成、状态非负；
+  `F6 8374EE00 0`：`[Wl+0x31E580] = 0x8374EE00` 正好等于
+  `winload base 0x834C0000 + 0x28EE00`（函数 0x28EE00，读中断/事件状态字
+  并分发处理，接受 w0=1），所以 0x6720 的间接调用对象是合法 winload 函数。
+  另外 `R21=8379B078`（0x1802DB078→基址偏移 0x2DB078）、`R19=81AE5EF4`、
+  `CB FFFFFF8006A97D160 834C62C4`、`G1 FFFFFF8006A9C1C90 6014` 等与前一版
+  形态一致（标签高 32 位随启动变化）。
+- **acpi128（已构建，FD `ade0e758…`，镜像 `646cbb12…`）**：探针移到
+  `0x6740`（`0x673c blr x15` 返回点），异常屏 `F6` 行追加
+  `F7=[Wl+0x31F738] S=[Wl+0x31F578]`。
+
+- **acpi128（11:34 实机照片）**：探针 `0x6740` 命中（`ELR 834C6740`，
+  `PREV 52800020 8A0803EF` 即 `movz w0,#1; mov x15,x8` 之后）：
+  `0x673c blr x15` 调用 0x28EE00 **已返回**。读数值：
+  `F6 8374EE00 0`，`F7 FFFFF801D3287BA0`（`[Wl+0x31F738]`），
+  `S FFFFF801CEF09000`（`[Wl+0x31F578]`）。
+  静态确认 `0x1080` 是唯一最终转移跳板：`sp=[Wl+0x31F578]` →
+  `bl 0x20de0`（整理 loader block `+0x20` 内存描述符链表、合并、清链、
+  调 0x5f288/0x5f6d0/0x1c98d8/0x1ca2b0）→ `mov x0,x19; br x20`，
+  其中 `x20 = [Wl+0x31F738]`（由 0x12c80 从某结构 `[x10+0x38]` 写入，
+  是加载器 VA 空间代码地址），`x0 = loader block`。
+  即 `0x6860 bl 0x1080` 就是 winload 把控制权交给内核/交接代码的最后一跳。
+- **acpi129（已构建，FD `b2b95d48…`，镜像 `6cba6309…`）**：探针放在
+  `0x6860`（`bl 0x1080`，原指令 `0x97FFEA08`），验证清理调用后能否到达
+  最终转移。
+
+- **acpi129（11:39 实机照片）**：探针 `0x6860` 命中（`ELR 834C6860`，
+  `PREV F9407908 F9006909`）→ 到达最终转移调用 `bl 0x1080` 前。
+  到这里 winload 的 EBS、SVAM、页表切换、boot-entry 迭代、收尾回调全部通过。
+- **acpi130（已构建，FD `49a894bf…`，镜像 `f21d594a…`）**：删除故障探针，
+  让 `0x1080` → 0x20de0（内存描述符收尾）→ `br [Wl+0x31F738]`
+  （acpi128 时为 `FFFFF801D3287BA0`）真正执行，观察进入内核或异常。
+  其余补丁保持不变（OPT NF、SVAM 重定向、NOP 0x173D4、EBS 末尾 LocalSwitch(D)）。
+
+- **acpi130 实机结果**：无红屏异常、画面停留在 EBS 诊断屏（与 acpi129 前相同），
+  说明最终跳板方向没有同步异常可见，但也没有进入可见的内核画面——怀疑卡死
+  在 `0x1080` 之后：`mov sp,[0x31F578]` 换栈后 `bl 0x20de0` 若栈/代码在
+  当前页表下未映射，异常入口又会用同一个 SP 压栈 → 双重异常静默死循环。
+  另一个可能是 0x20de0 内部（PTE_BASE 遍历/描述符合并）或 `br F7` 后卡住。
+- **acpi131（已构建，FD `e9785471…`，镜像 `76e4bc1d…`）**：
+  1) 故障探针放在 `0x1098`（`0x1094 bl 0x20de0` 返回后的 `mov x0,x19`，
+     原指令 `0xAA1303E0`）；
+  2) EBS 时用 ProbeD 对 `F7=[Wl+0x31F738]`、`S=[Wl+0x31F578]`、
+     `PTE_BASE VA 0xFFFFF6FB7DBEDF68` 分别在上下文 D 和内核配置
+     （TCR=0x15B5513511, SCTLR=0x30D0595D, MAIR=FFBB4400,
+     TTBR0/1=[0x31F458]/[0x31F460]）下做 AT 探测，屏幕 (1400,400) 起画
+     `ATD xyz ATK xyz` / `F7V … S …` / `KPA …`。
+
+- **acpi131 实机结果（两张照片 11:49）**：
+  - 右侧新增诊断 `ATD 000 ATK 000`：F 位 0 = **全部翻译成功**
+    （PAR 的 ATTR=0xFF 在 bits63:56；PA=PAR bits51:12）：
+    `S`(0xFFFFF802E5FE9000) → PA `0x0A6C89000`；
+    `F7`(0xFFFFF802EA487BA0) → PA `0x8A5A87000`（高 DRAM 34.5GB 窗口）；
+    `PTE_BASE VA 0xFFFFF6FB7DBEDF68` → PA `0x81AEA000`（正好是页表根页）。
+    上下文 D 与内核配置（TCR=15B5513511/SCTLR=30D0595D）下都成功。
+  - 屏幕上出现蓝色四格 **Windows 徽标**（位于我们文字右侧；之前的照片只拍了
+    屏幕左半，所以没看到）。该徽标是 EBS 前 bootmgr/winload 画的启动徽标，
+    不代表内核已启动。
+  - 绿字 `FP 1098` 被 `MB0` 行遮挡但确实存在（纯绿通道可分离出来）——
+    探针已安装。因此 acpi131 很可能执行到了 0x1098 并触发 UDF，但异常处理
+    在 `0x1088 mov sp,S` 之后使用 loader VA 栈 S；handler 切回固件世界后
+    SP 仍指向 S（TTBR1=0，固件世界不可翻译）→ 压栈再次 fault → 双重异常
+    静默死循环（无红屏）。这同时解释了“停在诊断屏”。
+- **acpi132（已构建，FD `2cf70321…`，镜像 `048184fd…`）**：
+  异常向量跳板（VBAR+0x200/+0x380）新增指令：先 `movz/movk x17,#mExcStackTop;
+  mov sp,x17` 切到驱动 BSS 里的 32KB 静态栈，再 `br ExceptionMarker`。
+  这样即使异常发生在换栈后的 S 上也能正常切回固件世界画红屏。
+  探针保持在 0x1098（验证 `0x20de0` 返回）。
+
+- **acpi133（12:03 照片）**：探针 `0x1080` 命中（`ELR 834C1080`），证明异常
+  向量新跳板（先切 `mExcStack` 静态栈）工作正常；`ATD 111 ATK 111` 全部成功
+  （改成 1=成功），`KPA A6C89 8A5A87 81AEA`；
+  `MST D1 K1 F1 ED70B0060 D70B0000` → `mExcStack` 在 D / 内核配置 / 固件世界
+  都映射成功（PA 0xD70B0000）。
+- **acpi134/135/136（12:06 / 12:09 / 12:13 照片）**：探针依次推进：
+  - `0x20ECC`（页表遍历+TLBI 之后）未命中
+  - `0x20EA8`（第一段链表循环之后）命中（`ELR 834E0EA8`）
+  - `0x20EC8`（`bl 0x1ca2b0` 前，0x1c98d8 返回后）未命中
+  ⇒ 卡在 `0x1c98d8` 页表遍历内部。
+- **acpi137（12:20 照片）**：探针 `0x1C9948`（回调 0x20cc0 返回后）命中
+  （`ELR 83689948`，base+0x1C9948，`R23 FFFFFF6FB7DBED000`，`R22 834E0CC0`）
+  → 首次回调正常返回；卡在后续递归遍历（`0x1c98d8` 从 PTE_BASE[0x1ED]
+  起逐层扫 512 项，每个 present 项递归 4 层；自映射/密集页表使遍历量爆炸）。
+- **acpi138（12:24 照片）**：把 `0x20ec4` 的 `bl 0x1c98d8`（0x9406A285）
+  NOP 跳过该遍历 + 探针 `0x1098` → **命中 `ELR 834C1098`**：`0x20de0`
+  返回，成功到达 `mov x0,x19; br x20` 前。
+- **acpi139（已构建，FD `2a0b4ebd…`，镜像 `be65ff1c…`）**：保留 NOP 跳过
+  `0x1c98d8`，删除所有故障探针，让 `br x20`（跳 `[Wl+0x31F738]` F7，
+  PA≈0x8A5A87000）真实执行，观察是否进入 Windows 内核。
+
+### 进入 ntoskrnl（acpi139-145）
+
+- **acpi139**：保留 NOP 跳过 `0x1c98d8`、无探针，`br x20` 真正执行。屏幕仍为
+  诊断屏+徽标（徽标为 EBS 前 bootmgr 绘制），无红屏。核对 `F7V=FFFFF80388487BA0`：
+  减去 ntoskrnl 入口 RVA `0xA87BA0` 得到基址 `FFFFF8037DC00000`，
+  **F7 就是 ntoskrnl.exe 入口点**。
+- **acpi140**：新增 `NFW` 行：用 ProbeD 探测 F7 物理页在固件身份映射下可读
+  （`NFW 1 8A5A87000 D503237F A9BD53F3 A9015BF5 F90013F7`），4 字与离线
+  ntoskrnl 入口完全一致 → 可以通过物理地址给 ntoskrnl 下断点。
+- **acpi141**：EBS 时把 ntoskrnl 入口首指令（`0xD503237F`）改成 `udf #0`。
+  红屏出现但 `ELR D7090F5C` 是我们 handler 的二次 fault：handler 切回固件世界后
+  `ProbeFaultImage` 读高 VA ELR（`0xFFFFF80040E87000`）而固件 TTBR1=0 不可映射。
+  这反过来证明 ntoskrnl 入口 UDF 已触发。
+- **acpi142**：handler 对 `ELR >= 0xFFFF000000000000` 跳过 ProbeFaultImage/Prev
+  读取，画 `FA high <elr>`。红屏干净命中 `ELR FFFFF8003EE87BA0`（= F7V，
+  ntos 入口），**内核入口断点确认生效**。
+- **acpi143**：断点推进到 ntos `RVA 0xA87D24`（`mrs x8,daif`，在
+  `bl 0xa9d7a0(-1)`、`bl 0xa89728`、`bl 0xa9d7a0(0)` 之后）；`NT A87D24
+  D53B4228 8A5A87024 / NTP OK 0` 显示已写入，但无红屏 → 未到达。
+- **acpi144**：断点提前到 `RVA 0xA87CC4`（第一个 `bl 0xa9d7a0(-1)` 返回后）
+  → 命中（`ELR FFFFF8011CA87CC4`，`R23 FFFFF8011CE0980` 等）。所以第一个
+  `0xa9d7a0(-1)` 返回了，卡点在 `0xa89728` 或第二个 `0xa9d7a0(0)`。
+- **acpi145（已构建，FD `008340c1…`，镜像 `5fa22d78…`）**：断点 `RVA 0xA87CE0`
+  （`bl 0xa89728` 返回后的 `mrs x8,daif`，字 `0xD53B4228`）。
+
+## 2026-12-15 下午：进入 ntoskrnl → AMU 内核补丁 → WinPE 转圈 + 蓝屏 0x1E
+
+### winload 最终跳板（acpi130–139）
+
+- acpi130–137：在 `0x1080` 最终跳板（`sp=[Wl+0x31F578]; bl 0x20de0; mov x0,x19;
+  br x20`）里逐段排查：
+  - `0x1080` 入口命中；`0x20de0` 第一段链表循环通过；卡在 `0x1c98d8`
+    页表遍历（首回调返回后递归异常耗时/爆炸）。
+  - 处理：EBS 时把 `Wl+0x20EC4` 的 `bl 0x1c98d8`（`0x9406A285`）NOP 跳过；
+    之后 `0x20de0` 正常返回，命中 `0x1098`。
+- **F7 = `[Wl+0x31F738]` = `ntos_base + 0xA87BA0` = ntoskrnl 入口点**
+  （`pacibsp` 开头；`NFW` 行确认物理页首字与离线 `ntoskrnl.exe` 入口完全一致：
+  `D503237F A9BD53F3 A9015BF5 F90013F7`）。
+- acpi139–142：通过固件身份映射读/写 ntos 物理页下断点（先改入口 UDF 验证），
+  handler 对高 VA ELR 跳过 PE 扫描（避免 handler 二次 fault）。
+
+### ntoskrnl 内逐调用定位（acpi143–157）
+
+逐断点确认 `0xa87ba0` 入口函数与 `0xa89728` 大函数内各调用正常返回
+（`0xa87cc4`、`0xa89868`、`0xa898d8`、`0xa898fc`、`0xa8991c`、`0xa899a8`、
+`0xa899c8`、`0xa87ce0`、`0xa87d24`、`0xa87d48` 等），并发现：
+- `0x140509190` 会执行 `msr spsel,#0`（切 SP_EL0）并把 `VBAR_EL1`
+  设为内核自己的向量表 `ntos_base + 0x629800`（SP0 同步槽在 `0x629800`，
+  IRQ 槽 `0x629880`/`0x629A80`）。异常向量安装因此同时补了 SP0 槽
+  （`VBAR+0x000/+0x180`）并准备 `mExcStack` 静态栈。
+- **真正卡点（acpi157）**：`ntos RVA 0x48C0F8` 的 `mrs x8, amcntenset0_el0`
+  （AMU 寄存器）在 Gunyah 下触发未定义异常（ESR 2000000），对应一加参考项目
+  `WindowsBoot` 的 **“AMU kernel patch”**。ntoskrnl 中 AMU 指令仅 3 条：
+  `0x48C0F8`（amcntenset0_el0）与 `0x49E7A4/0x49E7AC`（amuserenr_el0）。
+- **AMU 绕过补丁**（EBS 时经物理页写入）：
+  - `RVA 0x48C0F4`：`cbz w8, skip`（0x340000C8）→ `b skip`（0x14000006）
+  - `RVA 0x49E7A0`：`tbz w8,#8, skip`（0x36400088）→ `b skip`（0x14000004）
+
+### 内核跑起来与 PPI 27（acpi158–159）
+
+- acpi158（加 AMU 两处补丁）：内核继续执行，并收到 **INTID 0x1B = 27 =
+  GTDT 虚拟定时器 PPI 27** 的中断；被中断时内核 ELR 相对 ntos 基址
+  RVA `0x213A38`。此前调试期留在 VBAR 的 `IrqHandler` 在内核页表下写
+  帧缓冲导致 data abort（不是内核本身问题）。
+- acpi159 把 `IrqHandler` 改为记录 `ELR/IAR` 后主动 UDF：确认
+  `R21=0x123`、`R20=0x1B`（PPI27）、`R19=内核 ELR`，证明内核已正常运行。
+
+### 里程碑：acpi160（转圈 + 蓝屏 0x1E）
+
+- acpi160：**不再 NOP 内核 VBAR**（还原本内核在 `0x5091A8` 设 VBAR），
+  移除所有 ntos 探针，只保留：
+  1. NOP `Wl+0x20EC4` 跳过 `0x1c98d8`；
+  2. ntos AMU 两处补丁（`0x48C0F4`、`0x49E7A0`）；
+  3. 其余既有 winload/EBS 修补。
+- **实机结果（2026-12-15 14:44）**：Windows 徽标 + 旋转转圈动画出现，
+  随后进入 Windows 错误界面：
+  `Your device ran into a problem and needs to restart.`
+  `Stop code: KMODE_EXCEPTION_NOT_HANDLED (0x1E)`
+- 指纹：FD `302c569157ea108e36e87fce0b651ef4da4c6030e391766f547a223923aef923`；
+  合体镜像（seq=160,target=1）`5f033384d7854af05e72c1d251fd21e240b8b249241ce567ed49741eb1bf907e`。
+  用 `repro/uefi/mojitoProductPkg` 的 acpi160 快照重建已复验 FD/镜像
+  sha256 逐字节一致。
+- 复现材料：`repro/uefi/mojitoProductPkg/`（EbsMarkerDxe + AcpiTables）、
+  `repro/uefi/stages/woa-acpi160-bsod.md`、`repro/uefi/patches/`
+  （新增 `mu-secureboot-multi-fs.patch`）。
+
+### 遗留与后续尝试（acpi161–163）
+
+- 目标是抓 0x1E 的同步异常现场（ELR/ESR/FAR）：
+  - acpi161：保留旧 VBAR（NOP 3 处 `msr vbar_el1`）+ 吞掉 PPI27（EOI +
+    推迟 CVAL）→ 停在诊断屏，未到异常。
+  - acpi162：混合 VBAR（IRQ 槽跳 Windows 的 `0x629880`/`0x629A80`，sync 槽
+    仍归我们的红屏 handler）；IRQ 跳板用 x16 → 会污染被中断代码的 x16 →
+    停在诊断屏。
+  - acpi163：改用 x18 做 IRQ 跳板（x18 是 AArch64 保留寄存器，Windows 异常入口
+    不保存它）→ 仍停在诊断屏；怀疑 NOP `0x509468`/`0x62ABEC` 或混合 VBAR
+    路径细节仍影响内核。
+- 下一步：回到 acpi160 基线（可正常到蓝屏 0x1E），改用其他手段取 bugcheck
+  现场（例如在 ntos bugcheck 路径下断点，或只拦截内核同步向量而让 IRQ
+  完全走 kernel VBAR 表）。

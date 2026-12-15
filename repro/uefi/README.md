@@ -41,28 +41,40 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 诊断固件（2026-12-14）
+## WOA 阶段固件（2026-12-15 acpi160：WinPE 内核启动到蓝屏 0x1E）
 
-Windows/WinPE 线的诊断驱动与产品侧改动不在 `mojitoProbePkg` 里，需在
-`mojito_product_prepare.py` **生成产品包之后**叠加：
+Windows/WinPE 线的驱动与产品侧改动不在 `mojitoProbePkg` 里，需在
+`mojito_product_prepare.py` **生成产品包之后**叠加。当前目录中的
+`mojitoProductPkg/Drivers/EbsMarkerDxe/` 与 `mojitoProductPkg/AcpiTables/`
+是 **acpi160 里程碑** 的源码快照（完整步骤与指纹见
+`repro/uefi/stages/woa-acpi160-bsod.md`）：
 
 ```bash
 SUN=/path/to/Project-SunUEFI
 MU=$SUN/upstream/Mu-Silicium
 KIT=/path/to/TB522FU-UEFI
 
-# 1) 放入诊断驱动源码（生成步骤会 rmtree 产品目录，必须放在生成之后）
+# 1) 放入诊断驱动源码与 ACPI 表（生成步骤会 rmtree 产品目录，必须放在生成之后）
 cp -a "$KIT/repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe" \
       "$MU/Platforms/Xiaomi/mojitoProductPkg/Drivers/"
+cp -a "$KIT/repro/uefi/mojitoProductPkg/AcpiTables" \
+      "$MU/Platforms/Xiaomi/mojitoProductPkg/"
 
-# 2) 产品包改动：DSC/FDF 集成 + MemoryMapLib 的 LLCC_LPI 行
+# 2) 产品包改动：DSC/FDF 集成（EbsMarkerDxe + AcpiTables）+ LLCC_LPI 行
 cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-product.patch"
 
-# 3) 产品包之外的诊断改动：DEBUG ASSERT 关死循环 + DxeCore 内存图排序
+# 3) 产品包之外的改动：DEBUG ASSERT 关死循环 + DxeCore 内存图排序
 cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-outside.patch"
 
-# 4) 构建与刷写见 docs/WOA-进展.md
+# 3b) SecureBootHandler 多 SimpleFileSystem handle 修复
+cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/mu-secureboot-multi-fs.patch"
+
+# 4) 构建与刷写见 docs/WOA-进展.md 与 stages/woa-acpi160-bsod.md
 ```
+
+acpi160 指纹：FD `302c5691…`；合体镜像（seq=160,target=1）
+`5f033384…`；实机结果为 Windows 转圈 + 蓝屏
+`KMODE_EXCEPTION_NOT_HANDLED (0x1E)`。
 
 说明：
 

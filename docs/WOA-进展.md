@@ -936,7 +936,27 @@ acpi177 指纹：
      后半段或 HwInitialize（优先怀疑首次 MMIO 读 UFS 寄存器）；
    - 若仍无 post-probe → 冻结在 `StorPortInitialize`/AddDevice/StartDevice
      或 PnP 资源分配，与 UFS MMIO 无关。
-   - 结果待实机回报（会在本节与 `repro/woa/ufs-winpe/README.md` 回写）。
+   - **ufs13 实测结果（2026-12-15 22:55）**：post-probe 正常出现：
+     - `install thread done=1 ret=1 err=0`（`UpdateDriverForPlugAndPlayDevicesW`
+       成功返回）
+     - `CM rc=0 st=0x01802400 prob=10`（`CM_PROB_FAILED_START`），
+       `ProbStatus=0xC0000182`（`STATUS_DEVICE_CONFIGURATION_ERROR`，
+       对应我们主动返回的 `SP_RETURN_BAD_CONFIG`）
+     - `bind svc=mojito_ufs`、`drv={4d36e97b-e325-11ce-bfc1-08002be10318}\0001`
+     - `UfsReg rc=0`、`Entry=1`、`Stage=2`、`InitStatus=0`、
+       `FaStep=153`（`0x99`）
+     - SetupAPI 日志：
+       `Install Device: Starting device completed. 01:00:27.776` 后
+       `Device not started: Device has problem: 0x0a (CM_PROB_FAILED_START),
+       problem status: 0xc0000182`
+     - **结论**：`StorPortInitialize`、AddDevice、StartDevice、PnP 资源分配、
+       `HwFindAdapter` 入口全部正常；冻结点在 FindAdapter 后半段
+       （`StorPortGetDeviceBase` / `StorPortGetUncachedExtension` /
+       `StorPortGetPhysicalAddress`）或 `HwInitialize`。
+   - **下一步 ufs14**：恢复 ufs12 全量 `HwFindAdapter`，但在
+     `StorPortGetDeviceBase` 成功（`FaMmioOk=1`、`FaMapBus`）后立即写
+     `FaStep=0x98` 返回 `SP_RETURN_BAD_CONFIG`，先判定映射本身是否安全；
+     若该步也正常，再逐项恢复 UncachedExtension / HwInitialize。
 
 ### 3. 相关 UEFI UFS 交接事实（源码阅读记录）
 
@@ -954,6 +974,7 @@ acpi177 指纹：
 | `esp_touch_ufs11.img`（Entry 先于 FbMark/StorPortInitialize） | `99c7bfd9cb676bf4653ce8e8abf20917acd4b2300d3089e2c09e5b7cafa2bb66` |
 | `esp_touch_ufs12.img`（去 FbMark，加 Stage=1/2；系统冻结） | `ff9ea6bdf52b8e3f6f27331c534d7183b03a31224ff2a56f2ff855d1781c7dea` |
 | `esp_touch_ufs13.img`（HwFindAdapter 入口早返回判别） | `45c772a262895ddfb4720e586e598e978e263fa181ef75ef5a24f2390dae41c6` |
+| `esp_touch_ufs14.img`（GetDeviceBase 后早返回判别） | `215a14404881e368d911dab1d19ac57f19e20c2b71b9fcc29c1c1c651b0541b6` |
 
 （ufs3–ufs9 中间镜像、helper 版本与完整日志在作者机 `private/woa/`，不入库；
 当前源码快照与构建步骤已收进 `repro/woa/ufs-winpe/`。）

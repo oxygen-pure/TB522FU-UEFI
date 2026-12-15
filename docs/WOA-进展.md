@@ -611,3 +611,95 @@ Gunyah 占据 EL2，这类切换在本机可能被 trap/挂死。
 - 下一步：回到 acpi160 基线（可正常到蓝屏 0x1E），改用其他手段取 bugcheck
   现场（例如在 ntos bugcheck 路径下断点，或只拦截内核同步向量而让 IRQ
   完全走 kernel VBAR 表）。
+
+## 2026-12-15 下午：0x1E 定位与 WinPE Setup 里程碑（acpi164–175）
+
+### ntoskrnl bugcheck 现场打印（acpi164–172）
+
+- acpi164–166 尝试在 ntos bugcheck 路径（KeBugCheckEx RVA `0x25D380` /
+  bugcheck 核心 RVA `0x25C650`）挂钩，但 trap 代码/栈在低地址驱动区，内核最终
+  页表下不可访问 → 卡在转圈。
+- acpi167 用改写 `mov w0,#0x1e` 多处候选点的办法找现场；acpi168 把 7 个候选点
+  分别改成不同停机码（0x3B/0x50/0x7E/0x139/0x0A/0x1A/0x35），实机蓝屏显示
+  `KERNEL_SECURITY_CHECK_FAILURE (0x139)`，确定真正的 0x1E 调用点在 ntos
+  RVA `0x26B9E0`（`ldrsw x1,[x19]; ldp x3,x4,[x19,#32]; ldr x2,[x19,#16];
+  mov w0,#0x1e; bl KeBugCheckEx`，x19 指向 EXCEPTION_RECORD）。
+- acpi169 改为把一段位置无关的打印桩写入 ntos `.text` 零间隙 RVA `0x6211C0`
+  （0xE41 字节对齐空隙，位于向量 thunk 表 `0x622000` 之前），并让 bugcheck
+  核心 `0x25C650` 首指令 `b 0x6211C0`。桩通过 `BL` 调 ntos 自身的
+  `InbvEnableDisplayString(1)` / `InbvDisplayString` 打印
+  `BUGCHECK/C/P1..P5/LR`，全部指令相对 ntos 基址固定偏移。
+- **acpi169 实机结果**：屏幕打印
+  `C 000000000000001e`、`P1 ffffffffc0000005`、`P3 0`（读）、
+  `P4 00000000d785e398`、`LR fffff800f745d394` →
+  ntos 基址 = `LR - 0x25d394 = fffff800f7200000`；P2（出错指令地址）在
+  `fffff800f3d7a52c`，低于 ntos 基址，说明是另一个映射镜像。
+- acpi170 增加 P2 附近 8 个指令字和 `PsLoadedModuleList` 查找；P2 附近指令为：
+  ```
+  P2-0x10 ldrb w8,[x8,#0x360]
+  P2-0x0c tbz  w8,#0,skip
+  P2-0x08 adrp x8, ...
+  P2-0x04 ldr  x8,[x8,#0x440]   ; 取出 0xd785e298
+  P2      ldr  x8,[x8,#0x100]   ; 读 0xd785e398 -> 0xC0000005
+  P2+4    cbz  x8,skip
+  ```
+  模块链表遍历打印 `MNF`（未找到；P2 不在 Windows 模块链表中）。
+- acpi171 增加 `HF` 打印与向下 PE 头扫描；因打印 `HF` 调用
+  `InbvDisplayString` 破坏了 caller-saved 的 x9/x10，链表遍历用坏指针再次
+  fault → 递归 bugcheck 死循环（录屏中文字快速滚动叠加）。
+- acpi172 修复：链表头/指针存 callee-saved 寄存器；所有链表项和扫描页访问前
+  用 ntos 导出的 `MmIsAddressValid`（RVA `0x3b26e0`）保护；查到模块后直接
+  打印并 spin。实机输出：
+  - `PB fffff80303749000`、`PS 0000000000060000`、`PNE`；
+  - P2-PB = `0x1152c`，与固件驱动 **`VariableRuntimeDxe.efi`**（SizeOfImage
+    `0x60000`，map 中 RVA `0x1152c` 为 `AcquireLockOnlyAtBootTime`）逐字节匹配，
+    源码该分支为：
+    ```c
+    if (AtRuntime()) {
+      FvbInstance = mVariableModuleGlobal->FvbInstance; // +0x100
+      ...
+    }
+    ```
+    对应全局 `mVariableModuleGlobal`（RVA `0x30440`）当前值为物理低地址
+    `0xd785e298` → 读 `0xd785e398` 触发访问违例。
+  - 结论：**Windows 内核已经跑到调用 UEFI 变量 runtime service**；因为之前
+    固件 `SetVirtualAddressMap` 被跳过，`VariableRuntimeDxe` 的
+    `VirtualAddressChange` 回调没有运行，`mVariableModuleGlobal` 等内部指针
+    仍为物理地址，而代码已被 winload 映射到高地址运行 → 0x1E。
+
+### 修复 UEFI SetVirtualAddressMap 转发（acpi173–175）
+
+- 回看固件 `MdeModulePkg/Core/RuntimeDxe/Runtime.c` 的
+  `RuntimeDriverSetVirtualAddressMap`：它需要依次发出
+  `EVT_SIGNAL_VIRTUAL_ADDRESS_CHANGE` 事件（各 runtime 驱动用
+  `ConvertPointer` 把内部指针由 PhysicalStart 换成 VirtualStart）、
+  `PeCoffLoaderRelocateImageForRuntime` 重定位 runtime 镜像、再把 gRT/gST
+  条目转换为虚拟地址。
+- acpi173：打开 `SVAM_FORWARD=1`，加 `CallSvamFw` 把栈切到驱动内 32KB
+  `mSvamStack`（winload 的栈在 loader VA，固件世界不可访问），切到固件页表
+  世界调用原 SVAM，返回后切回 loader 上下文。实机卡徽标；照片 `SVH` 行显示
+  `SVH D708370C D708370C` —— EBS 重装钩子时把已经是 `HookedSvam` 的
+  `gRT->SetVirtualAddressMap` 又赋给 `mOriginalSvam`，导致 **HookedSvam 递归
+  调用自己**。
+- acpi174：仅当 `gRT->SetVirtualAddressMap != HookedSvam` 时才更新
+  `mOriginalSvam`，保留驱动入口保存的原始 `RuntimeDriverSetVirtualAddressMap`；
+  并在固件世界调用前后画 `SV1`/`SV2` 标记。实机进入红屏异常：
+  `EXC ESR 96000004`（translation fault level 0）、`ELR D76D0274`、
+  `FAR FFFFF801D3921770`（loader VA）—— 固件 SVAM 在固件页表世界直接访问
+  winload 传进来的 `VirtualMap`（位于 loader VA）导致缺页。
+- acpi175：在 `HookedSvam`（仍在 loader 上下文 D）中先把 `VirtualMap` 按
+  `MemoryMapSize` 复制到驱动 BSS 低地址缓冲 `mSvamMapCopy`（64KB，固件/loader
+  两个页表世界都映射）并 `CleanCache`，再把副本传给固件 SVAM；其余不变。
+- **acpi175 实机结果（`IMG_20261215_165331.jpg`）**：旋转转圈走完，进入
+  **Windows Setup 界面**（语言/时区/键盘选择窗口）—— WinPE 完整启动到 GUI！
+
+### 精确指纹
+
+- FD `SILICIUM_UEFI.fd`：`eb2d24c532726d2b76eb5e564e3d68a334679ae646c4596533f3d6f665a8a030`
+  （3,145,728 B）
+- 合体 BOOT 镜像（seq=175,target=1）：`4778ac3ec5b18ecc86dea707738b2b564a203e993cf8a77099555af9ddad285e`
+  （100,663,296 B）
+- `EbsMarkerDxe.c` 快照：`d3e0a1f743a9fba4b45fc0523d6b8d86b87609aefa319786fcfac568a46434cc`
+  （重建 FD 已验证逐字节一致 `eb2d24c5…`）
+- 从零复现文档与步骤：
+  `repro/uefi/stages/woa-acpi175-winpe-setup.md`

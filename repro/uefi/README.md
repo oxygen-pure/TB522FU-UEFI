@@ -41,12 +41,13 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 阶段固件（2026-12-15 acpi160：WinPE 内核启动到蓝屏 0x1E）
+## WOA 阶段固件（2026-12-15 acpi175：WinPE 启动到 Windows Setup 界面）
 
 Windows/WinPE 线的驱动与产品侧改动不在 `mojitoProbePkg` 里，需在
 `mojito_product_prepare.py` **生成产品包之后**叠加。当前目录中的
 `mojitoProductPkg/Drivers/EbsMarkerDxe/` 与 `mojitoProductPkg/AcpiTables/`
-是 **acpi160 里程碑** 的源码快照（完整步骤与指纹见
+是 **acpi175 里程碑** 的源码快照（完整步骤与指纹见
+`repro/uefi/stages/woa-acpi175-winpe-setup.md`；早期 acpi160 蓝屏阶段见
 `repro/uefi/stages/woa-acpi160-bsod.md`）：
 
 ```bash
@@ -69,12 +70,13 @@ cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-outside.patch"
 # 3b) SecureBootHandler 多 SimpleFileSystem handle 修复
 cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/mu-secureboot-multi-fs.patch"
 
-# 4) 构建与刷写见 docs/WOA-进展.md 与 stages/woa-acpi160-bsod.md
+# 4) 构建与刷写见 docs/WOA-进展.md 与 stages/woa-acpi175-winpe-setup.md
 ```
 
-acpi160 指纹：FD `302c5691…`；合体镜像（seq=160,target=1）
-`5f033384…`；实机结果为 Windows 转圈 + 蓝屏
-`KMODE_EXCEPTION_NOT_HANDLED (0x1E)`。
+acpi175 指纹：FD `eb2d24c532726d2b76eb5e564e3d68a334679ae646c4596533f3d6f665a8a030`；
+合体镜像（seq=175,target=1）
+`4778ac3ec5b18ecc86dea707738b2b564a203e993cf8a77099555af9ddad285e`；
+实机结果为旋转转圈走完后进入 **Windows Setup 语言选择界面**。
 
 说明：
 

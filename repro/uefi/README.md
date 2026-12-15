@@ -76,7 +76,11 @@ cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/mu-secureboot-multi-fs.patch"
 acpi175 指纹：FD `eb2d24c532726d2b76eb5e564e3d68a334679ae646c4596533f3d6f665a8a030`；
 合体镜像（seq=175,target=1）
 `4778ac3ec5b18ecc86dea707738b2b564a203e993cf8a77099555af9ddad285e`；
-实机结果为旋转转圈走完后进入 **Windows Setup 语言选择界面**。
+实机结果为旋转转圈走完后进入 **Windows Setup 语言选择界面**；
+同日进一步打通 Setup 界面触屏（驱动/固件重下载/IOCTL→SendInput relay，
+不涉及 UEFI FD 改动），见
+[`repro/woa/touch-winpe/README.md`](../woa/touch-winpe/README.md) 与
+[`stages/woa-touch-winpe-setup.md`](stages/woa-touch-winpe-setup.md)。
 
 说明：
 

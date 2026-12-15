@@ -51,31 +51,54 @@ class Fat32:
             c = self.fat[c] & 0x0FFFFFFF
         return out
 
+    @staticmethod
+    def lfn_name(parts):
+        """Reassemble a long file name from its 0x0F LFN entries."""
+        chars = {}
+        for seq, raw in parts:
+            for i in range(13):
+                code = struct.unpack_from("<H", raw, i * 2)[0]
+                if code in (0x0000, 0xFFFF):
+                    continue
+                chars[(seq & 0x1F) - 1] = chars.get((seq & 0x1F) - 1, "") + chr(code)
+        if not chars:
+            return ""
+        return "".join(chars.get(i, "") for i in range(max(chars) + 1))
+
+    def dir_entries(self, cl):
+        """Yield (dir_offset, entry, long_name) for one directory cluster chain."""
+        lfn = []
+        for c in self.chain(cl):
+            data = self.read_clus(c)
+            for o in range(0, len(data), 32):
+                e = data[o:o + 32]
+                if len(e) < 32 or e[0] == 0:
+                    return
+                if e[0] == 0xE5:
+                    lfn = []
+                    continue
+                if e[11] == 0x0F:
+                    lfn.append((e[0], e[1:11] + e[14:26] + e[28:32]))
+                    continue
+                yield c, o, e, self.lfn_name(lfn)
+                lfn = []
+
     def walk(self, path):
         parts = [p for p in path.replace("\\", "/").split("/") if p]
         cur = self.root
         for idx, part in enumerate(parts):
             found = None
-            for cl in self.chain(cur):
-                data = self.read_clus(cl)
-                for o in range(0, len(data), 32):
-                    e = data[o:o + 32]
-                    if len(e) < 32 or e[0] == 0:
-                        break
-                    if e[0] == 0xE5 or e[11] == 0x0F:
-                        continue
-                    name = e[0:8].decode("latin1").rstrip()
-                    ext = e[8:11].decode("latin1").rstrip()
-                    full = name + ("." + ext if ext else "")
-                    if full.upper() != part.upper():
-                        continue
-                    first = (struct.unpack_from("<H", e, 20)[0] << 16) | \
-                            struct.unpack_from("<H", e, 26)[0]
-                    size = struct.unpack_from("<I", e, 28)[0]
-                    found = (cl, o, first, size, e[11] & 0x10)
-                    break
-                if found:
-                    break
+            for cl, o, e, longname in self.dir_entries(cur):
+                name = e[0:8].decode("latin1").rstrip()
+                ext = e[8:11].decode("latin1").rstrip()
+                short = name + ("." + ext if ext else "")
+                if part.upper() not in (short.upper(), longname.upper()):
+                    continue
+                first = (struct.unpack_from("<H", e, 20)[0] << 16) | \
+                        struct.unpack_from("<H", e, 26)[0]
+                size = struct.unpack_from("<I", e, 28)[0]
+                found = (cl, o, first, size, e[11] & 0x10)
+                break
             if not found:
                 return None
             if idx < len(parts) - 1:
@@ -88,26 +111,22 @@ class Fat32:
 
     def list(self):
         def rec(cl, prefix):
-            for c in self.chain(cl):
-                data = self.read_clus(c)
-                for o in range(0, len(data), 32):
-                    e = data[o:o + 32]
-                    if len(e) < 32 or e[0] == 0:
-                        return
-                    if e[0] == 0xE5 or e[11] == 0x0F:
-                        continue
-                    name = e[0:8].decode("latin1").rstrip()
-                    ext = e[8:11].decode("latin1").rstrip()
-                    full = name + ("." + ext if ext else "")
-                    first = (struct.unpack_from("<H", e, 20)[0] << 16) | \
-                            struct.unpack_from("<H", e, 26)[0]
-                    size = struct.unpack_from("<I", e, 28)[0]
-                    isdir = bool(e[11] & 0x10)
-                    if full in (".", ".."):
-                        continue
-                    print("%s%s%s  %d  cluster=%d" % (prefix, full, "/" if isdir else "", size, first))
-                    if isdir:
-                        rec(first, prefix + full + "/")
+            for c, o, e, longname in self.dir_entries(cl):
+                name = e[0:8].decode("latin1").rstrip()
+                ext = e[8:11].decode("latin1").rstrip()
+                full = name + ("." + ext if ext else "")
+                if full in (".", ".."):
+                    continue
+                first = (struct.unpack_from("<H", e, 20)[0] << 16) | \
+                        struct.unpack_from("<H", e, 26)[0]
+                size = struct.unpack_from("<I", e, 28)[0]
+                isdir = bool(e[11] & 0x10)
+                label = longname if longname else full
+                print("%s%s%s  %d  cluster=%d%s" % (
+                    prefix, label, "/" if isdir else "", size, first,
+                    "" if label == full else "  [%s]" % full))
+                if isdir:
+                    rec(first, prefix + label + "/")
         rec(self.root, "/")
 
     def alloc(self, n):
@@ -169,5 +188,16 @@ if __name__ == "__main__":
         fs.list()
     elif cmd == "replace":
         fs.replace(sys.argv[3], sys.argv[4])
+    elif cmd == "extract":
+        ent = fs.walk(sys.argv[3])
+        if not ent:
+            raise SystemExit("not found in image: " + sys.argv[3])
+        first, size = ent[2], ent[3]
+        out = b""
+        for c in fs.chain(first):
+            out += fs.read_clus(c)
+        out = out[:size]
+        open(sys.argv[4], "wb").write(out)
+        print("extracted %s: %d B" % (sys.argv[3], len(out)))
     else:
         raise SystemExit("unknown command")

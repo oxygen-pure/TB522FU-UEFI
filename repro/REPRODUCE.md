@@ -623,6 +623,10 @@ EDID 取模式。
 
 - 从零复现（源码快照、补丁、精确哈希、WinPE ESP 内容）：
   [`repro/uefi/stages/woa-acpi175-winpe-setup.md`](uefi/stages/woa-acpi175-winpe-setup.md)
+- **WinPE Setup 触屏（2026-12-15）**：NT36536E WDM 驱动 + 固件重置/下载/WDT
+  恢复 + IOCTL→用户态 `SendInput` relay；源码、签名、SYSTEM/BCD/WIM/ESP 组装
+  脚本与实机指纹见 [`repro/woa/touch-winpe/README.md`](woa/touch-winpe/README.md)
+  与 [`repro/uefi/stages/woa-touch-winpe-setup.md`](uefi/stages/woa-touch-winpe-setup.md)。
 - 早期 acpi160 蓝屏 0x1E 阶段存档：
   [`repro/uefi/stages/woa-acpi160-bsod.md`](uefi/stages/woa-acpi160-bsod.md)
 - 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`；WOA 补丁：

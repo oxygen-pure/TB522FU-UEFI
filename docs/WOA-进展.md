@@ -703,3 +703,93 @@ Gunyah 占据 EL2，这类切换在本机可能被 trap/挂死。
   （重建 FD 已验证逐字节一致 `eb2d24c5…`）
 - 从零复现文档与步骤：
   `repro/uefi/stages/woa-acpi175-winpe-setup.md`
+
+## 2026-12-15 晚间：WinPE Setup 触屏里程碑（WOA 驱动线）
+
+WinPE 的 Setup 语言/时区/键盘选择界面现已可用**触屏点击**。这一阶段与
+acpi175（WinPE 启动到 Setup GUI）衔接，验证了在 Windows PE 内驱动
+Novatek NT36536E 并把触摸事件送进安装程序窗口的完整链路。
+
+### 实现
+
+- **WDM 驱动 `mojito_touch.c`（ARM64，Windows PE）**
+  - `IoCreateDevice` 控制设备 `\Device\MojitoTouch`，创建
+    `\DosDevices\MojitoTouch` 符号链接，支持 demand-start 服务加载
+  - 映射 TLMM 6 个引脚：GPIO48/49/50/51（MISO/MOSI/CLK/CS）、GPIO161
+    （reset）、GPIO162（IRQ）；引脚驱动/上下拉与 Linux DTS/UEFI PinsWrite
+    对齐（48/49 drive2 pull-down，50 drive6 pull-down，51 drive4 pull-up）；
+    GPIO 位操作 SPI mode 0
+  - 启动时拉 GPIO161 复位脉冲（高 10 ms / 低 60 ms），移植 UEFI
+    `MojitoTouchProbe.c` 的 `PianoNvtParseImage` / `DownloadAttempt` /
+    `Phase3Recover`，下载 `novatek_ts_38_new_fw.bin` 的 253,952 B 固件
+    （按级联头写 ILM/DLM、HW CRC、BootRdy，轮询 reset state 0xA0..0xAF）
+  - 运行中检测连续 `0xFD/0xFE` 帧（>10 帧）自动重新复位+下载（WDT 恢复）
+  - 读 `EVENT_BUF=0x130900`（122 字节，数据从 `rx[2]` 起，校验
+    `sum(point[1..64])+point[65]==0`），解析 16-bit 大端十分之一像素坐标
+    （`rawX=(p1<<8)|p2`、`rawY=(p3<<8)|p4`，/10 后映射
+    `display X=rawY`、`Y=2559-rawX`）
+  - 通过 `IOCTL_MOJITO_GET_TOUCH` 导出最新触点；保留 framebuffer 7 色状态
+    标记与 `Services\mojito_touch\Status` 诊断注册表值
+- **用户态 helper `mjt_init.exe`（ARM64，无 CRT）**
+  - 放在 WinPE `SYSTEM\Setup\CmdLine`（**不是 winpeshl.ini**；Setup 的
+    CmdLine 原本直接是 `X:\sources\setup.exe`，winpeshl.ini 根本不会执行）
+  - 启动时把内嵌自签测试证书加入 LocalMachine 的
+    `ROOT`/`TrustedPublisher`/`TestSignRoot`，启动 `mojito_touch` 服务，
+    然后 `CreateProcessW` 拉起 `X:\sources\setup.exe`
+  - 后台线程轮询 IOCTL，单指按下/抬起通过 `SendInput` 注入鼠标点击
+- **镜像与配置**
+  - `boot.wim` index 2 替换 `Windows\System32\config\SYSTEM`（新增
+    `ControlSet001\Services\mojito_touch`：Type=1/Start=3/ErrorControl=1/
+    Group=Base；`Setup\CmdLine=X:\Windows\System32\mjt_init.exe`），并加入
+    签名驱动 `Windows\System32\drivers\mojito_touch.sys` 与
+    `Windows\System32\mjt_init.exe`
+  - BCD 两个 Setup 启动对象开启 testsigning（`16000049=1`）和
+    DisableIntegrityChecks（`16000048=1`）、HypervisorLaunchType=0
+  - ESP 镜像原地扩展链替换 `/sources/boot.wim` 与
+    `/EFI/Microsoft/Boot/bcd`
+
+### 调试中确认的关键事实
+
+- **Novatek 固件格式字节偏移**：Linux `nvt_get_fw_info()` 的 `buf[0]` 是
+  命令字节 `0x78`，所以 `buf[13]` 对应寄存器偏移 **12**；本机固件偏移 12
+  为 `0xF1`（16-bit 报告），偏移 13 是 `fw_type=0x01`。最初读成偏移 13，
+  把 16-bit 坐标错误按 12-bit 解包，导致点击坐标完全随机（典型乱值
+  `lastX=256 lastY=1802`、`downs=97` 反复乱点）。
+- **触摸固件 WDT**：Windows PE 启动后 IC 会进入 WDT 态，帧前 6 字节全
+  `0xFD/0xFE`（诊断版实测 `Frames=1332 Ok=121 Bad=1211`）。直接写
+  framebuffer toggle 像素无效；移植 UEFI 的复位+固件重下载后恢复正常
+  （`FwDl=0x00000000 att=1 rec=1 ver=0x20 rst=0xA1`，后续
+  `Frames=1144 Ok=1133 Bad=11 TF=180`，自动恢复一次后稳定）。
+- **VHF 在 WinPE 非 PnP 设备上失败**：`vhfkm.lib` 的 `VhfCreate` 调
+  `IoGetLowerDeviceObject(DeviceObject)` 返回 NULL（创建 WDM 设备没有
+  `vhf.sys` lower filter 设备栈），返回 `0xC000000D`
+  (`STATUS_INVALID_PARAMETER`)。也验证了 `vhf.sys` 在 WinPE 中存在但属于
+  KMDF PnP 驱动，需要 INF `LowerFilters=vhf` 或 HID minidriver 路线。
+- **SendInput/SetCursorPos 可用**：预测试框显示 `SetCursorPos(200,200)`
+  与 `SendInput move` 返回 1，`GetCursorPos` 随之变化；WinPE session 0
+  交互桌面可接收注入点击（鼠标指针可能不可见）。
+- **WinPE Setup 的启动链**：`SYSTEM` hive `Setup\CmdLine` 直接是
+  `X:\sources\setup.exe`，不经过 `winpeshl.exe`；必须改 CmdLine 才能让
+  helper 在 Setup 之前运行。
+- **诊断版自测框**：带 20s 自测框/10s 结果框和 1px 窗口动画的里程碑镜像
+  `esp_touch_fwdl.img` 在自测框上点击未关闭，但随后进入 Setup 界面时触屏
+  可点击（用户实机确认）。干净版已去掉自测框和动画；确切原因未单独复现。
+
+### 精确指纹
+
+- 里程碑触摸 ESP `esp_touch_fwdl.img`（实机 Setup 可点击，含诊断框）：
+  `2f66be8eecddb836ba68e42d523d920f53f431b36061e01fad7281a4f790c6a0`
+- 干净版 `esp_touch_setup.img`（无诊断框/动画）：
+  `532bef4a146c04bf2f549bc8705ba37f1a7fb9e38278e835d49092d48c9137c6`
+- 签名驱动 `mojito_touch.sys`：
+  `161769a6882f891af96245341256597d35ab81a18b7c623774a3950dc87cd451`
+- 干净 helper `mjt_init.exe`：
+  `09a556aef63e3cbc741465076c99db9ad84a767df3646685f2c6b981f2629364`
+- 触摸固件 `novatek_ts_38_new_fw.bin`（厂商二进制，不随仓库分发）：
+  `56b3b2c312ba57336c88070814fa28ff0f4cf5512e097bc24b6472d3e6382e92`
+- 补丁后 BCD（20 KiB）：
+  `4f182470d54127c4e14eb9dec96386f69b6ebcb8b3e098f714c667f8182c4f78`
+
+从零复现源码/脚本（固件 blob、WinPE/WDK 依赖由使用者自备）：
+`repro/woa/touch-winpe/`；阶段存档：
+`repro/uefi/stages/woa-touch-winpe-setup.md`。

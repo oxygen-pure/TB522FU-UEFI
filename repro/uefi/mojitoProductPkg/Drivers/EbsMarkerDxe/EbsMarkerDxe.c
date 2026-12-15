@@ -34,6 +34,7 @@
 #include <Library/MemoryAllocationLib.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Protocol/LoadedImage.h>
+#include <Protocol/MemoryAttribute.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/BlockIo.h>
@@ -52,6 +53,12 @@
 #define MARK_SIZE   96
 #define CACHE_LINE  64
 
+// 1 = forward winload's SetVirtualAddressMap into the firmware implementation
+//     (test whether it still hangs with asserts disabled), 0 = fake success.
+#ifndef SVAM_FORWARD
+#define SVAM_FORWARD  0
+#endif
+
 STATIC UINT8   *mFrameBuffer;
 STATIC UINT32   mPitch;
 STATIC UINT32   mWidth;
@@ -61,11 +68,22 @@ STATIC EFI_EXIT_BOOT_SERVICES  mOriginalExitBootServices;
 STATIC EFI_SET_VIRTUAL_ADDRESS_MAP mOriginalSvam;
 STATIC UINT64 mEbsTtbr1;
 STATIC UINT64 mVbar;
+
+__attribute__((unused)) VOID MojitoStage (UINT32 N);
+STATIC EFI_STATUS EFIAPI HookedSvam (UINTN, UINTN, UINT32, EFI_MEMORY_DESCRIPTOR *);
+__attribute__((naked, used)) VOID LocalSwitch (UINT64, UINT64, UINT64, UINT64, UINT64);
+__attribute__((naked, used)) UINT64 ProbeD (UINT64, UINT64, UINT64, UINT64, UINT64, UINT64);
+STATIC __attribute__((unused)) UINT64 AtS1E1 (UINT64 Va);
+
 STATIC UINT32 mTextGuard;
 STATIC UINT32 mIrqGuard;
 STATIC UINT8  mIrqEntryBackup[0x60];
 STATIC UINT32 mSvamCalls;
 STATIC UINT64 mSvamStatus;
+STATIC UINT32 mProbeFlag;      // 0x11 installed, 0xEE bad site, 0xDD no pad
+STATIC UINT32 mProbeWord;      // site instruction read at install time
+STATIC UINT64 mProbeStubOff;   // stub RVA inside winload
+STATIC UINT32 mProbeWord2;     // TransferToKernel site word
 STATIC EFI_IMAGE_START mOriginalStartImage;
 STATIC UINT32 mSiCount;
 STATIC UINT64 mSiStatus[8];
@@ -296,6 +314,54 @@ Paint (
 
 STATIC VOID EFIAPI ExitLateNotify (IN EFI_EVENT Event, IN VOID *Context);
 
+STATIC UINT32 mMmLogCount;
+STATIC UINT64 mMmLastTcr = ~0ULL;
+STATIC UINT64 mMmLastT0;
+STATIC UINT64 mMmLastT1;
+STATIC UINT64 mMmLogTcr[8];
+STATIC UINT64 mMmLogT0[8];
+STATIC UINT64 mMmLogT1[8];
+STATIC UINT32 mMmLogN;
+STATIC UINT64 mMmEvtStatus;
+STATIC UINT64 mMmSetStatus;
+STATIC UINT64 mCapTt[2];      // [0]=caller LR, [1]=loader block argument
+STATIC UINT64 mSwCap[5];       // [0..3]=TTBR0,TTBR1,TCR,MAIR; [4]=1 marker
+STATIC UINT8  mExcStack[0x8000] __attribute__ ((aligned (16)));
+STATIC UINT64 mFwMm[5];        // firmware TTBR0,TTBR1,TCR,SCTLR,MAIR at EBS
+STATIC UINT64 mSwitchBase;     // winload base
+STATIC UINT32 mSwPatched;
+STATIC UINT64 mApT0[8], mApT1[8], mApTcr[8];
+STATIC UINT32 mApN;
+STATIC EFI_ALLOCATE_PAGES mOriginalAllocatePages;
+
+STATIC
+VOID
+EFIAPI
+MmLogNotify (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  UINT64  T0, T1, Tcr;
+
+  __asm__ __volatile__ ("mrs %0, ttbr0_el1" : "=r" (T0));
+  __asm__ __volatile__ ("mrs %0, ttbr1_el1" : "=r" (T1));
+  __asm__ __volatile__ ("mrs %0, tcr_el1"   : "=r" (Tcr));
+  if ((Tcr == mMmLastTcr) && (T0 == mMmLastT0) && (T1 == mMmLastT1)) {
+    return;
+  }
+  mMmLastTcr = Tcr;
+  mMmLastT0  = T0;
+  mMmLastT1  = T1;
+  if (mMmLogCount < 8) {
+    mMmLogTcr[mMmLogCount] = Tcr;
+    mMmLogT0[mMmLogCount]  = T0;
+    mMmLogT1[mMmLogCount]  = T1;
+    mMmLogN++;
+  }
+  mMmLogCount++;
+}
+
 STATIC
 VOID
 EFIAPI
@@ -320,6 +386,418 @@ ExitNotify (
 
 STATIC
 __attribute__((unused)) VOID
+SetupSampler (
+  VOID
+  )
+{
+  UINT64  GicrRd = 0x16080000ULL;
+  UINT64  Gicr = GicrRd + 0x10000;
+  UINT32  Wak;
+  UINTN   Wg = 0;
+  UINT32  Dctl;
+
+  Wak = *(volatile UINT32 *)(UINTN)(GicrRd + 0x14);
+  *(volatile UINT32 *)(UINTN)(GicrRd + 0x14) = Wak & ~2U;
+  while ((*(volatile UINT32 *)(UINTN)(GicrRd + 0x14) & 4U) != 0) {
+    if (++Wg > 200000) {
+      break;
+    }
+  }
+  __asm__ __volatile__ ("msr icc_pmr_el1, %0" :: "r" ((UINT64)0xF0));
+  __asm__ __volatile__ ("msr icc_igrpen1_el1, %0" :: "r" ((UINT64)1));
+
+  Dctl = *(volatile UINT32 *)(UINTN)0x16000000ULL;
+  *(volatile UINT32 *)(UINTN)0x16000000ULL = Dctl | 3U;   // DS=1: group enable is bit0
+
+  *(volatile UINT32 *)(UINTN)(Gicr + 0x100)      = (1U << 30);
+    *(volatile UINT8  *)(UINTN)(Gicr + 0x400 + 30) = 0x00;
+  {
+    CHAR8  Lg[64];
+    AsciiSPrint (Lg, sizeof (Lg), "G1 c%x i%x",
+                 (UINT32)(*(volatile UINT32 *)(UINTN)0x16000000ULL),
+                 (UINT32)(*(volatile UINT32 *)(UINTN)(Gicr + 0x100)));
+    DrawText (Lg, 8, 1470, 4, Pixel (0, 255, 0));
+    CleanCache ((UINTN)mFrameBuffer + 1470 * mPitch, (UINTN)40 * mPitch);
+  }
+}
+
+STATIC UINT32 EncMovz (UINT32 Rd, UINT32 Imm, UINT32 Hw) {
+  return 0xD2800000U | ((Hw & 3U) << 21) | ((Imm & 0xFFFFU) << 5) | (Rd & 0x1FU);
+}
+STATIC UINT32 EncMovk (UINT32 Rd, UINT32 Imm, UINT32 Hw) {
+  return 0xF2800000U | ((Hw & 3U) << 21) | ((Imm & 0xFFFFU) << 5) | (Rd & 0x1FU);
+}
+STATIC __attribute__((unused)) UINT32 EncMovzW (UINT32 Rd, UINT32 Imm, UINT32 Hw) {
+  return 0x52800000U | ((Hw & 3U) << 21) | ((Imm & 0xFFFFU) << 5) | (Rd & 0x1FU);
+}
+STATIC __attribute__((unused)) UINT32 EncMovkW (UINT32 Rd, UINT32 Imm, UINT32 Hw) {
+  return 0x72800000U | ((Hw & 3U) << 21) | ((Imm & 0xFFFFU) << 5) | (Rd & 0x1FU);
+}
+
+#define NT_PROBE_RVA   0xA87D68ULL
+#define NT_PROBE_WORD  0xB949A668U
+
+STATIC
+__attribute__((unused)) VOID
+InstallWinloadProbe (
+  VOID
+  )
+{
+  UINT64  Wl;
+  UINT32  Lfanew;
+  UINT32  SoI;
+  UINT64  Stub = 0;
+  UINT64  P;
+  UINT32  *S;
+  UINTN   N = 0;
+  UINT64  Fb;
+  UINT64  Off;
+  EFI_MEMORY_ATTRIBUTE_PROTOCOL  *Map = NULL;
+  CHAR8   L[96];
+
+  if ((mEbsLr == 0) || ((mEbsLr & 0xFFF) != 0x3C4)) {
+    return;
+  }
+  Wl = mEbsLr - 0x173C4;
+  mProbeWord = *(volatile UINT32 *)(UINTN)(Wl + 0x17A14);
+  mProbeWord2 = *(volatile UINT32 *)(UINTN)(Wl + 0x16FC4);
+  Lfanew = *(volatile UINT32 *)(UINTN)(Wl + 0x3C);
+  if ((Lfanew < 0x40) || (Lfanew > 0x1000)) {
+    return;
+  }
+  SoI = *(volatile UINT32 *)(UINTN)(Wl + Lfanew + 24 + 56);
+  if ((SoI < 0x20000) || (SoI > 0x800000)) {
+    return;
+  }
+  for (P = Wl + 0x2000; P + 0x80 < Wl + SoI; P += 16) {
+    UINTN  I;
+    for (I = 0; I < 0x80; I++) {
+      if (*(volatile UINT8 *)(UINTN)(P + I) != 0) {
+        break;
+      }
+    }
+    if (I == 0x80) {
+      Stub = P;
+      break;
+    }
+  }
+  if (Stub == 0) {
+    mProbeFlag = 0xDD;
+    DrawText ("WP no pad", 8, 1560, 4, Pixel (255, 0, 0));
+    return;
+  }
+
+  {
+    EFI_STATUS  Clr = EFI_NOT_FOUND;
+    if (!EFI_ERROR (gBS->LocateProtocol (&gEfiMemoryAttributeProtocolGuid, NULL, (VOID **)&Map)) && (Map != NULL)) {
+      Clr = Map->ClearMemoryAttributes (Map, Wl, SoI, EFI_MEMORY_RO);
+    }
+    {
+      CHAR8  Lm[64];
+      AsciiSPrint (Lm, sizeof (Lm), "MAP %u %x", (Map != NULL) ? 1U : 0U, (UINT32)Clr);
+      DrawText (Lm, 8, 1620, 4, Pixel (0, 255, 255));
+      CleanCache ((UINTN)mFrameBuffer + 1620 * mPitch, (UINTN)40 * mPitch);
+    }
+  }
+
+  Fb  = (UINT64)(UINTN)mFrameBuffer;
+  Off = 0;
+  S = (UINT32 *)(UINTN)Stub;
+  // Capture stub: save x20 (loader block) and the caller's LR (x30) into
+  // mCapTt[], then execute the displaced `cmp w19,#1` and return.
+  {
+    UINT64  Cap = (UINT64)(UINTN)mCapTt;
+    UINT64  Ret = Wl + 0x173C8;
+    S[N++] = EncMovz (9, (UINT32)(Cap & 0xFFFF), 0);
+    S[N++] = EncMovk (9, (UINT32)((Cap >> 16) & 0xFFFF), 1);
+    S[N++] = EncMovk (9, (UINT32)((Cap >> 32) & 0xFFFF), 2);
+    S[N++] = EncMovk (9, (UINT32)((Cap >> 48) & 0xFFFF), 3);
+    S[N++] = 0xF9000134U;                       // str x20, [x9]
+    S[N++] = 0xF94007AAU;                       // ldr x10, [x29, #8]
+    S[N++] = 0xF900052AU;                       // str x10, [x9, #8]
+    S[N++] = 0x7100067FU;                       // cmp w19, #1
+    S[N++] = EncMovz (16, (UINT32)(Ret & 0xFFFF), 0);
+    S[N++] = EncMovk (16, (UINT32)((Ret >> 16) & 0xFFFF), 1);
+    S[N++] = EncMovk (16, (UINT32)((Ret >> 32) & 0xFFFF), 2);
+    S[N++] = EncMovk (16, (UINT32)((Ret >> 48) & 0xFFFF), 3);
+    S[N++] = 0xD61F0200U;                       // br x16
+  }
+  (VOID)Fb;
+  (VOID)Off;
+  CleanCache (Stub, N * 4);
+  InvalidateInstructionCacheRange ((VOID *)(UINTN)Stub, N * 4);
+
+  // Patch the EBS return site so the loader block and caller are captured.
+  if (*(volatile UINT32 *)(UINTN)(Wl + 0x173C4) == 0x7100067FU) {
+    INT64  D2 = (INT64)Stub - (INT64)(Wl + 0x173C4);
+    UINT32 B2 = 0x14000000U | ((UINT32)((D2 >> 2) & 0x3FFFFFFU));
+    *(volatile UINT32 *)(UINTN)(Wl + 0x173C4) = B2;
+    CleanCache (Wl + 0x173C4, 4);
+    InvalidateInstructionCacheRange ((VOID *)(UINTN)(Wl + 0x173C4), 4);
+    DrawText ("CAP 173C4", 8, 1270, 4, Pixel (0, 255, 0));
+    CleanCache ((UINTN)mFrameBuffer + 1270 * mPitch, (UINTN)40 * mPitch);
+  }
+
+  // winload's post-EBS context restore (bl 0x44D20) hangs under Gunyah (its
+  // context switch touches HCR_EL2/hvc when context[+48] > EL1). We switch to
+  // context D ourselves at the end of the EBS hook instead.
+  if (*(volatile UINT32 *)(UINTN)(Wl + 0x173D4) == 0x9400B653U) {
+    *(volatile UINT32 *)(UINTN)(Wl + 0x173D4) = 0xD503201FU;
+    CleanCache (Wl + 0x173D4, 4);
+    InvalidateInstructionCacheRange ((VOID *)(UINTN)(Wl + 0x173D4), 4);
+  }
+
+  // Snapshot of the winload boot-option store (global +0x31E520) at EBS time,
+  // plus the first words at the PA behind the tagged +0x50 pointer.
+  {
+    UINT64  G  = Wl + 0x31E520;
+    UINT64  P0 = *(volatile UINT64 *)(UINTN)(G + 0x00);
+    UINT64  P10 = *(volatile UINT64 *)(UINTN)(G + 0x10);
+    UINT64  P50 = *(volatile UINT64 *)(UINTN)(G + 0x50);
+    UINT64  P58 = *(volatile UINT64 *)(UINTN)(G + 0x58);
+    CHAR8   Ls[96];
+    AsciiSPrint (Ls, sizeof (Ls), "EP %lx %lx %lx %lx T%u/%u E%x/%x",
+                 P0, P10, P50, P58,
+                 mMmLogCount, mMmLogN,
+                 (UINT32)mMmEvtStatus, (UINT32)mMmSetStatus);
+    DrawText (Ls, 8, 1150, 4, Pixel (0, 255, 255));
+    CleanCache ((UINTN)mFrameBuffer + 1150 * mPitch, (UINTN)40 * mPitch);
+    {
+      UINT64  T0g = *(volatile UINT64 *)(UINTN)(Wl + 0x31F458);
+      UINT64  T1g = *(volatile UINT64 *)(UINTN)(Wl + 0x31F460);
+      UINT64  C0  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F3C0);
+      UINT64  C8  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F3C8);
+      UINT64  D0  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F420);
+      UINT64  D8  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F428);
+      AsciiSPrint (Ls, sizeof (Ls), "PG %lx %lx C %lx %lx D %lx %lx",
+                   T0g, T1g, C0, C8, D0, D8);
+      DrawText (Ls, 8, 1400, 3, Pixel (255, 255, 0));
+      AsciiSPrint (Ls, sizeof (Ls), "LV C%x/%x D%x/%x",
+                   *(volatile UINT32 *)(UINTN)(Wl + 0x31F3C0 + 48),
+                   *(volatile UINT32 *)(UINTN)(Wl + 0x31F3C0 + 52),
+                   *(volatile UINT32 *)(UINTN)(Wl + 0x31F420 + 48),
+                   *(volatile UINT32 *)(UINTN)(Wl + 0x31F420 + 52));
+      DrawText (Ls, 8, 400, 3, Pixel (255, 200, 0));
+      CleanCache ((UINTN)mFrameBuffer + 400 * mPitch, (UINTN)30 * mPitch);
+      CleanCache ((UINTN)mFrameBuffer + 1400 * mPitch, (UINTN)30 * mPitch);
+      {
+        UINT32  Ai;
+        for (Ai = 0; (Ai < mApN) && (Ai < 4); Ai++) {
+          AsciiSPrint (Ls, sizeof (Ls), "AP%u %lx %lx %lx",
+                       Ai, mApT0[Ai], mApT1[Ai], mApTcr[Ai]);
+          DrawText (Ls, 8, 450 + Ai * 30, 3, Pixel (255, 128, 128));
+          CleanCache ((UINTN)mFrameBuffer + (450 + Ai * 30) * mPitch, (UINTN)30 * mPitch);
+        }
+        if (mSwCap[4] != 0) {
+          AsciiSPrint (Ls, sizeof (Ls), "SW %lx %lx %lx %lx",
+                       mSwCap[0], mSwCap[1], mSwCap[2], mSwCap[3]);
+          DrawText (Ls, 8, 1440, 3, Pixel (0, 255, 128));
+          CleanCache ((UINTN)mFrameBuffer + 1440 * mPitch, (UINTN)30 * mPitch);
+        }
+        {
+          UINT64  Wp = *(volatile UINT64 *)(UINTN)(Wl + 0x31F3A0);
+          UINT32  Wv = (Wp != 0) ? *(volatile UINT32 *)(UINTN)Wp : 0xDEAD;
+          AsciiSPrint (Ls, sizeof (Ls), "W19 %lx -> %x", Wp, Wv);
+          DrawText (Ls, 8, 900 + 4 * 30, 3, Pixel (255, 160, 0));
+          CleanCache ((UINTN)mFrameBuffer + 1020 * mPitch, (UINTN)30 * mPitch);
+        }
+      }
+    }
+    // NOTE: never dereference arbitrary physical addresses here; the firmware
+    // identity map does not cover every DRAM page (level-2 translation faults
+    // were hit when probing PA 0xDF168FE0).
+  }
+
+  // Simpler route: the boot-option store holds loader-space VAs that the
+  // firmware page tables cannot translate.  Make every store lookup report
+  // "not found" (STATUS_OBJECT_NAME_NOT_FOUND) so winload falls back to its
+  // built-in defaults instead of dereferencing those pointers.
+  {
+    if (*(volatile UINT32 *)(UINTN)(Wl + 0x5C290) == 0xA9BD7BFDU) {
+      *(volatile UINT32 *)(UINTN)(Wl + 0x5C290) = 0x52800680U;   // movz w0,#0x34
+      *(volatile UINT32 *)(UINTN)(Wl + 0x5C294) = 0x72B80000U;   // movk w0,#0xC000,lsl16
+      *(volatile UINT32 *)(UINTN)(Wl + 0x5C298) = 0xD65F03C0U;   // ret
+      CleanCache (Wl + 0x5C290, 12);
+      InvalidateInstructionCacheRange ((VOID *)(UINTN)(Wl + 0x5C290), 12);
+      mProbeFlag |= 0x100;
+      DrawText ("OPT NF", 8, 1210, 4, Pixel (0, 255, 0));
+      CleanCache ((UINTN)mFrameBuffer + 1210 * mPitch, (UINTN)40 * mPitch);
+    }
+  }
+
+  // Skip the huge/cyclic page-table walker 0x1c98d8 (called from 0x20de0):
+  // NOP the "bl 0x1c98d8" at 0x20ec4.  Then fault-probe 0x1098 (after
+  // 0x20de0 returns) to confirm the rest of the final trampoline returns.
+  if (*(volatile UINT32 *)(UINTN)(Wl + 0x20EC4) == 0x9406A285U) {
+    *(volatile UINT32 *)(UINTN)(Wl + 0x20EC4) = 0xD503201FU;
+    CleanCache (Wl + 0x20EC4, 4);
+    InvalidateInstructionCacheRange ((VOID *)(UINTN)(Wl + 0x20EC4), 4);
+    DrawText ("SKIP 1C98D8", 8, 1270, 4, Pixel (0, 255, 0));
+    CleanCache ((UINTN)mFrameBuffer + 1270 * mPitch, (UINTN)40 * mPitch);
+  }
+
+
+  // Redirect winload's SetVirtualAddressMap call site into our hook.
+  {
+    if (*(volatile UINT32 *)(UINTN)(Wl + 0x17A14) == 0xAA0803EFU) {
+      UINT64  Lit = Stub + 0x70;
+      UINT64  Hook = (UINT64)(UINTN)HookedSvam;
+      INT64   D;
+      UINT32  Insn;
+      *(volatile UINT64 *)(UINTN)Lit = Hook;
+      CleanCache (Lit, 8);
+      D = (INT64)Lit - (INT64)(Wl + 0x17A10);
+      Insn = 0x58000000U | ((((UINT32)(D >> 2)) & 0x7FFFFU) << 5) | 15U;
+      *(volatile UINT32 *)(UINTN)(Wl + 0x17A10) = Insn;
+      *(volatile UINT32 *)(UINTN)(Wl + 0x17A14) = 0xD503201FU;
+      CleanCache (Wl + 0x17A10, 8);
+      InvalidateInstructionCacheRange ((VOID *)(UINTN)(Wl + 0x17A10), 8);
+      DrawText ("SVAM redir", 8, 1240, 4, Pixel (255, 0, 255));
+      CleanCache ((UINTN)mFrameBuffer + 1240 * mPitch, (UINTN)40 * mPitch);
+    }
+  }
+
+  // AT-probe the final handoff pointers under both page-table configs:
+  // context D and the kernel TCR/SCTLR being switched to at 0x6320.
+  {
+    UINT64  F7   = *(volatile UINT64 *)(UINTN)(Wl + 0x31F738);
+    UINT64  Stk  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F578);
+    UINT64  T0g  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F458);
+    UINT64  T1g  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F460);
+    UINT64  D0   = *(volatile UINT64 *)(UINTN)(Wl + 0x31F420 + 56);
+    UINT64  D1   = *(volatile UINT64 *)(UINTN)(Wl + 0x31F420 + 64);
+    UINT64  Dt   = *(volatile UINT64 *)(UINTN)(Wl + 0x31F420 + 72);
+    UINT64  Ds   = *(volatile UINT64 *)(UINTN)(Wl + 0x31F420 + 8);
+    UINT64  Dm   = *(volatile UINT64 *)(UINTN)(Wl + 0x31F420 + 80);
+    UINT64  Pte  = 0xFFFFF6FB7DBEDF68ULL;
+    UINT64  As = 0, Af = 0, Ap = 0, Bs = 0, Bf = 0, Bp = 0;
+    CHAR8   La[128];
+    if ((F7 != 0) && (Stk != 0) && (D0 != 0) && (D1 != 0)) {
+      UINT64  K0 = (T0g != 0) ? T0g : D0;
+      UINT64  K1 = (T1g != 0) ? T1g : D1;
+      As = ProbeD (D0, D1, Dt, Ds, Dm, Stk);
+      Af = ProbeD (D0, D1, Dt, Ds, Dm, F7);
+      Ap = ProbeD (D0, D1, Dt, Ds, Dm, Pte);
+      Bs = ProbeD (K0, K1, 0x15B5513511ULL, 0x30D0595DULL, 0xFFBB4400ULL, Stk);
+      Bf = ProbeD (K0, K1, 0x15B5513511ULL, 0x30D0595DULL, 0xFFBB4400ULL, F7);
+      Bp = ProbeD (K0, K1, 0x15B5513511ULL, 0x30D0595DULL, 0xFFBB4400ULL, Pte);
+    }
+    AsciiSPrint (La, sizeof (La), "ATD %u%u%u ATK %u%u%u",
+                 (UINT32)(!(As & 1)), (UINT32)(!(Af & 1)), (UINT32)(!(Ap & 1)),
+                 (UINT32)(!(Bs & 1)), (UINT32)(!(Bf & 1)), (UINT32)(!(Bp & 1)));
+    DrawText (La, 1400, 400, 3, Pixel (0, 255, 255));
+    AsciiSPrint (La, sizeof (La), "F7V %lx S %lx", F7, Stk);
+    DrawText (La, 1400, 430, 3, Pixel (0, 255, 255));
+    AsciiSPrint (La, sizeof (La), "KPA %lx %lx %lx",
+                 (Bs & 0x000FFFFFFFFFF000ULL) >> 12,
+                 (Bf & 0x000FFFFFFFFFF000ULL) >> 12,
+                 (Bp & 0x000FFFFFFFFFF000ULL) >> 12);
+    DrawText (La, 1400, 460, 3, Pixel (255, 255, 0));
+    // Read F7's physical page through the firmware identity map (if present)
+    // and dump its first words to identify the target image.
+    {
+      UINT64  FwT0, FwT1, FwTcr, FwSct, FwMair;
+      UINT64  Pa  = Bf & 0x000FFFFFFFFFF000ULL;
+      UINT64  Cell = Pa | (F7 & 0xFFFULL);
+      UINT64  Pf;
+      UINT32  W0 = 0, W1 = 0, W2 = 0, W3 = 0;
+      __asm__ __volatile__ ("mrs %0, ttbr0_el1" : "=r" (FwT0));
+      __asm__ __volatile__ ("mrs %0, ttbr1_el1" : "=r" (FwT1));
+      __asm__ __volatile__ ("mrs %0, tcr_el1"   : "=r" (FwTcr));
+      __asm__ __volatile__ ("mrs %0, sctlr_el1" : "=r" (FwSct));
+      __asm__ __volatile__ ("mrs %0, mair_el1"  : "=r" (FwMair));
+      Pf = ProbeD (FwT0, FwT1, FwTcr, FwSct, FwMair, Pa);
+      if ((!(Pf & 1)) && (Pa != 0)) {
+        W0 = *(volatile UINT32 *)(UINTN)Cell;
+        W1 = *(volatile UINT32 *)(UINTN)(Cell + 4);
+        W2 = *(volatile UINT32 *)(UINTN)(Cell + 8);
+        W3 = *(volatile UINT32 *)(UINTN)(Cell + 12);
+      }
+      AsciiSPrint (La, sizeof (La), "NFW %u %lx %x %x %x %x",
+                   (UINT32)(!(Pf & 1)), Pa, W0, W1, W2, W3);
+      DrawText (La, 1400, 520, 3, Pixel (0, 255, 128));
+      CleanCache ((UINTN)mFrameBuffer + 520 * mPitch, (UINTN)30 * mPitch);
+      // NTOS checkpoint: patch instruction at ntoskrnl base + NT_PROBE_RVA
+      // (ntos base = F7 - 0xA87BA0, verified via entry identity) with udf #0.
+      if ((F7 & 0xFFFFFULL) == 0x87BA0ULL) {
+        UINT64  NtBase = F7 - 0xA87BA0ULL;
+        UINT64  K0n = (T0g != 0) ? T0g : D0;
+        UINT64  K1n = (T1g != 0) ? T1g : D1;
+        // Small ntos patches:
+        //  0x48C0F4: cbz w8,skip -> b skip (skip AMU capability read
+        //            amcntenset0_el0, which faults under Gunyah)
+        //  0x49E7A0: tbz w8,#8,skip -> b skip (skip amuserenr_el0 access)
+        {
+          UINT32  Pat[2][3] = {
+            { 0x48C0F4U, 0x340000C8U, 0x14000006U },
+            { 0x49E7A0U, 0x36400088U, 0x14000004U }
+          };
+          UINTN   Pi;
+          UINTN   POk = 0;
+          for (Pi = 0; Pi < 2; Pi++) {
+            UINT64  Va = NtBase + Pat[Pi][0];
+            UINT64  Vp = ProbeD (K0n, K1n, 0x15B5513511ULL, 0x30D0595DULL,
+                                 0xFFBB4400ULL, Va);
+            if (!(Vp & 1)) {
+              UINT64  Vpa   = Vp & 0x000FFFFFFFFFF000ULL;
+              UINT64  Vcell = Vpa | (Va & 0xFFFULL);
+              UINT64  Vpf = ProbeD (FwT0, FwT1, FwTcr, FwSct, FwMair, Vpa);
+              if (!(Vpf & 1) &&
+                  (*(volatile UINT32 *)(UINTN)Vcell == Pat[Pi][1])) {
+                *(volatile UINT32 *)(UINTN)Vcell = Pat[Pi][2];
+                CleanCache ((UINTN)Vcell, 4);
+                InvalidateInstructionCacheRange ((VOID *)(UINTN)Vcell, 4);
+                POk++;
+              }
+            }
+          }
+          AsciiSPrint (La, sizeof (La), "PATCH %u/2", POk);
+          DrawText (La, 1400, 610, 3, Pixel (0, 255, 255));
+        }
+      }
+    }
+    {
+      UINT64  Es = (UINT64)(UINTN)mExcStack;
+      UINT64  FwT0, FwT1, FwTcr, FwSct, FwMair;
+      UINT64  Md, Mk, Mf;
+      UINT64  K0x = (T0g != 0) ? T0g : D0;
+      UINT64  K1x = (T1g != 0) ? T1g : D1;
+      __asm__ __volatile__ ("mrs %0, ttbr0_el1" : "=r" (FwT0));
+      __asm__ __volatile__ ("mrs %0, ttbr1_el1" : "=r" (FwT1));
+      __asm__ __volatile__ ("mrs %0, tcr_el1"   : "=r" (FwTcr));
+      __asm__ __volatile__ ("mrs %0, sctlr_el1" : "=r" (FwSct));
+      __asm__ __volatile__ ("mrs %0, mair_el1"  : "=r" (FwMair));
+      Md = ProbeD (D0, D1, Dt, Ds, Dm, Es);
+      Mk = ProbeD (K0x, K1x, 0x15B5513511ULL, 0x30D0595DULL, 0xFFBB4400ULL, Es);
+      Mf = ProbeD (FwT0, FwT1, FwTcr, FwSct, FwMair, Es);
+      AsciiSPrint (La, sizeof (La), "MST D%u K%u F%u E%lx %lx",
+                   (UINT32)(!(Md & 1)), (UINT32)(!(Mk & 1)), (UINT32)(!(Mf & 1)),
+                   Es, (Mk & 0x000FFFFFFFFFF000ULL));
+      DrawText (La, 1400, 490, 3, Pixel (0, 255, 255));
+    }
+    CleanCache ((UINTN)mFrameBuffer + 400 * mPitch, (UINTN)140 * mPitch);
+  }
+
+  if (Map != NULL) {
+    Map->SetMemoryAttributes (Map, Wl, SoI, EFI_MEMORY_RO);
+  }
+  mProbeFlag = 0x11;
+  mProbeStubOff = Stub - Wl;
+  AsciiSPrint (L, sizeof (L), "WP OK %lx", Stub - Wl);
+  DrawText (L, 8, 1560, 4, Pixel (0, 255, 0));
+  {
+    CHAR8  Lr2[64];
+    AsciiSPrint (Lr2, sizeof (Lr2), "WPR %x S %x",
+                 *(volatile UINT32 *)(UINTN)(Wl + 0x17A10),
+                 *(volatile UINT32 *)(UINTN)Stub);
+    DrawText (Lr2, 8, 1650, 4, Pixel (255, 128, 0));
+    CleanCache ((UINTN)mFrameBuffer + 1650 * mPitch, (UINTN)40 * mPitch);
+  }
+  CleanCache ((UINTN)mFrameBuffer + 1560 * mPitch, (UINTN)40 * mPitch);
+}
+
+STATIC
+__attribute__((unused)) VOID
 EFIAPI
 ExitLateNotify (
   IN EFI_EVENT  Event,
@@ -327,7 +805,9 @@ ExitLateNotify (
   )
 {
   Paint (900, 0, 0, 255, 0, 255);                  // magenta: late EBS handler ran
-  DrawText ("LATE", 8, 1450, 4, Pixel (255, 0, 255));
+  SetupSampler ();
+  InstallWinloadProbe ();
+  DrawText ("LATE+GIC", 8, 1450, 4, Pixel (255, 0, 255));
   CleanCache ((UINTN)mFrameBuffer + 1450 * mPitch, (UINTN)40 * mPitch);
 }
 
@@ -728,10 +1208,42 @@ HookedSvam (
   IN EFI_MEMORY_DESCRIPTOR  *VirtualMap
   )
 {
-  Paint (MARK_SIZE * 4, 0, 0, 255, 0, 255);
+  // No framebuffer drawing here: after winload restores the loader page-table
+  // world, the framebuffer is not mapped there.
   mSvamCalls++;
-  mSvamStatus = mOriginalSvam (MemoryMapSize, DescriptorSize, DescriptorVersion, VirtualMap);
-  return mSvamStatus;
+#if SVAM_FORWARD
+  // Forward to the firmware implementation (originally saved at entry).
+  if (mOriginalSvam != NULL) {
+    mSvamStatus = mOriginalSvam (MemoryMapSize, DescriptorSize,
+                                 DescriptorVersion, VirtualMap);
+  } else {
+    mSvamStatus = EFI_SUCCESS;
+  }
+#else
+  // Diagnostic: do not forward to the firmware SVAM (it hangs). Pretend success
+  // so winload continues to the page-table rebuild / TransferToKernel.
+  // Minimal SVAM contract: for every runtime descriptor, VirtualStart must be
+  // filled in by SetVirtualAddressMap.  We keep an identity mapping.
+  if ((VirtualMap != NULL) && (DescriptorSize >= 40)) {
+    UINTN  Index;
+    UINTN  Count;
+
+    Count = MemoryMapSize / DescriptorSize;
+    if (Count > 4096) {
+      Count = 4096;
+    }
+    for (Index = 0; Index < Count; Index++) {
+      EFI_MEMORY_DESCRIPTOR  *Desc;
+
+      Desc = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)VirtualMap + Index * DescriptorSize);
+      if ((Desc->Attribute & EFI_MEMORY_RUNTIME) != 0) {
+        Desc->VirtualStart = Desc->PhysicalStart;
+      }
+    }
+  }
+  mSvamStatus = EFI_SUCCESS;
+#endif
+  return (EFI_STATUS)mSvamStatus;
 }
 
 STATIC CHAR8  mFaultPdb[80];
@@ -1166,17 +1678,78 @@ HookExitBootServices (
 
   if (!Patched) {
     Patched = TRUE;
+    if (mFrameBuffer != NULL) {
+      UINT64  Isar1 = 0, Pfr0 = 0;
+      CHAR8   Lp[96];
+      __asm__ __volatile__ ("mrs %0, id_aa64isar1_el1" : "=r" (Isar1));
+      __asm__ __volatile__ ("mrs %0, id_aa64pfr0_el1" : "=r" (Pfr0));
+      AsciiSPrint (Lp, sizeof (Lp), "ID1 %lx PFR0 %lx APA %u API %u",
+                   Isar1, Pfr0,
+                   (UINT32)((Isar1 >> 4) & 0xF), (UINT32)((Isar1 >> 8) & 0xF));
+      DrawText (Lp, 8, 1030, 4, Pixel (0, 255, 255));
+      CleanCache ((UINTN)mFrameBuffer + 1030 * mPitch, (UINTN)40 * mPitch);
+      {
+        UINT64  Pv = 0x0000000080000000ULL, Ps = 0, Pa = 0;
+        CHAR8   Lq[96];
+        __asm__ __volatile__ ("msr daifset, #2");
+        __asm__ __volatile__ (
+          "mov x13, %2\n"
+          ".inst 0xDAC123ED\n"     // paciza x13 (current APIA key)
+          "mov %0, x13\n"
+          ".inst 0xDAC133ED\n"     // autiza x13
+          "mov %1, x13\n"
+          : "=&r" (Ps), "=&r" (Pa)
+          : "r" (Pv)
+          : "x13");
+        __asm__ __volatile__ ("msr daifclr, #2");
+        AsciiSPrint (Lq, sizeof (Lq), "PACI S%lx A%lx", Ps, Pa);
+        DrawText (Lq, 8, 1060, 4, Pixel (255, 128, 0));
+        CleanCache ((UINTN)mFrameBuffer + 1060 * mPitch, (UINTN)40 * mPitch);
+      }
+    }
   }
 
   mEbsCalls++;
-  Status = mOriginalExitBootServices (ImageHandle, MapKey);
-  mEbsStatus = Status;
+  {
+    UINT64  T0b, T1b, Tcrb, Scb, T0a, T1a, Tcra, Sca;
+    CHAR8   Lm[96];
+    __asm__ __volatile__ ("mrs %0, ttbr0_el1" : "=r" (T0b));
+    __asm__ __volatile__ ("mrs %0, ttbr1_el1" : "=r" (T1b));
+    __asm__ __volatile__ ("mrs %0, tcr_el1"   : "=r" (Tcrb));
+    __asm__ __volatile__ ("mrs %0, sctlr_el1" : "=r" (Scb));
+    {
+      UINT64  Mairb;
+      __asm__ __volatile__ ("mrs %0, mair_el1" : "=r" (Mairb));
+      mFwMm[0] = T0b; mFwMm[1] = T1b; mFwMm[2] = Tcrb; mFwMm[3] = Scb; mFwMm[4] = Mairb;
+    }
+    Status = mOriginalExitBootServices (ImageHandle, MapKey);
+    mEbsStatus = Status;
+    __asm__ __volatile__ ("mrs %0, ttbr0_el1" : "=r" (T0a));
+    __asm__ __volatile__ ("mrs %0, ttbr1_el1" : "=r" (T1a));
+    __asm__ __volatile__ ("mrs %0, tcr_el1"   : "=r" (Tcra));
+    __asm__ __volatile__ ("mrs %0, sctlr_el1" : "=r" (Sca));
+    if (mFrameBuffer != NULL) {
+      AsciiSPrint (Lm, sizeof (Lm), "MB0 %x %x T1 %x %x", (UINT32)T0b, (UINT32)(T0b >> 32), (UINT32)T1b, (UINT32)(T1b >> 32));
+      DrawText (Lm, 8, 1280, 3, Pixel (0, 255, 255));
+      AsciiSPrint (Lm, sizeof (Lm), "MB1 %x %x S %x", (UINT32)Tcrb, (UINT32)(Tcrb >> 32), (UINT32)Scb);
+      DrawText (Lm, 8, 1310, 3, Pixel (0, 255, 255));
+      AsciiSPrint (Lm, sizeof (Lm), "MA0 %x %x T1 %x %x", (UINT32)T0a, (UINT32)(T0a >> 32), (UINT32)T1a, (UINT32)(T1a >> 32));
+      DrawText (Lm, 8, 1340, 3, Pixel (255, 255, 0));
+      AsciiSPrint (Lm, sizeof (Lm), "MA1 %x %x S %x", (UINT32)Tcra, (UINT32)(Tcra >> 32), (UINT32)Sca);
+      DrawText (Lm, 8, 1370, 3, Pixel (255, 255, 0));
+      CleanCache ((UINTN)mFrameBuffer + 1280 * mPitch, (UINTN)120 * mPitch);
+    }
+  }
 
   if ((Status == EFI_SUCCESS) && !Armed) {
     Armed = TRUE;
+    MojitoStage (40);
     CopyMem ((VOID *)(UINTN)IrqEntry, mIrqEntryBackup, sizeof (mIrqEntryBackup));
+    MojitoStage (41);
     CleanCache ((UINTN)(UINT64)(UINTN)IrqEntry, sizeof (mIrqEntryBackup));
+    MojitoStage (42);
     InvalidateInstructionCacheRange ((VOID *)(UINTN)IrqEntry, sizeof (mIrqEntryBackup));
+    MojitoStage (43);
     {
       UINT64  VbNow;
       UINT64  H2 = (UINT64)(UINTN)IrqEntry;
@@ -1201,74 +1774,57 @@ HookExitBootServices (
         InvalidateInstructionCacheRange ((VOID *)Slots[Q], 32);
       }
       AsciiSPrint (L8, sizeof (L8), "VB old %lx now %lx", mVbar, VbNow);
-      DrawText (L8, 8, 2170, 4, Pixel (0, 255, 255));
-      CleanCache ((UINTN)mFrameBuffer + 2170 * mPitch, (UINTN)40 * mPitch);
+      DrawText (L8, 8, 2050, 4, Pixel (0, 255, 255));
+      CleanCache ((UINTN)mFrameBuffer + 2050 * mPitch, (UINTN)40 * mPitch);
     }
-    ArmSampleTimer (15);
+    MojitoStage (44);
+    // Re-install the SVAM hook: RuntimeDxe may have overwritten the entry
+    // after this driver loaded.
+    {
+      CHAR8  Lh[96];
+      mOriginalSvam = gRT->SetVirtualAddressMap;
+      gRT->SetVirtualAddressMap = HookedSvam;
+      AsciiSPrint (Lh, sizeof (Lh), "SVH %lx %lx",
+                   (UINT64)(UINTN)mOriginalSvam, (UINT64)(UINTN)HookedSvam);
+      DrawText (Lh, 8, 1600, 4, Pixel (255, 255, 0));
+      CleanCache ((UINTN)mFrameBuffer + 1600 * mPitch, (UINTN)40 * mPitch);
+    }
+    {
+      UINT64 Gicr2 = 0x16090000ULL;
+      *(volatile UINT32 *)(UINTN)(Gicr2 + 0x80)       |= (1U << 30);
+      *(volatile UINT32 *)(UINTN)(Gicr2 + 0xC04)      &= ~(3U << 28);
+      *(volatile UINT8  *)(UINTN)(Gicr2 + 0x400 + 30) = 0x00;
+      *(volatile UINT32 *)(UINTN)(Gicr2 + 0x100)      = (1U << 30);
+    }
+  
     __asm__ __volatile__ ("msr daifclr, #2");
     {
-      UINT64 Ctl, Frq;
-      CHAR8  L7[96];
-      volatile UINTN Spin;
-      __asm__ __volatile__ ("mrs %0, cntp_ctl_el0" : "=r" (Ctl));
-      __asm__ __volatile__ ("mrs %0, cntfrq_el0" : "=r" (Frq));
-      AsciiSPrint (L7, sizeof (L7), "ARM t%lx f%lx LR %lx", Ctl, Frq, mEbsLr);
-      DrawText (L7, 8, 2210, 4, Pixel (255, 255, 0));
-      CleanCache ((UINTN)mFrameBuffer + 2210 * mPitch, (UINTN)40 * mPitch);
-      for (Spin = 0; Spin < 300000000; Spin++) {
-        __asm__ __volatile__ ("nop");
-      }
-      {
-        UINT64 Ctl2, Ist, Daif, Hpp, Grp, Pmr, Sre;
-        UINT32 Isen;
-        CHAR8  L9[112];
-        __asm__ __volatile__ ("mrs %0, cntp_ctl_el0" : "=r" (Ctl2));
-        __asm__ __volatile__ ("mrs %0, daif" : "=r" (Daif));
-        __asm__ __volatile__ ("mrs %0, icc_hppir1_el1" : "=r" (Hpp));
-        __asm__ __volatile__ ("mrs %0, icc_igrpen1_el1" : "=r" (Grp));
-        __asm__ __volatile__ ("mrs %0, icc_pmr_el1" : "=r" (Pmr));
-        __asm__ __volatile__ ("mrs %0, icc_sre_el1" : "=r" (Sre));
-        Isen = *(volatile UINT32 *)(UINTN)0x16090000ULL;   // GICR_ISENABLER0
-        Ist  = (Ctl2 >> 2) & 1;
-        AsciiSPrint (L9, sizeof (L9), "TST c%lx i%lx g%x h%lx p%lx m%lx s%lx d%lx",
-                     Ctl2, Ist, Isen, Hpp, Grp, Pmr, Sre, Daif);
-        DrawText (L9, 8, 2290, 4, Pixel (0, 255, 0));
-        CleanCache ((UINTN)mFrameBuffer + 2290 * mPitch, (UINTN)44 * mPitch);
-      }
-      {
-        UINT32 Dctl, Dctl2, Typer = 0, Isen2 = 0;
-        UINTN  Frame = 0xFF;
-        UINTN  Fi;
-        CHAR8  LA[112];
-        Dctl  = *(volatile UINT32 *)(UINTN)0x16000000ULL;   // GICD_CTLR
-        // With DS=1 the group enable is bit0; also set bit1 for the two-state layout.
-        *(volatile UINT32 *)(UINTN)0x16000000ULL = Dctl | 3U;
-        do {
-          Dctl2 = *(volatile UINT32 *)(UINTN)0x16000000ULL;
-        } while ((Dctl2 & (1U << 31)) != 0);   // wait for RWP to clear
-        for (Fi = 0; Fi < 8; Fi++) {
-          UINT64 Rd = 0x16080000ULL + Fi * 0x40000ULL;
-          UINT64 Sgi = Rd + 0x10000ULL;
-          UINT32 T = *(volatile UINT32 *)(UINTN)(Rd + 8);
-          if ((T == 0) || (T == 0xFFFFFFFFU)) {
-            continue;
-          }
-          *(volatile UINT32 *)(UINTN)(Sgi + 0x100) = 1U << 14;
-          if ((*(volatile UINT32 *)(UINTN)(Sgi + 0x100) & ((1U << 14) | (1U << 30))) != 0) {
-            Frame = Fi; Typer = T;
-            Isen2 = *(volatile UINT32 *)(UINTN)(Sgi + 0x100);
-            break;
-          }
-        }
-        AsciiSPrint (LA, sizeof (LA), "GIC f%u c%x>%x t%x i%x",
-                     (UINT32)Frame, Dctl, Dctl2, Typer, Isen2);
-        DrawText (LA, 8, 2330, 4, Pixel (0, 255, 255));
-        CleanCache ((UINTN)mFrameBuffer + 2330 * mPitch, (UINTN)44 * mPitch);
-      }
-      ArmSampleTimer (15);
-      for (Spin = 0; Spin < 300000000; Spin++) {
-        __asm__ __volatile__ ("nop");
-      }
+      CHAR8  Lt[64];
+      UINT64 Tc;
+      __asm__ __volatile__ ("mrs %0, cntp_ctl_el0" : "=r" (Tc));
+      AsciiSPrint (Lt, sizeof (Lt), "TA c%lx", Tc);
+      DrawText (Lt, 8, 1540, 4, Pixel (255, 255, 0));
+      CleanCache ((UINTN)mFrameBuffer + 1540 * mPitch, (UINTN)40 * mPitch);
+    }
+    MojitoStage (45);
+    MojitoStage (46);
+    {
+      CHAR8  Lg2[96];
+      UINT64 P1, Pm2, Df, Ctl3, Hp2, Rp;
+      __asm__ __volatile__ ("mrs %0, icc_igrpen1_el1" : "=r" (P1));
+      __asm__ __volatile__ ("mrs %0, icc_pmr_el1" : "=r" (Pm2));
+      __asm__ __volatile__ ("mrs %0, daif" : "=r" (Df));
+      __asm__ __volatile__ ("mrs %0, cntp_ctl_el0" : "=r" (Ctl3));
+      __asm__ __volatile__ ("mrs %0, icc_hppir1_el1" : "=r" (Hp2));
+      __asm__ __volatile__ ("mrs %0, icc_rpr_el1" : "=r" (Rp));
+      AsciiSPrint (Lg2, sizeof (Lg2), "G3 c%x i%x p%lx m%lx d%lx t%lx h%lx r%lx f%x g%x",
+                   (UINT32)(*(volatile UINT32 *)(UINTN)0x16000000ULL),
+                   (UINT32)(*(volatile UINT32 *)(UINTN)0x16090100ULL),
+                   P1, Pm2, Df, Ctl3, Hp2, Rp,
+                   (UINT32)(*(volatile UINT32 *)(UINTN)0x16090C04ULL),
+                   (UINT32)(*(volatile UINT32 *)(UINTN)0x16090080ULL));
+      DrawText (Lg2, 8, 1500, 4, Pixel (255, 0, 0));
+      CleanCache ((UINTN)mFrameBuffer + 1500 * mPitch, (UINTN)40 * mPitch);
     }
   }
 
@@ -1294,6 +1850,121 @@ HookExitBootServices (
                 (UINTN)40 * mPitch);
   }
 
+  // Switch to winload's loader page-table world by invoking its own register
+  // switch helper directly (0x440E0 first pokes a PTE through PTE_BASE, which
+  // is not mapped yet; the helper itself does not).
+  if ((Status == EFI_SUCCESS) && (mEbsLr != 0) && ((mEbsLr & 0xFFF) == 0x3C4)) {
+    UINT64  Wl  = mEbsLr - 0x173C4;
+    UINT64  T0g = *(volatile UINT64 *)(UINTN)(Wl + 0x31F458);
+    UINT64  T1g = *(volatile UINT64 *)(UINTN)(Wl + 0x31F460);
+    UINT64  Tcr = *(volatile UINT64 *)(UINTN)(Wl + 0x44380);
+    UINT64  Sct = *(volatile UINT64 *)(UINTN)(Wl + 0x44378);
+    if ((T0g != 0) && (T1g != 0)) {
+      UINT64  P;
+      CHAR8   Lc[96];
+      // The loaded winload differs from our offline copy; find its switch
+      // literals by value instead of by fixed offset.
+      for (P = Wl + 0x280000; P < Wl + 0x340000; P += 8) {
+        UINT64  V = *(volatile UINT64 *)(UINTN)P;
+        if (V == 0x15B5513511ULL) {
+          Tcr = V;
+        } else if (V == 0x30D0595DULL) {
+          Sct = V;
+        }
+      }
+      AsciiSPrint (Lc, sizeof (Lc), "SWC %lx %lx T%lx S%lx", T0g, T1g, Tcr, Sct);
+      DrawText (Lc, 8, 780, 3, Pixel (0, 255, 255));
+      CleanCache ((UINTN)mFrameBuffer + 840 * mPitch, (UINTN)30 * mPitch);
+            // Dump the two loader contexts (TTBR0/TTBR1/TCR/MAIR at +56/+64/+72/+80)
+      AsciiSPrint (Lc, sizeof (Lc), "CT %lx %lx %lx %lx",
+                   *(volatile UINT64 *)(UINTN)(Wl + 0x31F3C0 + 56),
+                   *(volatile UINT64 *)(UINTN)(Wl + 0x31F3C0 + 64),
+                   *(volatile UINT64 *)(UINTN)(Wl + 0x31F3C0 + 72),
+                   *(volatile UINT64 *)(UINTN)(Wl + 0x31F3C0 + 80));
+      DrawText (Lc, 8, 840, 3, Pixel (0, 255, 0));
+      CleanCache ((UINTN)mFrameBuffer + 780 * mPitch, (UINTN)30 * mPitch);
+      {
+        // Dump non-zero level-0 entries of both page-table roots.
+        UINT64  Roots[2];
+        UINT32  Ri;
+        UINT32  Yy = 600;
+        Roots[0] = *(volatile UINT64 *)(UINTN)(Wl + 0x31F458) & ~0xFFFULL;
+        Roots[1] = *(volatile UINT64 *)(UINTN)(Wl + 0x31F460) & ~0xFFFULL;
+        for (Ri = 0; Ri < 2; Ri++) {
+          UINT32  Ei;
+          UINT32  Shown = 0;
+          CHAR8   Lr3[96];
+          UINTN   Pos = 0;
+          if (Roots[Ri] == 0) {
+            continue;
+          }
+          Pos = AsciiSPrint (Lr3, sizeof (Lr3), "R%u %lx:", Ri, Roots[Ri]);
+          for (Ei = 0; (Ei < 512) && (Shown < 4); Ei++) {
+            UINT64  Ev = *(volatile UINT64 *)(UINTN)(Roots[Ri] + Ei * 8);
+            if (Ev != 0) {
+              if (Pos < sizeof (Lr3) - 24) {
+                Pos += AsciiSPrint (Lr3 + Pos, sizeof (Lr3) - Pos, " %x=%lx", Ei, Ev);
+              }
+              Shown++;
+            }
+          }
+          DrawText (Lr3, 8, Yy, 3, Pixel (0, 255, 255));
+          CleanCache ((UINTN)mFrameBuffer + Yy * mPitch, (UINTN)30 * mPitch);
+          Yy += 30;
+        }
+        {
+          // Firmware TTBR0 tree: check the loader-VA L0 slot 0x1F0.
+          UINT64  FwRoot;
+          CHAR8   Lf2[96];
+          __asm__ __volatile__ ("mrs %0, ttbr0_el1" : "=r" (FwRoot));
+          FwRoot &= ~0xFFFULL;
+          AsciiSPrint (Lf2, sizeof (Lf2), "FW %lx 1F0=%lx 1ED=%lx 1EF=%lx",
+                       FwRoot,
+                       *(volatile UINT64 *)(UINTN)(FwRoot + 0x1F0 * 8),
+                       *(volatile UINT64 *)(UINTN)(FwRoot + 0x1ED * 8),
+                       *(volatile UINT64 *)(UINTN)(FwRoot + 0x1EF * 8));
+          DrawText (Lf2, 8, Yy, 3, Pixel (255, 255, 0));
+          CleanCache ((UINTN)mFrameBuffer + Yy * mPitch, (UINTN)30 * mPitch);
+        }
+      }
+      {
+        UINT64  D0  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F420 + 56);
+        UINT64  D1  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F420 + 64);
+        UINT64  Dt  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F420 + 72);
+        UINT64  Dm  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F420 + 80);
+        UINT64  Ds  = *(volatile UINT64 *)(UINTN)(Wl + 0x31F420 + 8);
+        UINT64  LdVa = *(volatile UINT64 *)(UINTN)(Wl + 0x31F728);
+        UINT64  Pb0, Pb1, Pb2, Pb3;
+        Pb0 = ProbeD (D0, D1, Dt, Ds, Dm, (UINT64)(UINTN)mFrameBuffer);
+        Pb1 = ProbeD (D0, D1, Dt, Ds, Dm, (UINT64)(UINTN)&mSwCap);
+        Pb2 = ProbeD (D0, D1, Dt, Ds, Dm, LdVa);
+        Pb3 = ProbeD (D0, D1, Dt, Ds, Dm, Wl);
+        AsciiSPrint (Lc, sizeof (Lc), "PD %u%u%u%u L%lx", (UINT32)(Pb0 & 1),
+                     (UINT32)(Pb1 & 1), (UINT32)(Pb2 & 1), (UINT32)(Pb3 & 1), LdVa);
+        DrawText (Lc, 8, 1020, 3, Pixel (255, 0, 255));
+        CleanCache ((UINTN)mFrameBuffer + 1020 * mPitch, (UINTN)30 * mPitch);
+        AsciiSPrint (Lc, sizeof (Lc), "PP %lx %lx %lx", Pb0 >> 12, Pb1 >> 12, Pb2 >> 12);
+        DrawText (Lc, 8, 1050, 3, Pixel (255, 0, 255));
+        CleanCache ((UINTN)mFrameBuffer + 1050 * mPitch, (UINTN)30 * mPitch);
+      }
+    }
+  }
+
+  // Final step of the EBS hook (after ALL drawing): switch ourselves into
+  // winload's loader context D. The framebuffer is not mapped in that world,
+  // so nothing may draw after this point.
+  if ((Status == EFI_SUCCESS) && (mEbsLr != 0) && ((mEbsLr & 0xFFF) == 0x3C4)) {
+    UINT64  Wl2 = mEbsLr - 0x173C4;
+    UINT64  D0  = *(volatile UINT64 *)(UINTN)(Wl2 + 0x31F420 + 56);
+    UINT64  D1  = *(volatile UINT64 *)(UINTN)(Wl2 + 0x31F420 + 64);
+    UINT64  Dt  = *(volatile UINT64 *)(UINTN)(Wl2 + 0x31F420 + 72);
+    UINT64  Dm  = *(volatile UINT64 *)(UINTN)(Wl2 + 0x31F420 + 80);
+    UINT64  Ds  = *(volatile UINT64 *)(UINTN)(Wl2 + 0x31F420 + 8);
+    if ((D0 != 0) && (D1 != 0) && (Dt != 0)) {
+      LocalSwitch (D0, D1, Dt, Ds, Dm);
+    }
+  }
+
   return Status;
 }
 
@@ -1312,6 +1983,7 @@ ExceptionMarker (
   UINT64  X23;
   UINT64  X22;
   UINT64  X21;
+  UINT64  X20;
   UINT64  X19;
   UINT64  Ttbr1;
   UINT32  Prev0 = 0;
@@ -1319,6 +1991,7 @@ ExceptionMarker (
   __asm__ __volatile__ ("mov %0, x23" : "=r" (X23));
   __asm__ __volatile__ ("mov %0, x22" : "=r" (X22));
   __asm__ __volatile__ ("mov %0, x21" : "=r" (X21));
+  __asm__ __volatile__ ("mov %0, x20" : "=r" (X20));
   __asm__ __volatile__ ("mov %0, x19" : "=r" (X19));
   __asm__ __volatile__ ("mrs %0, ttbr1_el1" : "=r" (Ttbr1));
   __asm__ __volatile__ ("mrs %0, esr_el1"  : "=r" (Esr));
@@ -1326,7 +1999,15 @@ ExceptionMarker (
   __asm__ __volatile__ ("mrs %0, far_el1"  : "=r" (Far));
   __asm__ __volatile__ ("mrs %0, spsr_el1" : "=r" (Spsr));
 
-  PaintRect (0, 1580, mWidth, 580, 160, 0, 0);
+  {
+    UINT64  CurT1 = 0, CurTcr = 0;
+    __asm__ __volatile__ ("mrs %0, ttbr1_el1" : "=r" (CurT1));
+    __asm__ __volatile__ ("mrs %0, tcr_el1"   : "=r" (CurTcr));
+    if ((mFwMm[3] != 0) && ((CurT1 != mFwMm[1]) || (CurTcr != mFwMm[2]))) {
+      LocalSwitch (mFwMm[0], mFwMm[1], mFwMm[2], mFwMm[3], mFwMm[4]);
+    }
+  }
+  PaintRect (0, 1580, mWidth, 980, 160, 0, 0);
   AsciiSPrint (Line, sizeof (Line), "EXC ESR %lx", Esr);
   DrawText (Line, 8, 1600, 6, Pixel (255, 255, 255));
   {
@@ -1349,12 +2030,22 @@ ExceptionMarker (
   DrawText (Line, 8, 1720, 6, Pixel (255, 255, 255));
 
   // Identify the faulting image, the faulting instruction and the FAR owner.
-  ProbeFaultImage (Elr, 8, 1800);
+  // High (kernel/loader VA) ELR is only mapped in the interrupted page-table
+  // world; after switching back to firmware TTBR1=0 it would fault again.
+  if (Elr >= 0xFFFF000000000000ULL) {
+    mFaultPdb[0] = 0;
+    mFaultTds = 0;
+    mFaultCk = 0;
+    AsciiSPrint (Line, sizeof (Line), "FA high %lx", Elr);
+    DrawText (Line, 8, 1800, 4, Pixel (255, 255, 0));
+  } else {
+    ProbeFaultImage (Elr, 8, 1800);
+  }
   {
     CHAR8  L2[128];
     UINT32 Insn = 0;
     UINTN  J;
-    if ((Elr & 0xFFF) <= 0xFFC) {
+    if ((Elr < 0xFFFF000000000000ULL) && ((Elr & 0xFFF) <= 0xFFC)) {
       Insn = *(volatile UINT32 *)(UINTN)Elr;
     }
     AsciiSPrint (L2, sizeof (L2), "INS %x", Insn);
@@ -1376,9 +2067,9 @@ ExceptionMarker (
 
     AsciiSPrint (L2, sizeof (L2), "PDB %a TD %x CK %x", mFaultPdb, mFaultTds, mFaultCk);
     DrawText (L2, 8, 1920, 4, Pixel (255, 255, 255));
-    AsciiSPrint (L2, sizeof (L2), "R23 %lx R22 %lx R21 %lx R19 %lx", X23, X22, X21, X19);
-    DrawText (L2, 8, 1950, 4, Pixel (255, 255, 255));
-    if ((Elr & 0xFFF) > 0xF) {
+    AsciiSPrint (L2, sizeof (L2), "R23 %lx R22 %lx R21 %lx R20 %lx R19 %lx", X23, X22, X21, X20, X19);
+    DrawText (L2, 8, 1950, 3, Pixel (255, 255, 255));
+    if ((Elr < 0xFFFF000000000000ULL) && ((Elr & 0xFFF) > 0xF)) {
       Prev0 = *(volatile UINT32 *)(UINTN)(Elr - 16);
       Prev1 = *(volatile UINT32 *)(UINTN)(Elr - 12);
     }
@@ -1396,16 +2087,67 @@ ExceptionMarker (
                  (UINT32)(*(volatile UINT32 *)(UINTN)(UINT64)(UINTN)DrawText),
                  mTextGuard, mIrqGuard);
     DrawText (L2, 8, 2070, 4, Pixel (255, 255, 255));
+    if ((mEbsLr != 0) && ((mEbsLr & 0xFFF) == 0x3C4)) {
+      UINT64  G = (mEbsLr - 0x173C4) + 0x31E520;
+      AsciiSPrint (L2, sizeof (L2), "G0 %lx %lx G1 %lx %lx",
+                   *(volatile UINT64 *)(UINTN)(G + 0x00),
+                   *(volatile UINT64 *)(UINTN)(G + 0x08),
+                   *(volatile UINT64 *)(UINTN)(G + 0x10),
+                   *(volatile UINT64 *)(UINTN)(G + 0x18));
+      DrawText (L2, 8, 2100, 4, Pixel (255, 255, 0));
+      AsciiSPrint (L2, sizeof (L2), "G2 %lx %lx G3 %lx %lx",
+                   *(volatile UINT64 *)(UINTN)(G + 0x20),
+                   *(volatile UINT64 *)(UINTN)(G + 0x28),
+                   *(volatile UINT64 *)(UINTN)(G + 0x30),
+                   *(volatile UINT64 *)(UINTN)(G + 0x38));
+      DrawText (L2, 8, 2130, 4, Pixel (255, 255, 0));
+      AsciiSPrint (L2, sizeof (L2), "G4 %lx %lx G5 %lx %lx",
+                   *(volatile UINT64 *)(UINTN)(G + 0x40),
+                   *(volatile UINT64 *)(UINTN)(G + 0x48),
+                   *(volatile UINT64 *)(UINTN)(G + 0x50),
+                   *(volatile UINT64 *)(UINTN)(G + 0x58));
+      DrawText (L2, 8, 2160, 4, Pixel (255, 255, 0));
+      AsciiSPrint (L2, sizeof (L2), "PB f%x w%x x%x o%lx",
+                   mProbeFlag, mProbeWord, mProbeWord2, mProbeStubOff);
+      DrawText (L2, 8, 2190, 4, Pixel (0, 255, 255));
+      AsciiSPrint (L2, sizeof (L2), "F6 %lx %lx F7 %lx S %lx",
+                   *(volatile UINT64 *)(UINTN)(G + 0x60),
+                   *(volatile UINT64 *)(UINTN)(G + 0x68),
+                   *(volatile UINT64 *)(UINTN)((mEbsLr - 0x173C4) + 0x31F738),
+                   *(volatile UINT64 *)(UINTN)((mEbsLr - 0x173C4) + 0x31F578));
+      DrawText (L2, 8, 2500, 3, Pixel (255, 255, 0));
+      {
+        UINT64  T0 = 0, Tcr = 0, Sctlr = 0;
+        __asm__ __volatile__ ("mrs %0, ttbr0_el1" : "=r" (T0));
+        __asm__ __volatile__ ("mrs %0, tcr_el1"   : "=r" (Tcr));
+        __asm__ __volatile__ ("mrs %0, sctlr_el1" : "=r" (Sctlr));
+        AsciiSPrint (L2, sizeof (L2), "MM T0 %lx TCR %lx SCTLR %lx", T0, Tcr, Sctlr);
+        DrawText (L2, 8, 2220, 4, Pixel (0, 255, 255));
+      }
+      AsciiSPrint (L2, sizeof (L2), "CB %lx %lx", mCapTt[0], mCapTt[1]);
+      DrawText (L2, 8, 2250, 4, Pixel (255, 128, 0));
+      {
+        UINT32  Mi;
+        for (Mi = 0; (Mi < mMmLogN) && (Mi < 8); Mi++) {
+          AsciiSPrint (L2, sizeof (L2), "L%u %x %x ts%u/%u e%u",
+                       Mi, (UINT32)mMmLogT0[Mi], (UINT32)mMmLogT1[Mi],
+                       (UINT32)(mMmLogTcr[Mi] & 0x3F),
+                       (UINT32)((mMmLogTcr[Mi] >> 16) & 0x3F),
+                       (UINT32)((mMmLogTcr[Mi] >> 23) & 1));
+          DrawText (L2, 8, 2280 + Mi * 28, 3, Pixel (128, 255, 128));
+        }
+      }
+    }
   }
-  CleanCache ((UINTN)mFrameBuffer + 1580 * mPitch, (UINTN)600 * mPitch);
+  CleanCache ((UINTN)mFrameBuffer + 1580 * mPitch, (UINTN)1000 * mPitch);
 
   for (;;) {
     __asm__ __volatile__ ("wfi");
   }
 }
 
-STATIC UINT64  mSamples[8];
-STATIC UINTN   mSampleCount;
+STATIC UINT64  mSamples[8] __attribute__((unused));
+STATIC UINTN   mSampleCount __attribute__((unused));
 
 __attribute__ ((naked, used))
 VOID
@@ -1443,8 +2185,23 @@ IrqEntry (
     );
 }
 
+__attribute__((unused)) VOID
+MojitoStage (
+  UINT32  N
+  )
+{
+  CHAR8  L[32];
+  if ((mFrameBuffer == 0) || (mPitch == 0)) {
+    return;
+  }
+  AsciiSPrint (L, sizeof (L), "ST %u", N);
+  DrawText (L, 1400, 2020, 4, Pixel (255, 0, 255));
+  CleanCache ((UINTN)mFrameBuffer + 2020 * mPitch, (UINTN)40 * mPitch);
+}
+
 STATIC
 VOID
+__attribute__ ((unused)) 
 ArmSampleTimer (
   IN UINT64  Seconds100
   )
@@ -1456,14 +2213,22 @@ ArmSampleTimer (
   UINT32  Wak;
 
   // Wake the redistributor and enable Group1 delivery at EL1.
+  MojitoStage (10);
   Wak = *(volatile UINT32 *)(UINTN)(GicrRd + 0x14);
   *(volatile UINT32 *)(UINTN)(GicrRd + 0x14) = Wak & ~2U;
-  while ((*(volatile UINT32 *)(UINTN)(GicrRd + 0x14) & 4U) != 0) {
+  {
+    UINTN Wg = 0;
+    while ((*(volatile UINT32 *)(UINTN)(GicrRd + 0x14) & 4U) != 0) {
+      if (++Wg > 200000) {
+        break;
+      }
+    }
   }
+  MojitoStage (11);
   __asm__ __volatile__ ("msr icc_pmr_el1, %0" :: "r" ((UINT64)0xF0));
   __asm__ __volatile__ ("msr icc_igrpen1_el1, %0" :: "r" ((UINT64)1));
 
-  *(volatile UINT32 *)(UINTN)(Gicr + 0x100)       = (1U << 14) | (1U << 30);
+  *(volatile UINT32 *)(UINTN)(Gicr + 0x100)       = (1U << 30);
   *(volatile UINT8  *)(UINTN)(Gicr + 0x400 + 14)  = 0x00;
 
   __asm__ __volatile__ ("mrs %0, cntfrq_el0" : "=r" (Freq));
@@ -1471,11 +2236,12 @@ ArmSampleTimer (
     Freq = 19200000;
   }
   Ticks = (Freq / 100) * Seconds100;
-  if (Ticks > (Freq / 20)) {
-    Ticks = Freq / 20;
+  if (Ticks > (Freq / 2)) {
+    Ticks = Freq / 2;
   }
   __asm__ __volatile__ ("msr cntp_tval_el0, %0" :: "r" (Ticks));
   __asm__ __volatile__ ("msr cntp_ctl_el0, %0"  :: "r" ((UINT64)1));
+  MojitoStage (12);
 }
 
 __attribute__ ((used, noinline))
@@ -1484,38 +2250,302 @@ IrqHandler (
   VOID
   )
 {
-  UINT64  Elr;
   UINT64  Iar;
-  CHAR8   Line[96];
-
   __asm__ __volatile__ ("mrs %0, icc_iar1_el1" : "=r" (Iar));
-
-  if ((Iar & 0xFFFFFF) < 32) {
-    __asm__ __volatile__ ("mrs %0, elr_el1" : "=r" (Elr));
-    mSamples[mSampleCount & 7] = Elr;
-    mSampleCount++;
-    PaintRect (0, 2250, 1600, 180, 0, 0, 0);
-    AsciiSPrint (Line, sizeof (Line), "H %u I%x ELR %lx", (UINT32)mSampleCount,
-                 (UINT32)(Iar & 0xFFFFFF), Elr);
-    if (mSampleCount <= 2) {
-      CHAR8  Lw[128];
-      UINT32 W0 = 0, W1 = 0, W2 = 0, W3 = 0;
-      if ((Elr & 0xFFF) >= 0x10) {
-        W0 = *(volatile UINT32 *)(UINTN)(Elr - 8);
-        W1 = *(volatile UINT32 *)(UINTN)(Elr - 4);
-        W2 = *(volatile UINT32 *)(UINTN)Elr;
-        W3 = *(volatile UINT32 *)(UINTN)(Elr + 4);
-      }
-      AsciiSPrint (Lw, sizeof (Lw), "E %x %x %x %x", W0, W1, W2, W3);
-      DrawText (Lw, 8, 2180, 4, Pixel (255, 128, 0));
-      CleanCache ((UINTN)mFrameBuffer + 2180 * mPitch, (UINTN)40 * mPitch);
-    }
-    DrawText (Line, 8, 2270, 4, Pixel (255, 255, 255));
-    CleanCache ((UINTN)mFrameBuffer + 2250 * mPitch, (UINTN)200 * mPitch);
-    ArmSampleTimer (15);          // 0.15 s between samples
+  if ((Iar & 0xFFFFFF) < 1020) {
+    __asm__ __volatile__ ("msr icc_eoir1_el1, %0" :: "r" (Iar));
   }
+}
 
-  __asm__ __volatile__ ("msr icc_eoir1_el1, %0" :: "r" (Iar));
+// Switch TTBR0/TTBR1/TCR/SCTLR ourselves (same sequence as the loader's own
+// helper).  Args: x0 = TTBR0, x1 = TTBR1, x2 = TCR, x3 = SCTLR.
+__attribute__((naked, used)) VOID
+LocalSwitch (
+  UINT64  Ttbr0,
+  UINT64  Ttbr1,
+  UINT64  Tcr,
+  UINT64  Sctlr,
+  UINT64  Mair
+  )
+{
+  __asm__ __volatile__ (
+    "msr daifset, #2\n"
+    "mrs x5, sctlr_el1\n"
+    "mov x6, #0x1005\n"
+    "bic x5, x5, x6\n"
+    "and x5, x5, #0xfffffffffffffff8\n"
+    "and x5, x5, #0xfffffffffffffffe\n"
+    "and x5, x5, #0xffffffffffffefff\n"
+    "and x5, x5, #0xfffffffffffffffb\n"
+    "msr sctlr_el1, x5\n"
+    "dsb sy\n"
+    "isb\n"
+    "msr ttbr0_el1, x0\n"
+    "isb\n"
+    "msr ttbr1_el1, x1\n"
+    "isb\n"
+    "msr mair_el1, x4\n"
+    "isb\n"
+    "msr tcr_el1, x2\n"
+    "isb\n"
+    "tlbi vmalle1\n"
+    "dsb sy\n"
+    "isb\n"
+    "msr sctlr_el1, x3\n"
+    "dsb sy\n"
+    "isb\n"
+    "ret\n"
+    );
+}
+
+STATIC __attribute__((unused)) UINT64 AtS1E1 (UINT64 Va) {
+  UINT64 Par;
+  __asm__ __volatile__ ("at s1e1r, %1\n isb\n mrs %0, par_el1" : "=r"(Par) : "r"(Va));
+  return Par;
+}
+
+STATIC UINT64 FindImageBase (UINT64 Lr) {
+  UINT64  P;
+  for (P = Lr & ~0xFFFULL; P > 0x100000ULL; P -= 0x1000) {
+    if (*(volatile UINT16 *)(UINTN)P == 0x5A4D) {
+      UINT32  Lf = *(volatile UINT32 *)(UINTN)(P + 0x3C);
+      UINT32  SoI;
+      if ((Lf < 0x40) || (Lf > 0x1000)) {
+        continue;
+      }
+      if (*(volatile UINT32 *)(UINTN)(P + Lf) != 0x00004550U) {
+        continue;
+      }
+      SoI = *(volatile UINT32 *)(UINTN)(P + Lf + 24 + 56);
+      if ((SoI < 0x20000) || (SoI > 0x800000)) {
+        continue;
+      }
+      if ((Lr >= P) && (Lr < P + SoI)) {
+        return P;
+      }
+    }
+    if (Lr - P > 0x800000ULL) {
+      break;
+    }
+  }
+  return 0;
+}
+
+
+// Register-only page-table probe: switch to (t0,t1,tcr,sct,mair), run
+// AT S1E1R on x5, switch back to the saved firmware context, return PAR.
+__attribute__((naked, used)) UINT64
+ProbeD (
+  UINT64  T0, UINT64 T1, UINT64 Tcr, UINT64 Sct, UINT64 Mair, UINT64 Va
+  )
+{
+  __asm__ __volatile__ (
+    "mrs x9,  ttbr0_el1\n"
+    "mrs x10, ttbr1_el1\n"
+    "mrs x11, tcr_el1\n"
+    "mrs x12, mair_el1\n"
+    "mrs x13, sctlr_el1\n"
+    "stp x19, x20, [sp, #-48]!\n"
+    "stp x21, x22, [sp, #16]\n"
+    "str x23, [sp, #32]\n"
+    "mov x19, x0\n"
+    "mov x20, x1\n"
+    "mov x21, x2\n"
+    "mov x22, x3\n"
+    "mov x23, x4\n"
+    "mrs x14, sctlr_el1\n"
+    "mov x15, #0x1005\n"
+    "bic x14, x14, x15\n"
+    "and x14, x14, #0xfffffffffffffff8\n"
+    "and x14, x14, #0xfffffffffffffffe\n"
+    "and x14, x14, #0xffffffffffffefff\n"
+    "and x14, x14, #0xfffffffffffffffb\n"
+    "msr sctlr_el1, x14\n"
+    "dsb sy\n"
+    "isb\n"
+    "msr ttbr0_el1, x19\n"
+    "isb\n"
+    "msr ttbr1_el1, x20\n"
+    "isb\n"
+    "msr mair_el1, x23\n"
+    "isb\n"
+    "msr tcr_el1, x21\n"
+    "isb\n"
+    "tlbi vmalle1\n"
+    "dsb sy\n"
+    "isb\n"
+    "msr sctlr_el1, x22\n"
+    "dsb sy\n"
+    "isb\n"
+    "at s1e1r, x5\n"
+    "isb\n"
+    "mrs x16, par_el1\n"
+    "mrs x14, sctlr_el1\n"
+    "mov x15, #0x1005\n"
+    "bic x14, x14, x15\n"
+    "and x14, x14, #0xfffffffffffffff8\n"
+    "and x14, x14, #0xfffffffffffffffe\n"
+    "and x14, x14, #0xffffffffffffefff\n"
+    "and x14, x14, #0xfffffffffffffffb\n"
+    "msr sctlr_el1, x14\n"
+    "dsb sy\n"
+    "isb\n"
+    "msr ttbr0_el1, x9\n"
+    "isb\n"
+    "msr ttbr1_el1, x10\n"
+    "isb\n"
+    "msr mair_el1, x12\n"
+    "isb\n"
+    "msr tcr_el1, x11\n"
+    "isb\n"
+    "tlbi vmalle1\n"
+    "dsb sy\n"
+    "isb\n"
+    "msr sctlr_el1, x13\n"
+    "dsb sy\n"
+    "isb\n"
+    "mov x0, x16\n"
+    "ldp x21, x22, [sp, #16]\n"
+    "ldr x23, [sp, #32]\n"
+    "ldp x19, x20, [sp], #48\n"
+    "ret\n"
+    );
+}
+
+STATIC VOID TryInstallSwitchTrap (UINT64 Lr) {
+  UINT64  Base, Site, Pad, P, Ret, Data, D;
+  UINT32  Lfanew, SoI;
+  UINT32  *T;
+  UINTN   N = 0;
+  INT64   Bdisp;
+
+  if (mSwPatched) {
+    return;
+  }
+  Base = FindImageBase (Lr);
+  if (Base == 0) {
+    return;
+  }
+  Site = Base + 0x173A4;
+  if (*(volatile UINT32 *)(UINTN)Site != 0x9400B65FU) {   // bl 0x44D20
+    return;
+  }
+  Lfanew = *(volatile UINT32 *)(UINTN)(Base + 0x3C);
+  if ((Lfanew < 0x40) || (Lfanew > 0x1000)) {
+    return;
+  }
+  SoI = *(volatile UINT32 *)(UINTN)(Base + Lfanew + 24 + 56);
+  if ((SoI < 0x20000) || (SoI > 0x800000)) {
+    return;
+  }
+  Pad = 0;
+  for (P = Base + 0x2000; P + 0x80 < Base + SoI; P += 16) {
+    UINTN  I;
+    for (I = 0; I < 0x80; I++) {
+      if (*(volatile UINT8 *)(UINTN)(P + I) != 0) {
+        break;
+      }
+    }
+    if (I == 0x80) {
+      Pad = P;
+      break;
+    }
+  }
+  if (Pad == 0) {
+    return;
+  }
+  Ret  = Base + 0x173A8;
+  Data = (UINT64)(UINTN)mSwCap;
+  T = (UINT32 *)(UINTN)Pad;
+  T[N++] = 0xA9BC53F3U;                       // stp x19, x20, [sp, #-64]!
+  T[N++] = 0xA9015BF5U;                       // stp x21, x22, [sp, #16]
+  T[N++] = 0xD5382013U;                       // mrs x19, ttbr0_el1
+  T[N++] = 0xD5382034U;                       // mrs x20, ttbr1_el1
+  T[N++] = 0xD5382055U;                       // mrs x21, tcr_el1
+  T[N++] = 0xD538A216U;                       // mrs x22, mair_el1
+  Bdisp = ((INT64)(Base + 0x44D20) - (INT64)(Pad + N * 4)) >> 2;
+  T[N++] = 0x94000000U | ((UINT32)Bdisp & 0x3FFFFFFU);   // bl 0x44D20
+  T[N++] = EncMovz (9, (UINT32)(Data & 0xFFFF), 0);
+  T[N++] = EncMovk (9, (UINT32)((Data >> 16) & 0xFFFF), 1);
+  T[N++] = EncMovk (9, (UINT32)((Data >> 32) & 0xFFFF), 2);
+  T[N++] = EncMovk (9, (UINT32)((Data >> 48) & 0xFFFF), 3);
+  T[N++] = 0xF9000133U;                       // str x19, [x9]
+  T[N++] = 0xF9000534U;                       // str x20, [x9, #8]
+  T[N++] = 0xF9000935U;                       // str x21, [x9, #16]
+  T[N++] = 0xF9000D36U;                       // str x22, [x9, #24]
+  T[N++] = 0x5280002AU;                       // mov w10, #1
+  T[N++] = 0xB900212AU;                       // str w10, [x9, #32]
+  T[N++] = 0xA9415BF5U;                       // ldp x21, x22, [sp, #16]
+  T[N++] = 0xA8C453F3U;                       // ldp x19, x20, [sp], #64
+  T[N++] = EncMovz (16, (UINT32)(Ret & 0xFFFF), 0);
+  T[N++] = EncMovk (16, (UINT32)((Ret >> 16) & 0xFFFF), 1);
+  T[N++] = EncMovk (16, (UINT32)((Ret >> 32) & 0xFFFF), 2);
+  T[N++] = EncMovk (16, (UINT32)((Ret >> 48) & 0xFFFF), 3);
+  T[N++] = 0xD61F0200U;                       // br x16
+  CleanCache (Pad, N * 4);
+  InvalidateInstructionCacheRange ((VOID *)(UINTN)Pad, N * 4);
+  D = (UINT64)((INT64)Pad - (INT64)Site) >> 2;
+  *(volatile UINT32 *)(UINTN)Site = 0x14000000U | ((UINT32)D & 0x3FFFFFFU);
+  CleanCache (Site, 4);
+  InvalidateInstructionCacheRange ((VOID *)(UINTN)Site, 4);
+  mSwitchBase = Base;
+  mSwPatched = 1;
+}
+
+STATIC VOID LogMmSnapshot (VOID) {
+  UINT64  T0, T1, Tcr;
+
+  __asm__ __volatile__ ("mrs %0, ttbr0_el1" : "=r" (T0));
+  __asm__ __volatile__ ("mrs %0, ttbr1_el1" : "=r" (T1));
+  __asm__ __volatile__ ("mrs %0, tcr_el1"   : "=r" (Tcr));
+  if ((mApN == 0) || (mApT0[mApN - 1] != T0) || (mApT1[mApN - 1] != T1) ||
+      (mApTcr[mApN - 1] != Tcr)) {
+    if (mApN < 8) {
+      mApT0[mApN]  = T0;
+      mApT1[mApN]  = T1;
+      mApTcr[mApN] = Tcr;
+      mApN++;
+    }
+  }
+}
+
+STATIC
+EFI_STATUS
+EFIAPI
+HookAllocatePages (
+  IN EFI_ALLOCATE_TYPE     Type,
+  IN EFI_MEMORY_TYPE       MemoryType,
+  IN UINTN                 Pages,
+  IN OUT EFI_PHYSICAL_ADDRESS  *Memory
+  )
+{
+  TryInstallSwitchTrap ((UINT64)(UINTN)__builtin_return_address (0));
+  LogMmSnapshot ();
+  if (mOriginalAllocatePages == NULL) {
+    return EFI_UNSUPPORTED;
+  }
+  return mOriginalAllocatePages (Type, MemoryType, Pages, Memory);
+}
+
+STATIC EFI_GET_MEMORY_MAP mOriginalGetMemoryMap;
+
+STATIC
+EFI_STATUS
+EFIAPI
+HookGetMemoryMap (
+  IN OUT UINTN                  *MemoryMapSize,
+  IN OUT EFI_MEMORY_DESCRIPTOR  *MemoryMap,
+  OUT    UINTN                  *MapKey,
+  IN OUT UINTN                  *DescriptorSize,
+  OUT    UINT32                 *DescriptorVersion
+  )
+{
+  LogMmSnapshot ();
+  if (mOriginalGetMemoryMap == NULL) {
+    return EFI_UNSUPPORTED;
+  }
+  return mOriginalGetMemoryMap (MemoryMapSize, MemoryMap, MapKey,
+                                DescriptorSize, DescriptorVersion);
 }
 
 STATIC
@@ -1551,33 +2581,45 @@ InstallExceptionMarker (
 {
   UINT64  Vbar;
   UINT64  Handler = (UINT64)(UINTN)ExceptionMarker;
-  UINT32  Code[5];
+  UINT64  StackTop = (UINT64)(UINTN)(mExcStack + sizeof (mExcStack));
+  UINT32  Code[10];
   UINTN   Pull;
-  UINT32  *Sync;
-  UINT32  *Serr;
+  UINTN   Si;
+  UINT32  *Slots[4];
 
   __asm__ __volatile__ ("mrs %0, vbar_el1" : "=r" (Vbar));
   if (Vbar == 0) {
     return;
   }
 
-  Code[0] = 0xD2800000U | ((UINT32)(Handler & 0xFFFF) << 5) | 16;
-  Code[1] = 0xF2A00000U | ((UINT32)((Handler >> 16) & 0xFFFF) << 5) | 16;
-  Code[2] = 0xF2C00000U | ((UINT32)((Handler >> 32) & 0xFFFF) << 5) | 16;
-  Code[3] = 0xF2E00000U | ((UINT32)((Handler >> 48) & 0xFFFF) << 5) | 16;
-  Code[4] = 0xD61F0200U;    // br x16
+  // Switch to our own driver stack first: a fault after winload's 0x1080
+  // trampoline runs on the loader-VA stack S (0xFFFFF8xx...), which is
+  // unmapped once the handler switches back to the firmware world.
+  Code[0] = 0xD2800000U | ((UINT32)(StackTop & 0xFFFF) << 5) | 17;
+  Code[1] = 0xF2A00000U | ((UINT32)((StackTop >> 16) & 0xFFFF) << 5) | 17;
+  Code[2] = 0xF2C00000U | ((UINT32)((StackTop >> 32) & 0xFFFF) << 5) | 17;
+  Code[3] = 0xF2E00000U | ((UINT32)((StackTop >> 48) & 0xFFFF) << 5) | 17;
+  Code[4] = 0x9100023FU;    // mov sp, x17
+  Code[5] = 0xD2800000U | ((UINT32)(Handler & 0xFFFF) << 5) | 16;
+  Code[6] = 0xF2A00000U | ((UINT32)((Handler >> 16) & 0xFFFF) << 5) | 16;
+  Code[7] = 0xF2C00000U | ((UINT32)((Handler >> 32) & 0xFFFF) << 5) | 16;
+  Code[8] = 0xF2E00000U | ((UINT32)((Handler >> 48) & 0xFFFF) << 5) | 16;
+  Code[9] = 0xD61F0200U;    // br x16
 
-  Sync = (UINT32 *)(UINTN)(Vbar + 0x200);
-  Serr = (UINT32 *)(UINTN)(Vbar + 0x380);
+  // Cover both SP0 and SPx sync/SError vectors: ntoskrnl switches to
+  // SP_EL0 (spsel=0) at 0x14050919c before our checkpoints.
+  Slots[0] = (UINT32 *)(UINTN)(Vbar + 0x000);
+  Slots[1] = (UINT32 *)(UINTN)(Vbar + 0x180);
+  Slots[2] = (UINT32 *)(UINTN)(Vbar + 0x200);
+  Slots[3] = (UINT32 *)(UINTN)(Vbar + 0x380);
   mVbar = Vbar;
-  for (Pull = 0; Pull < 5; Pull++) {
-    Sync[Pull] = Code[Pull];
-    Serr[Pull] = Code[Pull];
+  for (Si = 0; Si < 4; Si++) {
+    for (Pull = 0; Pull < 10; Pull++) {
+      Slots[Si][Pull] = Code[Pull];
+    }
+    CleanCache ((UINTN)Slots[Si], 64);
+    InvalidateInstructionCacheRange ((VOID *)(UINTN)Slots[Si], 64);
   }
-  CleanCache ((UINTN)Sync, 32);
-  CleanCache ((UINTN)Serr, 32);
-  InvalidateInstructionCacheRange ((VOID *)(UINTN)Sync, 32);
-  InvalidateInstructionCacheRange ((VOID *)(UINTN)Serr, 32);
   DEBUG ((DEBUG_WARN, "MJT_EXCVEC vbar=%lx handler=%lx\n", Vbar, Handler));
 }
 
@@ -1593,11 +2635,43 @@ EbsMarkerEntry (
   EFI_EVENT                     Event;
 
   InstallExceptionMarker ();
+  {
+    UINT64  T0, T1, Tcr;
+    __asm__ __volatile__ ("mrs %0, ttbr0_el1" : "=r" (T0));
+    __asm__ __volatile__ ("mrs %0, ttbr1_el1" : "=r" (T1));
+    __asm__ __volatile__ ("mrs %0, tcr_el1"   : "=r" (Tcr));
+    mMmLogTcr[0] = Tcr;
+    mMmLogT0[0]  = T0;
+    mMmLogT1[0]  = T1;
+    mMmLogN      = 1;
+    mMmLogCount  = 1;
+    mMmLastTcr   = Tcr;
+    mMmLastT0    = T0;
+    mMmLastT1    = T1;
+  }
   mTextGuard = *(volatile UINT32 *)(UINTN)(UINT64)(UINTN)DrawText;
   mIrqGuard  = *(volatile UINT32 *)(UINTN)(UINT64)(UINTN)IrqEntry;
   CopyMem (mIrqEntryBackup, (VOID *)(UINTN)IrqEntry, sizeof (mIrqEntryBackup));
 
+  {
+    EFI_EVENT  LateEvent2;
+    gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, ExitLateNotify, NULL,
+                        &gEfiEventExitBootServicesGuid, &LateEvent2);
+  }
+
   mOriginalStartImage = gBS->StartImage;
+  mOriginalAllocatePages = gBS->AllocatePages;
+  if (mOriginalAllocatePages != NULL) {
+    gBS->AllocatePages = HookAllocatePages;
+    gBS->Hdr.CRC32 = 0;
+    gBS->CalculateCrc32 ((UINT8 *)gBS, sizeof (EFI_BOOT_SERVICES), &gBS->Hdr.CRC32);
+  }
+  mOriginalGetMemoryMap = gBS->GetMemoryMap;
+  if (mOriginalGetMemoryMap != NULL) {
+    gBS->GetMemoryMap = HookGetMemoryMap;
+    gBS->Hdr.CRC32 = 0;
+    gBS->CalculateCrc32 ((UINT8 *)gBS, sizeof (EFI_BOOT_SERVICES), &gBS->Hdr.CRC32);
+  }
 
   mOriginalExitBootServices = gBS->ExitBootServices;
   if (mOriginalExitBootServices != NULL) {
@@ -1631,6 +2705,14 @@ EbsMarkerEntry (
   mPitch       = Gop->Mode->Info->PixelsPerScanLine * 4;
   mWidth       = Gop->Mode->Info->HorizontalResolution;
   mHeight      = Gop->Mode->Info->VerticalResolution;
+
+  {
+    EFI_EVENT  MmTimer;
+    mMmEvtStatus = (UINT64)(UINTN)gBS->CreateEvent (EVT_TIMER, TPL_CALLBACK, MmLogNotify, NULL, &MmTimer);
+    if (!EFI_ERROR ((EFI_STATUS)mMmEvtStatus)) {
+      mMmSetStatus = (UINT64)(UINTN)gBS->SetTimer (MmTimer, TimerPeriodic, (UINT64)10 * 1000 * 10);   // 10 ms
+    }
+  }
 
   Status = gBS->CreateEventEx (
                   EVT_NOTIFY_SIGNAL,

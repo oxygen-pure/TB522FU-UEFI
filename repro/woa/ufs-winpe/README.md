@@ -1,0 +1,176 @@
+# WinPE 内部 UFS 存储驱动 bring-up（2026-12-15，进行中）
+
+**状态：尚未打通**。本目录记录 WOA 线当前卡点（让 WinPE / Windows 安装程序
+识别内部 UFS）的实测结论、诊断工具与当前源码快照，便于继续复现定位。完整
+进度与时间线见 [`docs/WOA-进展.md`](../../../docs/WOA-进展.md) 和
+[`repro/uefi/stages/woa-acpi177-ufs-acpi.md`](../../uefi/stages/woa-acpi177-ufs-acpi.md)。
+
+## 当前目标与结论摘要
+
+目标：在 acpi177 固件（DSDT 带 ACPI `UFS0`，`_HID="MJT8750"`）下，让自研
+Storport miniport `mojito_ufs`（源码源自 `haotianufs`/Windows 11 ARM64
+`storufs.sys` 的适配版）绑定 ACPI 设备，暴露 `\\.\PhysicalDrive0`。
+
+已经实机验证的结论：
+
+1. **SWD 软件设备不可用**：用 `SwDeviceCreate` 创建 `SWD\SWD\MJT8750`
+   （或 `QCOM24A5`），INF 可安装、服务 `mojito_ufs` / inbox `storufs` 都能
+   绑定，但 Storport AddDevice 失败：
+   - `prob=31`（`CM_PROB_FAILED_ADD`）
+   - `ProbStatus=0xC000000E`（`STATUS_NO_SUCH_DEVICE`）
+   - 自研驱动与 inbox `storufs` 结果相同 → Storport miniport 需要真实总线
+     （ACPI）设备。
+2. **inbox `storufs` 自动绑定 `ACPI\QCOM24A5` 会卡死启动**：acpi176 用
+   `_HID="QCOM24A5"` 时，WinPE 启动阶段 inbox 驱动自动尝试初始化 UFS，
+   实机表现为徽标下转圈不停。因此 acpi177 改用 `_HID="MJT8750"`，不匹配
+   inbox，由 helper 显式安装/启动我们的驱动。
+3. **ACPI 设备枚举成功**（acpi177）：
+   - `found=ACPI\MJT8750\0`，`hwid=ACPI\MJT8750`
+   - 安装前 `prob=28`（`CM_PROB_FAILED_INSTALL`），
+     `ProbStatus=0xC0000490`（`STATUS_PNP_NO_COMPAT_DRIVERS`）
+   - `PD0 err=2`（`ERROR_FILE_NOT_FOUND`），`len=0`
+4. **INF 安装与服务键落地**：
+   - `SetupCopyOEMInfW` 返回 1
+   - `Services\mojito_ufs` 存在（`SvcReg rc=0` / `svcKey rc=0`）
+   - `ImagePath` 为 `REG_EXPAND_SZ`（工具显示 `type2`）
+   - `Start=0`（boot start）、`sys file sz=0x6218`
+5. **卡点：PnP 启动设备时挂起/冻结**
+   - `UpdateDriverForPlugAndPlayDevicesW` 在
+     `SetupAPI: Install Device: Starting device ACPI\MJT8750\0` 处不返回
+     （8 秒后 install thread `done=0`）。
+   - ufs11 版本（DriverEntry 里 Entry 之后调用过 `UfsFbMark(1)` 映射
+     framebuffer，再 `StorPortInitialize`）post-probe 显示：`Entry=1`、
+     `InitStatus` 缺失；说明 `DriverEntry` 已开始执行但没走到写
+     `InitStatus`。当时 helper 还能显示 box，说明系统未完全冻结。
+   - ufs12 去掉所有 framebuffer 映射调用、加 `Stage=1/2` 后，**post-probe
+     完全不出现**（系统在 pre 框消失后硬卡死）。因此 `UfsFbMark(1)` 的
+     `MmMapIoSpaceEx` 在 DriverEntry/设备启动上下文里会把 DriverEntry 挡在
+     Entry 之后（系统仍可运行 helper）；去掉它之后驱动继续前进并触发冻结。
+   - ufs13 当前判别实验：`HwFindAdapter` 入口只写 `FaStep=0x99` 就返回
+     `SP_RETURN_BAD_CONFIG`，不碰 `ConfigInfo`、不调
+     `StorPortGetDeviceBase`/`StorPortGetUncachedExtension`、不读 UFS MMIO、
+     不运行 `HwInitialize`。用于区分：
+     - 若 post-probe 出现 `Entry=1 Stage=2 InitStatus=0 FaStep=153` →
+       `StorPortInitialize`/AddDevice/StartDevice 正常，冻结点在
+       FindAdapter 后半段或 HwInitialize（优先怀疑首次 MMIO 读）；
+     - 若仍无 post-probe → 冻结在 `StorPortInitialize`/AddDevice/
+       StartDevice 本身，与 UFS MMIO 无关。
+6. **UEFI 侧 UFS 交接事实**（供后续参考）：`PianoUfsReadOnlyDma.c` 的
+   `PianoUfsExitBoot` 调用 `HaltService()`（`Quiesce()` 停 legacy 队列、
+   清 `IE=0`），并保留 DMA/SMMU 映射与时钟（`PianoUfsRetainClocks()`）；
+   没有关闭 HCE/掉时钟。驱动 `HwInitialize` 预期 HCE=1 并重新配置队列。
+
+## 诊断 helper（`src/mjt_init.c`，WinPE Setup CmdLine）
+
+当前快照是叠加了 UFS 诊断弹框的 WinPE helper（基于 touch 里程碑的
+`mjt_init.c`），流程：
+
+1. `RunDiag()`：加自签证书到 ROOT/TrustedPublisher/TestSignRoot，启动
+   `mojito_touch`。
+2. 弹 `mjt UFS stage1 (auto close 5s)`：证明 WinPE 用户态/helper 已运行。
+3. `EnumerateUfsDevice`/`QueryUfsDevState`/`QueryUfsServiceState`，弹
+   `mjt UFS pre (auto close 8s)`：显示 `prob/ProbStatus/svc/state/PD0/
+   found/hwid/copy`。
+4. `SetupCopyOEMInfW` 后，后台线程调用
+   `UpdateDriverForPlugAndPlayDevicesW(..., L"ACPI\\MJT8750", ...)`；主线程
+   等待 8 秒（**不调用 SetupDi/CM API**，避免被 PnP 锁阻塞），直接读
+   `Services\mojito_ufs\Status` 注册表并弹 `mjt UFS post-probe (auto close
+   20s)`：显示 `install thread done/ret/err`、`svcKey/Img/Start`、驱动文件
+   大小、`UfsReg rc` 与驱动写入的 `Entry/Stage/InitStatus/FaStep/FaNb/
+   FaBus/FaMmio/FaMapBus/HwStep/HwErr/CAP/VER/HCS/HCE/MCFG/Blocks`。
+   若 `g_instDone` 非 0 才再调用 QueryUfsDevState/Service 刷新最终状态。
+5. 弹框自动关闭后 `CreateProcessW(X:\sources\setup.exe)` 启动 Setup。
+
+注册表状态由驱动 `UfsRegDword()` 写入
+`HKLM\SYSTEM\CurrentControlSet\Services\mojito_ufs\Status`（RtlWriteRegistryValue，
+`RTL_REGISTRY_SERVICES`）。
+
+## 驱动源码（`src/`，WIP 快照）
+
+- `mojito_ufs.c/.h`：从 `haotianufs` 适配的 Storport miniport（SM8750 UFS
+  HCI 轮询/queue 实现、诊断注册表值、`PORT_CONFIGURATION_INFORMATION` /
+  `HW_INITIALIZATION_DATA` / `SCSI_REQUEST_BLOCK` 布局静态断言）。
+  **本快照对应 ufs12 全量实现**（DriverEntry 有 `Entry=1, Stage=1/2`、
+  无 FbMark 调用；HwFindAdapter 完整流程 + FaStep 标记；HwInitialize 带
+  HwStep/HwErr/CAP/VER/HCS/HCE/MCFG 标记）。ufs13 判别实验的改动是在
+  `HaotianUfsFindAdapter` 开头写 `FaStep=0x99` 后立即
+  `return SP_RETURN_BAD_CONFIG`（其余保留不可达代码）。
+- `mojito_ufs.inf`：`Class=SCSIAdapter`、`StartType=0`、
+  `LoadOrderGroup=SCSI Miniport`，匹配 `ACPI\MJT8750` 与
+  `ACPI\QCOM24A5`；`PnpInterface` 键同 haotianufs。
+- `ntoskrnl.def` / `storport.def`：给 `llvm-dlltool` 生成 import lib；
+  驱动 import `StorPortInitialize/GetDeviceBase/GetUncachedExtension/
+  GetPhysicalAddress/GetVirtualAddress/GetScatterGatherList/StallExecution/
+  Notification`、`RtlCreateRegistryKey/RtlWriteRegistryValue/DbgPrintEx`。
+- `make_cat.py`：自签 catalog 生成（与 touch 里程碑同一套自签测试证书，
+  私钥不入库）。
+- `mjt_init.c`：诊断 helper 源码快照（内嵌公钥测试证书；实际构建见
+  [`repro/woa/touch-winpe/README.md`](../touch-winpe/README.md) 的 SDK/证书
+  流程）。
+
+## 构建（作者机验证命令，WIP）
+
+```bash
+# 驱动（需 WDK/SDK 头/库来自 touch-winpe 的 setup_sdk.sh）
+BIN=/path/to/clang-r530567/bin
+cd repro/woa/ufs-winpe
+$BIN/llvm-dlltool -m arm64 -d src/ntoskrnl.def -l /tmp/ntoskrnl.lib
+# storport.lib 由 storport.def 生成（需要 WDK storport.h 符号表；作者机沿用已有 build/storport.lib）
+$BIN/clang-19 --target=aarch64-pc-windows-msvc -O2 -Wall -Wextra \
+  -Wno-unused-function -ffreestanding -fno-builtin -fno-stack-protector \
+  -funwind-tables -mno-outline-atomics -fshort-wchar \
+  -c src/mojito_ufs.c -o /tmp/mojito_ufs.obj
+$BIN/lld-link /OUT:/tmp/mojito_ufs.sys /SUBSYSTEM:NATIVE,10.0 /DRIVER \
+  /ENTRY:DriverEntry /NODEFAULTLIB /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT \
+  /TSAWARE:NO /FIXED:NO /RELEASE /tmp/mojito_ufs.obj \
+  /tmp/storport.lib /tmp/ntoskrnl.lib
+# 用自签证书签名 .sys（osslsigncode），再用 src/make_cat.py 生成 .cat
+# helper mjt_init.exe：clang --target=aarch64-pc-windows-msvc 构建后
+# lld-link /subsystem:windows /entry:mainCRTStartup /nodefaultlib /dynamicbase
+#   /include:g_anchor /machine:arm64，链接 kernel32/AdvAPI32/Crypt32/User32/
+#   ntdll/swdevice/SetupAPI/newdev/cfgmgr32。
+```
+
+WIM 组装（基线 `boot_winpe_touch_setup.wim`）：
+
+```bash
+cp boot_winpe_touch_setup.wim boot_winpe_touch_ufsN.wim
+wimlib-imagex update boot_winpe_touch_ufsN.wim 2 <<'EOF'
+add /path/to/mjt_init.exe /Windows/System32/mjt_init.exe
+add /path/to/mojito_ufs.inf /Windows/System32/drivers/mojito_ufs/mojito_ufs.inf
+add /path/to/mojito_ufs.cat /Windows/System32/drivers/mojito_ufs/mojito_ufs.cat
+add /path/to/mojito_ufs.sys /Windows/System32/drivers/mojito_ufs/mojito_ufs.sys
+add /path/to/mojito_ufs.sys /Windows/System32/drivers/mojito_ufs.sys
+EOF
+# 再按 touch-winpe 的 fat32_ext.py 替换 ESP 的 /sources/boot.wim
+```
+
+## 实机指纹（2026-12-15）
+
+| 产物 | sha256 |
+|---|---|
+| acpi177 FD | `8ad538f2921711d7b0dc6a1e3c6c47dc0caba973f19bf9466b5c2f9589602d6f` |
+| acpi177 合体 BOOT（seq=177,target=1） | `af0195c507844df87fe800a28ed63879d2d2ef3bc87b1eea4ee9fe7df3453f20` |
+| ufs12 ESP（无 post-probe，系统冻结） | `ff9ea6bdf52b8e3f6f27331c534d7183b03a31224ff2a56f2ff855d1781c7dea` |
+| ufs13 ESP（HwFindAdapter 早返回判别实验） | `45c772a262895ddfb4720e586e598e978e263fa181ef75ef5a24f2390dae41c6` |
+
+注：ufs10/ufs11 等中间镜像与日志在作者机 `private/woa/`（不入库）；
+`esp_touch_ufs13.img` 的结果在本文写作时待实机回报，结果会先回写
+`docs/WOA-进展.md` 与本节。
+
+## 下一步
+
+1. 根据 ufs13 的 post-probe 结果继续二分：
+   - 若有 post-probe：逐步在 HwFindAdapter 恢复 `StorPortGetDeviceBase` /
+     `StorPortGetUncachedExtension` / 返回 FOUND，再定位
+     `HwInitialize` 首次 MMIO 读或队列初始化冻结点；
+   - 若无 post-probe：问题在 `StorPortInitialize`/AddDevice/StartDevice/
+     PnP 配置，需要比较 ACPI `_CRS`/资源分配与 haotian 的已知可用配置。
+2. 驱动成功启动并暴露 `PhysicalDrive0` 后：
+   - 处理 UFS SMMU/IORT（之前 UEFI 保留的 SMMU 域可能影响 DMA）；
+   - 让 Windows Setup 识别磁盘并规划安装分区（注意现有 Android/Fedora
+     数据与双启动边界）；
+   - 之后再补正式触摸 HID、键盘、GPU/显示/电源等驱动。
+3. 需要注意：帧缓冲标记（`MmMapIoSpaceEx`）在 DriverEntry/PnP 启动上下文
+   中会阻塞 DriverEntry（见 ufs11 现象）；若需要驱动内屏幕标记，应改为由
+   独立 worker 线程或在驱动已完成后执行，或继续用 helper 读取注册表弹框。

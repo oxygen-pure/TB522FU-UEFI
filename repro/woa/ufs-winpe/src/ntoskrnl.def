@@ -1,0 +1,7 @@
+LIBRARY ntoskrnl.exe
+EXPORTS
+DbgPrintEx
+RtlCreateRegistryKey
+RtlWriteRegistryValue
+MmMapIoSpaceEx
+MmUnmapIoSpace

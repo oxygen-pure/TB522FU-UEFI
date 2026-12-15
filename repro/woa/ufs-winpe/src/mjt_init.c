@@ -1,0 +1,1397 @@
+// SPDX-License-Identifier: GPL-2.0
+// WinPE init helper: add the mojito_touch test certificate to the local machine
+// trust stores and start the demand-start mojito_touch kernel service.
+// Runs from HKLM\SYSTEM\Setup\CmdLine instead of setup.exe; shows a diagnostic
+// message box, then launches the real X:\sources\setup.exe and stays alive.
+typedef unsigned long DWORD;
+typedef unsigned long long ULONGLONG;
+typedef unsigned short WORD;
+typedef int BOOL;
+typedef unsigned char BYTE;
+typedef unsigned short wchar_t;
+typedef const wchar_t *LPCWSTR;
+typedef const char *LPCSTR;
+typedef void *HANDLE;
+typedef void *HCERTSTORE;
+typedef void *SC_HANDLE;
+#define FALSE 0
+#define TRUE 1
+#define UFS_TEST_INBOX 0
+#define UFS_TEST_ACPI 1
+
+typedef struct {
+  DWORD dwServiceType;
+  DWORD dwCurrentState;
+  DWORD dwControlsAccepted;
+  DWORD dwWin32ExitCode;
+  DWORD dwServiceSpecificExitCode;
+  DWORD dwCheckPoint;
+  DWORD dwWaitHint;
+} SERVICE_STATUS;
+
+typedef struct {
+  DWORD cb;
+  DWORD pad0;
+  wchar_t *lpReserved;
+  wchar_t *lpDesktop;
+  wchar_t *lpTitle;
+  DWORD dwX, dwY, dwXSize, dwYSize;
+  DWORD dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+  WORD wShowWindow, cbReserved2;
+  DWORD pad1;
+  BYTE *lpReserved2;
+  HANDLE hStdInput, hStdOutput, hStdError;
+} STARTUPINFOW;
+
+typedef struct {
+  HANDLE hProcess;
+  HANDLE hThread;
+  DWORD dwProcessId;
+  DWORD dwThreadId;
+} PROCESS_INFORMATION;
+
+typedef struct {
+  DWORD Length;
+  DWORD CodeIntegrityOptions;
+} SYSTEM_CODEINTEGRITY_INFORMATION;
+
+#pragma pack(push, 1)
+typedef struct {
+  BYTE Id;
+  BYTE Reserved;
+  WORD X;
+  WORD Y;
+  WORD W;
+} MOJITO_TOUCH_SLOT;
+
+typedef struct {
+  DWORD Count;
+  DWORD FrameCount;
+  DWORD FrameOk;
+  DWORD FrameBad;
+  DWORD TouchFrames;
+  MOJITO_TOUCH_SLOT Slots[10];
+  DWORD FwFmtByte;
+  DWORD FwByte13;
+  DWORD Format16;
+  DWORD LastRawValid;
+  BYTE LastRaw[16];
+  DWORD LastAnyValid;
+  BYTE LastAny[16];
+  DWORD FwDownloadStatus;
+  DWORD FwDownloadAttempts;
+  DWORD FwRecoveryCount;
+  DWORD FwVer;
+  DWORD FwResetState;
+} MOJITO_TOUCH_STATE;
+#pragma pack(pop)
+
+typedef struct {
+  DWORD type;
+  DWORD pad0;
+  DWORD dx;
+  DWORD dy;
+  DWORD mouseData;
+  DWORD dwFlags;
+  DWORD time;
+  DWORD pad1;
+  unsigned long long dwExtraInfo;
+} INPUT_MOUSE;
+
+typedef struct {
+  int x;
+  int y;
+} POINT;
+
+typedef struct {
+  int left;
+  int top;
+  int right;
+  int bottom;
+} RECT;
+
+typedef struct {
+  DWORD cbSize;
+  DWORD pad;
+  const wchar_t *pszInstanceId;
+  const wchar_t *pszzHardwareIds;
+  const wchar_t *pszzCompatibleIds;
+  const void *pContainerId;
+  DWORD CapabilityFlags;
+  DWORD pad2;
+  const wchar_t *pszDeviceDescription;
+  const wchar_t *pszDeviceLocation;
+  const void *pSecurityDescriptor;
+} SW_DEVICE_CREATE_INFO;
+
+typedef struct {
+  DWORD Data1;
+  WORD Data2;
+  WORD Data3;
+  BYTE Data4[8];
+} GUID;
+
+typedef struct {
+  GUID fmtid;
+  DWORD pid;
+} DEVPROPKEY;
+
+typedef struct {
+  DWORD cbSize;
+  GUID ClassGuid;
+  DWORD DevInst;
+  ULONGLONG Reserved;
+} SP_DEVINFO_DATA;
+
+typedef void (*SW_DEVICE_CREATE_CALLBACK)(void *, long, void *, const wchar_t *);
+typedef long (*WPE_LOAD_DRIVER_ONLINE)(const wchar_t *, int, unsigned long *);
+
+__declspec(dllimport) void *LoadLibraryW(LPCWSTR);
+__declspec(dllimport) void *GetProcAddress(void *, const char *);
+__declspec(dllimport) BOOL SetupCopyOEMInfW(const wchar_t *, const wchar_t *, DWORD, DWORD,
+                                            wchar_t *, DWORD, DWORD *, wchar_t **);
+__declspec(dllimport) BOOL UpdateDriverForPlugAndPlayDevicesW(void *, const wchar_t *,
+                                                              const wchar_t *, DWORD, BOOL *);
+__declspec(dllimport) BOOL DiInstallDriverW(void *, const wchar_t *, DWORD, BOOL *);
+__declspec(dllimport) void *SetupDiGetClassDevsW(const GUID *, const wchar_t *, void *, DWORD);
+__declspec(dllimport) BOOL SetupDiEnumDeviceInfo(void *, DWORD, SP_DEVINFO_DATA *);
+__declspec(dllimport) BOOL SetupDiGetDeviceRegistryPropertyW(void *, SP_DEVINFO_DATA *, DWORD,
+                                                             DWORD *, BYTE *, DWORD, DWORD *);
+__declspec(dllimport) BOOL SetupDiGetDeviceInstanceIdW(void *, SP_DEVINFO_DATA *, wchar_t *,
+                                                       DWORD, DWORD *);
+__declspec(dllimport) BOOL SetupDiDestroyDeviceInfoList(void *);
+__declspec(dllimport) BOOL SetupDiGetDevicePropertyW(void *, SP_DEVINFO_DATA *, const DEVPROPKEY *,
+                                                     DWORD *, BYTE *, DWORD, DWORD *, DWORD);
+__declspec(dllimport) DWORD GetFileSize(HANDLE, DWORD *);
+__declspec(dllimport) DWORD SetFilePointer(HANDLE, long, long *, DWORD);
+__declspec(dllimport) BOOL ReadFile(HANDLE, void *, DWORD, DWORD *, void *);
+__declspec(dllimport) HCERTSTORE CertOpenStore(LPCSTR, DWORD, unsigned long long, DWORD, const void *);
+__declspec(dllimport) BOOL CertAddEncodedCertificateToStore(HCERTSTORE, DWORD, const BYTE *, DWORD, DWORD, void **);
+__declspec(dllimport) BOOL CertCloseStore(HCERTSTORE, DWORD);
+__declspec(dllimport) SC_HANDLE OpenSCManagerW(LPCWSTR, LPCWSTR, DWORD);
+__declspec(dllimport) SC_HANDLE OpenServiceW(SC_HANDLE, LPCWSTR, DWORD);
+__declspec(dllimport) BOOL StartServiceW(SC_HANDLE, DWORD, const LPCWSTR *);
+__declspec(dllimport) BOOL QueryServiceStatus(SC_HANDLE, SERVICE_STATUS *);
+__declspec(dllimport) BOOL CloseServiceHandle(SC_HANDLE);
+__declspec(dllimport) long RegOpenKeyExW(HANDLE, LPCWSTR, DWORD, DWORD, HANDLE *);
+__declspec(dllimport) long RegQueryValueExW(HANDLE, LPCWSTR, DWORD *, DWORD *, BYTE *, DWORD *);
+__declspec(dllimport) long RegCloseKey(HANDLE);
+__declspec(dllimport) DWORD GetLastError(void);
+__declspec(dllimport) void Sleep(DWORD);
+__declspec(dllimport) BOOL CreateProcessW(LPCWSTR, wchar_t *, void *, void *, BOOL, DWORD, void *, LPCWSTR, STARTUPINFOW *, PROCESS_INFORMATION *);
+__declspec(dllimport) DWORD WaitForSingleObject(HANDLE, DWORD);
+__declspec(dllimport) int MessageBoxTimeoutA(void *, LPCSTR, LPCSTR, unsigned int, WORD, DWORD);
+__declspec(dllimport) int MessageBoxA(void *, LPCSTR, LPCSTR, unsigned int);
+__declspec(dllimport) long NtQuerySystemInformation(DWORD, void *, DWORD, DWORD *);
+__declspec(dllimport) HANDLE CreateFileW(LPCWSTR, DWORD, DWORD, void *, DWORD, DWORD, HANDLE);
+__declspec(dllimport) BOOL DeviceIoControl(HANDLE, DWORD, void *, DWORD, void *, DWORD, DWORD *, void *);
+__declspec(dllimport) BOOL CloseHandle(HANDLE);
+typedef unsigned long (*THREADPROC)(void *);
+__declspec(dllimport) HANDLE CreateThread(void *, DWORD, THREADPROC, void *, DWORD, DWORD *);
+__declspec(dllimport) BOOL GetExitCodeProcess(HANDLE, DWORD *);
+__declspec(dllimport) BOOL TerminateProcess(HANDLE, DWORD);
+__declspec(dllimport) long SwDeviceCreate(const wchar_t *, const wchar_t *,
+                                          const SW_DEVICE_CREATE_INFO *, DWORD,
+                                          const void *, SW_DEVICE_CREATE_CALLBACK,
+                                          void *, void **);
+__declspec(dllimport) DWORD CM_Get_DevNode_Status(unsigned long *, unsigned long *,
+                                                  DWORD, DWORD);
+__declspec(dllimport) unsigned int SendInput(unsigned int, void *, int);
+__declspec(dllimport) BOOL SetCursorPos(int, int);
+__declspec(dllimport) BOOL GetCursorPos(POINT *);
+__declspec(dllimport) void *FindWindowA(const char *, const char *);
+__declspec(dllimport) void *GetDlgItem(void *, int);
+__declspec(dllimport) BOOL GetWindowRect(void *, RECT *);
+__declspec(dllimport) BOOL SetWindowPos(void *, void *, int, int, int, int, unsigned int);
+__declspec(dllimport) DWORD GetTickCount(void);
+__declspec(dllimport) void SetLastError(DWORD);
+__declspec(dllimport) int GetSystemMetrics(int);
+__declspec(dllimport) void ExitProcess(DWORD);
+
+static const BYTE g_cert[] = { 0x30,0x82,0x03,0x3C,0x30,0x82,0x02,0x24,0xA0,0x03,0x02,0x01,0x02,0x02,0x14,0x0E,0x47,0x0A,0x04,0xFB,0x93,0x60,0x28,0x66,0x03,0xF7,0x73,0x42,0xBF,0xDF,0x1A,0xF5,0x33,0x18,0xC8,0x30,0x0D,0x06,0x09,0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x01,0x0B,0x05,0x00,0x30,0x2D,0x31,0x1A,0x30,0x18,0x06,0x03,0x55,0x04,0x03,0x0C,0x11,0x6D,0x6F,0x6A,0x69,0x74,0x6F,0x20,0x74,0x6F,0x75,0x63,0x68,0x20,0x74,0x65,0x73,0x74,0x31,0x0F,0x30,0x0D,0x06,0x03,0x55,0x04,0x0A,0x0C,0x06,0x6D,0x6F,0x6A,0x69,0x74,0x6F,0x30,0x1E,0x17,0x0D,0x32,0x36,0x31,0x32,0x31,0x35,0x31,0x30,0x30,0x33,0x31,0x31,0x5A,0x17,0x0D,0x33,0x36,0x31,0x32,0x31,0x32,0x31,0x30,0x30,0x33,0x31,0x31,0x5A,0x30,0x2D,0x31,0x1A,0x30,0x18,0x06,0x03,0x55,0x04,0x03,0x0C,0x11,0x6D,0x6F,0x6A,0x69,0x74,0x6F,0x20,0x74,0x6F,0x75,0x63,0x68,0x20,0x74,0x65,0x73,0x74,0x31,0x0F,0x30,0x0D,0x06,0x03,0x55,0x04,0x0A,0x0C,0x06,0x6D,0x6F,0x6A,0x69,0x74,0x6F,0x30,0x82,0x01,0x22,0x30,0x0D,0x06,0x09,0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x01,0x01,0x05,0x00,0x03,0x82,0x01,0x0F,0x00,0x30,0x82,0x01,0x0A,0x02,0x82,0x01,0x01,0x00,0xCF,0x4C,0x0E,0xE7,0x84,0xC3,0x96,0x50,0xEE,0x91,0x92,0x60,0x3F,0xA9,0xE2,0xF6,0x6B,0xA5,0x92,0x90,0x7E,0x5B,0xA4,0xAE,0xAC,0xA0,0x7A,0xDE,0x6E,0x77,0x4D,0xB7,0x8A,0xB1,0x55,0xE1,0x0D,0x20,0xFA,0x47,0x57,0xE9,0x15,0x11,0x7E,0x0C,0xFC,0xD2,0xE8,0xD4,0xBB,0x97,0x5D,0x3D,0xB0,0x6C,0x1C,0x52,0x78,0xBC,0x78,0x4A,0x52,0xB9,0x51,0x57,0x4B,0xA1,0x27,0xD9,0x00,0x54,0xB5,0x7F,0x31,0xDD,0xAC,0xC2,0x0C,0xBD,0x25,0xBF,0x3D,0x18,0x45,0xD3,0xB7,0x42,0x9A,0x67,0x9B,0xF4,0xFE,0xEA,0x7B,0x23,0x3C,0xFF,0xC6,0xD2,0xE8,0x29,0xA3,0x55,0xC0,0x4F,0xF4,0x0F,0x17,0xBE,0x17,0xC1,0xAF,0x2B,0xC7,0xF6,0xA5,0x3E,0x00,0x11,0x0A,0x02,0xF8,0x73,0x97,0xCD,0xAC,0xF6,0xAC,0x34,0x5F,0x54,0x94,0xEB,0x84,0x99,0xD1,0x3C,0xB8,0x77,0xDB,0x55,0x7B,0xE9,0xC6,0xAE,0x85,0x07,0x28,0x91,0x33,0x15,0x15,0xE8,0x47,0x24,0x5B,0x60,0x2A,0x53,0xFD,0x1E,0x12,0x66,0xA1,0x80,0xC7,0xD2,0x66,0x1F,0x15,0xEE,0x93,0xC0,0xB9,0x67,0x70,0xC7,0x89,0x5E,0x95,0x8A,0x13,0x86,0xB7,0x85,0xC1,0x5A,0x18,0x14,0x83,0x86,0xEA,0x55,0xC7,0xEC,0x74,0x4E,0x7C,0x95,0x93,0x4B,0xAE,0xA7,0x34,0x96,0x0C,0xF6,0x88,0xD8,0x9D,0xE2,0x44,0x7E,0x21,0xCF,0xAC,0xBC,0xB4,0x44,0x1B,0x67,0x8B,0x86,0xB0,0x1C,0x3F,0x0E,0xBE,0x83,0x2D,0x5F,0x14,0xE4,0x90,0x1D,0xBD,0xA3,0xE1,0x95,0x34,0x86,0x0D,0xD4,0xDF,0xA6,0x79,0x84,0x97,0xAF,0xBC,0xBB,0x3F,0xB2,0xF3,0x4B,0x02,0x03,0x01,0x00,0x01,0xA3,0x54,0x30,0x52,0x30,0x0C,0x06,0x03,0x55,0x1D,0x13,0x01,0x01,0xFF,0x04,0x02,0x30,0x00,0x30,0x0E,0x06,0x03,0x55,0x1D,0x0F,0x01,0x01,0xFF,0x04,0x04,0x03,0x02,0x07,0x80,0x30,0x13,0x06,0x03,0x55,0x1D,0x25,0x04,0x0C,0x30,0x0A,0x06,0x08,0x2B,0x06,0x01,0x05,0x05,0x07,0x03,0x03,0x30,0x1D,0x06,0x03,0x55,0x1D,0x0E,0x04,0x16,0x04,0x14,0x41,0x99,0x3B,0xC1,0x7E,0x74,0xFF,0x11,0x88,0x23,0x14,0xDF,0x2A,0xAA,0xB6,0x8C,0x59,0xB8,0xD6,0x9E,0x30,0x0D,0x06,0x09,0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x01,0x0B,0x05,0x00,0x03,0x82,0x01,0x01,0x00,0xAA,0xAF,0x65,0xAD,0x87,0xBC,0x76,0xC6,0xEA,0xB1,0xB7,0x96,0xD9,0xFF,0x91,0x9D,0x88,0x20,0x51,0x4C,0x8C,0x44,0x8E,0x0F,0x4C,0x73,0xCB,0xC1,0x18,0xCC,0x7A,0xC4,0x30,0x3D,0x29,0xC1,0xA3,0x39,0x32,0x6F,0x40,0x32,0x1B,0x60,0x33,0x14,0x6D,0x49,0xCB,0xB5,0x9D,0x67,0x11,0x9F,0x0A,0x68,0x6B,0x5F,0xC9,0x02,0xDD,0x18,0x98,0x3C,0x20,0x19,0x61,0x44,0x3D,0xE4,0xFA,0xDB,0x4D,0x79,0xA9,0x7A,0xA0,0xD1,0xE3,0x61,0x49,0x27,0xFF,0x1A,0xDD,0xE6,0x9C,0x3F,0x42,0x06,0x15,0x1F,0x80,0xFC,0xCF,0x9E,0xDD,0x4E,0x0E,0x03,0xC3,0x07,0x71,0x28,0x16,0x18,0x39,0x47,0x14,0xAA,0xCE,0xF0,0x0F,0x52,0xC8,0xB8,0x7E,0x87,0x49,0x9E,0xA3,0x3E,0x3C,0x94,0x6D,0xC1,0x14,0x00,0x87,0xCB,0x87,0xA2,0x5E,0xD9,0xAB,0x93,0x87,0xCA,0xD4,0xA8,0xC0,0x4E,0x72,0xEB,0x7A,0x3A,0x52,0x1B,0xC3,0x3C,0x07,0x5B,0xAE,0x9F,0x28,0xD8,0x3C,0x8B,0x70,0xDD,0x69,0xC2,0x36,0x9D,0x2B,0x09,0xC2,0x9D,0x58,0xFF,0x28,0x22,0x35,0x8E,0x98,0x2E,0xB0,0xF1,0xF0,0x8E,0xCE,0x63,0x11,0x12,0x4D,0xB3,0x03,0xBE,0x76,0x27,0x1E,0xE1,0x24,0x21,0x0A,0x3D,0xF0,0x0D,0x8F,0x9C,0xC4,0x2F,0xC5,0xE8,0x2A,0x23,0x1A,0xA3,0x63,0x8E,0x96,0x24,0x77,0xCD,0xC2,0x4F,0xD0,0x50,0x89,0x59,0x56,0xBF,0xAB,0xBB,0xDB,0x59,0xA0,0x01,0xF5,0x54,0x13,0xCA,0xAE,0x1C,0xD5,0x11,0x87,0x2E,0x92,0xCE,0x92,0xAC,0x5B,0xED,0x16,0xFC,0xD0,0xF9,0x3D,0x4B,0xF4,0x52,0x8A,0xB7,0x33,0x12 };
+
+void *memset(void *d, int c, unsigned long n) {
+  BYTE *p = (BYTE *)d;
+  while (n--) *p++ = (BYTE)c;
+  return d;
+}
+void *memcpy(void *d, const void *s, unsigned long n) {
+  BYTE *p = (BYTE *)d;
+  const BYTE *q = (const BYTE *)s;
+  while (n--) *p++ = *q++;
+  return d;
+}
+
+#define CERT_STORE_PROV_SYSTEM_W ((LPCSTR)10)
+#define CERT_SYSTEM_STORE_LOCAL_MACHINE 0x00020000UL
+#define CERT_STORE_ADD_REPLACE_EXISTING 3UL
+#define X509_ASN_ENCODING 0x00000001UL
+#define PKCS_7_ASN_ENCODING 0x00010000UL
+#define SC_MANAGER_CONNECT 0x0001UL
+#define SERVICE_START 0x0010UL
+#define SERVICE_QUERY_STATUS 0x0004UL
+#define HKEY_LOCAL_MACHINE ((HANDLE)(ULONGLONG)0x80000002ULL)
+#define KEY_READ 0x00020019UL
+#define IOCTL_MOJITO_GET_TOUCH 0x00222000UL
+#define INVALID_HANDLE_VALUE ((HANDLE)(long long)-1)
+#define GENERIC_READ 0x80000000UL
+#define GENERIC_WRITE 0x40000000UL
+#define FILE_SHARE_READ 0x00000001UL
+#define FILE_SHARE_WRITE 0x00000002UL
+#define OPEN_EXISTING 3UL
+#define MOUSEEVENTF_MOVE 0x00000001UL
+#define MOUSEEVENTF_LEFTDOWN 0x00000002UL
+#define MOUSEEVENTF_LEFTUP 0x00000004UL
+#define MOUSEEVENTF_ABSOLUTE 0x00008000UL
+
+static char g_buf[4096];
+static DWORD g_len;
+static volatile DWORD g_ciOpt;
+static volatile DWORD g_tsOn;
+static volatile DWORD g_certRoot;
+static volatile DWORD g_certTp;
+static volatile DWORD g_certTsr;
+static volatile DWORD g_wpeHr;
+static volatile DWORD g_wpeSt;
+static volatile DWORD g_svcRegRc;
+static volatile DWORD g_devCount;
+static volatile DWORD g_devMatch;
+static volatile DWORD g_devEnumErr;
+static volatile DWORD g_copyRet;
+static volatile DWORD g_copyErr;
+static volatile DWORD g_updRet;
+static volatile DWORD g_updErr;
+static volatile DWORD g_diiRet;
+static volatile DWORD g_diiErr;
+static volatile DWORD g_logErr;
+static char g_swInstId[128];
+static char g_foundInst[128];
+static char g_foundHwid[160];
+static char g_logLine1[180];
+static char g_logLine2[180];
+static char g_logTail[8][170];
+static volatile DWORD g_logTailN;
+static char g_logCtx[10][170];
+static volatile DWORD g_logCtxN;
+static volatile DWORD g_devStatus;
+static volatile DWORD g_devProblem;
+static volatile DWORD g_probStatus;
+static volatile DWORD g_cmRet;
+static char g_boundSvc[80];
+static char g_boundDrv[160];
+static volatile DWORD g_svcErr;
+static volatile DWORD g_svcState;
+static volatile DWORD g_svcExit;
+static volatile DWORD g_svcSpec;
+static volatile DWORD g_preProb, g_preProbStatus, g_preStatus;
+static volatile DWORD g_prePd0Err, g_preSvcState, g_preSvcExit;
+static volatile unsigned long long g_prePd0Len;
+static char g_preSvc[80];
+static char g_swFoundInst[128];
+static char g_swFoundHwid[160];
+
+static void App(const char *s) {
+  while (*s && g_len + 1 < sizeof(g_buf)) g_buf[g_len++] = *s++;
+  g_buf[g_len] = 0;
+}
+static void AppCh(char c) {
+  if (g_len + 1 < sizeof(g_buf)) {
+    g_buf[g_len++] = c;
+    g_buf[g_len] = 0;
+  }
+}
+static void AppDec(DWORD v) {
+  char t[12];
+  int n = 0;
+  if (!v) { AppCh('0'); return; }
+  while (v) { t[n++] = (char)('0' + (v % 10)); v /= 10; }
+  while (n--) AppCh(t[n]);
+}
+static void AppHex(DWORD v) {
+  static const char hx[] = "0123456789ABCDEF";
+  int i;
+  App("0x");
+  for (i = 7; i >= 0; i--) AppCh(hx[(v >> (i * 4)) & 15]);
+}
+static void AppHex2(BYTE v) {
+  static const char hx[] = "0123456789ABCDEF";
+  AppCh(hx[(v >> 4) & 15]);
+  AppCh(hx[v & 15]);
+}
+static void AppW(LPCWSTR s) {
+  while (s && *s && g_len + 1 < sizeof(g_buf)) {
+    wchar_t c = *s++;
+    if (c < 128) AppCh((char)c); else AppCh('?');
+  }
+}
+
+static void ShowDword(HANDLE key, LPCWSTR name, const char *label) {
+  DWORD type = 0, val = 0, sz = 4;
+  long rc = RegQueryValueExW(key, name, 0, &type, (BYTE *)&val, &sz);
+  App(label); App("=");
+  if (rc) { App("err"); AppDec((DWORD)rc); }
+  else if (type != 4) { App("type"); AppDec(type); }
+  else { AppDec(val); App(" "); AppHex(val); }
+  App("\n");
+}
+
+static void ShowStr(HANDLE key, LPCWSTR name, const char *label) {
+  wchar_t buf[128];
+  DWORD type = 0, sz = sizeof(buf);
+  long rc;
+  memset(buf, 0, sizeof(buf));
+  rc = RegQueryValueExW(key, name, 0, &type, (BYTE *)buf, &sz);
+  App(label); App("=");
+  if (rc) { App("err"); AppDec((DWORD)rc); }
+  else if (type != 1) { App("type"); AppDec(type); }
+  else { buf[127] = 0; AppW(buf); }
+  App("\n");
+}
+
+static int AddCertDiag(const char *label, LPCWSTR storeName) {
+  HCERTSTORE h;
+  BOOL ok = 0;
+  DWORD e1 = 0, e2 = 0;
+
+  h = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0,
+                    CERT_SYSTEM_STORE_LOCAL_MACHINE, (const void *)storeName);
+  if (!h) e1 = GetLastError();
+  if (h) {
+    ok = CertAddEncodedCertificateToStore(h, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                                          g_cert, sizeof(g_cert),
+                                          CERT_STORE_ADD_REPLACE_EXISTING, 0);
+    if (!ok) e2 = GetLastError();
+    CertCloseStore(h, 0);
+  }
+  App("cert "); App(label); App(": open="); AppDec(h ? 1 : 0);
+  if (!h) { App(" e1="); AppHex(e1); }
+  App(" add="); AppDec(ok ? 1 : 0);
+  if (h && !ok) { App(" e2="); AppHex(e2); }
+  App("\n");
+  return (ok ? 1 : 0);
+}
+
+static void RunDiag(void) {
+  SYSTEM_CODEINTEGRITY_INFORMATION cii;
+  SC_HANDLE scm = 0, svc = 0;
+  SERVICE_STATUS ss;
+  DWORD scmErr = 0, svcErr = 0, startErr = 0, qssErr = 0;
+  BOOL started = 0, qss = 0, serviceOk = 0;
+  long qrc;
+  HANDLE k = 0;
+  long rc;
+
+  g_len = 0;
+  g_buf[0] = 0;
+  memset(&cii, 0, sizeof(cii));
+  cii.Length = sizeof(cii);
+  qrc = NtQuerySystemInformation(103, &cii, sizeof(cii), 0);
+  g_ciOpt = cii.CodeIntegrityOptions;
+  g_tsOn = (cii.CodeIntegrityOptions & 2) ? 1 : 0;
+  App("mjt_init diag v2\nCI rc="); AppHex((DWORD)qrc);
+  App(" opt="); AppHex(cii.CodeIntegrityOptions);
+  App(" TS="); AppDec((cii.CodeIntegrityOptions & 2) ? 1 : 0); App("\n");
+
+  g_certRoot = AddCertDiag("ROOT", L"ROOT");
+  g_certTp = AddCertDiag("TrustedPublisher", L"TrustedPublisher");
+  g_certTsr = AddCertDiag("TestSignRoot", L"TestSignRoot");
+
+  scm = OpenSCManagerW(0, 0, SC_MANAGER_CONNECT);
+  if (!scm) scmErr = GetLastError();
+  App("scm: ok="); AppDec(scm ? 1 : 0);
+  if (!scm) { App(" err="); AppHex(scmErr); }
+  App("\n");
+  if (scm) {
+    svc = OpenServiceW(scm, L"mojito_touch", SERVICE_START | SERVICE_QUERY_STATUS);
+    if (!svc) svcErr = GetLastError();
+    App("svc: ok="); AppDec(svc ? 1 : 0);
+    if (!svc) { App(" err="); AppHex(svcErr); }
+    App("\n");
+  }
+  if (svc) {
+    started = StartServiceW(svc, 0, 0);
+    if (!started) startErr = GetLastError();
+    App("StartService: ok="); AppDec(started ? 1 : 0);
+    App(" err="); AppHex(startErr); App("\n");
+    memset(&ss, 0, sizeof(ss));
+    qss = QueryServiceStatus(svc, &ss);
+    if (!qss) qssErr = GetLastError();
+    App("SvcStatus: ok="); AppDec(qss ? 1 : 0); App(" err="); AppHex(qssErr);
+    App(" state="); AppDec(ss.dwCurrentState);
+    App(" exit="); AppHex(ss.dwWin32ExitCode);
+    App(" spec="); AppHex(ss.dwServiceSpecificExitCode); App("\n");
+    if (qss && ss.dwCurrentState == 4) serviceOk = 1;
+    CloseServiceHandle(svc);
+  }
+  if (scm) CloseServiceHandle(scm);
+
+  if (!serviceOk) {
+    Sleep(1500);
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                       L"SYSTEM\\CurrentControlSet\\Services\\mojito_touch\\Status",
+                       0, KEY_READ, &k);
+    App("Status(CCS): rc="); AppDec((DWORD)rc);
+    if (rc) {
+      App(" -> ControlSet001\n");
+      rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                         L"SYSTEM\\ControlSet001\\Services\\mojito_touch\\Status",
+                         0, KEY_READ, &k);
+      App("Status(CS001): rc="); AppDec((DWORD)rc); App("\n");
+    } else {
+      App(" opened\n");
+    }
+    if (rc == 0 && k) {
+      ShowStr(k, L"Phase", "Phase");
+      ShowDword(k, L"FwFmtByte", "FwFmtByte");
+      ShowDword(k, L"Format16", "Format16");
+      ShowDword(k, L"VhfCreateStatus", "VhfCreateStatus");
+      ShowDword(k, L"FrameCount", "FrameCount");
+      ShowDword(k, L"FrameOk", "FrameOk");
+      ShowDword(k, L"FrameBad", "FrameBad");
+      ShowDword(k, L"TouchFrames", "TouchFrames");
+      ShowDword(k, L"VhfReports", "VhfReports");
+      ShowDword(k, L"LastX", "LastX");
+      ShowDword(k, L"LastY", "LastY");
+      RegCloseKey(k);
+    }
+    MessageBoxTimeoutA(0, g_buf, "mojito touch diag (critical, 12s)",
+                       0x10 | 0x1000 | 0x10000, 0, 12000);
+  }
+}
+
+static HANDLE OpenTouch(void) {
+  HANDLE h;
+  for (;;) {
+    h = CreateFileW(L"\\\\.\\MojitoTouch", GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+    if (h != INVALID_HANDLE_VALUE && h != 0) {
+      return h;
+    }
+    Sleep(50);
+  }
+}
+
+static unsigned int SendMouse(DWORD flags, DWORD dx, DWORD dy) {
+  INPUT_MOUSE in;
+  memset(&in, 0, sizeof(in));
+  in.type = 0; // INPUT_MOUSE
+  in.dx = dx;
+  in.dy = dy;
+  in.dwFlags = flags;
+  return SendInput(1, &in, (int)sizeof(in));
+}
+
+static void PreSetupTest(void) {
+  POINT p1, p2, p3;
+  BOOL r1, r2, r3;
+  DWORD e1, e2, e3, e4, e5, e6;
+  unsigned int sm, sd, su;
+
+  memset(&p1, 0, sizeof(p1));
+  memset(&p2, 0, sizeof(p2));
+  memset(&p3, 0, sizeof(p3));
+  SetLastError(0); r1 = GetCursorPos(&p1); e1 = GetLastError();
+  SetLastError(0); r2 = SetCursorPos(200, 200); e2 = GetLastError();
+  Sleep(50);
+  SetLastError(0); r3 = GetCursorPos(&p2); e3 = GetLastError();
+  SetLastError(0);
+  sm = SendMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+                 (1000UL * 65535UL) / 3839UL, (500UL * 65535UL) / 2559UL);
+  e4 = GetLastError();
+  Sleep(50);
+  GetCursorPos(&p3);
+  SetLastError(0); sd = SendMouse(MOUSEEVENTF_LEFTDOWN, 0, 0); e5 = GetLastError();
+  Sleep(30);
+  SetLastError(0); su = SendMouse(MOUSEEVENTF_LEFTUP, 0, 0); e6 = GetLastError();
+
+  g_len = 0;
+  g_buf[0] = 0;
+  App("mjt pre-setup input test\n");
+  App("screen="); AppDec((DWORD)GetSystemMetrics(0)); App("x");
+  AppDec((DWORD)GetSystemMetrics(1)); App("\n");
+  App("p1="); AppDec((DWORD)p1.x); App(","); AppDec((DWORD)p1.y);
+  App(" gp="); AppDec(r1 ? 1 : 0); App(" e="); AppHex(e1); App("\n");
+  App("SetCursorPos(200,200)="); AppDec(r2 ? 1 : 0);
+  App(" e="); AppHex(e2); App("\n");
+  App("p2="); AppDec((DWORD)p2.x); App(","); AppDec((DWORD)p2.y);
+  App(" gp="); AppDec(r3 ? 1 : 0); App(" e="); AppHex(e3); App("\n");
+  App("SendInput move="); AppDec(sm); App(" e="); AppHex(e4); App("\n");
+  App("p3="); AppDec((DWORD)p3.x); App(","); AppDec((DWORD)p3.y); App("\n");
+  App("down="); AppDec(sd); App(" e="); AppHex(e5); App("\n");
+  App("up="); AppDec(su); App(" e="); AppHex(e6); App("\n");
+  MessageBoxTimeoutA(0, g_buf, "mjt pre-setup input test (auto close 20s)",
+                     0x40 | 0x40000 | 0x1000 | 0x10000, 0, 20000);
+}
+
+static volatile DWORD g_touchSeen;
+static volatile DWORD g_lastX;
+static volatile DWORD g_lastY;
+static volatile DWORD g_sendOk;
+static volatile DWORD g_downCount;
+static volatile DWORD g_fwFmt;
+static volatile DWORD g_fw13;
+static volatile DWORD g_fmt16;
+static volatile DWORD g_rawValid;
+static volatile DWORD g_rawAnyValid;
+static volatile DWORD g_frameCount;
+static volatile DWORD g_frameOk;
+static volatile DWORD g_frameBad;
+static volatile DWORD g_touchFrames;
+static volatile DWORD g_fwDlStatus;
+static volatile DWORD g_fwDlAttempts;
+static volatile DWORD g_fwRecovery;
+static volatile DWORD g_fwVer;
+static volatile DWORD g_fwResetState;
+static volatile DWORD g_okX;
+static volatile DWORD g_okY;
+static volatile DWORD g_autoClick;
+static volatile DWORD g_elapsed;
+static volatile DWORD g_swHr;
+static volatile DWORD g_swCbHr;
+static volatile DWORD g_swCbDone;
+static volatile DWORD g_drvloadExit;
+static volatile DWORD g_pd0Err;
+static volatile unsigned long long g_pd0Len;
+static void *g_swHandle;
+static BYTE g_raw[16];
+static BYTE g_rawAny[16];
+
+static void SwCreateCallback(void *hSwDevice, long CreateResult, void *pContext,
+                            const wchar_t *pszInstanceId) {
+  int i = 0;
+  (void)hSwDevice;
+  (void)pContext;
+  g_swCbHr = (DWORD)CreateResult;
+  g_swCbDone = 1;
+  if (pszInstanceId) {
+    while (pszInstanceId[i] && i < 127) {
+      wchar_t c = pszInstanceId[i];
+      g_swInstId[i] = (c < 128) ? (char)c : '?';
+      i++;
+    }
+  }
+  g_swInstId[i] = 0;
+}
+
+static DWORD RunProcessWait(LPCWSTR Cmd, DWORD TimeoutMs) {
+  STARTUPINFOW si;
+  PROCESS_INFORMATION pi;
+  wchar_t buf[512];
+  DWORD n = 0;
+  DWORD ec = 0xFFFFFFFFUL;
+  while (Cmd && Cmd[n] && n + 1 < 512) {
+    buf[n] = Cmd[n];
+    n++;
+  }
+  buf[n] = 0;
+  memset(&si, 0, sizeof(si));
+  si.cb = (DWORD)sizeof(si);
+  memset(&pi, 0, sizeof(pi));
+  if (!CreateProcessW(0, buf, 0, 0, FALSE, 0, 0, 0, &si, &pi)) {
+    return 0x80000000UL | GetLastError();
+  }
+  if (WaitForSingleObject(pi.hProcess, TimeoutMs) == 0) {
+    GetExitCodeProcess(pi.hProcess, &ec);
+  } else {
+    TerminateProcess(pi.hProcess, 1);
+  }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return ec;
+}
+
+static void WToAscii(const wchar_t *src, char *dst, int max) {
+  int i = 0;
+  while (src && src[i] && i + 1 < max) {
+    wchar_t c = src[i];
+    dst[i] = (c < 128) ? (char)c : '?';
+    i++;
+  }
+  dst[i] = 0;
+}
+
+static wchar_t LowerW(wchar_t c) {
+  if (c >= 'A' && c <= 'Z') return (wchar_t)(c + 32);
+  return c;
+}
+
+static int WContainsNoCase(const wchar_t *s, const wchar_t *needle) {
+  int i, j;
+  if (!s || !needle) return 0;
+  for (i = 0; s[i]; i++) {
+    for (j = 0; needle[j]; j++) {
+      if (LowerW(s[i + j]) != LowerW(needle[j])) break;
+    }
+    if (!needle[j]) return 1;
+  }
+  return 0;
+}
+
+static int AContainsNoCase(const char *s, int len, const char *needle) {
+  int i, j;
+  for (i = 0; i + 1 <= len; i++) {
+    for (j = 0; needle[j]; j++) {
+      char c = (i + j < len) ? s[i + j] : 0;
+      if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+      char n = needle[j];
+      if (n >= 'A' && n <= 'Z') n = (char)(n + 32);
+      if (c != n) break;
+    }
+    if (!needle[j]) return 1;
+  }
+  return 0;
+}
+
+static void CaptureSetupLog(void) {
+  static char logbuf[32768];
+  HANDLE f;
+  DWORD sz = 0, got = 0;
+  int pos, i;
+  g_logErr = 0;
+  g_logLine1[0] = 0;
+  g_logLine2[0] = 0;
+  g_logTailN = 0;
+  memset(g_logTail, 0, sizeof(g_logTail));
+  g_logCtxN = 0;
+  memset(g_logCtx, 0, sizeof(g_logCtx));
+  int lastMatchOff = -1;
+  f = CreateFileW(L"X:\\Windows\\INF\\setupapi.dev.log", 0x80000000UL, 7, 0, 3, 0x80, 0);
+  if (f == (HANDLE)(long long)-1 || !f) {
+    f = CreateFileW(L"X:\\Windows\\INF\\setupapi.app.log", 0x80000000UL, 7, 0, 3, 0x80, 0);
+  }
+  if (f == (HANDLE)(long long)-1 || !f) {
+    g_logErr = GetLastError();
+    return;
+  }
+  sz = GetFileSize(f, 0);
+  if (sz == 0xFFFFFFFFUL) {
+    g_logErr = 0xFFFFFFFFUL;
+    CloseHandle(f);
+    return;
+  }
+  if (sz > sizeof(logbuf)) {
+    SetFilePointer(f, (long)(sz - sizeof(logbuf)), 0, 0);
+    sz = sizeof(logbuf);
+  }
+  if (!ReadFile(f, logbuf, sz, &got, 0)) {
+    g_logErr = 0xFFFE;
+    CloseHandle(f);
+    return;
+  }
+  CloseHandle(f);
+  pos = 0;
+  while (pos < (int)got) {
+    int e = pos;
+    int len;
+    while (e < (int)got && logbuf[e] != '\n' && logbuf[e] != '\r') e++;
+    len = e - pos;
+    if (len > 0) {
+      int k;
+      for (k = 7; k > 0; k--) memcpy(g_logTail[k], g_logTail[k - 1], sizeof(g_logTail[0]));
+      for (i = 0; i < 168; i++) {
+        char c = (i < len) ? logbuf[pos + i] : 0;
+        if (!c) break;
+        if (c < 32 || c > 126) c = '.';
+        g_logTail[0][i] = c;
+      }
+      g_logTail[0][i] = 0;
+      if (g_logTailN < 8) g_logTailN++;
+    }
+    if (len > 0 && (AContainsNoCase(logbuf + pos, len, "mojito_ufs") ||
+                    AContainsNoCase(logbuf + pos, len, "MJT8750") ||
+                    AContainsNoCase(logbuf + pos, len, "QCOM24A5") ||
+                    AContainsNoCase(logbuf + pos, len, "storufs") ||
+                    AContainsNoCase(logbuf + pos, len, "mojito ufs"))) {
+      lastMatchOff = pos;
+      for (i = 0; i < 178; i++) g_logLine2[i] = g_logLine1[i];
+      g_logLine2[178] = 0;
+      for (i = 0; i < 178; i++) {
+        g_logLine1[i] = (i < len) ? logbuf[pos + i] : 0;
+        if (!g_logLine1[i]) break;
+      }
+      g_logLine1[178] = 0;
+    }
+    while (e < (int)got && (logbuf[e] == '\n' || logbuf[e] == '\r')) e++;
+    pos = e;
+  }
+  if (lastMatchOff >= 0) {
+    int cn = 0;
+    pos = lastMatchOff;
+    while (pos < (int)got && cn < 10) {
+      int e = pos, len;
+      while (e < (int)got && logbuf[e] != '\n' && logbuf[e] != '\r') e++;
+      len = e - pos;
+      if (len > 0) {
+        for (i = 0; i < 168; i++) {
+          char c = (i < len) ? logbuf[pos + i] : 0;
+          if (!c) break;
+          if (c < 32 || c > 126) c = '.';
+          g_logCtx[cn][i] = c;
+        }
+        g_logCtx[cn][i] = 0;
+        cn++;
+      }
+      while (e < (int)got && (logbuf[e] == '\n' || logbuf[e] == '\r')) e++;
+      pos = e;
+    }
+    g_logCtxN = (DWORD)cn;
+  }
+}
+
+static void QueryUfsDevState(void) {
+  void *hdi;
+  SP_DEVINFO_DATA dd;
+  wchar_t wbuf[512];
+  wchar_t sbuf[260];
+  DWORD idx, typ, req;
+  unsigned long st = 0, prob = 0;
+  g_devStatus = 0;
+  g_devProblem = 0;
+  g_probStatus = 0;
+  g_cmRet = 0;
+  g_boundSvc[0] = 0;
+  g_boundDrv[0] = 0;
+  hdi = SetupDiGetClassDevsW(0, 0, 0, 0x6UL);
+  if (!hdi || hdi == (void *)(long long)-1) return;
+  for (idx = 0;; idx++) {
+    int matched = 0;
+    DWORD nchars, k;
+    memset(&dd, 0, sizeof(dd));
+    dd.cbSize = (DWORD)sizeof(dd);
+    if (!SetupDiEnumDeviceInfo(hdi, idx, &dd)) break;
+    memset(wbuf, 0, sizeof(wbuf));
+    if (!SetupDiGetDeviceRegistryPropertyW(hdi, &dd, 1UL, &typ,
+                                           (BYTE *)wbuf, sizeof(wbuf), &req)) continue;
+    nchars = (req <= sizeof(wbuf)) ? (req / 2) : (DWORD)(sizeof(wbuf) / 2);
+    k = 0;
+    while (k < nchars) {
+      wchar_t *w = wbuf + k;
+      DWORD len = 0;
+      while (k + len < nchars && w[len]) len++;
+      if (len == 0) break;
+      if (WContainsNoCase(w, L"MJT8750") || WContainsNoCase(w, L"QCOM24A5") ||
+          WContainsNoCase(w, L"CC_010901")) { matched = 1; break; }
+      k += len + 1;
+    }
+    if (!matched) continue;
+    g_cmRet = (DWORD)CM_Get_DevNode_Status(&st, &prob, dd.DevInst, 0);
+    g_devStatus = (DWORD)st;
+    g_devProblem = (DWORD)prob;
+    {
+      static const DEVPROPKEY pkProb = {
+        {0x4340a6c5UL, 0x93fa, 0x4706, {0x97, 0x2c, 0x7b, 0x64, 0x80, 0x08, 0xa5, 0xa7}},
+        12
+      };
+      DWORD ptype = 0, psize = 0;
+      BYTE pbuf[8];
+      memset(pbuf, 0, sizeof(pbuf));
+      if (SetupDiGetDevicePropertyW(hdi, &dd, &pkProb, &ptype, pbuf, sizeof(pbuf), &psize, 0)) {
+        if (psize >= 4) memcpy(&g_probStatus, pbuf, 4);
+      }
+    }
+    memset(sbuf, 0, sizeof(sbuf));
+    if (SetupDiGetDeviceRegistryPropertyW(hdi, &dd, 4UL /*SPDRP_SERVICE*/,
+                                          &typ, (BYTE *)sbuf, sizeof(sbuf), &req)) {
+      WToAscii(sbuf, g_boundSvc, sizeof(g_boundSvc));
+    }
+    memset(sbuf, 0, sizeof(sbuf));
+    if (SetupDiGetDeviceRegistryPropertyW(hdi, &dd, 9UL /*SPDRP_DRIVER*/,
+                                          &typ, (BYTE *)sbuf, sizeof(sbuf), &req)) {
+      WToAscii(sbuf, g_boundDrv, sizeof(g_boundDrv));
+    }
+    break;
+  }
+  SetupDiDestroyDeviceInfoList(hdi);
+}
+
+static void QueryUfsServiceState(void) {
+  SC_HANDLE scm, svc;
+  SERVICE_STATUS ss;
+  g_svcErr = 0;
+  g_svcState = 0xFFFFFFFFUL;
+  g_svcExit = 0;
+  g_svcSpec = 0;
+  scm = OpenSCManagerW(0, 0, SC_MANAGER_CONNECT);
+  if (!scm) { g_svcErr = GetLastError(); return; }
+  {
+    wchar_t sname[64];
+    int si = 0;
+    const char *sn = g_boundSvc[0] ? g_boundSvc : "mojito_ufs";
+    while (sn[si] && si < 63) { sname[si] = (wchar_t)(unsigned char)sn[si]; si++; }
+    sname[si] = 0;
+    svc = OpenServiceW(scm, sname, SERVICE_QUERY_STATUS);
+  }
+  if (!svc) { g_svcErr = GetLastError(); CloseServiceHandle(scm); return; }
+  memset(&ss, 0, sizeof(ss));
+  if (QueryServiceStatus(svc, &ss)) {
+    g_svcState = ss.dwCurrentState;
+    g_svcExit = ss.dwWin32ExitCode;
+    g_svcSpec = ss.dwServiceSpecificExitCode;
+  } else {
+    g_svcErr = GetLastError();
+  }
+  CloseServiceHandle(svc);
+  CloseServiceHandle(scm);
+}
+
+static void EnumerateUfsDevice(void) {
+  void *hdi;
+  SP_DEVINFO_DATA dd;
+  wchar_t wbuf[512];
+  wchar_t wid[260];
+  DWORD idx, typ, req;
+  g_devCount = 0;
+  g_devMatch = 0;
+  g_devEnumErr = 0;
+  g_foundInst[0] = 0;
+  g_foundHwid[0] = 0;
+  g_swFoundInst[0] = 0;
+  g_swFoundHwid[0] = 0;
+  hdi = SetupDiGetClassDevsW(0, 0, 0, 0x6UL); /* PRESENT | ALLCLASSES */
+  if (!hdi || hdi == (void *)(long long)-1) {
+    DWORD e = GetLastError();
+    g_devEnumErr = e ? e : 0xFFFFFFFFUL;
+    return;
+  }
+  for (idx = 0;; idx++) {
+    memset(&dd, 0, sizeof(dd));
+    dd.cbSize = (DWORD)sizeof(dd);
+    if (!SetupDiEnumDeviceInfo(hdi, idx, &dd)) {
+      if (idx == 0) {
+        DWORD e = GetLastError();
+        if (e && e != 259) g_devEnumErr = e;
+      }
+      break;
+    }
+    g_devCount++;
+    typ = 0;
+    req = 0;
+    memset(wbuf, 0, sizeof(wbuf));
+    if (SetupDiGetDeviceRegistryPropertyW(hdi, &dd, 1UL /*SPDRP_HARDWAREID*/,
+                                          &typ, (BYTE *)wbuf, sizeof(wbuf), &req)) {
+      DWORD nchars = (req <= sizeof(wbuf)) ? (req / 2) : (DWORD)(sizeof(wbuf) / 2);
+      DWORD k = 0;
+      int matched = 0;
+      while (k < nchars) {
+        wchar_t *s = wbuf + k;
+        DWORD len = 0;
+        while (k + len < nchars && s[len]) len++;
+        if (len == 0) break;
+        if (WContainsNoCase(s, L"MJT8750") || WContainsNoCase(s, L"QCOM24A5") ||
+            WContainsNoCase(s, L"CC_010901")) {
+          matched = 1;
+          if (!g_foundInst[0]) {
+            DWORD ireq = 0;
+            if (SetupDiGetDeviceInstanceIdW(hdi, &dd, wid, 260, &ireq)) {
+              WToAscii(wid, g_foundInst, sizeof(g_foundInst));
+            }
+            WToAscii(s, g_foundHwid, sizeof(g_foundHwid));
+          }
+        }
+        k += len + 1;
+      }
+      if (matched) {
+        g_devMatch++;
+      } else if (!g_swFoundInst[0]) {
+        DWORD ireq = 0;
+        if (SetupDiGetDeviceInstanceIdW(hdi, &dd, wid, 260, &ireq) &&
+            WContainsNoCase(wid, L"SWD")) {
+          WToAscii(wid, g_swFoundInst, sizeof(g_swFoundInst));
+          WToAscii(wbuf, g_swFoundHwid, sizeof(g_swFoundHwid));
+        }
+      }
+    }
+  }
+  SetupDiDestroyDeviceInfoList(hdi);
+}
+
+static void PollPd0(int tries) {
+  int i;
+  HANDLE ph;
+  for (i = 0; i < tries; i++) {
+    ph = CreateFileW(L"\\\\.\\PhysicalDrive0", 0xC0000000UL, 7, 0, 3, 0, 0);
+    if (ph != (HANDLE)(long long)-1 && ph != 0) {
+      DWORD rlen = 0;
+      unsigned long long len = 0;
+      if (DeviceIoControl(ph, 0x0007405CUL, 0, 0, &len, 8, &rlen, 0)) {
+        g_pd0Len = len;
+      }
+      CloseHandle(ph);
+      g_pd0Err = 0;
+      return;
+    }
+    g_pd0Err = GetLastError();
+    Sleep(100);
+  }
+}
+
+static volatile DWORD g_instDone, g_instRet, g_instErr;
+static wchar_t g_infPath[] = L"X:\\Windows\\System32\\drivers\\mojito_ufs\\mojito_ufs.inf";
+
+static unsigned long UfsInstallThread(void *arg) {
+  BOOL reb = 0;
+  BOOL ok;
+  (void)arg;
+  SetLastError(0);
+  ok = UpdateDriverForPlugAndPlayDevicesW(0, L"ACPI\\MJT8750", g_infPath,
+                                          0x5UL, &reb);
+  g_instRet = ok ? 1UL : 0UL;
+  g_instErr = ok ? 0UL : GetLastError();
+  g_instDone = 1;
+  return 0;
+}
+
+static void InstallUfsDriver(void) {
+#if UFS_TEST_INBOX
+  static wchar_t hwid[] = L"ACPI\\QCOM24A5\0";
+  static wchar_t compat[] = L"";
+#else
+  static wchar_t hwid[] = L"ACPI\\MJT8750\0";
+  static wchar_t compat[] = L"ACPI\\CC_010901\0";
+#endif
+  static wchar_t infPath[] = L"X:\\Windows\\System32\\drivers\\mojito_ufs\\mojito_ufs.inf";
+  SW_DEVICE_CREATE_INFO info;
+  void *wpe;
+  WPE_LOAD_DRIVER_ONLINE loadFn;
+  int i;
+  HANDLE sk;
+
+  // Create the root software PnP device first so the driver INF has a matching
+  // device when WpeLoadDriverOnline installs/binds it.
+  memset(&info, 0, sizeof(info));
+  info.cbSize = (DWORD)sizeof(info);
+#if UFS_TEST_INBOX
+  info.pszInstanceId = L"QCOM24A5";
+#else
+  info.pszInstanceId = L"MJT8750";
+#endif
+  info.pszzHardwareIds = hwid;
+  info.pszzCompatibleIds = compat;
+  info.CapabilityFlags = 0x2UL | 0x4UL; // SilentInstall | NoDisplayInUI
+  info.pszDeviceDescription = L"Mojito UFS 4.0 Controller";
+  g_swHandle = 0;
+  g_swCbDone = 0;
+  g_swCbHr = 0;
+  g_swInstId[0] = 0;
+#if UFS_TEST_ACPI
+  (void)info;
+  (void)i;
+  g_swHr = 0;
+  g_swCbDone = 1;
+  Sleep(1500);
+#else
+  g_swHr = (DWORD)SwDeviceCreate(L"SWD", L"HTREE\\ROOT\\0", &info, 0, 0,
+                                 SwCreateCallback, 0, &g_swHandle);
+  for (i = 0; i < 100 && !g_swCbDone; i++) {
+    Sleep(50);
+  }
+  Sleep(1500);
+#endif
+
+  EnumerateUfsDevice();
+
+#if UFS_TEST_INBOX || UFS_TEST_ACPI
+  g_wpeHr = 0xE0000001UL;
+  g_wpeSt = 0xE0000002UL;
+  wpe = 0;
+  (void)wpe;
+#if UFS_TEST_INBOX
+  Sleep(4000);
+#endif
+#else
+  g_wpeHr = 0xE0000001UL;
+  g_wpeSt = 0xE0000002UL;
+  wpe = LoadLibraryW(L"WpeUtil.dll");
+  if (wpe) {
+    loadFn = (WPE_LOAD_DRIVER_ONLINE)GetProcAddress(wpe, "WpeLoadDriverOnline");
+    if (loadFn) {
+      BOOL reb = 0;
+      long hr = loadFn(infPath, 0, (unsigned long *)&reb);
+      g_wpeHr = (DWORD)hr;
+      g_wpeSt = reb ? 1 : 0;
+    } else {
+      g_wpeHr = 0xE0000003UL;
+    }
+  } else {
+    g_wpeHr = 0xE0000004UL;
+  }
+#endif
+
+  g_pd0Err = 0;
+  g_pd0Len = 0;
+#if UFS_TEST_ACPI
+  PollPd0(60);
+  QueryUfsDevState();
+  QueryUfsServiceState();
+  g_preProb = g_devProblem;
+  g_preProbStatus = g_probStatus;
+  g_preStatus = g_devStatus;
+  g_prePd0Err = g_pd0Err;
+  g_prePd0Len = g_pd0Len;
+  g_preSvcState = g_svcState;
+  g_preSvcExit = g_svcExit;
+  {
+    int pi = 0;
+    while (g_boundSvc[pi] && pi < (int)sizeof(g_preSvc) - 1) {
+      g_preSvc[pi] = g_boundSvc[pi];
+      pi++;
+    }
+    g_preSvc[pi] = 0;
+  }
+  if (g_pd0Len == 0) {
+    g_copyRet = SetupCopyOEMInfW(infPath, 0, 1UL, 0UL, 0, 0, 0, 0) ? 1UL : 0UL;
+    g_copyErr = g_copyRet ? 0UL : (DWORD)GetLastError();
+    Sleep(500);
+    g_len = 0;
+    g_buf[0] = 0;
+    App("mjt UFS pre-install\nprob="); AppDec(g_preProb);
+    App(" ps="); AppHex(g_preProbStatus);
+    App(" st="); AppHex(g_preStatus); App("\n");
+    App("svc="); App(g_preSvc[0] ? g_preSvc : (const char *)"-");
+    App(" state="); AppDec(g_preSvcState);
+    App(" exit="); AppHex(g_preSvcExit); App("\n");
+    App("PD0 err="); AppHex(g_prePd0Err);
+    App(" len="); AppHex((DWORD)(g_prePd0Len >> 20)); App(" MiB\n");
+    if (g_foundInst[0]) {
+      App("found="); App(g_foundInst); App("\n");
+      App("hwid="); App(g_foundHwid); App("\n");
+    }
+    App("copy="); AppDec(g_copyRet); App("/"); AppHex(g_copyErr);
+    MessageBoxTimeoutA(0, g_buf, "mjt UFS pre (auto close 8s)",
+                       0x40 | 0x40000 | 0x1000 | 0x10000, 0, 8000);
+    g_instDone = 0;
+    g_instRet = 0;
+    g_instErr = 0;
+    {
+      DWORD ith = 0;
+      HANDLE ih = CreateThread(0, 0, UfsInstallThread, 0, 0, &ith);
+      (void)ih;
+    }
+    g_updRet = 2;
+    g_updErr = 0;
+    Sleep(8000);
+  }
+#elif UFS_TEST_INBOX
+  PollPd0(80);
+#else
+  PollPd0(20);
+#endif
+
+#if !UFS_TEST_INBOX && !UFS_TEST_ACPI
+  if (g_pd0Len == 0) {
+    g_copyRet = SetupCopyOEMInfW(infPath, 0, 1UL /*SPOST_PATH*/, 0UL, 0, 0, 0, 0) ? 1UL : 0UL;
+    g_copyErr = g_copyRet ? 0UL : (DWORD)GetLastError();
+    Sleep(500);
+    {
+      BOOL reb = 0;
+      g_updRet = UpdateDriverForPlugAndPlayDevicesW(0, L"ACPI\\MJT8750", infPath,
+                                                    0x5UL /*FORCE|NONINTERACTIVE*/,
+                                                    &reb) ? 1UL : 0UL;
+      g_updErr = g_updRet ? 0UL : (DWORD)GetLastError();
+    }
+    PollPd0(25);
+  }
+
+  if (g_pd0Len == 0) {
+    BOOL reb = 0;
+    g_diiRet = DiInstallDriverW(0, infPath, 0x2UL /*DIIRFLAG_FORCE_INF*/, &reb) ? 1UL : 0UL;
+    g_diiErr = g_diiRet ? 0UL : (DWORD)GetLastError();
+    PollPd0(25);
+  }
+#endif
+
+  CaptureSetupLog();
+
+  sk = 0;
+  g_svcRegRc = (DWORD)RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                                    L"SYSTEM\\CurrentControlSet\\Services\\mojito_ufs",
+                                    0, KEY_READ, &sk);
+  if (g_svcRegRc) {
+    sk = 0;
+    g_svcRegRc = (DWORD)RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                                      L"SYSTEM\\ControlSet001\\Services\\mojito_ufs",
+                                      0, KEY_READ, &sk);
+  }
+  if (sk) RegCloseKey(sk);
+}
+
+static unsigned long TestThread(void *arg) {
+  int tries;
+  (void)arg;
+  for (tries = 0; tries < 200; tries++) {
+    void *h = FindWindowA(0, "mjt touch self-test (auto close 20s)");
+    if (h) {
+      void *btn;
+      RECT r;
+      Sleep(5000);
+      h = FindWindowA(0, "mjt touch self-test (auto close 20s)");
+      if (!h) {
+        break;
+      }
+      btn = GetDlgItem(h, 1);
+      if (btn && GetWindowRect(btn, &r)) {
+        DWORD cx = (DWORD)((r.left + r.right) / 2);
+        DWORD cy = (DWORD)((r.top + r.bottom) / 2);
+        g_okX = cx;
+        g_okY = cy;
+        SendMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+                  (cx * 65535UL) / 3839UL, (cy * 65535UL) / 2559UL);
+        Sleep(50);
+        SendMouse(MOUSEEVENTF_LEFTDOWN, 0, 0);
+        Sleep(50);
+        SendMouse(MOUSEEVENTF_LEFTUP, 0, 0);
+        g_autoClick = 1;
+      }
+      break;
+    }
+    Sleep(50);
+  }
+  return 0;
+}
+
+static unsigned long RunRelayThread(void *arg) {
+  HANDLE dev;
+  BOOL prevDown = FALSE;
+  DWORD lastX = 0, lastY = 0;
+  (void)arg;
+
+  dev = OpenTouch();
+  for (;;) {
+    MOJITO_TOUCH_STATE st;
+    DWORD bytes = 0;
+    BOOL ok;
+    memset(&st, 0, sizeof(st));
+    ok = DeviceIoControl(dev, IOCTL_MOJITO_GET_TOUCH, 0, 0,
+                         &st, sizeof(st), &bytes, 0);
+    if (!ok) {
+      CloseHandle(dev);
+      Sleep(50);
+      dev = OpenTouch();
+      prevDown = FALSE;
+      continue;
+    }
+    g_fwFmt = st.FwFmtByte;
+    g_fw13 = st.FwByte13;
+    g_fmt16 = st.Format16;
+    g_rawValid = st.LastRawValid;
+    g_rawAnyValid = st.LastAnyValid;
+    g_frameCount = st.FrameCount;
+    g_frameOk = st.FrameOk;
+    g_frameBad = st.FrameBad;
+    g_touchFrames = st.TouchFrames;
+    g_fwDlStatus = st.FwDownloadStatus;
+    g_fwDlAttempts = st.FwDownloadAttempts;
+    g_fwRecovery = st.FwRecoveryCount;
+    g_fwVer = st.FwVer;
+    g_fwResetState = st.FwResetState;
+    for (DWORD ri = 0; ri < 16; ri++) {
+      g_raw[ri] = st.LastRaw[ri];
+      g_rawAny[ri] = st.LastAny[ri];
+    }
+    if (st.Count > 0) {
+      DWORD x = st.Slots[0].X;
+      DWORD y = st.Slots[0].Y;
+      if (x >= 3840UL) x = 3839UL;
+      if (y >= 2560UL) y = 2559UL;
+      g_touchSeen++;
+      g_lastX = x;
+      g_lastY = y;
+      if (!prevDown) {
+        DWORD nx = (x * 65535UL) / 3839UL;
+        DWORD ny = (y * 65535UL) / 2559UL;
+        if (SendMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, nx, ny)) {
+          g_sendOk++;
+        }
+        Sleep(10);
+        if (SendMouse(MOUSEEVENTF_LEFTDOWN, 0, 0)) {
+          g_sendOk++;
+          g_downCount++;
+        }
+        prevDown = TRUE;
+        lastX = x;
+        lastY = y;
+      } else {
+        DWORD ddx = x > lastX ? x - lastX : lastX - x;
+        DWORD ddy = y > lastY ? y - lastY : lastY - y;
+        if (ddx >= 8 || ddy >= 8) {
+          DWORD nx = (x * 65535UL) / 3839UL;
+          DWORD ny = (y * 65535UL) / 2559UL;
+          if (SendMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, nx, ny)) {
+            g_sendOk++;
+          }
+          lastX = x;
+          lastY = y;
+        }
+      }
+    } else if (prevDown) {
+      if (SendMouse(MOUSEEVENTF_LEFTUP, 0, 0)) {
+        g_sendOk++;
+      }
+      prevDown = FALSE;
+    }
+    Sleep(4);
+  }
+  return 0;
+}
+
+static void LaunchSetup(void) {
+  STARTUPINFOW si;
+  PROCESS_INFORMATION pi;
+  static wchar_t cmd[] = L"X:\\sources\\setup.exe";
+  BOOL ok;
+
+  memset(&si, 0, sizeof(si));
+  si.cb = (DWORD)sizeof(si);
+  memset(&pi, 0, sizeof(pi));
+  ok = CreateProcessW(L"X:\\sources\\setup.exe", cmd, 0, 0, FALSE, 0, 0, 0, &si, &pi);
+  if (!ok) {
+    DWORD err = GetLastError();
+    g_len = 0;
+    g_buf[0] = 0;
+    App("CreateProcess setup.exe failed err="); AppHex(err);
+    MessageBoxTimeoutA(0, g_buf, "mjt_init setup launch failed",
+                       0x10 | 0x1000 | 0x10000, 0, 12000);
+  }
+}
+
+void mainCRTStartup(void);
+void *volatile g_anchor = (void *)&mainCRTStartup;
+
+void mainCRTStartup(void) {
+  DWORD tid = 0;
+  HANDLE th;
+  RunDiag();
+  th = CreateThread(0, 0, RunRelayThread, 0, 0, &tid);
+  (void)th;
+  g_len = 0;
+  g_buf[0] = 0;
+  App("mjt helper reached WinPE userland\nCI="); AppHex(g_ciOpt);
+  App(" TS="); AppDec(g_tsOn);
+  App(" cert="); AppDec(g_certRoot); App("/"); AppDec(g_certTp);
+  App("/"); AppDec(g_certTsr);
+  MessageBoxTimeoutA(0, g_buf, "mjt UFS stage1 (auto close 5s)",
+                     0x40 | 0x40000 | 0x1000 | 0x10000, 0, 5000);
+  InstallUfsDriver();
+#if UFS_TEST_ACPI
+  if (g_instDone) {
+    QueryUfsDevState();
+    QueryUfsServiceState();
+  }
+#else
+  QueryUfsDevState();
+  QueryUfsServiceState();
+#endif
+  g_len = 0;
+  g_buf[0] = 0;
+  App("mjt UFS acpi-test\nCI="); AppHex(g_ciOpt);
+  App(" TS="); AppDec(g_tsOn);
+  App(" cert="); AppDec(g_certRoot); App("/"); AppDec(g_certTp);
+  App("/"); AppDec(g_certTsr); App("\n");
+  App("Sw="); AppHex(g_swHr);
+  App(" cb="); AppHex(g_swCbHr);
+  App(" done="); AppDec(g_swCbDone);
+  App(" inst="); App(g_swInstId); App("\n");
+  App("devs="); AppDec(g_devCount);
+  App(" match="); AppDec(g_devMatch);
+  App(" en="); AppHex(g_devEnumErr); App("\n");
+  if (g_foundInst[0]) {
+    App("found="); App(g_foundInst); App(" "); App(g_foundHwid); App("\n");
+  }
+  if (g_swFoundInst[0]) {
+    App("swd="); App(g_swFoundInst); App(" "); App(g_swFoundHwid); App("\n");
+  }
+  App("loadHr="); AppHex(g_wpeHr);
+  App(" reb="); AppDec(g_wpeSt); App("\n");
+  App("copy="); AppDec(g_copyRet); App("/"); AppHex(g_copyErr);
+  App(" upd="); AppDec(g_updRet); App("/"); AppHex(g_updErr);
+  App(" dii="); AppDec(g_diiRet); App("/"); AppHex(g_diiErr); App("\n");
+  App("install thread done="); AppDec(g_instDone);
+  App(" ret="); AppDec(g_instRet); App(" err="); AppHex(g_instErr); App("\n");
+  App("PD0 err="); AppHex(g_pd0Err);
+  App(" len="); AppHex((DWORD)(g_pd0Len >> 20)); App(" MiB\n");
+  App("CM rc="); AppDec(g_cmRet); App(" st="); AppHex(g_devStatus);
+  App(" prob="); AppDec(g_devProblem); App("\n");
+  App("ProbStatus="); AppHex(g_probStatus); App("\n");
+  App("pre prob="); AppDec(g_preProb); App(" ps="); AppHex(g_preProbStatus);
+  App(" svc="); App(g_preSvc[0] ? g_preSvc : (const char *)"-");
+  App(" st="); AppDec(g_preSvcState);
+  App(" PD0="); AppHex(g_prePd0Err); App("\n");
+  App("bind svc="); App(g_boundSvc[0] ? g_boundSvc : (const char *)"-");
+  App(" drv="); App(g_boundDrv[0] ? g_boundDrv : (const char *)"-"); App("\n");
+  App("Svc err="); AppDec(g_svcErr); App(" state="); AppDec(g_svcState);
+  App(" exit="); AppHex(g_svcExit); App("\n");
+  App("SvcReg rc="); AppDec(g_svcRegRc); App("\n");
+  {
+    HANDLE sk2 = 0;
+    long src2 = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                              L"SYSTEM\\CurrentControlSet\\Services\\mojito_ufs",
+                              0, KEY_READ, &sk2);
+    if (src2) {
+      src2 = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                           L"SYSTEM\\ControlSet001\\Services\\mojito_ufs",
+                           0, KEY_READ, &sk2);
+    }
+    App("svcKey rc="); AppDec((DWORD)src2); App("\n");
+    if (src2 == 0 && sk2) {
+      ShowStr(sk2, L"ImagePath", "Img");
+      ShowDword(sk2, L"Start", "Start");
+      RegCloseKey(sk2);
+    }
+  }
+  {
+    HANDLE df = CreateFileW(L"X:\\Windows\\System32\\drivers\\mojito_ufs.sys",
+                            0x80000000UL, 7, 0, 3, 0x80, 0);
+    if (df != (HANDLE)(long long)-1 && df != 0) {
+      App("sys file sz="); AppHex(GetFileSize(df, 0)); App("\n");
+      CloseHandle(df);
+    } else {
+      App("sys file err="); AppHex(GetLastError()); App("\n");
+    }
+  }
+  {
+    HANDLE k = 0;
+    long rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                            L"SYSTEM\\CurrentControlSet\\Services\\mojito_ufs\\Status",
+                            0, KEY_READ, &k);
+    if (rc) {
+      rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                         L"SYSTEM\\ControlSet001\\Services\\mojito_ufs\\Status",
+                         0, KEY_READ, &k);
+    }
+    App(" UfsReg rc="); AppDec((DWORD)rc); App("\n");
+    if (rc == 0 && k) {
+      ShowDword(k, L"Entry", "Entry");
+      ShowDword(k, L"Stage", "Stage");
+      ShowDword(k, L"InitStatus", "InitStatus");
+      ShowDword(k, L"FaStep", "FaStep");
+      ShowDword(k, L"FaNbRanges", "FaNb");
+      ShowDword(k, L"FaBusType", "FaBus");
+      ShowDword(k, L"FaMmioOk", "FaMmio");
+      ShowDword(k, L"FaMapBus", "FaMapBus");
+      ShowDword(k, L"HwStep", "HwStep");
+      ShowDword(k, L"HwErr", "HwErr");
+      ShowDword(k, L"CAP", "CAP");
+      ShowDword(k, L"VER", "VER");
+      ShowDword(k, L"HCS", "HCS");
+      ShowDword(k, L"HCE", "HCE");
+      ShowDword(k, L"MCFG", "MCFG");
+      ShowDword(k, L"WinBlocksLo", "Blocks");
+      RegCloseKey(k);
+    }
+  }
+  if (g_logErr) {
+    App("logErr="); AppHex(g_logErr); App("\n");
+  }
+  if (g_logLine2[0]) { App("log1: "); App(g_logLine2); App("\n"); }
+  if (g_logLine1[0]) { App("log2: "); App(g_logLine1); App("\n"); }
+  {
+    DWORD li;
+    for (li = 0; li < g_logCtxN; li++) {
+      App("lc"); AppDec(li + 1); App(": "); App(g_logCtx[li]); App("\n");
+    }
+  }
+  MessageBoxTimeoutA(0, g_buf, "mjt UFS post-probe (auto close 20s)",
+                     0x40 | 0x40000 | 0x1000 | 0x10000, 0, 20000);
+  LaunchSetup();
+  for (;;) Sleep(1000);
+}

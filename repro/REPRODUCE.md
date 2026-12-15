@@ -627,6 +627,13 @@ EDID 取模式。
   恢复 + IOCTL→用户态 `SendInput` relay；源码、签名、SYSTEM/BCD/WIM/ESP 组装
   脚本与实机指纹见 [`repro/woa/touch-winpe/README.md`](woa/touch-winpe/README.md)
   与 [`repro/uefi/stages/woa-touch-winpe-setup.md`](uefi/stages/woa-touch-winpe-setup.md)。
+- **ACPI UFS0 节点（2026-12-15 acpi177）**：DSDT 增加 `UFS0`（`_HID=MJT8750`，
+  MMIO `0x01D84000/0x31000`，GSI 297），WinPE 可枚举该 ACPI 设备；源码/构建/
+  指纹见 [`repro/uefi/stages/woa-acpi177-ufs-acpi.md`](uefi/stages/woa-acpi177-ufs-acpi.md)。
+- **内部 UFS 存储驱动（进行中）**：`mojito_ufs` Storport miniport 的启动
+  冻结定位、SWD 失败结论与诊断 helper 源码快照见
+  [`repro/woa/ufs-winpe/README.md`](woa/ufs-winpe/README.md)；当前进度与
+  下一步见 `docs/WOA-进展.md` 末尾。
 - 早期 acpi160 蓝屏 0x1E 阶段存档：
   [`repro/uefi/stages/woa-acpi160-bsod.md`](uefi/stages/woa-acpi160-bsod.md)
 - 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`；WOA 补丁：

@@ -1,19 +1,59 @@
 # WOA 进展（Windows on ARM / WinPE）
 
-> 记录 2026-12-14 的调试里程碑。目标是在本机 UEFI（合体 BOOT，`boot_a`）上
-> 用同一套固件启动 Windows on ARM（WinPE 起步），与 Linux/Fedora 双启动并存。
-> 本文只记录可公开的固件侧事实与复现步骤；镜像、备份和序列号在 `private/`，
-> 不进仓库。
+> 记录 2026-12-14 起 WOA 线（Windows on ARM / WinPE）的调试里程碑与复现档案。
+> 目标是在本机 UEFI（合体 BOOT，`boot_a`）上启动 Windows on ARM，与
+> Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
+> 镜像、备份和序列号在 `private/`，不进仓库。
 
-## 当前状态（2026-12-14 17:50）
+## 当前状态（2026-12-15 深夜）
 
-- **ExitBootServices 成功**：`EBS 1 S0`、`RET S0 N1`，传入 MapKey 与当前
-  MapKey 一致（实机打印 `MK IN 3BED CUR 3BED`）。
-- **卡点**：winload 在 EBS 之后、调用 `SetVirtualAddressMap` 之前停住；
-  最小诊断构建（去掉内存图/事件/钩子）现象相同，可排除诊断代码干扰。
-- **已能采样卡死位置**：定时器中断采样器工作，实机输出
-  `H <n> I1E ELR <addr>`，ELR 稳定在 `0xD7091200`（不是 winload 的
-  `0x834C0000`，疑似 bootmgfw/BDS/DXE 模块内的循环，正在确认归属）。
+**已完成里程碑**
+
+- **acpi175**：WinPE 完整启动到 Windows Setup 语言/时区/键盘选择界面
+  （[`repro/uefi/stages/woa-acpi175-winpe-setup.md`](../repro/uefi/stages/woa-acpi175-winpe-setup.md)）。
+- **WinPE Setup 触屏**：NT36536E WDM 驱动 + 固件重下载/WDT 恢复 +
+  IOCTL→用户态 `SendInput` relay，Setup 语言界面可触屏点击
+  （[`repro/woa/touch-winpe/README.md`](../repro/woa/touch-winpe/README.md)）。
+- **acpi177**：DSDT 增加 ACPI `UFS0` 节点（`_HID="MJT8750"`、
+  `_CRS` 0x01D84000/0x31000 + GSI 297），WinPE 能枚举到
+  `ACPI\MJT8750` 设备
+  （[`repro/uefi/stages/woa-acpi177-ufs-acpi.md`](../repro/uefi/stages/woa-acpi177-ufs-acpi.md)）。
+
+**当前卡点：WinPE / Windows 安装程序识别内部 UFS**
+
+- 用 `SwDeviceCreate` 造 SWD 软件设备时，Storport AddDevice 失败
+  （`prob=31 CM_PROB_FAILED_ADD`、`ProbStatus=0xC000000E
+  STATUS_NO_SUCH_DEVICE`）；自研 `mojito_ufs` 与 inbox `storufs` 同样失败
+  → Storport miniport 需要真实 ACPI 设备。
+- 用 `_HID="QCOM24A5"`（acpi176）时 inbox `storufs` 会在 WinPE 启动阶段
+  自动绑定并卡死（徽标下转圈不停）；改用 `_HID="MJT8750"` 后由 helper
+  显式安装自研驱动。
+- acpi177 下设备枚举、INF 安装、服务键/驱动文件落地都成功
+  （`prob=28 / ProbStatus=0xC0000490 STATUS_PNP_NO_COMPAT_DRIVERS` 为安装前
+  正常状态；服务键 `Start=0`、`ImagePath` REG_EXPAND_SZ、驱动文件
+  0x6218 B），但 `UpdateDriverForPlugAndPlayDevicesW` 卡在
+  `Install Device: Starting device ACPI\MJT8750` 不返回。
+- ufs11（DriverEntry 在 `Entry=1` 后先调用 `MmMapIoSpaceEx` 画帧缓冲标记）
+  post-probe 可显示 `Entry=1` 但 `InitStatus` 缺失；ufs12 去掉帧缓冲映射后
+  驱动继续执行、post-probe 不再出现（系统硬冻结）；ufs13 用
+  `HwFindAdapter` 入口写 `FaStep=0x99` 即返回 `SP_RETURN_BAD_CONFIG` 的
+  判别实验，用于区分冻结在 `StorPortInitialize`/AddDevice/StartDevice 还是
+  FindAdapter 后半段/HwInitialize。详细实验与当前源码快照见
+  [`repro/woa/ufs-winpe/README.md`](../repro/woa/ufs-winpe/README.md) 与
+  本文末尾「2026-12-15 深夜」章节。
+
+**总体进度（WOA 线）**
+
+| 阶段 | 状态 |
+|---|---|
+| UEFI 替代固件启动 Windows | ✅ 已通（acpi175） |
+| WinPE / Windows Setup GUI | ✅ 已通 |
+| WinPE 触屏输入 | ✅ 已通 |
+| WinPE 识别内部 UFS / 磁盘 | 🔄 当前卡点（驱动启动冻结定位中） |
+| 把 Windows 装到 UFS 分区 | ⬜ 待做 |
+| 首次启动 Windows 到桌面 | ⬜ 待做 |
+| 基本驱动（显示/触屏/键盘/USB/电源） | ⬜ 大部分待做 |
+| 完整日用手感（Wi-Fi/音频/GPU/电池/休眠等） | ⬜ 长期工作 |
 
 ## 关键结论（复现时不要重复踩坑）
 
@@ -127,25 +167,40 @@ tools/edl.sh reset
 - 镜像描述符：`IMG <base> <size> D<idx> t<Type> a<Attr>`。
 - 采样器 arm 时机：`mOriginalExitBootServices` 返回成功后（只一次）。
 
-## 已知失败码线索
+## 早期失败码线索（已解决，保留索引）
 
-winload 在 EBS 后的 runtime 描述符重定位循环里，若某个指针不在
-`RuntimeServicesCode/Data + EFI_MEMORY_RUNTIME` 区间内，会走
-`RVA 0x17678` 返回 **`0xC00000BB`（STATUS_NOT_SUPPORTED）**。
-后续确认 `0xD7091200` 的归属后，沿这条路径继续。
+2026-12-14 记录的 `0xD7091200` 卡死点后来确认是诊断采样器自身代码，不是
+winload；真正卡点（EBS 后 SVAM/页表上下文切换）已在 2026-12-15 下午
+acpi173–175 解决。历史细节见下方按时间排序章节与 `repro/uefi/stages/`。
 
-## 下一步
+## 下一步（2026-12-15 深夜）
 
-1. 确认 `0xD7091200` 所属模块（用 `E` 行四个指令字比对 bootmgfw/BdsDxe/
-   DxeCore/诊断驱动镜像）。
-2. 定位该循环的退出条件，判断是等待某个固件状态还是链表成环。
-3. 修正后继续推进到 SVAM / TransferToKernel。
+1. **完成 UFS 驱动启动冻结定位（当前）**：等 ufs13 判别结果。
+   - 若 post-probe 出现且 `Entry=1 Stage=2 InitStatus=0 FaStep=153` →
+     `StorPortInitialize`/AddDevice/StartDevice 正常，冻结在 FindAdapter
+     后半段或 HwInitialize；逐项恢复 `StorPortGetDeviceBase`、
+     `StorPortGetUncachedExtension`、`HwInitialize` 的 MMIO/队列初始化。
+   - 若仍无 post-probe → 冻结在 `StorPortInitialize`/AddDevice/StartDevice
+     或 PnP 资源配置；对照 haotian 的可用 UFS0 DSDT/INF 与 `_CRS` 继续排查。
+2. 驱动成功启动并暴露 `\\.\PhysicalDrive0` 后，处理 UFS SMMU/IORT
+   与 Windows 安装分区规划，再推进首次启动到桌面。
+3. 后续正式驱动：多指触摸 HID、键盘、显示/亮度、Wi-Fi、音频、电池/休眠等。
+4. 注意：`MmMapIoSpaceEx` 在 DriverEntry/PnP 启动上下文中会阻塞
+   DriverEntry（ufs11 现象）；需要驱动内屏幕标记时应放到独立 worker 或
+   驱动完成后，或继续用 helper 读注册表弹框。
 
 ## 本仓库内的复现素材
 
 - `repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe/`：诊断驱动的当前源代码
   （`EbsMarkerDxe.c/.inf`）。它是 `DXE_RUNTIME_DRIVER`，提供阶段色块、
   `EBS/RET/ARM/TST/GIC/H/E` 文本、内存图 dump 和定时器中断采样。
+- `repro/uefi/mojitoProductPkg/AcpiTables/`：acpi175 的 ACPI 表 + acpi177
+  新增的 `UFS0` DSDT 节点（源码快照；构建步骤见相应 stages 文档）。
+- `repro/woa/touch-winpe/`：WinPE Setup 触屏驱动/helper/镜像组装源码与指纹。
+- `repro/woa/ufs-winpe/`：WinPE 内部 UFS 存储驱动 bring-up 的**进行中**
+  快照、诊断 helper 源码、实验指纹与卡点记录。
+- `repro/uefi/stages/woa-acpi175-winpe-setup.md`：WinPE 到 Setup GUI 的阶段。
+- `repro/uefi/stages/woa-acpi177-ufs-acpi.md`：DSDT UFS0 节点阶段。
 - `tools/mojito_boot_combined.py`：合体镜像装配（原厂 BOOT + 选择器 +
   BootShim + FD + APP），母本在 `private/`，不进仓库。
 
@@ -183,16 +238,19 @@ cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-outside.patch"
 
 两个补丁均在“先回退到基线、再正向应用”的副本上验证过 `patch -p1` 干净通过
 （2026-12-14）。`GTDT` 的 GSIV 由产品自带的 `AcpiTables/Gtdt.aslc` 带入，
-不需要补丁。
+不需要补丁。ACPI `Dsdt.asl` 的 UFS0 节点是本仓库
+`repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl` 的直接源码（无需补丁）。
 
 ### 验证状态（避免过度声称）
 
 - 已验证：当前工作树构建成功；合体镜像生成与 EDL 刷写链路；实机输出
   `EBS 1 S0`、`RET S0 N1`、`GIC F0 C0 D3 T1 I4000`、`H … I1E ELR …`；
   两个补丁在基线副本上正向应用通过。
-- **未完整重跑**：从零 clean-room（新树 + 生成产品 + 打补丁 + 构建 + 刷机）
-  尚未在当前会话完整执行一遍。下次复现时按上面的顺序跑，若有差异以实机
-  输出为准并回写本文。
+- 后续已验证：acpi175 FD 重建逐字节一致（`eb2d24c5…`）；acpi177 FD
+  构建并实机启动到 WinPE 用户态；WinPE 触屏里程碑实机确认。
+- 未完整重跑：从零 clean-room 全链路（新树 + 生成产品 + 打补丁 + 构建 +
+  刷机）尚未在当前会话完整执行一遍。下次复现时按上面的顺序跑，若有差异
+  以实机输出为准并回写本文。
 
 ## 2026-12-14 晚间进展：winload 越过 EBS 后处理
 
@@ -793,3 +851,109 @@ Novatek NT36536E 并把触摸事件送进安装程序窗口的完整链路。
 从零复现源码/脚本（固件 blob、WinPE/WDK 依赖由使用者自备）：
 `repro/woa/touch-winpe/`；阶段存档：
 `repro/uefi/stages/woa-touch-winpe-setup.md`。
+
+## 2026-12-15 深夜：ACPI UFS0 与 Windows 存储驱动定位（进行中）
+
+**目标**：让 WinPE / Windows 安装程序识别内部 UFS（`\\.\PhysicalDrive0`），
+这是 WinPE Setup 之后安装 Windows 的前置条件。**状态：尚未打通**，当前在
+定位驱动启动时冻结的位置。诊断 helper 源码与实验指纹快照见
+[`repro/woa/ufs-winpe/`](../repro/woa/ufs-winpe/README.md)；ACPI 节点复现见
+[`repro/uefi/stages/woa-acpi177-ufs-acpi.md`](../repro/uefi/stages/woa-acpi177-ufs-acpi.md)。
+
+### 1. 路线选择：SWD 软件设备失败 → 改 ACPI UFS0 节点
+
+最初尝试用 `SwDeviceCreate("SWD", "HTREE\\ROOT\\0", ...)` 造软件 PnP 设备，
+硬件 ID 写 `ACPI\MJT8750`（自研 `mojito_ufs.inf`）或 `ACPI\QCOM24A5`
+（inbox `storufs.inf`）。结果：
+
+- INF 可安装，服务键创建成功；
+- 自研驱动 `DriverEntry` 能执行并写入 `mojito_ufs\Status` 的
+  `Entry=1 InitStatus=0`；
+- 但设备启动失败：`prob=31`（`CM_PROB_FAILED_ADD`），
+  `ProbStatus=0xC000000E`（`STATUS_NO_SUCH_DEVICE`）；
+- inbox `storufs` 在同样 SWD 设备上也得到同样的 prob/平台错误
+  （`bind svc=storufs`），说明不是驱动代码问题，而是 Storport miniport
+  不接受 SWD 总线设备。
+
+因此改用真实 ACPI 总线设备：在 `Dsdt.asl` 增加 `Device (UFS0)`：
+
+- `_HID = "MJT8750"`（先用 `QCOM24A5` 的 acpi176 会让 inbox `storufs`
+  在 WinPE 启动阶段自动绑定并卡死在转圈/黑屏，弃用）
+- `_UID=0`、`_CCA=1`、`_S0W=3`、`_STA=0x0F`
+- `_CRS`：`Memory32Fixed(ReadWrite, 0x01D84000, 0x00031000)` +
+  `Interrupt(ResourceConsumer, Level, ActiveHigh, Exclusive) { 297 }`
+  - MMIO 长度 0x31000 = sm8750 DT `ufs@1d84000` 的 `0x3000` + mcq
+    `0x1da0000/0x15000` 并集（0x1D84000..0x1DB5000）
+  - GSI 297 = DT `GIC_SPI 265` + 32
+
+acpi177 指纹：
+
+- `Dsdt.asl`：`82e5acb822dbd6f526730d0f199a303766644e71247da0cdbd06bedb09bad3fa`
+- FD `SILICIUM_UEFI.fd`：`8ad538f2921711d7b0dc6a1e3c6c47dc0caba973f19bf9466b5c2f9589602d6f`
+- 合体 BOOT（seq=177,target=1，写完请求页）：
+  `af0195c507844df87fe800a28ed63879d2d2ef3bc87b1eea4ee9fe7df3453f20`
+
+### 2. WinPE helper 的诊断流程与实测
+
+`mjt_init.exe`（WinPE `SYSTEM\Setup\CmdLine`）在 touch 里程碑基础上叠加 UFS
+诊断（源码快照 `repro/woa/ufs-winpe/src/mjt_init.c`）：
+
+1. 弹 `mjt UFS stage1 (auto close 5s)`：证明 WinPE 用户态/helper 正常
+   （实测 `CI=0x00280203 TS=1 cert=1/1/1`）。
+2. 枚举设备并弹 `mjt UFS pre (auto close 8s)`：
+   - acpi177 实测：`prob=28`（`CM_PROB_FAILED_INSTALL`）、
+     `ProbStatus=0xC0000490`（`STATUS_PNP_NO_COMPAT_DRIVERS`）、
+     `found=ACPI\MJT8750\0`、`hwid=ACPI\MJT8750`、`PD0 err=0x2`（无盘）、
+     `copy=1`（`SetupCopyOEMInfW` 成功）。
+   - `prob=28/0xC0000490` 是未安装对应驱动时的正常状态。
+3. 后台线程执行
+   `UpdateDriverForPlugAndPlayDevicesW(0, L"ACPI\\MJT8750", inf, 0x5, &reb)`；
+   主线程等待 8 秒后**不调用 SetupDi/CM API**（避免被 PnP 锁阻塞），直接读
+   `Services\mojito_ufs\Status` 并弹 `mjt UFS post-probe (auto close 20s)`。
+4. 实测（ufs11，驱动里带 `UfsFbMark` 帧缓冲映射）：
+   - `install thread done=0`（UpdateDriver 8 秒仍未返回）
+   - `SvcReg rc=0`、`svcKey rc=0`、`Img=type2`（REG_EXPAND_SZ）、`Start=0`、
+     `sys file sz=0x6218`（驱动文件确实在）
+   - `UfsReg rc=0`、`Entry=1`、`InitStatus=err2`（缺失）→ **DriverEntry
+     已进入，但没走到 `StorPortInitialize` 返回后的 `InitStatus` 写入**
+   - SetupAPI 日志尾：最后停在
+     `Install Device: Starting device ACPI\MJT8750\0`
+   - 帧缓冲未看到白色标记块。
+5. 对照实验（ufs12）：去掉驱动里全部 `UfsFbMark`/`MmMapIoSpaceEx` 调用，
+   增加 `Stage=1`（`Entry` 后）/`Stage=2`（`StorPortInitialize` 前）注册表
+   标记，helper 打印 `Stage=`。结果：**post-probe 完全不出现**（pre 框关闭后
+   系统硬冻结）。说明：
+   - ufs11 中 Entry 后的 `MmMapIoSpaceEx`（帧缓冲映射）会阻塞 DriverEntry
+     （系统仍活着，所以 post-probe 能显示）；
+   - 去掉它后驱动继续进入 `StorPortInitialize`/PnP 设备启动，随即触发
+     硬冻结。
+6. 当前判别实验（ufs13）：`HaotianUfsFindAdapter` 入口写 `FaStep=0x99` 后
+   立即 `return SP_RETURN_BAD_CONFIG`（不碰 ConfigInfo、不调
+   `StorPortGetDeviceBase` / `StorPortGetUncachedExtension`、不读 UFS
+   MMIO、不进 `HwInitialize`）：
+   - 若 post-probe 出现并显示 `Entry=1 Stage=2 InitStatus=0 FaStep=153`
+     → `StorPortInitialize`/AddDevice/StartDevice 正常，冻结在 FindAdapter
+     后半段或 HwInitialize（优先怀疑首次 MMIO 读 UFS 寄存器）；
+   - 若仍无 post-probe → 冻结在 `StorPortInitialize`/AddDevice/StartDevice
+     或 PnP 资源分配，与 UFS MMIO 无关。
+   - 结果待实机回报（会在本节与 `repro/woa/ufs-winpe/README.md` 回写）。
+
+### 3. 相关 UEFI UFS 交接事实（源码阅读记录）
+
+`PianoUfsReadOnlyDma.c` 的 `PianoUfsExitBoot` 在 EBS 时调用
+`HaltService()`：`Quiesce()` 停 legacy 队列（`UTRLCNR/UTMRLRSR` 等）并
+清 `IE=0`（`Write(0x24,0)`）；同时保留 DMA/SMMU 映射与时钟
+（`PianoUfsRetainClocks()`）。它没有清 HCE/关时钟，驱动 `HwInitialize`
+预期 HCE=1 并重新托管队列。
+
+### 4. 实验镜像指纹（作者机，2026-12-15）
+
+| 产物 | sha256 / 说明 |
+|---|---|
+| `esp_touch_ufs10.img`（加 `Entry/Stage` 前的诊断） | `2103efc1a736245074df708bcbab97a600a623cac4eadef0f4de98c8088c0e9c` |
+| `esp_touch_ufs11.img`（Entry 先于 FbMark/StorPortInitialize） | `99c7bfd9cb676bf4653ce8e8abf20917acd4b2300d3089e2c09e5b7cafa2bb66` |
+| `esp_touch_ufs12.img`（去 FbMark，加 Stage=1/2；系统冻结） | `ff9ea6bdf52b8e3f6f27331c534d7183b03a31224ff2a56f2ff855d1781c7dea` |
+| `esp_touch_ufs13.img`（HwFindAdapter 入口早返回判别） | `45c772a262895ddfb4720e586e598e978e263fa181ef75ef5a24f2390dae41c6` |
+
+（ufs3–ufs9 中间镜像、helper 版本与完整日志在作者机 `private/woa/`，不入库；
+当前源码快照与构建步骤已收进 `repro/woa/ufs-winpe/`。）

@@ -41,14 +41,16 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 阶段固件（2026-12-15 acpi175：WinPE 启动到 Windows Setup 界面）
+## WOA 阶段固件（2026-12-15：acpi175 WinPE Setup 界面 → acpi177 ACPI UFS0）
 
 Windows/WinPE 线的驱动与产品侧改动不在 `mojitoProbePkg` 里，需在
 `mojito_product_prepare.py` **生成产品包之后**叠加。当前目录中的
 `mojitoProductPkg/Drivers/EbsMarkerDxe/` 与 `mojitoProductPkg/AcpiTables/`
-是 **acpi175 里程碑** 的源码快照（完整步骤与指纹见
-`repro/uefi/stages/woa-acpi175-winpe-setup.md`；早期 acpi160 蓝屏阶段见
-`repro/uefi/stages/woa-acpi160-bsod.md`）：
+是 **acpi177** 的源码快照：在 acpi175 里程碑基础上，`AcpiTables/Dsdt.asl`
+新增了 `Device (UFS0)`（`_HID="MJT8750"`、`_CRS` 0x01D84000/0x31000 +
+GSI 297，详见 `stages/woa-acpi177-ufs-acpi.md`；acpi175 完整步骤与指纹见
+`stages/woa-acpi175-winpe-setup.md`；早期 acpi160 蓝屏阶段见
+`stages/woa-acpi160-bsod.md`）：
 
 ```bash
 SUN=/path/to/Project-SunUEFI
@@ -81,6 +83,13 @@ acpi175 指纹：FD `eb2d24c532726d2b76eb5e564e3d68a334679ae646c4596533f3d6f665a
 不涉及 UEFI FD 改动），见
 [`repro/woa/touch-winpe/README.md`](../woa/touch-winpe/README.md) 与
 [`stages/woa-touch-winpe-setup.md`](stages/woa-touch-winpe-setup.md)。
+
+acpi177 指纹（DSDT 加 UFS0）：FD
+`8ad538f2921711d7b0dc6a1e3c6c47dc0caba973f19bf9466b5c2f9589602d6f`；
+合体镜像（seq=177,target=1）
+`af0195c507844df87fe800a28ed63879d2d2ef3bc87b1eea4ee9fe7df3453f20`；
+实机 WinPE 能枚举到 `ACPI\MJT8750`，后续 `mojito_ufs` 驱动启动仍在定位
+（[`repro/woa/ufs-winpe/README.md`](../woa/ufs-winpe/README.md)）。
 
 说明：
 

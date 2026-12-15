@@ -55,5 +55,21 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
             Name (_HID, "ACPI0007")
             Name (_UID, 7)
         }
+        Device (UFS0)
+        {
+            Name (_HID, "MJT8750")
+            Name (_UID, 0)
+            Name (_CCA, 1)
+            Name (_S0W, 3)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x01D84000, 0x00031000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
+                    { 297 }
+            })
+        }
+
     }
 }

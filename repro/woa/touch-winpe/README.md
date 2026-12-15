@@ -218,4 +218,6 @@ tools/edl.sh reset
   已生效。
 - WDT 恢复逻辑只在启动时和运行期 0xFD/0xFE 帧检测时触发；若重新下载失败会
   每 128 帧重试。
-- 键盘、UFS 存储识别、Windows 安装流程及后续正式驱动适配仍未做。
+- 键盘、Windows 安装流程及后续正式驱动适配仍未做；UFS 存储识别已进入
+  `repro/woa/ufs-winpe/`（acpi177 ACPI UFS0 节点 + `mojito_ufs` 启动定位中），
+  现状见 `docs/WOA-进展.md` 最新章节。

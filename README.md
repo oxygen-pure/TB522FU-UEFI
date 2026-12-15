@@ -39,6 +39,7 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 | Linux 启动 | ✅ | ESP UKI direct entry，Fedora 45 + KDE；16 GB 标称 / 约 13 GiB 可用；冷启动约 10.6 s |
 | 根文件系统 | ✅ | 128G btrfs 单分区（`/dev/sda17`，`subvol=root`）；旧 32G+96G 两设备方案已取代；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
 | 双启动 | ✅ | kit 请求页 target=1（默认 UEFI）；清零则默认 Android；`boot_a` 写入只走 EDL |
+| Windows/WinPE（WOA） | ⚠️ | 独立实验线：WinPE 内核已启动（转圈 + 蓝屏 `KMODE_EXCEPTION_NOT_HANDLED (0x1E)`）；AMU 补丁/定时器 PPI27 已通，0x1E 待定位；见 [docs/WOA-进展.md](docs/WOA-进展.md) |
 | GPU | ✅ | Adreno 830，freedreno/KWin |
 | Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
 | 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |
@@ -95,6 +96,11 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
   [`repro/uefi/README.md`](repro/uefi/README.md) 全链路构建成功，尺寸一致
   （SimpleInit 26,828,800 B、FD 3,145,728 B）；作者机同树重建与出货 FD
   只差 7 字节编译日期/时间。跨机器哈希因 CLANGDWARF 嵌入绝对路径而不同。
+
+- **WOA 阶段 2026-12-15（acpi160）**：从 `repro/uefi` 的源码快照按
+  [repro/uefi/stages/woa-acpi160-bsod.md](repro/uefi/stages/woa-acpi160-bsod.md)
+  重建 FD/合体镜像，作者机同路径下与实机验证的 acpi160 产物**逐字节一致**
+  （FD `302c5691…`、镜像 `5f033384…`），实机复现 Windows 转圈 + 蓝屏 0x1E。
 - **音频**：`TB522FU.m4` 已找回（`tb522fu-debian` `e77aeae`），m4 + `alsatplg`
   重建与出货 `TB522FU-tplg.bin` 逐字节一致（`87ab7a2b…`）。
 - **Fedora 用户态**：2026-12-12 已在现有 btrfs 的独立 subvolume 里
@@ -111,15 +117,25 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 ## WOA（Windows on ARM）实验线
 
 2026-12-14 起在同一条合体 BOOT 固件上推进 Windows/WinPE，与 Linux 线并行、
-互不改动：
+互不改动（两线在远程仓库中同等对待：固件侧源码、补丁、复现步骤与指纹均入仓）。
 
-- 已达到 **ExitBootServices 成功**（`EBS 1 S0`，MapKey 一致），winload 在
-  EBS 之后、`SetVirtualAddressMap` 之前停住，卡死位置已在实机采样。
-- 诊断固件（阶段色块、内存图 dump、EBS 后定时器中断采样）与完整复现步骤
-  见 [docs/WOA-进展.md](docs/WOA-进展.md)。
-- 该线的产品侧改动以 `repro/uefi/patches/woa-diagnostics-*.patch` +
-  `repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe/` 提供，在
-  `tools/mojito_product_prepare.py` 生成产品包之后应用。
+**当前状态（2026-12-15）**：Windows ARM64 WinPE 已从同一合体 BOOT 固件
+进入内核并跑到启动阶段 —— Windows 徽标 + 旋转转圈出现，随后进入蓝屏
+`KMODE_EXCEPTION_NOT_HANDLED (0x1E)`。内核早期初始化已通过的证据包括：
+ExitBootServices、SetVirtualAddressMap 绕过、winload 内核页表切换、
+ntoskrnl 入口 `0xF7...87BA0` 执行、**AMU 寄存器读取绕过**（`0x48C0F4`/
+`0x49E7A0`，Gunyah 下读 `amcntenset0_el0` 会未定义异常）、虚拟定时器
+PPI 27 中断由内核正常处理。剩余：定位触发 0x1E 的同步异常。
+
+- 阶段记录与全部调试结论：[docs/WOA-进展.md](docs/WOA-进展.md)
+- **acpi160 可复现阶段**（FD `302c5691…`，合体镜像 `5f033384…`，
+  已用源码快照重建逐字节复验）：[repro/uefi/stages/woa-acpi160-bsod.md](repro/uefi/stages/woa-acpi160-bsod.md)
+- 源码/补丁：[repro/uefi/mojitoProductPkg/](repro/uefi/mojitoProductPkg/)
+  （`Drivers/EbsMarkerDxe/` 快照 + `AcpiTables/`）、
+  [repro/uefi/patches/](repro/uefi/patches/)（`woa-diagnostics-product.patch`、
+  `woa-diagnostics-outside.patch`、`mu-secureboot-multi-fs.patch`）；
+  均在 `tools/mojito_product_prepare.py` 生成产品包之后应用，完整命令见
+  [repro/uefi/README.md](repro/uefi/README.md)
 
 ## 怎么工作
 

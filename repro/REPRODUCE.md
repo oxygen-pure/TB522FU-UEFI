@@ -612,3 +612,16 @@ EDID 取模式。
       不宣称“逐字节可复现”。
 - [ ] 任何一步与本文不一致：先修文档/脚本，再重跑；**不要**在
       clean-room 通过前宣称完全可复现。
+
+
+## WOA（Windows/WinPE，独立实验线）
+
+与 Fedora/Linux 线并行、互不耦合。当前里程碑（2026-12-15，acpi160）：
+同一合体 BOOT 固件可启动 Windows ARM64 WinPE 内核，显示 Windows 徽标 +
+旋转转圈，随后蓝屏 `KMODE_EXCEPTION_NOT_HANDLED (0x1E)`。
+
+- 从零复现（源码快照、补丁、精确哈希、WinPE ESP 内容）：
+  [`repro/uefi/stages/woa-acpi160-bsod.md`](uefi/stages/woa-acpi160-bsod.md)
+- 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`；WOA 补丁：
+  `repro/uefi/patches/woa-*.patch`、`mu-secureboot-multi-fs.patch`
+- 过程与调试结论：`docs/WOA-进展.md`

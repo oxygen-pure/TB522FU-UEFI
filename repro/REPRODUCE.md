@@ -616,11 +616,14 @@ EDID 取模式。
 
 ## WOA（Windows/WinPE，独立实验线）
 
-与 Fedora/Linux 线并行、互不耦合。当前里程碑（2026-12-15，acpi160）：
-同一合体 BOOT 固件可启动 Windows ARM64 WinPE 内核，显示 Windows 徽标 +
-旋转转圈，随后蓝屏 `KMODE_EXCEPTION_NOT_HANDLED (0x1E)`。
+与 Fedora/Linux 线并行、互不耦合。当前里程碑（2026-12-15，acpi175）：
+同一合体 BOOT 固件可完整启动 Windows ARM64 WinPE，转圈走完后进入
+**Windows Setup 语言/时区/键盘选择界面**；固件 `SetVirtualAddressMap`
+转发（VirtualMap 低地址副本 + 固件页表/驱动栈切换）已打通。
 
 - 从零复现（源码快照、补丁、精确哈希、WinPE ESP 内容）：
+  [`repro/uefi/stages/woa-acpi175-winpe-setup.md`](uefi/stages/woa-acpi175-winpe-setup.md)
+- 早期 acpi160 蓝屏 0x1E 阶段存档：
   [`repro/uefi/stages/woa-acpi160-bsod.md`](uefi/stages/woa-acpi160-bsod.md)
 - 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`；WOA 补丁：
   `repro/uefi/patches/woa-*.patch`、`mu-secureboot-multi-fs.patch`

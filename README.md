@@ -39,7 +39,7 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 | Linux 启动 | ✅ | ESP UKI direct entry，Fedora 45 + KDE；16 GB 标称 / 约 13 GiB 可用；冷启动约 10.6 s |
 | 根文件系统 | ✅ | 128G btrfs 单分区（`/dev/sda17`，`subvol=root`）；旧 32G+96G 两设备方案已取代；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
 | 双启动 | ✅ | kit 请求页 target=1（默认 UEFI）；清零则默认 Android；`boot_a` 写入只走 EDL |
-| Windows/WinPE（WOA） | ⚠️ | 独立实验线：WinPE 内核已启动（转圈 + 蓝屏 `KMODE_EXCEPTION_NOT_HANDLED (0x1E)`）；AMU 补丁/定时器 PPI27 已通，0x1E 待定位；见 [docs/WOA-进展.md](docs/WOA-进展.md) |
+| Windows/WinPE（WOA） | ⚠️ | 独立实验线：WinPE 已完整启动到 **Windows Setup 语言选择界面**（acpi175，2026-12-15；转圈走完、UEFI runtime services 虚拟地址转换已修通）；尚未做输入/存储驱动与系统安装；见 [docs/WOA-进展.md](docs/WOA-进展.md) |
 | GPU | ✅ | Adreno 830，freedreno/KWin |
 | Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
 | 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |
@@ -97,10 +97,12 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
   （SimpleInit 26,828,800 B、FD 3,145,728 B）；作者机同树重建与出货 FD
   只差 7 字节编译日期/时间。跨机器哈希因 CLANGDWARF 嵌入绝对路径而不同。
 
-- **WOA 阶段 2026-12-15（acpi160）**：从 `repro/uefi` 的源码快照按
-  [repro/uefi/stages/woa-acpi160-bsod.md](repro/uefi/stages/woa-acpi160-bsod.md)
-  重建 FD/合体镜像，作者机同路径下与实机验证的 acpi160 产物**逐字节一致**
-  （FD `302c5691…`、镜像 `5f033384…`），实机复现 Windows 转圈 + 蓝屏 0x1E。
+- **WOA 阶段 2026-12-15（acpi175）**：从 `repro/uefi` 的源码快照按
+  [repro/uefi/stages/woa-acpi175-winpe-setup.md](repro/uefi/stages/woa-acpi175-winpe-setup.md)
+  重建 FD/合体镜像，作者机同路径下与实机验证的 acpi175 产物**逐字节一致**
+  （FD `eb2d24c5…`、镜像 `4778ac3e…`），实机复现 WinPE 完整启动进入
+  Windows Setup 语言选择界面；早期蓝屏 0x1E 阶段存档见
+  [woa-acpi160-bsod.md](repro/uefi/stages/woa-acpi160-bsod.md)。
 - **音频**：`TB522FU.m4` 已找回（`tb522fu-debian` `e77aeae`），m4 + `alsatplg`
   重建与出货 `TB522FU-tplg.bin` 逐字节一致（`87ab7a2b…`）。
 - **Fedora 用户态**：2026-12-12 已在现有 btrfs 的独立 subvolume 里
@@ -120,16 +122,21 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 互不改动（两线在远程仓库中同等对待：固件侧源码、补丁、复现步骤与指纹均入仓）。
 
 **当前状态（2026-12-15）**：Windows ARM64 WinPE 已从同一合体 BOOT 固件
-进入内核并跑到启动阶段 —— Windows 徽标 + 旋转转圈出现，随后进入蓝屏
-`KMODE_EXCEPTION_NOT_HANDLED (0x1E)`。内核早期初始化已通过的证据包括：
-ExitBootServices、SetVirtualAddressMap 绕过、winload 内核页表切换、
-ntoskrnl 入口 `0xF7...87BA0` 执行、**AMU 寄存器读取绕过**（`0x48C0F4`/
-`0x49E7A0`，Gunyah 下读 `amcntenset0_el0` 会未定义异常）、虚拟定时器
-PPI 27 中断由内核正常处理。剩余：定位触发 0x1E 的同步异常。
+**完整启动到 Windows Setup 语言选择界面**（语言/时区/键盘选择窗口）：
+Windows 徽标 + 旋转转圈正常走完，WinPE 用户态进入安装程序 GUI。
+关键修复证据链：ExitBootServices、winload 内核页表切换、ntoskrnl 入口
+`0xF7...87BA0` 执行、**AMU 寄存器读取绕过**（`0x48C0F4`/`0x49E7A0`，Gunyah
+下读 `amcntenset0_el0` 会未定义异常）、虚拟定时器 PPI 27 由内核处理、
+**固件 SetVirtualAddressMap 转发**（acpi175：复制 VirtualMap 到低地址缓冲 +
+切固件页表/驱动栈调用 `RuntimeDxe`，让 `VariableRuntimeDxe` 等 runtime 驱动
+完成 `VirtualAddressChange` 与指针转换，解决此前 0x1E 的
+`mVariableModuleGlobal` 物理指针访问违例）。遗留：WinPE 输入（触摸/键盘）、
+UFS 存储识别、系统安装与驱动适配。
 
 - 阶段记录与全部调试结论：[docs/WOA-进展.md](docs/WOA-进展.md)
-- **acpi160 可复现阶段**（FD `302c5691…`，合体镜像 `5f033384…`，
-  已用源码快照重建逐字节复验）：[repro/uefi/stages/woa-acpi160-bsod.md](repro/uefi/stages/woa-acpi160-bsod.md)
+- **acpi175 可复现阶段**（FD `eb2d24c5…`，合体镜像 `4778ac3e…`，已用源码
+  快照重建 FD 逐字节复验）：[repro/uefi/stages/woa-acpi175-winpe-setup.md](repro/uefi/stages/woa-acpi175-winpe-setup.md)
+- 早期 acpi160 蓝屏 0x1E 阶段：[repro/uefi/stages/woa-acpi160-bsod.md](repro/uefi/stages/woa-acpi160-bsod.md)
 - 源码/补丁：[repro/uefi/mojitoProductPkg/](repro/uefi/mojitoProductPkg/)
   （`Drivers/EbsMarkerDxe/` 快照 + `AcpiTables/`）、
   [repro/uefi/patches/](repro/uefi/patches/)（`woa-diagnostics-product.patch`、

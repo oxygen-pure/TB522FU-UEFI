@@ -56,7 +56,7 @@
 // 1 = forward winload's SetVirtualAddressMap into the firmware implementation
 //     (test whether it still hangs with asserts disabled), 0 = fake success.
 #ifndef SVAM_FORWARD
-#define SVAM_FORWARD  0
+#define SVAM_FORWARD  1
 #endif
 
 STATIC UINT8   *mFrameBuffer;
@@ -327,6 +327,30 @@ STATIC UINT64 mMmSetStatus;
 STATIC UINT64 mCapTt[2];      // [0]=caller LR, [1]=loader block argument
 STATIC UINT64 mSwCap[5];       // [0..3]=TTBR0,TTBR1,TCR,MAIR; [4]=1 marker
 STATIC UINT8  mExcStack[0x8000] __attribute__ ((aligned (16)));
+STATIC UINT8  mSvamStack[0x8000] __attribute__ ((aligned (16)));
+STATIC UINT8  mSvamMapCopy[0x10000] __attribute__ ((aligned (16)));
+typedef struct {
+  UINT64  Fn;
+  UINT64  T0;
+  UINT64  T1;
+  UINT64  Tcr;
+  UINT64  Sctlr;
+  UINT64  Mair;
+  UINT64  StackTop;
+  UINT64  Status;
+  UINT64  Saved[12];
+  UINT64  LdT0;
+  UINT64  LdT1;
+  UINT64  LdTcr;
+  UINT64  LdSctlr;
+  UINT64  LdMair;
+  UINT64  LdDaif;
+  UINT64  LdSp;
+  UINT64  MarkFn;
+  UINT64  MapUse;
+} SVAM_CALL_CTX;
+STATIC SVAM_CALL_CTX mSvamCtx;
+STATIC UINT64 CallSvamFw (UINT64, UINT64, UINT64, UINT64, SVAM_CALL_CTX *);
 STATIC UINT64 mFwMm[5];        // firmware TTBR0,TTBR1,TCR,SCTLR,MAIR at EBS
 STATIC UINT64 mSwitchBase;     // winload base
 STATIC UINT32 mSwPatched;
@@ -432,6 +456,62 @@ STATIC __attribute__((unused)) UINT32 EncMovzW (UINT32 Rd, UINT32 Imm, UINT32 Hw
 }
 STATIC __attribute__((unused)) UINT32 EncMovkW (UINT32 Rd, UINT32 Imm, UINT32 Hw) {
   return 0x72800000U | ((Hw & 3U) << 21) | ((Imm & 0xFFFFU) << 5) | (Rd & 0x1FU);
+}
+
+STATIC const UINT32 mBcStub[] = {
+0xAA0003F3U,0xAA0103F4U,0xAA0203F5U,0xAA0303F6U,0xAA0403F7U,0xAA0503F8U,0xAA1E03F9U,0xD10203FFU,0x52800020U,0x97FAE08BU,0x100019C0U,0x97FAE059U,0x100019E1U,0xAA1303E0U,0x9400009EU,0x500019A1U,0xAA1403E0U,0x9400009BU,0x10001981U,0xAA1503E0U,0x94000098U,0x50001941U,0xAA1603E0U,0x94000095U,0x10001921U,0xAA1703E0U,0x94000092U,0x500018E1U,0xAA1803E0U,0x9400008FU,0x100018C1U,0xAA1903E0U,0x9400008CU,0x50001880U,0x97FAE042U,0xD10042BDU,0xB94003A0U,0x9400009DU,0xB94007A0U,0x9400009BU,0xB9400BA0U,0x94000099U,0xB9400FA0U,0x94000097U,0x10001760U,0x97FAE037U,0xB94013A0U,0x94000093U,0xB94017A0U,0x94000091U,0xB9401BA0U,0x9400008FU,0xB9401FA0U,0x9400008DU,0xD29A7289U,0xF2A004A9U,0xCB09033CU,0xD294B409U,0xF2A01AC9U,0x8B090389U,0xF9400136U,0x50001561U,0xAA1603E0U,0x9400006DU,0xD2800017U,0xD294B409U,0xF2A01AC9U,0x8B090389U,0xEB0902DFU,0x54000200U,0xAA1603E0U,0x97F64501U,0x340001A0U,0xF9401ACDU,0xB40000EDU,0xB94042CEU,0xEB0D02BFU,0x54000083U,0x8B0E01AEU,0xEB0E02BFU,0x54000103U,0xF94002D6U,0x910006F7U,0xF10402FFU,0x54FFFDA3U,0x50001320U,0x97FAE00EU,0x1400001EU,0xAA1603F8U,0xAA0D03F6U,0xCB0D01D7U,0x100011E1U,0xAA1603E0U,0x9400004FU,0x500011A1U,0xAA1703E0U,0x9400004CU,0x10001180U,0x97FAE002U,0x7940B301U,0xF9403302U,0xD341FC21U,0xF100C03FU,0x54000049U,0xD2800601U,0x910083E3U,0xD2800004U,0xEB01009FU,0x540000A2U,0x78647845U,0x38246865U,0x91000484U,0x17FFFFFBU,0x3824687FU,0x910083E0U,0x97FADFF1U,0x14000037U,0x9274CEB3U,0xD2808014U,0xAA1303E0U,0x97F644D0U,0x340001A0U,0x79400260U,0x528B49A1U,0x6B01001FU,0x54000121U,0xB9403E60U,0x7140041FU,0x540000C2U,0x8B00026DU,0xB94001A0U,0x5288AA01U,0x6B01001FU,0x540000E0U,0xD1400673U,0xF1000694U,0x54FFFDE1U,0x50000D60U,0x97FADFDAU,0x14000020U,0xAA0D03F8U,0x10000C61U,0xAA1303E0U,0x9400001DU,0xB9405300U,0x50000C01U,0xAA0003E0U,0x94000019U,0xB9408B00U,0x34000280U,0x8B00026EU,0xB9400DC0U,0x34000220U,0x8B000279U,0x10000B20U,0x97FADFC9U,0x910083E3U,0xD2800004U,0x38646B25U,0x340000C5U,0xF100BC9FU,0x54000082U,0x38246865U,0x91000484U,0x17FFFFFAU,0x3824687FU,0x910083E0U,0x97FADFBDU,0x14000003U,0x100009A0U,0x97FADFBAU,0x14000000U,0xAA1E03FAU,0xAA0003FBU,0xAA0103E0U,0x97FADFB5U,0x910083E1U,0xAA0103E2U,0xD2800785U,0x9AC52766U,0x92400CC6U,0x9100C0C7U,0x91015CC8U,0xF10024DFU,0x9A8890E6U,0x38001446U,0xB4000065U,0xD10010A5U,0x17FFFFF7U,0x3900005FU,0xAA0103E0U,0x97FADFA5U,0xAA1A03FEU,0xD65F03C0U,0xAA1E03FAU,0xAA0003FBU,0x910083E1U,0xAA0103E2U,0x52800385U,0x1AC52766U,0x12000CC6U,0x1100C0C7U,0x11015CC8U,0x710024DFU,0x1A8890E6U,0x38001446U,0x34000065U,0x510010A5U,0x17FFFFF7U,0x52800406U,0x38001446U,0x3900005FU,0xAA0103E0U,0x97FADF8FU,0xAA1A03FEU,0xD65F03C0U,0x55420A0DU,0x45484347U,0x00204B43U,0x20430A0DU,0x0A0D0020U,0x00203150U,0x32500A0DU,0x0A0D0020U,0x00203350U,0x34500A0DU,0x0A0D0020U,0x00203550U,0x524C0A0DU,0x0A0D0020U,0x00203049U,0x31490A0DU,0x0A0D0020U,0x00204648U,0x424D0A0DU,0x0A0D0020U,0x0020534DU,0x4E4D0A0DU,0x0A0D0020U,0x00464E4DU,0x42500A0DU,0x0A0D0020U,0x00205350U,0x4E500A0DU,0x0A0D0020U,0x00464E50U,0x4E500A0DU,0x00000045U
+};
+
+STATIC BOOLEAN WriteNtWord (
+  UINT64  NtBase, UINT64 K0, UINT64 K1,
+  UINT64  FwT0, UINT64 FwT1, UINT64 FwTcr, UINT64 FwSct, UINT64 FwMair,
+  UINT64  Rva, UINT32 NewVal, UINT32 ExpectVal
+  )
+{
+  UINT64  Va = NtBase + Rva;
+  UINT64  Vp = ProbeD (K0, K1, 0x15B5513511ULL, 0x30D0595DULL,
+                       0xFFBB4400ULL, Va);
+  if (Vp & 1) {
+    return FALSE;
+  }
+  {
+    UINT64  Pa   = Vp & 0x000FFFFFFFFFF000ULL;
+    UINT64  Cell = Pa | (Va & 0xFFFULL);
+    UINT64  Pf = ProbeD (FwT0, FwT1, FwTcr, FwSct, FwMair, Pa);
+    if ((Pf & 1) || (*(volatile UINT32 *)(UINTN)Cell != ExpectVal)) {
+      return FALSE;
+    }
+    *(volatile UINT32 *)(UINTN)Cell = NewVal;
+    CleanCache ((UINTN)Cell, 4);
+    InvalidateInstructionCacheRange ((VOID *)(UINTN)Cell, 4);
+  }
+  return TRUE;
+}
+
+STATIC BOOLEAN WriteNtWordForce (
+  UINT64  NtBase, UINT64 K0, UINT64 K1,
+  UINT64  FwT0, UINT64 FwT1, UINT64 FwTcr, UINT64 FwSct, UINT64 FwMair,
+  UINT64  Rva, UINT32 NewVal
+  )
+{
+  UINT64  Va = NtBase + Rva;
+  UINT64  Vp = ProbeD (K0, K1, 0x15B5513511ULL, 0x30D0595DULL,
+                       0xFFBB4400ULL, Va);
+  if (Vp & 1) {
+    return FALSE;
+  }
+  {
+    UINT64  Pa   = Vp & 0x000FFFFFFFFFF000ULL;
+    UINT64  Cell = Pa | (Va & 0xFFFULL);
+    UINT64  Pf = ProbeD (FwT0, FwT1, FwTcr, FwSct, FwMair, Pa);
+    if (Pf & 1) {
+      return FALSE;
+    }
+    *(volatile UINT32 *)(UINTN)Cell = NewVal;
+    CleanCache ((UINTN)Cell, 4);
+    InvalidateInstructionCacheRange ((VOID *)(UINTN)Cell, 4);
+  }
+  return TRUE;
 }
 
 #define NT_PROBE_RVA   0xA87D68ULL
@@ -753,6 +833,30 @@ InstallWinloadProbe (
           }
           AsciiSPrint (La, sizeof (La), "PATCH %u/2", POk);
           DrawText (La, 1400, 610, 3, Pixel (0, 255, 255));
+        }
+        // Hook bugcheck core RVA 0x25C650 -> ntos-resident print stub at
+        // RVA 0x6211C0 (unused .text zero gap before the vector thunk table).
+        // The stub calls InbvEnableDisplayString(1) and InbvDisplayString to
+        // print bugcheck args, words at P2, PsLoadedModuleList lookup and
+        // a downward PE-header scan for the owning module, then spins.
+        {
+          UINT32  BcBranch = 0x14000000U |
+                             ((UINT32)(((0x6211C0ULL - 0x25C650ULL) >> 2) & 0x03FFFFFFULL));
+          UINTN   Wi;
+          UINTN   WOk = 0;
+          for (Wi = 0; Wi < (sizeof (mBcStub) / sizeof (mBcStub[0])); Wi++) {
+            if (WriteNtWordForce (NtBase, K0n, K1n, FwT0, FwT1, FwTcr, FwSct, FwMair,
+                                  0x6211C0ULL + Wi * 4, mBcStub[Wi])) {
+              WOk++;
+            }
+          }
+          if (WriteNtWord (NtBase, K0n, K1n, FwT0, FwT1, FwTcr, FwSct, FwMair,
+                           0x25C650ULL, BcBranch, 0xD503237FU)) {
+            WOk++;
+          }
+          AsciiSPrint (La, sizeof (La), "BCSTUB %u/%u", (UINT32)WOk,
+                       (UINT32)((sizeof (mBcStub) / sizeof (mBcStub[0])) + 1));
+          DrawText (La, 1400, 640, 3, Pixel (0, 255, 255));
         }
       }
     }
@@ -1199,6 +1303,21 @@ WriteLogFile (
 }
 
 STATIC
+VOID
+SvamMark (
+  IN UINT32  N
+  )
+{
+  CHAR8  S[16];
+  if (mFrameBuffer == NULL) {
+    return;
+  }
+  AsciiSPrint (S, sizeof (S), "SV%u", N);
+  DrawText (S, 1400, 2000, 4, Pixel (0, 255, 255));
+  CleanCache ((UINTN)mFrameBuffer + 2000 * mPitch, (UINTN)40 * mPitch);
+}
+
+STATIC
 EFI_STATUS
 EFIAPI
 HookedSvam (
@@ -1212,10 +1331,30 @@ HookedSvam (
   // world, the framebuffer is not mapped there.
   mSvamCalls++;
 #if SVAM_FORWARD
-  // Forward to the firmware implementation (originally saved at entry).
+  // Forward to the firmware implementation in the firmware world, on a
+  // driver-resident stack (winload's stack is loader-VA only and would fault
+  // after LocalSwitch), then switch back to the caller's context.
   if (mOriginalSvam != NULL) {
-    mSvamStatus = mOriginalSvam (MemoryMapSize, DescriptorSize,
-                                 DescriptorVersion, VirtualMap);
+    mSvamCtx.Fn       = (UINT64)(UINTN)mOriginalSvam;
+    mSvamCtx.T0       = mFwMm[0];
+    mSvamCtx.T1       = mFwMm[1];
+    mSvamCtx.Tcr      = mFwMm[2];
+    mSvamCtx.Sctlr    = mFwMm[3];
+    mSvamCtx.Mair     = mFwMm[4];
+    mSvamCtx.StackTop = ((UINT64)(UINTN)(mSvamStack + sizeof (mSvamStack))) & ~0xFULL;
+    mSvamCtx.Status   = 0;
+    mSvamCtx.MarkFn   = (UINT64)(UINTN)SvamMark;
+    mSvamCtx.MapUse   = (UINT64)(UINTN)VirtualMap;
+    if ((VirtualMap != NULL) && (MemoryMapSize > 0) &&
+        (MemoryMapSize <= sizeof (mSvamMapCopy))) {
+      CopyMem (mSvamMapCopy, VirtualMap, MemoryMapSize);
+      CleanCache ((UINTN)mSvamMapCopy, MemoryMapSize);
+      mSvamCtx.MapUse = (UINT64)(UINTN)mSvamMapCopy;
+    }
+    mSvamStatus  = (EFI_STATUS)CallSvamFw ((UINT64)MemoryMapSize,
+                                           (UINT64)DescriptorSize,
+                                           (UINT64)DescriptorVersion,
+                                           mSvamCtx.MapUse, &mSvamCtx);
   } else {
     mSvamStatus = EFI_SUCCESS;
   }
@@ -1782,7 +1921,9 @@ HookExitBootServices (
     // after this driver loaded.
     {
       CHAR8  Lh[96];
-      mOriginalSvam = gRT->SetVirtualAddressMap;
+      if (gRT->SetVirtualAddressMap != HookedSvam) {
+        mOriginalSvam = gRT->SetVirtualAddressMap;
+      }
       gRT->SetVirtualAddressMap = HookedSvam;
       AsciiSPrint (Lh, sizeof (Lh), "SVH %lx %lx",
                    (UINT64)(UINTN)mOriginalSvam, (UINT64)(UINTN)HookedSvam);
@@ -2255,6 +2396,132 @@ IrqHandler (
   if ((Iar & 0xFFFFFF) < 1020) {
     __asm__ __volatile__ ("msr icc_eoir1_el1, %0" :: "r" (Iar));
   }
+}
+
+STATIC __attribute__((naked, used)) UINT64
+CallSvamFw (
+  UINT64 a0, UINT64 a1, UINT64 a2, UINT64 a3, SVAM_CALL_CTX *Ctx
+  )
+{
+  __asm__ __volatile__ (
+    "stp x19, x20, [x4, #0x40]\n"
+    "stp x21, x22, [x4, #0x50]\n"
+    "stp x23, x24, [x4, #0x60]\n"
+    "stp x25, x26, [x4, #0x70]\n"
+    "stp x27, x28, [x4, #0x80]\n"
+    "stp x29, x30, [x4, #0x90]\n"
+    "mov x19, x0\n"
+    "mov x20, x1\n"
+    "mov x21, x2\n"
+    "mov x22, x3\n"
+    "mov x23, x4\n"
+    "mrs x9, ttbr0_el1\n"
+    "str x9, [x23, #0xA0]\n"
+    "mrs x9, ttbr1_el1\n"
+    "str x9, [x23, #0xA8]\n"
+    "mrs x9, tcr_el1\n"
+    "str x9, [x23, #0xB0]\n"
+    "mrs x9, sctlr_el1\n"
+    "str x9, [x23, #0xB8]\n"
+    "mrs x9, mair_el1\n"
+    "str x9, [x23, #0xC0]\n"
+    "mrs x9, daif\n"
+    "str x9, [x23, #0xC8]\n"
+    "mov x9, sp\n"
+    "str x9, [x23, #0xD0]\n"
+    "ldr x9, [x23, #0x30]\n"
+    "mov sp, x9\n"
+    "msr daifset, #2\n"
+    "mrs x9, sctlr_el1\n"
+    "mov x10, #0x1005\n"
+    "bic x9, x9, x10\n"
+    "and x9, x9, #0xfffffffffffffff8\n"
+    "and x9, x9, #0xfffffffffffffffe\n"
+    "and x9, x9, #0xffffffffffffefff\n"
+    "and x9, x9, #0xfffffffffffffffb\n"
+    "msr sctlr_el1, x9\n"
+    "dsb sy\n"
+    "isb\n"
+    "ldr x9, [x23, #0x08]\n"
+    "msr ttbr0_el1, x9\n"
+    "isb\n"
+    "ldr x9, [x23, #0x10]\n"
+    "msr ttbr1_el1, x9\n"
+    "isb\n"
+    "ldr x9, [x23, #0x28]\n"
+    "msr mair_el1, x9\n"
+    "isb\n"
+    "ldr x9, [x23, #0x18]\n"
+    "msr tcr_el1, x9\n"
+    "isb\n"
+    "tlbi vmalle1\n"
+    "dsb sy\n"
+    "isb\n"
+    "ldr x9, [x23, #0x20]\n"
+    "msr sctlr_el1, x9\n"
+    "dsb sy\n"
+    "isb\n"
+    "ldr x9, [x23, #0xD8]\n"
+    "cbz x9, 9f\n"
+    "mov w0, #1\n"
+    "blr x9\n"
+    "9:\n"
+    "ldr x9, [x23, #0x00]\n"
+    "mov x0, x19\n"
+    "mov x1, x20\n"
+    "mov x2, x21\n"
+    "mov x3, x22\n"
+    "blr x9\n"
+    "mov x19, x0\n"
+    "ldr x9, [x23, #0xD8]\n"
+    "cbz x9, 8f\n"
+    "mov w0, #2\n"
+    "blr x9\n"
+    "8:\n"
+    "msr daifset, #2\n"
+    "mrs x9, sctlr_el1\n"
+    "mov x10, #0x1005\n"
+    "bic x9, x9, x10\n"
+    "and x9, x9, #0xfffffffffffffff8\n"
+    "and x9, x9, #0xfffffffffffffffe\n"
+    "and x9, x9, #0xffffffffffffefff\n"
+    "and x9, x9, #0xfffffffffffffffb\n"
+    "msr sctlr_el1, x9\n"
+    "dsb sy\n"
+    "isb\n"
+    "ldr x9, [x23, #0xA0]\n"
+    "msr ttbr0_el1, x9\n"
+    "isb\n"
+    "ldr x9, [x23, #0xA8]\n"
+    "msr ttbr1_el1, x9\n"
+    "isb\n"
+    "ldr x9, [x23, #0xC0]\n"
+    "msr mair_el1, x9\n"
+    "isb\n"
+    "ldr x9, [x23, #0xB0]\n"
+    "msr tcr_el1, x9\n"
+    "isb\n"
+    "tlbi vmalle1\n"
+    "dsb sy\n"
+    "isb\n"
+    "ldr x9, [x23, #0xB8]\n"
+    "msr sctlr_el1, x9\n"
+    "dsb sy\n"
+    "isb\n"
+    "ldr x9, [x23, #0xD0]\n"
+    "mov sp, x9\n"
+    "ldr x9, [x23, #0xC8]\n"
+    "msr daif, x9\n"
+    "mov x0, x19\n"
+    "ldp x19, x20, [x23, #0x40]\n"
+    "ldp x21, x22, [x23, #0x50]\n"
+    "ldr x24, [x23, #0x68]\n"
+    "ldp x25, x26, [x23, #0x70]\n"
+    "ldp x27, x28, [x23, #0x80]\n"
+    "ldp x29, x30, [x23, #0x90]\n"
+    "ldr x23, [x23, #0x60]\n"
+    "ret\n"
+    );
 }
 
 // Switch TTBR0/TTBR1/TCR/SCTLR ourselves (same sequence as the loader's own

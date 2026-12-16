@@ -83,11 +83,25 @@ Storport miniport `mojito_ufs`（源码源自 `haotianufs`/Windows 11 ARM64
      - **结论**：`StorPortGetUncachedExtension` 正常；冻结在它之后
        （memset/对齐/`StorPortGetPhysicalAddress`/返回 FOUND 后 Storport
        启动链路）。
-   - **ufs17 判别实验（已构建，30min 后台等 EDL，待实机）**：在
-     `memset`/对齐/`StorPortGetPhysicalAddress` 成功后写 `FaStep=0x96`、
-     `FaDmaLo` 并返回 `SP_RETURN_BAD_CONFIG`（helper 增加显示 `FaDma=`）。
-     若 post-probe 出现 → 卡在返回 FOUND 后的 Storport 启动阶段；若不出
-     现 → 卡在 PhysicalAddress 或其前 memset。
+   - **ufs17 判别结果（2026-12-16 09:56）**：在 `memset`/对齐/
+     `StorPortGetPhysicalAddress` 成功后写 `FaStep=0x96`、`FaDmaLo` 返回
+     `SP_RETURN_BAD_CONFIG`；post-probe 正常出现：
+     - `FaStep=150 (0x96)`、`FaDma=0xEE2C8000`、`FaMmio=1`、`FaMapBus=15`
+     - `prob=10 / ProbStatus=0xC0000182`
+     - **结论**：UncachedExtension 与 PhysicalAddress 都正常。
+   - **关键根因（2026-12-16）**：WDK 文档规定 `HwStorInitialize` 在
+     **DIRQL** 调用；延迟/可阻塞初始化必须放到
+     `HwStorPassiveInitializeRoutine`（用 `StorPortEnablePassiveInitialization`
+     或等价 `StorPortNotification(0x1000, ...)` 注册，Storport 在
+     PASSIVE_LEVEL 调用）。此前诊断在 HwInitialize 入口调用
+     `UfsRegDword`（`RtlWriteRegistryValue`）以及重初始化，在 DIRQL 写
+     注册表导致冻结——解释了 ufs15 无 post-probe，也说明 ufs12 的冻结
+     很可能是同一原因，而不是 Storport 启动阶段/MMIO 本身。
+   - **ufs18 修复验证（已构建，30min 后台等 EDL，待实机）**：恢复全量
+     FindAdapter 返回 FOUND；`HaotianUfsInitialize` 在 DIRQL 只注册
+     passive 回调并返回 TRUE；原全部 HwInitialize 逻辑移入
+     `HaotianUfsPassiveInitialize`（PASSIVE_LEVEL；写 `HwPassive=1`、
+     `HwStep/HwErr`、MMIO/队列/UFS 初始化）。
 6. **UEFI 侧 UFS 交接事实**（供后续参考）：`PianoUfsReadOnlyDma.c` 的
    `PianoUfsExitBoot` 调用 `HaltService()`（`Quiesce()` 停 legacy 队列、
    清 `IE=0`），并保留 DMA/SMMU 映射与时钟（`PianoUfsRetainClocks()`）；
@@ -189,7 +203,8 @@ EOF
 | ufs14 ESP（GetDeviceBase 后早返回） | `215a14404881e368d911dab1d19ac57f19e20c2b71b9fcc29c1c1c651b0541b6` |
 | ufs15 ESP（HwInitialize 入口早返回；无 post-probe/冻结） | `f14ecb14a018f3a8a90cc107b23ec66b78db28970883b14527d50e06b1345180` |
 | ufs16 ESP（UncachedExtension 后早返回；FaStep=0x97） | `a786ddb7316b8a15944a3ad80178cd678223a1883e74d9b7c20fe3ede3b83626` |
-| ufs17 ESP（PhysicalAddress 后早返回，待实机） | `a372c4c8a51f21163477cdb7b5e991218617c883bd11bc2ab8d0c6dd8350a3f0` |
+| ufs17 ESP（PhysicalAddress 后早返回；FaStep=0x96/FaDma=0xEE2C8000） | `a372c4c8a51f21163477cdb7b5e991218617c883bd11bc2ab8d0c6dd8350a3f0` |
+| ufs18 ESP（HwInitialize→PassiveInitialize 修复，待实机） | `65a58db07d4a6141351a757dac920ecdf9048ddc012f1412f78fe07a0590c1f9` |
 
 注：ufs10/ufs11 等中间镜像与日志在作者机 `private/woa/`（不入库）；
 `esp_touch_ufs15.img` 的结果已回写 `docs/WOA-进展.md`（2026-12-15 午夜）；
@@ -197,13 +212,11 @@ EOF
 
 ## 下一步
 
-1. 根据 ufs17 结果继续：
-   - 若 ufs17 正常（`FaStep=150`，`FaDma` 有值）→ 冻结点在返回
-     `SP_RETURN_FOUND` 后的 Storport 启动链路（资源/中断/DMA/SMMU/DPC）或
-     HwInitialize 路径；
-   - 若 ufs17 冻结 → 卡在 `StorPortGetPhysicalAddress` 或其前 memset；
-   - 之后逐步恢复 HwInitialize 的 MMIO 读（CAP/VER/HCS/HCE）与 UFS 队列
-     初始化。
+1. 验证 ufs18 passive initialization 修复：
+   - 预期 post-probe 出现并显示 `HwPassive=1`、`HwStep/HwErr/CAP/VER/...`
+     进度，甚至 `PD0`（PhysicalDrive0）出现；
+   - 若 UFS 初始化在 HwPassive 中停住/报错，按 HwStep/HwErr 定位；
+   - 后续再处理 UFS SMMU/IORT、磁盘分区识别与 Windows 安装。
 2. 驱动成功启动并暴露 `PhysicalDrive0` 后：
    - 处理 UFS SMMU/IORT（之前 UEFI 保留的 SMMU 域可能影响 DMA）；
    - 让 Windows Setup 识别磁盘并规划安装分区（注意现有 Android/Fedora

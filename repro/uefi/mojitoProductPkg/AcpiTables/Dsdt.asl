@@ -93,6 +93,42 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
             Method (_STA, 0, NotSerialized) { Return (0x0F) }
         }
 
+        // Bluetooth HCI GENI high-speed UART (QUP2 SE6 / uart14) for WCN7861.
+        // Our nxbt driver binds HMRB7861 and maps the SE window from _CRS;
+        // the Erhai qcom_bt.sys reference expects the same node.
+        Device (BTHU)
+        {
+            Name (_HID, "HMRB7861")
+            Name (_UID, 0)
+            Name (_CCA, 1)
+            Name (_S0W, 3)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x00898000, 0x00004000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
+                    { 0x000001ED }
+            })
+        }
+
+        // APPS SMMU-500 (Windows qcom_smmu.sys binds HMRI8750; fixed 0x15000000 aperture)
+        Device (MMU0)
+        {
+            Name (_HID, "HMRI8750")
+            Name (_UID, 0)
+            Name (_CCA, 1)
+            Name (_S0W, 3)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x15000000, 0x00100000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
+                    { 0x00000061 }
+            })
+        }
+
         // USB Type-C port container shared by the URS host/function children.
         Device (UUPC)
         {

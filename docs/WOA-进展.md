@@ -5,10 +5,32 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
-## 当前状态（2026-12-16 深夜）
+## 当前状态（2026-12-17 凌晨）
 
 **已完成里程碑**
 
+- **acpi191–acpi201（当前，已验证）：WCN7861 Wi‑Fi + 蓝牙打通**：
+- acpi191 DSDT 增加 `BTHU`（`HMRB7861`，QUP2 SE6/UART14 `0x00898000/0x4000`，
+  GSI `0x1ED`）并安装 `nxbt` 总线驱动；acpi192 增加 `MMU0`（`HMRI8750`，
+  `0x15000000/0x100000`，GSI `0x61`）并开始 PCIe0 初始化迭代。
+- acpi192–acpi201 完成 `MojitoPcieInit` 十阶段：AOSS QMP WLAN PDC、8 路
+  Peach v2 PMIC rail（RPMh/CmdDb vote）、TLMM GPIO、GDSC/时钟、复位、
+  SM8750 QMP Gen3x2 PHY、PARF/DBI/iATU、BDF→SID 表、PERST/LTSSM L0、
+  EP `17cb:110e` 探测与 BAR0 `0x40400000`、动态 SSDT `WCN0`（PARF/DBI/
+  CFG0/BAR0 四窗口）。acpi201 修复 DBI MSI target（`DBI+0x820=0x40100000`、
+  `+0x824=0`）并跳过 UEFI APPS SMMU 预占（留给 Windows `qcom_smmu`），
+  `qcom_wlan` 启动成功；主 Wi‑Fi 适配器 `Up/Connected`。
+- 蓝牙：`nxbt`（改编自 `nx789j-woa` MIT 源，允许 BT_EN 初始 `0x00`）在
+  `Baud=0`（115200）下完成 `bt-version → bt-rampatch → transport`
+  （`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`、`EvtDelivered≥0x33`），
+  Windows 枚举 `Bluetooth Radio` 与 LE/BTHBRB/RFCOMM/PAN，协议栈服务运行。
+  `Baud=0x11` 高速切换、蓝牙键鼠配对未验证。
+- 指纹：acpi201 FD `dbfc3dd1fdbefc56943bcf091fcd34f66d277b61aacedaea1a51f52a735451c3`；
+  合体 BOOT target=1 `26a2205240bdaf794a003b8e4112b6ca9c9f16c9cd99651710745520d1ea05d2`
+  （seq=201）/ zero `7e9cf1d7ae563943014e4793be0175a792d583627bbccd4a2e12301ee487cbd1`。
+  完整步骤/迭代表/排错见
+  [`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`](../repro/uefi/stages/woa-acpi191-201-wcn-pcie.md)
+  与 [`repro/woa/wcn/README.md`](../repro/woa/wcn/README.md)。
 - **acpi175**：WinPE 完整启动到 Windows Setup 语言/时区/键盘选择界面
   （[`repro/uefi/stages/woa-acpi175-winpe-setup.md`](../repro/uefi/stages/woa-acpi175-winpe-setup.md)）。
 - **WinPE Setup 触屏**：NT36536E WDM 驱动 + 固件重下载/WDT 恢复 +
@@ -39,7 +61,7 @@
   SMMU，留给 OS）。实测 UEFI SimpleInit 菜单触摸正常，启动 Fedora 后触摸
   也正常。详见
   [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](../repro/uefi/stages/woa-acpi180-touch-ebs-release.md)。
-- **acpi187–acpi190（当前，已验证）：USB 设备模式 PC 直连 + 管理员离线修复**：
+- **acpi187–acpi190（历史阶段，已验证）：USB 设备模式 PC 直连 + 管理员离线修复**：
   acpi187 给 SimpleInit 增加 `PrepareBoot` 运行钩子（runtime rev5），在
   `LoadImage` OS EFI 前调用 ProductCore `PianoUsbControllerServicePrepareBoot`，
   并在 DSDT `USB0`/`PNP0D10` 上完成 DWC3 host 交接（Windows Code 43 消失；
@@ -102,10 +124,10 @@
   （`Other user`），UFS 驱动与显示工作。详见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
-**当前状态（2026-12-16 深夜，acpi190 + USB link + 维护 helper）：桌面、触屏、音量键、PC 直连可用**
+**当前状态（2026-12-17 凌晨，acpi201 + WCN7861）：桌面、触屏、音量键、PC 直连、Wi‑Fi、蓝牙可用**
 
-- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=190,
-  target=1）→ UEFI acpi190 → SimpleInit → Windows Boot Manager` 启动，
+- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=201,
+  target=1）→ UEFI acpi201 → SimpleInit → Windows Boot Manager` 启动，
   本地账户 `mojito`（密码 `mojito`），已离线修复为 Administrators 组成员；
 - acpi182 DSDT `TCH0`（`MJT3653`）+ ufs28 注入 KMDF/VHF `mojito_touch`：
   多点触控 HID 可用；acpi183 `KEY0`（`MJT4B59`）+ `mojito_keys`：
@@ -117,8 +139,14 @@
   （`ping`/`exec`/`read`/`write` 实机验证；139,500 B 写入回读一致）；
 - 维护型 WinPE helper 增加离线 SAM 管理员修复、link 服务/USBFN 配置与
   日志诊断采集，后续驱动迭代不重装 Windows；
-- 当前仍用 UEFI GOP / 基本显示（GPU 驱动与亮度未做）；Wi-Fi/蓝牙/音频/
-  电池/USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）等正式驱动尚未适配。
+- **acpi191–acpi201 Wi‑Fi/蓝牙**：DSDT 增加 `BTHU`/`MMU0`；ProductCore
+  `MojitoPcieInit` 完成 PCIe0/WCN7861 上电、BAR0 与动态 SSDT `WCN0`；
+  Windows `qcom_smmu` + `qcom_wlan` 运行，主 `Wi‑Fi` 适配器 `Up/Connected`；
+  蓝牙 `nxbt` 完成 rampatch/NVM（`Phase=transport`、`ChildD0=1`），
+  `Bluetooth Radio` 与 LE/BTHBRB/RFCOMM/PAN 枚举、`bthserv` 等运行中；
+  当前以 `Baud=0`（115200）工作，键鼠配对与高速切换未验证；
+- 当前仍用 UEFI GOP / 基本显示（GPU 驱动与亮度未做）；音频/电池/
+  USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）等正式驱动尚未适配。
 
 **总体进度（WOA 线）**
 
@@ -134,8 +162,10 @@
 | 把 Windows 装到 UFS 分区 | ✅ 已通（ufs27 离线 DISM，Windows 11 Pro 26200 ARM64，2026-12-16） |
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
-| 基本驱动（显示/触屏/键盘/USB/电源） | ⚠️ 基本显示 + 触摸 HID + 音量键可用；音频端点/键盘/USB host/电源键/GPU/亮度待做 |
-| 完整日用手感（Wi-Fi/音频/GPU/电池/休眠等） | ⬜ 长期工作 |
+| 基本驱动（显示/触屏/按键/USB/电源） | ⚠️ 基本显示 + 触摸 HID + 音量键 + USB 设备模式直连可用；音频端点/键盘/USB host/电源键/GPU/亮度待做 |
+| Windows Wi‑Fi（WCN7861/PCIe0） | ✅ 已通（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；主适配器 `Up/Connected`；6 GHz/Wi‑Fi 7 未专项测） |
+| Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`，`Phase=transport`、`Bluetooth Radio`/LE/BTHBRB 等 OK；`Baud=0` 115200 workaround；键鼠配对未验证） |
+| 完整日用手感（音频/GPU/亮度/电池/休眠等） | ⬜ 长期工作 |
 
 ## 关键结论（复现时不要重复踩坑）
 
@@ -204,24 +234,65 @@ ExitBootServices 回调会：禁用所有 SPI/PPI、`ArmGicV3DisableInterruptInt
 死循环特征一致。诊断构建可临时改为 `0x02`（只保留打印）排除干扰；
 正式构建是否恢复需单独评估。
 
+### 6. WCN7861 UEFI 上电必须走 RPMh + CmdDb（acpi196/197 教训）
+
+- 不要直接向 RPMh 传数字 VRM 地址（acpi196 Stage2 卡死）；先用 Foundation
+  `CmdDbDxe.Address(name)` 拿 rail base，再经 `RpmhDxe.Find/Issue/Churn`
+  vote。8 个 rail：`ldof1` 880 mV HPM、`ldog3` 1200 HPM、`ldof3` 1800 HPM、
+  `ldof2` 1200 HPM、`smpd4` 950、`smpf5` 876、`smpi7` 1312、`smpg3` 1860。
+- `Rpmh->Find` 对尚未 vote 的资源返回 `EFI_SUCCESS` 且 `Resource==NULL`；
+  把它当错误会使全 rail 失败（acpi197 `VrmErrMask=0xFF`）。首次 vote 创建
+  资源，取 `MAX(old,want)` 避免降已有的票。
+- TLMM GPIO 寄存器实际基址是 `0x0F100000`（不是厂商 DTB 的 `0x0F000000`）；
+  `MojitoPcieInit.c` 用 `TLMM_BASE 0x0F000000 + 0x100000 + n*0x1000`。
+
+### 7. Windows qcom_wlan 的三个硬约束（acpi199–201）
+
+1. 动态 SSDT `WCN0` 必须给齐四个精确 `_CRS` 内存窗口：
+   PARF `0x01C00000/0x3000`、DBI `0x40000000/0x1000`、
+   CFG0 `0x40100000/0x1000`、BAR0 `0x40400000/0x200000`。
+2. Stage 7 必须写 DWC RC 内部 MSI target：
+   `DBI+0x820=0x40100000`（CFG0 base）、`DBI+0x824=0`；否则
+   `qcom_wlan` 硬件初始化失败（`0xC000009E` 等）。
+3. APPS SMMU 由 Windows `qcom_smmu.sys` 独占：它注册 WLAN client
+   `(SID 0x1400, mask 1)`。UEFI 提前占用 SMR slot 会让 `qcom_smmu` 报
+   client status 2，`qcom_wlan` 返回 `0xC000000D`；acpi201 用永不置位的
+   `Diag.Flags BIT30` 跳过 `ConfigureAppsSmmuPcieBypass()`。
+
+### 8. Windows 蓝牙 nxbt：BT_EN 与 Baud
+
+- mojito 没有用户态 `nxkeys` 预拉高 BT_EN，PMIC POR 为 `0x00`；`nxbt.c`
+  仅改一处允许 `0x00` 并写 `0x00→0x80`（SPMI PPID `0x58A`、SID5 GPIO3、
+  `DIG_OUT_SOURCE_CTL 0x44`），设 `BtEnCycle=1`。
+- `Baud=0x11` 会在 `bt-version` 后卡 `bt-baud`/`bt-baud-no-answer`；
+  当前设 `Baud=0` 跳过高速切换，115200 下完成 `brhbtfw20.tlv` 与
+  `brhbtnv20.bin` 下载，`Phase=transport`、`ChildD0=1`、蓝牙协议栈正常。
+- 固件必须用本机 stock：`brhbtfw20.device.tlv → brhbtfw20.tlv`、
+  `brhbtnv20.bin`（`BtBoardId=0` 回退名）；不要用上游 WCN7850 的 hmt，
+  也不要复制 `address.bin` 到公开资料。
+
 ## 复现步骤
 
 ### 构建
 
+完整可复现顺序（干净树 + SimpleInit 重建 + overlay + 9 个产品补丁）见
+[`repro/uefi/README.md`](../repro/uefi/README.md)。已生成产品包时的构建命令：
+
 ```bash
-S=/home/oxygen/Desktop/YARP/sources/uefi_ref/Project-SunUEFI
+S=${SUNUEFI_ROOT:-/path/to/Project-SunUEFI}
 P=$S/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProductPkg
 export PATH=$S/build/host-tools/usr/bin:$S/.venv/bin:$PATH
-cd $P && $S/.venv/bin/python $P/DeviceBuild.py build
+cd "$P" && "$S/.venv/bin/python" DeviceBuild.py build
 # 产物: $S/upstream/Mu-Silicium/Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+#       （3,145,728 B）
 ```
 
 ### 合体镜像 + 请求页
 
 ```bash
-cd /home/oxygen/Desktop/YARP
+cd "$YARP"
 python3 tools/mojito_boot_combined.py \
-  --fd $S/upstream/Mu-Silicium/Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd \
+  --fd "$S/upstream/Mu-Silicium/Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd" \
   --out private/analysis/wrapped_boot_dual2_acpiNN.img
 # 在文件偏移 37556224 写 16 字节请求页: "MOJREQ1\0" + u32 target=1 + u32 seq=NN
 ```
@@ -255,87 +326,81 @@ tools/edl.sh reset
 winload；真正卡点（EBS 后 SVAM/页表上下文切换）已在 2026-12-15 下午
 acpi173–175 解决。历史细节见下方按时间排序章节与 `repro/uefi/stages/`。
 
-## 下一步（2026-12-15 深夜）
+## 当前下一步（2026-12-17）
 
-1. **验证 passive initialization 修复（当前，ufs18）**：
-   - WDK 明确 `HwStorInitialize` 在 DIRQL 调用；此前的冻结源于在
-     HwInitialize 里调 `UfsRegDword`/重初始化。现已把实际初始化移入
-     `HaotianUfsPassiveInitialize`（通过
-     `StorPortNotification(EnablePassiveInitialization=0x1000,...)` 注册，
-     PASSIVE_LEVEL 执行），HwInitialize 只返回 TRUE。
-   - 若 ufs18 正常：看 `HwPassive=1/HwStep/...` 与 `PhysicalDrive0`；继续
-     调通 UFS 队列/分区发现与 SMMU/DMA。
-   - 若仍异常：按 `HwPassive/HwStep/HwErr` 定位到 UFS 初始化具体步骤。
-   - 后续再接 Windows 安装分区规划与正式驱动。
-2. 驱动成功启动并暴露 `\\.\PhysicalDrive0` 后，处理 UFS SMMU/IORT
-   与 Windows 安装分区规划，再推进首次启动到桌面。
-3. 后续正式驱动：多指触摸 HID、键盘、显示/亮度、Wi-Fi、音频、电池/休眠等。
-4. 注意：`MmMapIoSpaceEx` 在 DriverEntry/PnP 启动上下文中会阻塞
-   DriverEntry（ufs11 现象）；需要驱动内屏幕标记时应放到独立 worker 或
-   驱动完成后，或继续用 helper 读注册表弹框。
+当前已通：WinPE、Windows 安装与桌面、触摸 HID、音量按键、USB 设备模式
+PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）。下一步：
+
+1. **蓝牙实测与外设**：实测蓝牙键鼠配对/输入；调通 `Baud=0x11`
+   高速波特率切换（当前 `Baud=0` 115200 workaround）；继续减少启动延迟。
+2. **Windows 音频**：WCD9390 + 6× AW88461 + ADSP 音频 DSP/端点驱动；
+   当前无音频端点，音量滑块不随动（HID 音量键已通）。
+3. **显示/GPU 与亮度**：Adreno 830 WDDM/UMD 与背光（双 KTZ8869A/B），
+   当前仍为 UEFI GOP 基本显示；可参考 haotian/Erhai 的 `haotiangpu`、
+   `haotiandisplay` 驱动。
+4. **电池/充电与电源键**：ADSP battmgr/充电、`PowerEnable` 验证；
+   电源键默认不上报避免未验证睡眠。
+5. **Wi‑Fi 深入**：6 GHz/Wi‑Fi 7、吞吐、省电/休眠恢复；
+   继续用维护 helper / MojitoLink 增量更新驱动，避免重复 EDL。
+6. 其他：传感器/相机、USB host（等扩展坞）等；若需重刷 boot_a 再走
+   EDL（先用 `tools/edl.sh r boot_a --lun=4` 备份并回读校验）。
 
 ## 本仓库内的复现素材
 
-- `repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe/`：诊断驱动的当前源代码
-  （`EbsMarkerDxe.c/.inf`）。它是 `DXE_RUNTIME_DRIVER`，提供阶段色块、
-  `EBS/RET/ARM/TST/GIC/H/E` 文本、内存图 dump 和定时器中断采样。
-- `repro/uefi/mojitoProductPkg/AcpiTables/`：acpi175 的 ACPI 表 + acpi177
-  新增的 `UFS0` DSDT 节点（源码快照；构建步骤见相应 stages 文档）。
-- `repro/woa/touch-winpe/`：WinPE Setup 触屏驱动/helper/镜像组装源码与指纹。
-- `repro/woa/ufs-winpe/`：WinPE 内部 UFS 存储驱动 bring-up 的**进行中**
-  快照、诊断 helper 源码、实验指纹与卡点记录。
-- `repro/uefi/stages/woa-acpi175-winpe-setup.md`：WinPE 到 Setup GUI 的阶段。
-- `repro/uefi/stages/woa-acpi177-ufs-acpi.md`：DSDT UFS0 节点阶段。
+- `repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe/`：EBS/SVAM 诊断驱动
+  源码（`EbsMarkerDxe.c/.inf`）：阶段色块、`EBS/RET/ARM/TST/GIC/H/E`
+  文本、内存图 dump 与定时器中断采样。
+- `repro/uefi/mojitoProductPkg/AcpiTables/`：当前 **acpi201** ACPI 表
+  （`Dsdt.asl` 含 `UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0` + `UUPC`/`URS0`/
+  `USB0`/`UFN0`；`Fadt`/`Gtdt`/`Madt`/`Pptt`/`PianoAcpi.h`/`AcpiTables.inf`）。
+- `repro/uefi/mojitoProductPkg/Applications/AcpiProbe/`：ACPI 表探测应用。
+- `repro/uefi/mojitoProductPkg/Applications/ProductCore/MojitoPcie*`：
+  PCIe0/WCN7861 UEFI 初始化与动态 SSDT（`MojitoPcieInit.c/.h`、
+  `MojitoPcie0PhySeq.h`、`MojitoPcieSsdt.asl/.h`）。
+- `repro/uefi/patches/`：`woa-pcie-wcn.patch`（acpi192–201）、
+  `woa-usb-ufn-handoff.patch`、`woa-simpleinit-prepare-boot.patch`、
+  `woa-touch-ebs-release.patch`、`woa-ufs-smmu-identity.patch`、
+  `woa-partitiond-bit1-expose.patch`、`woa-diagnostics-product.patch`、
+  `woa-diagnostics-outside.patch`、`mu-secureboot-multi-fs.patch`。
+- `repro/woa/wcn/`：Windows `nxbt.c/.inf/build.sh` 与 catalog 重签脚本，
+  Wi‑Fi/蓝牙驱动安装、固件映射与验证（参考驱动二进制/固件不入仓）。
+- `repro/woa/link/`：`MojitoLink` 服务/客户端源码；`repro/woa/touch-winpe/`、
+  `repro/woa/touch-hid/`、`repro/woa/keys-hid/`、`repro/woa/ufs-winpe/`。
+- `repro/uefi/stages/`：各阶段文档（当前最新
+  `woa-acpi191-201-wcn-pcie.md`；历史 acpi175/177/178/179/180/181/182/183/
+  187-190 保留）。
 - `tools/mojito_boot_combined.py`：合体镜像装配（原厂 BOOT + 选择器 +
   BootShim + FD + APP），母本在 `private/`，不进仓库。
 
-产品侧还需要这些改动（均在本机工作树，按路径核对）：
+产品侧改动（当前 acpi201；均由 `mojito_product_prepare.py` 生成后叠加）：
 
 | 路径 | 改动 |
 |---|---|
-| `mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c` | 新增 `LLCC_LPI` 行（`0xFF800000/0x800000`，reserved/uncached）；DRAM 行保持 DTB 原值 |
-| `mojitoProductPkg/AcpiTables/Gtdt.aslc` | 定时器 GSIV：Secure 29 / **NS PL1 30** / Virtual 27 / NS PL2 26；Flags=ALWAYS_ON |
-| `mojitoProductPkg/mojitoProduct.dsc` + `.fdf` | 把 `EbsMarkerDxe` 编进产品 FV |
-| `Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc` | 诊断期 DEBUG 的 `PcdDebugPropertyMask` 由 `0x2F` 改 `0x02`（关 ASSERT deadloop）；正式构建需评估 |
-| `Mu_Basecore/MdeModulePkg/Core/Dxe/Mem/Page.c` | `CoreGetMemoryMap` 在 `MergeMemoryMap` 前按 `PhysicalStart` 排序（UEFI 规范要求升序） |
+| `mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c` | `UFS_HCI`、`PCIE_0_WRAPPER 0x01C00000/0x100000`、`PCIE_0_ECAM_MEM 0x40000000/0x04000000`；`LLCC_LPI 0xFF800000/0x800000`；完整 DRAM 行 |
+| `mojitoProductPkg/Library/ConfigurationMapLib/ConfigurationMapLib.c` | `EnableACPIFallback=1` |
+| `mojitoProductPkg/AcpiTables/` | 当前 DSDT/FADT/GTDT/MADT/PPTT/Inf 整套；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
+| `mojitoProductPkg/Applications/AcpiProbe/` | ACPI 探测应用（DSC/FDF 引用） |
+| `mojitoProductPkg/Applications/ProductCore/` | `MojitoPcie*` + `ProductCore.inf`（`gEfiAcpiTableProtocolGuid`）+ `PianoProductCore.c` 调用；`woa-ufs-smmu-identity`、`woa-touch-ebs-release`、`woa-usb-ufn-handoff`、`product-bringup` |
+| `mojitoProductPkg/mojitoProduct.dsc` + `.fdf` | `PianoProductExitLibNull`、`AcpiTables/AcpiProbe/EbsMarkerDxe` 与 `AcpiTableDxe`/`AcpiPlatformDxe`/`ACPITABLE` |
+| `Mo_Basecore`/Mu 根补丁 | `PcdDebugPropertyMask=0x02`、`CoreGetMemoryMap` 排序、SecureBoot 多 FS、PartitionDxe GPT BIT1 放行 |
 
-### 生成后补丁（已验证可正向应用）
-
-`mojitoProductPkg` 由 `mojitoProbePkg` 经
-`tools/mojito_product_prepare.py` 生成，生成脚本会 `rmtree` 产品目录，
-因此诊断驱动和产品改动必须在生成之后叠加：
-
-```bash
-SUN=/path/to/Project-SunUEFI
-MU=$SUN/upstream/Mu-Silicium
-KIT=/path/to/TB522FU-UEFI
-
-# 1) 驱动源码（生成之后复制）
-cp -a "$KIT/repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe" \
-      "$MU/Platforms/Xiaomi/mojitoProductPkg/Drivers/"
-
-# 2) 产品包：DSC/FDF 集成 + MemoryMapLib LLCC_LPI 行
-cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-product.patch"
-
-# 3) 产品包之外：DEBUG ASSERT 关死循环 + DxeCore 内存图排序
-cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-outside.patch"
-```
-
-两个补丁均在“先回退到基线、再正向应用”的副本上验证过 `patch -p1` 干净通过
-（2026-12-14）。`GTDT` 的 GSIV 由产品自带的 `AcpiTables/Gtdt.aslc` 带入，
-不需要补丁。ACPI `Dsdt.asl` 的 UFS0 节点是本仓库
-`repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl` 的直接源码（无需补丁）。
+完整生成顺序见 [`repro/uefi/README.md`](../repro/uefi/README.md)
+（生成后复制整个 `repro/uefi/mojitoProductPkg/.` overlay，先
+`product-bringup.patch`，再依序 `woa-diagnostics-product` 等 9 个补丁；
+`woa-diagnostics-product.patch` 已按干净基线重生成，包含
+`AcpiProbe`/`AcpiTables`/`EbsMarkerDxe` 接线）。
 
 ### 验证状态（避免过度声称）
 
-- 已验证：当前工作树构建成功；合体镜像生成与 EDL 刷写链路；实机输出
-  `EBS 1 S0`、`RET S0 N1`、`GIC F0 C0 D3 T1 I4000`、`H … I1E ELR …`；
-  两个补丁在基线副本上正向应用通过。
-- 后续已验证：acpi175 FD 重建逐字节一致（`eb2d24c5…`）；acpi177 FD
-  构建并实机启动到 WinPE 用户态；WinPE 触屏里程碑实机确认。
-- 未完整重跑：从零 clean-room 全链路（新树 + 生成产品 + 打补丁 + 构建 +
-  刷机）尚未在当前会话完整执行一遍。下次复现时按上面的顺序跑，若有差异
-  以实机输出为准并回写本文。
+- 已验证：完整干净生成产品包 + overlay + 9 补丁顺序 `patch -p1`
+  无 fuzz，`DeviceBuild.py build` 成功（FD 3,145,728 B）；acpi201 实机
+  Wi‑Fi 适配器 `Up/Connected`、蓝牙 `Phase=transport`、`Bluetooth Radio`
+  与协议栈枚举；`MojitoPcieDiag` 变量读到 Stage 10/`AcpiInstalled=1`。
+- 历史阶段指纹保留在各自 `stages/` 文档；acpi175 FD 曾逐字节重建复验。
+- 不声称 bit-reproducible：构建绝对路径/时间戳、作者 acpi201 树早于
+  branding 提交的字符串差异会影响 FD 哈希；功能行为一致。
+- 未验证：蓝牙键鼠配对、高速波特率、Wi‑Fi 6 GHz/Wi‑Fi 7 速率、音频/
+  GPU/亮度/电池/USB host。
 
 ## 2026-12-14 晚间进展：winload 越过 EBS 后处理
 
@@ -1348,6 +1413,62 @@ entries 与 headers 同时更新并校验 CRC；旧 GPT 备份在作者机
   `unattend.xml` 自动登录未生效（显示 `Other user`），尚未到桌面。
 - 完整复现步骤、EDL 命令、失败链与哈希见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
+
+## 2026-12-17 凌晨：acpi191–acpi201 —— PCIe0 / WCN7861 Wi‑Fi + 蓝牙打通
+
+- **acpi191（Bluetooth DSDT + nxbt）**：DSDT 在 `_SB` 增加
+  `Device (BTHU)`（`_HID="HMRB7861"`、`_CRS` QUP2 SE6/UART14
+  `0x00898000/0x4000` + GSI `0x1ED`）。`nxbt`（MIT 源
+  `nx789j-woa @88cff07`，仅改 `BtPowerCycle()` 允许初始 BT_EN `0x00`
+  并写 `0x00→0x80`）安装后 `Phase=bt-version-no-answer` /
+  `bt-baud`（`Baud=0x11` 高速切换失败）；后续设 `Baud=0` 在 115200 下
+  完成 `brhbtfw20.tlv` + `brhbtnv20.bin` 下载，`Phase=transport`、
+  `PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`、`Bluetooth Radio` 与
+  协议栈枚举。Erhai `qcom_bt.sys` 在本机会卡登录界面，已弃用。
+- **acpi192–acpi194（PCIe0 接入与早期卡死）**：DSDT 增加 `MMU0`
+  （`HMRI8750`,`0x15000000/0x100000`, GSI `0x61`）；acpi192 用独立
+  `MojitoPcieInitDxe` DXE 驱动早期调度卡死；acpi193 进 CrashDump；
+  acpi194 移入 `ProductCore`（`MojitoPcieInit.c`）仍卡死。诊断变量
+  `MojitoPcieDiag`（GUID `{6C3A91D4-...-7B4E6A11}`，112 B Version 4）
+  与屏幕 Stage 日志用于逐阶段定位。
+- **acpi195–acpi198（Stage2/链路打通）**：acpi195 修 PARF/BAR0 映射与
+  rail 名称错误（可进 Windows 看诊断）；acpi196 直接传数字 VRM 地址在
+  Stage2 卡死；acpi197 改用 CmdDb 名但把未 vote 的 NULL Resource 当错误，
+  `VrmErrMask=0xFF`、Stage8 链路失败；acpi198 放宽 NULL 并用
+  `MAX(old,want)`，8 路 rail + QMP 全通过、LTSSM L0 `0x111`、EP
+  `17cb:110e`、BAR0 `0x40400000`，SMMU 槽因 `NumSmr=132 > 128` 被拒。
+- **acpi199–acpi200（ACPI/驱动安装）**：acpi199 扩 SMR 数组 256、预占
+  129/130 槽，`AcpiInstalled=1`，Windows 出现 `ACPI\HMRW7861`；
+  动态 SSDT 只有 2 个 `_CRS` 窗口导致 `qcom_wlan` 安装失败 `0xC0000182`。
+  acpi200 把 `WCN0` 改为四窗口（PARF `0x01C00000/0x3000`、DBI
+  `0x40000000/0x1000`、CFG0 `0x40100000/0x1000`、BAR0
+  `0x40400000/0x200000`），SMMU/WLAN 均安装，但 `qcom_wlan` 启动失败
+  `CM_PROB_FAILED_START`（约 15 s 后 `0xC000009E`）。
+- **acpi201（当前，Wi‑Fi 打通）**：Stage7 写 DWC RC MSI target
+  `DBI+0x820=0x40100000`、`+0x824=0`；Stage9 用永不置位的
+  `Diag.Flags BIT30` 跳过 `ConfigureAppsSmmuPcieBypass()`，把 APPS SMMU
+  留给 Windows `qcom_smmu`（此前 UEFI 预占 SMR 使 `qcom_smmu` client
+  status=2、`qcom_wlan` 返回 `0xC000000D`）。修复后 `ACPI\HMRW7861 `
+  OK、`qcom_smmu`/`qcom_wlan` Running、主 Wi‑Fi 适配器 `Up/Connected`；
+  扫描可见 5 个 2.4/5 GHz 802.11ax 网络。诊断示例：`Stage=10`、
+  `Flags=0x80000000`、`VrmErrMask=0`、`CoreGdscCfg=0x04070000`、
+  `PhyStatus=0x86`、`LtssmState=0x111`、`EpVenDev=0x110e17cb`、
+  `EpBar0=0x40400004`、`EpMhiVer=0xdeadbeef`、`AcpiInstalled=1`。
+- **Windows 侧驱动要点**：Erhai 参考包 `qcom_smmu.sys`/`qcom_wlan.sys`
+  需将 `qcom_wlan.inf` 加上 `CatalogFile=qcom_wlan.cat`，用 Windows
+  `New-FileCatalog -CatalogVersion 2.0` 生成未签名 catalog，再用本地测试
+  证书经 `sign_windows_cat.py` 重签（`make_cat.py` 的 PE Authenticode
+  摘要修复）；Wi‑Fi 固件七件套取自本机 stock peach/nonhlos；蓝牙固件为
+  `brhbtfw20.tlv`+`brhbtnv20.bin`；注册表 `nxbt\Parameters` 设 `Mode=3`、
+  `Baud=0`、`BtEnCycle=1`、`FwDir=...wcn7861-bt\`。
+- **指纹**：FD `dbfc3dd1fdbefc56943bcf091fcd34f66d277b61aacedaea1a51f52a735451c3`；
+  合体 BOOT target=1 `26a2205240bdaf794a003b8e4112b6ca9c9f16c9cd99651710745520d1ea05d2`
+  （seq=201）/ zero `7e9cf1d7ae563943014e4793be0175a792d583627bbccd4a2e12301ee487cbd1`；
+  acpi192–200 逐步哈希见
+  [`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`](../repro/uefi/stages/woa-acpi191-201-wcn-pcie.md)。
+- 完整复现/排错：
+  [`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`](../repro/uefi/stages/woa-acpi191-201-wcn-pcie.md)、
+  [`repro/woa/wcn/README.md`](../repro/woa/wcn/README.md)。
 
 ## 2026-12-16 深夜：acpi187–acpi190 —— USB 设备模式 PC 直连与管理员离线修复
 

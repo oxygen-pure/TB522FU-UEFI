@@ -1,0 +1,52 @@
+; nxbt.inf: NX789J Bluetooth UART bus (QUP2 SE6 GENI UART + Qualcomm BT bring-up), child MS_BTHX_BTHMINI -> inbox bthmini
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %Mfg%
+DriverVer = 12/16/2026,0.1.41.0
+CatalogFile = nxbt.cat
+PnpLockdown = 1
+
+[Manufacturer]
+%Mfg% = NX, NTarm64
+
+[NX.NTarm64]
+%Desc% = NxBt.Inst, ACPI\HMRB7861
+%Desc% = NxBt.Inst, ACPI\VEN_HMRB&DEV_7861
+
+[NxBt.Inst.NTarm64]
+CopyFiles = NxBt.Files
+
+[NxBt.Inst.NTarm64.Services]
+AddService = nxbt, 0x00000002, NxBt.Service
+
+[NxBt.Service]
+DisplayName   = %Desc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\nxbt.sys
+
+[NxBt.Inst.NTarm64.Wdf]
+KmdfService = nxbt, NxBt.Kmdf
+
+[NxBt.Kmdf]
+KmdfLibraryVersion = 1.33
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+nxbt.sys = 1
+
+[DestinationDirs]
+NxBt.Files = 13
+
+[NxBt.Files]
+nxbt.sys
+
+[Strings]
+Mfg  = "Mojito"
+Desc = "Mojito WCN7861 Bluetooth UART bus"
+Disk = "nxbt"

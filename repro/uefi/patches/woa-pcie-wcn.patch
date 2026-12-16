@@ -1,0 +1,35 @@
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf
+@@ -9,6 +9,7 @@
+   MojitoTouchProbe.c
+   MojitoTouchFirmware.c
+   PianoTouchNvt.c
++  MojitoPcieInit.c
+   PianoGeniSpiGpi.c
+   PianoProductCore.c
+   PianoBootOptions.c
+@@ -155,3 +156,4 @@
+   gEdkiiFormDisplayEngineProtocolGuid
+   gEfiVariableArchProtocolGuid
+   gEfiVariableWriteArchProtocolGuid
++  gEfiAcpiTableProtocolGuid
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c
+@@ -19,6 +19,7 @@
+ #include "PianoProductBootObjects.h"
+ #include "PianoProductMemory.h"
+ #include "PianoProductBootLog.h"
++#include "MojitoPcieInit.h"
+ #include "PianoProductDisplayObserve.h"
+ #include "PianoDisplaySmmuObserve.h"
+ #include "PianoFrameBufferMappingObserve.h"
+@@ -731,6 +732,9 @@
+     if(Status!=EFI_SUCCESS)FailStop(Status);
+     DEBUG((DEBUG_WARN,"PIANO_PRODUCT_STORAGE_FAT_PUBLISHED writable=1 container_headers_excluded=1 nv_slots_private=1\n"));
+   } else if(Status!=EFI_NOT_FOUND)FailStop(Status);
++  // Wire PCIe0 + WCN7861 PMU/PDC power after foundation + ESP are ready;
++  // failure is non-fatal (MojitoPcieDiag UEFI variable + boot log).
++  (VOID)MojitoPcieInit();
+   mBootLogStage="UFS";
+   Status=PianoNvFileStart();
+   DEBUG((DEBUG_WARN,"PIANO_NV_FILE_BACKEND status=%r\n",Status));

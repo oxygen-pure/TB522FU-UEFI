@@ -1,6 +1,7 @@
 # Windows USB 设备模式 PC 直连（MojitoLink，acpi187–acpi190）
 
-**状态：2026-12-16 深夜实机验证。** 在 acpi190 固件 + Windows 11 Pro 26200
+**状态：2026-12-16 深夜实机验证；当前设备固件已更新到 acpi201（MojitoLink
+链路不变）。** 在 acpi190 固件 + Windows 11 Pro 26200
 ARM64 上，`MojitoLink` 服务把 DWC3 切到 USB function 模式，Windows 以
 `1209:8752`（`Generic mojito Windows link`）枚举为一个 vendor-specific
 批量接口；宿主机 Linux 通过 `mojitolink.py` 获得 **SYSTEM 权限远程 shell**

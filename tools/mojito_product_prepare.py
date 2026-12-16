@@ -504,11 +504,16 @@ def patch_memory_map():
     anchor = '  {"CRYPTO0_CRYPTO",'
     if text.count(anchor) != 1:
         raise SystemExit("unexpected mojito MMIO map anchor")
-    rows = ('  {"UFS_HCI", 0x1D84000, 0x3000, AddDev, 1, 0x400, 11, NS_DEVICE},\n'
-            '  {"Piano_USB2_PHY", 0x88E3000, 0x1000, AddDev, 1, 0x400, 11, NS_DEVICE},\n'
-            '  {"Piano_USB3_PHY", 0x88E8000, 0x3000, AddDev, 1, 0x400, 11, NS_DEVICE},\n')
-    path.write_text(text.replace(anchor, rows + anchor, 1))
-    print("memory map: UFS/USB windows added")
+    rows = '  {"UFS_HCI", 0x1D84000, 0x3000, AddDev, 1, 0x400, 11, NS_DEVICE},\n'
+    text = text.replace(anchor, rows + anchor, 1)
+    pcie_anchor = '  {"CLK_TCSR_TCSR_REGS", 0x1F00000, 0x100000, AddDev, 1, 0x400, 11, NS_DEVICE},\n'
+    if text.count(pcie_anchor) != 1:
+        raise SystemExit("unexpected mojito PCIe map anchor")
+    pcie_rows = ('  {"PCIE_0_WRAPPER", 0x01C00000, 0x00100000, AddDev, 1, 0x400, 11, NS_DEVICE},\n'
+                 '  {"PCIE_0_ECAM_MEM", 0x40000000, 0x04000000, AddDev, 1, 0x400, 11, NS_DEVICE},\n')
+    text = text.replace(pcie_anchor, pcie_anchor + pcie_rows, 1)
+    path.write_text(text)
+    print("memory map: UFS/PCIe windows added")
 
 
 def patch_dsc(ext4_library):
@@ -535,7 +540,7 @@ def patch_dsc(ext4_library):
 [LibraryClasses.common.DXE_CORE, LibraryClasses.common.DXE_DRIVER, LibraryClasses.common.UEFI_DRIVER, LibraryClasses.common.UEFI_APPLICATION]
   PianoProductPumpLib|MdePkg/Library/PianoProductPumpLib/PianoProductPumpLib.inf
 [LibraryClasses.common.DXE_CORE]
-  PianoProductExitLib|MdePkg/Library/PianoProductExitLib/PianoProductExitLib.inf
+  PianoProductExitLib|MdePkg/Library/PianoProductExitLibNull/PianoProductExitLibNull.inf
 [LibraryClasses]
   RealTimeClockLib|mojitoProductPkg/Library/UnsupportedRealTimeClockLib/UnsupportedRealTimeClockLib.inf
   BootLogoLib|MdeModulePkg/Library/BootLogoLib/BootLogoLib.inf

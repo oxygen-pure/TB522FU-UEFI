@@ -18,6 +18,63 @@
 选择器通过对 SunUEFI 树的本地引用构建（`ProductSplash.c` / `ProductSplashAssets.h`，
 BSD-2-Clause-Patent），这两份文件不复制进本仓库，构建时从 `SUNUEFI_ROOT` 读取。
 
+## nx789j-woa（蓝牙 nxbt 驱动，MIT）
+
+来源：`https://github.com/devnotcc/nx789j-woa`，pinned 提交
+`88cff07d949f2e22ee559b52350e5efbe1e26560`（MIT License，见其 `LICENSE`）。
+
+| 本仓库文件 | 原路径 | 许可 | 改动 |
+|---|---|---|---|
+| `repro/woa/wcn/src/nxbt.c` | `ui/bt/nxbt/nxbt.c` | MIT | 仅 `BtPowerCycle()` 一处：允许 PMIC BT_EN 初始值 `0x00`（mojito 无 `nxkeys` 预拉高）并写 `0x00→0x80` |
+| `repro/woa/wcn/src/nxbt.inf` | `ui/bt/nxbt/nxbt.inf`（适配 mojito 设备描述） | MIT | 设备描述/版本字符串调整；保留 `ACPI\HMRB7861` 与 `MS_BTHX_BTHMINI` 结构 |
+
+`repro/woa/wcn/src/build.sh` 及 `nxbt.inf` 的设备描述调整为本项目编写，
+按本仓库 GPL-2.0 分发；本项目不重新许可 nx789j-woa 的代码。nxbt 来源的
+MIT 许可全文如下：
+
+```text
+MIT License
+
+Copyright (c) 2026 nx789j-woa contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## SM8750 PCIe0/WCN7861 参考资料（未复制第三方代码）
+
+`repro/uefi/mojitoProductPkg/Applications/ProductCore/MojitoPcieInit.c`、
+`MojitoPcie0PhySeq.h`、`MojitoPcieSsdt.asl/.h` 为本项目编写的 UEFI 代码
+（BSD-2-Clause-Patent）；寄存器地址、GPIO/rail 表与 PHY 初始化序列等
+硬件事实对照了 SM8750 厂商 DT/内核模块与公开参考项目（包括
+Project-SunUEFI 的 SM8750 补丁、haotian 平台资料等）。未复制第三方
+驱动源码。
+
+## Erhai / 一加平板 2 Pro WOA 驱动包（仅参考，不包含）
+
+Wi‑Fi 驱动验证参考了公开 WOA 参考项目
+`https://github.com/zlj857857-alt/onepluspad-2pro-woa`（作者机查阅提交
+`051f87a9fa0048f271aa82b348d2581fce639ca8`）所用的 SM8750 Peach v2 参考
+驱动包（`qcom_smmu.sys`、`qcom_wlan.sys`、相关 INF/catalog/测试证书）。
+**本仓库不包含该驱动包的任何二进制、证书或固件**；`repro/woa/wcn/README.md`
+只记录安装步骤、INF/catalog 修改与自备文件的哈希。使用者需自行取得
+合法副本并遵守其许可；固件必须从自己设备的 stock 分区提取。
+
 ## Mu-Silicium / EDK2 / Project Mu
 
 构建依赖（不随本仓库分发）：BSD-2-Clause-Patent 为主，文件级许可见其仓库。

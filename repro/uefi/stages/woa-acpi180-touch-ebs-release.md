@@ -1,4 +1,10 @@
 # WOA 阶段存档：acpi180 —— 恢复 UEFI 触摸并通过 EBS 通知释放 GPI
+> **历史阶段说明（2026-12-17 审计）**：本文件是当时阶段的记录与作者机指纹；
+> 仓库当前 `repro/uefi/` 快照与补丁已更新到 **acpi201**。复现当前固件请用
+> [`../README.md`](../README.md) 的完整顺序；如需逐字节复现本阶段，请从本仓库
+> git 历史取出当时的 `Dsdt.asl`/源码快照与补丁（例如
+> `git log -- repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`）。
+
 
 日期：2026-12-16 下午
 状态：**已验证** —— acpi180 启动后 UEFI SimpleInit 菜单触摸正常，启动 Fedora

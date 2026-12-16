@@ -1,4 +1,10 @@
 # WOA acpi183：实体按键 HID（电源/音量）+ 非破坏性维护 helper
+> **历史阶段说明（2026-12-17 审计）**：本文件是当时阶段的记录与作者机指纹；
+> 仓库当前 `repro/uefi/` 快照与补丁已更新到 **acpi201**。复现当前固件请用
+> [`../README.md`](../README.md) 的完整顺序；如需逐字节复现本阶段，请从本仓库
+> git 历史取出当时的 `Dsdt.asl`/源码快照与补丁（例如
+> `git log -- repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`）。
+
 
 **状态：2026-12-16 晚实机验证。** Windows 11 Pro 26200 ARM64 已安装
 系统上通过 acpi183 的 ACPI 设备 `MJT4B59` 绑定 `mojito_keys`（KMDF 1.33 +
@@ -171,6 +177,8 @@ EDL 写入 `boot_a`（LUN4，acpi183 target1）与 `sunuefi_esp`（LUN0，
 
 - 音频（WCD9390 + 6× AW88461 + ADSP 音频 DSP）——本次音量键“有反应但滑块
   不动”说明 HID 已通，下一步是 Windows 音频驱动/端点；
-- USB host、Wi-Fi（WCN7861，PCIe0 需 UEFI 侧初始化）、GPU/显示（Adreno
-  830，UEFI 侧 ZAP 前置）、亮度/背光（双 KTZ8869A/B）、电池/充电（ADSP）
-  等。
+- USB host、GPU/显示（Adreno 830，UEFI 侧 ZAP 前置）、亮度/背光（双
+  KTZ8869A/B）、电池/充电（ADSP）等。
+- **后续更新（2026-12-17）**：Wi‑Fi/蓝牙已由 acpi191–acpi201 打通
+  （见 [`woa-acpi191-201-wcn-pcie.md`](woa-acpi191-201-wcn-pcie.md)）；
+  音频端点仍未做。

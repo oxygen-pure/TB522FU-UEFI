@@ -1,4 +1,10 @@
 # WOA acpi182：ACPI 触摸节点 + KMDF/VHF HID 驱动 + ufs28 到 Windows 桌面
+> **历史阶段说明（2026-12-17 审计）**：本文件是当时阶段的记录与作者机指纹；
+> 仓库当前 `repro/uefi/` 快照与补丁已更新到 **acpi201**。复现当前固件请用
+> [`../README.md`](../README.md) 的完整顺序；如需逐字节复现本阶段，请从本仓库
+> git 历史取出当时的 `Dsdt.asl`/源码快照与补丁（例如
+> `git log -- repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`）。
+
 
 **状态：2026-12-16 晚实机验证。** Windows 11 Pro 26200 ARM64（UFS LUN0
 GPT 21 `Windows`）经合体 BOOT（seq=182,target=1）→ UEFI acpi182 →
@@ -254,5 +260,6 @@ tools/edl.sh reset
 
 - 正式显示/GPU（Adreno 830 WDDM/UMD 或参考驱动移植）、亮度/背光；
 - 电源/音量按键 HID（SPMI/PMIC）与 USB host（DWC3 host + `PNP0D10`）；
-- Wi-Fi/蓝牙、电池/充电、音频、传感器/相机等；
+- 电池/充电、音频、传感器/相机等（Wi‑Fi/蓝牙已由 acpi191–acpi201 打通，见
+  [`woa-acpi191-201-wcn-pcie.md`](woa-acpi191-201-wcn-pcie.md)）；
 - 双启动默认项/菜单整理与恢复通道说明。

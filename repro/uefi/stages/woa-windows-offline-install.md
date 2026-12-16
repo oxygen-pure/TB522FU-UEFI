@@ -1,5 +1,11 @@
 # WOA 阶段存档：Windows 11 Pro 26200 ARM64 离线安装到 UFS（ufs22–ufs27）
 
+> **历史阶段**：本页记录 ufs22–ufs27 到登录界面（`Other user`）。随后
+> **ufs28 + acpi182** 修正 unattend/OOBE、注入 KMDF/VHF 触摸驱动与
+> SetupComplete，已实机进入 Windows 桌面且触摸可用，见
+> [`woa-acpi182-touch-hid.md`](woa-acpi182-touch-hid.md) 与
+> [`../../woa/ufs-winpe/README.md`](../../woa/ufs-winpe/README.md)。
+
 日期：2026-12-16 下午
 状态：**已实机到达 Windows 11 登录界面** —— Windows 11 Pro
 （build 26200.6584，ARM64）经离线 DISM 安装到内部 UFS LUN0 的 21 号 GPT
@@ -265,13 +271,12 @@ Windows 11 登录界面。实机 `Windows 11` 蓝色锁屏/登录界面照片：
 > 源码快照是本仓库 `repro/woa/ufs-winpe/src/mjt_init.c`，之前各版仅保留
 > 在本机 `.ufs2x.c.bak`，不再分叉维护。
 
-## 当前下一步
+## 当前下一步（历史，已被 ufs28 取代）
 
-- 进入 Windows 首次登录：当前登录界面没有可用输入（无触摸 HID/键盘驱动），
-  且 `unattend.xml` 的自动登录未生效（`Other user`）。先做 Windows 下的
-  触摸/键盘输入驱动与/或调整 unattend/账号配置，完成 OOBE 到桌面。
-- 之后按正式驱动清单推进：显示/GPU、USB host、电源/电池、Wi-Fi/蓝牙、
-  音频、传感器/相机；以及双系统启动菜单/默认启动项设置。
+- ~~进入 Windows 首次登录/OOBE/触摸 HID~~：ufs28 + acpi182 已完成，实机
+  进入桌面且触摸可用，见 [`woa-acpi182-touch-hid.md`](woa-acpi182-touch-hid.md)。
+- 之后按正式驱动清单推进：显示/GPU、亮度/背光、USB host、按键、电源/电池、
+  Wi-Fi/蓝牙、音频、传感器/相机；以及双系统启动菜单/默认启动项设置。
 - 相关文件：[Windows 离线安装工具](../../../tools/mojito_gpt_add_windows.py)、
   [win_install 镜像脚本](../../../tools/make_mojito_win_install_img.sh)、
   [helper 构建脚本](../../woa/ufs-winpe/src/build_helper.sh)、

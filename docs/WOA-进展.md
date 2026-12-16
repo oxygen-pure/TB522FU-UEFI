@@ -39,7 +39,19 @@
   SMMU，留给 OS）。实测 UEFI SimpleInit 菜单触摸正常，启动 Fedora 后触摸
   也正常。详见
   [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](../repro/uefi/stages/woa-acpi180-touch-ebs-release.md)。
-- **acpi181（当前，已验证）：修复 Windows 分区导致的 Android SPSS 崩溃**：
+- **acpi182（当前，已验证）：ACPI 触摸节点 + KMDF/VHF HID 驱动 + ufs28
+  到 Windows 桌面**：DSDT 增加 `TCH0`（`_HID="MJT3653"`，`_CRS` 声明
+  TLMM 0xF130000/0x4000 与 0xF1A1000/0x2000）；`mojito_touch` 改为
+  KMDF 1.33 PnP 函数驱动 + VHF HID digitizer（`ACPI\MJT3653`，INF
+  `LowerFilters="vhf"`，10 指触摸报告，启动时复位/下载固件，不再写
+  framebuffer 调试标记）；ufs28 helper 干净重装 21 号分区时预注入触摸驱动
+  与测试证书，改用非空密码本地账户 `mojito`（密码 `mojito`）+ AutoLogon
+  + 去掉弃用 `SkipMachineOOBE/SkipUserOOBE` 的 unattend，并写
+  `SetupComplete.cmd` 二次 `pnputil /add-driver /install`。实机进入
+  Windows 11 桌面，多点触控 HID 可用（用户确认）。详见
+  [`repro/uefi/stages/woa-acpi182-touch-hid.md`](../repro/uefi/stages/woa-acpi182-touch-hid.md)
+  与 [`repro/woa/touch-hid/README.md`](../repro/woa/touch-hid/README.md)。
+- **acpi181（历史，已验证）：修复 Windows 分区导致的 Android SPSS 崩溃**：
   19 `win_install` / 21 `Windows` 同为 Microsoft Basic Data，与原厂 UEFI
   `SPSSDxe`/`PILDxe` 的唯一分区查找冲突 → SPSS 预加载失败 → Android 内核
   `qcom_spss auth_and_reset` panic。修复：两分区 GPT 属性置 BIT1
@@ -61,15 +73,17 @@
   （`Other user`），UFS 驱动与显示工作。详见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
-**当前状态：Windows 已安装并到登录界面，输入/OOBE 待继续**
+**当前状态（2026-12-16 晚，acpi182 + ufs28）：已到桌面，触屏可用**
 
-- Windows 11 Pro 26200 ARM64 已安装在 UFS 分区，经 `合体 BOOT → UEFI →
-  SimpleInit → Windows Boot Manager` 启动到登录界面；但尚未到桌面：
-  - Windows 镜像内还没有触摸 HID / 键盘 / USB host 等输入驱动，登录界面
-    目前无法操作；
-  - `unattend.xml` 的 `mojito` 自动登录没有生效（显示 `Other user`），
-    需要排查/调整 OOBE 与账号配置；
-  - GPU/Wi-Fi/蓝牙/音频/电池/USB 等正式 Windows 驱动尚未适配。
+- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=182,
+  target=1）→ UEFI acpi182 → SimpleInit → Windows Boot Manager` 首次启动，
+  自动登录进入桌面（本地账户 `mojito`，密码 `mojito`），用户确认
+  **HID 多点触控可用**；
+- acpi182 DSDT 新增 `TCH0`（`_HID="MJT3653"`）；ufs28 注入的
+  `mojito_touch` 是 KMDF 1.33 PnP 函数驱动 + VHF HID，不再是 WinPE 的
+  WDM relay；
+- 当前仍用 UEFI GOP / 基本显示（GPU 驱动与亮度未做）；Wi-Fi/蓝牙/音频/
+  按键/电池/USB host 等正式驱动尚未适配（下一步清单）。
 
 **总体进度（WOA 线）**
 
@@ -84,8 +98,8 @@
 | Windows 安装空间 | ✅ 已划出 80 GiB（sunuefi_root 缩到 48 GiB）；19/20/21 号分区已建立 |
 | 把 Windows 装到 UFS 分区 | ✅ 已通（ufs27 离线 DISM，Windows 11 Pro 26200 ARM64，2026-12-16） |
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
-| 首次启动 Windows 到桌面 | ⚠️ 已到 Windows 11 登录界面（`Other user`）；输入/OOBE 待继续 |
-| 基本驱动（显示/触屏/键盘/USB/电源） | ⚠️ 显示可用（UEFI GOP/基本显示）；触屏/键盘/USB/电源待做 |
+| 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
+| 基本驱动（显示/触屏/键盘/USB/电源） | ⚠️ 基本显示 + 触摸 HID 可用；键盘/USB host/按键/电源待做、GPU/亮度待做 |
 | 完整日用手感（Wi-Fi/音频/GPU/电池/休眠等） | ⬜ 长期工作 |
 
 ## 关键结论（复现时不要重复踩坑）
@@ -1299,6 +1313,47 @@ entries 与 headers 同时更新并校验 CRC；旧 GPT 备份在作者机
   `unattend.xml` 自动登录未生效（显示 `Other user`），尚未到桌面。
 - 完整复现步骤、EDL 命令、失败链与哈希见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
+
+## 2026-12-16 晚（二）：acpi182 + ufs28 + KMDF/VHF 触摸 HID 到 Windows 桌面
+
+- **背景**：ufs27 已安装 Windows 并到登录界面，但无输入驱动且 unattend 显示
+  `Other user`。根因：① DSDT 无触摸设备、WinPE WDM relay 驱动在非 PnP
+  设备上 `VhfCreate` 返回 `0xC000000D`；② ufs27 unattend 使用空密码 +
+  弃用的 `SkipMachineOOBE/SkipUserOOBE`，本地账户/自动登录未生效。
+- **固件 acpi182**：`mojitoProductPkg/AcpiTables/Dsdt.asl` 新增
+  `Device (TCH0)`：`_HID "MJT3653"`、`_UID 0`、`_S0W 3`、`_STA 0x0F`、
+  `_CRS` Memory32Fixed `0x0F130000/0x4000`（GPIO48-51）与
+  `0x0F1A1000/0x2000`（GPIO161/162）。FD sha256
+  `fa79cb7ec501190c312b764769a1a35643da06629adba05b9503428a9ff7f116`；
+  合体 BOOT target=0 `9eae4063e2269acef370e6b8076f21f1b08d9d746cfc0647b1e058eb8ad7c864`、
+  target=1 `ddd00b4a77f38747265af3454b13f2df4c2048f32557bc431bcf4ef922b18e60`
+  （seq=182）。
+- **触摸驱动**：`repro/woa/touch-hid/` 是正式安装版源码：KMDF 1.33 函数驱动
+  + VHF，`ACPI\MJT3653`，INF `LowerFilters="vhf"` / `KmdfLibraryVersion
+  =1.33`，`EvtDeviceD0Entry` 映射 TLMM → `VhfCreate` → 工作线程复位/下载
+  固件/轮询 8ms 帧 → `VhfReadReportSubmit`；10 指报告 ID 1/2/3；已安装系统
+  不再映射 UEFI GOP framebuffer（去掉 WinPE 7 色标记与 tick）。驱动/INF/CAT
+  sha256 `58129f77…` / `a20b10bf…` / `91b484d0…`。
+- **ufs28 helper**：在 ufs27 流程上增加 WinPE WIM
+  `X:\Windows\System32\drivers\mojito_touch\{inf,cat,sys,mjt.crt}`，复制到
+  `W:\Windows\System32\drivers\mojito_touch\` 并
+  `dism /Add-Driver /ForceUnsigned`；新 unattend（非空密码 `mojito` 本地
+  管理员 + AutoLogon LogonCount=1 + Hide* OOBE 项，**移除 SkipMachineOOBE/
+  SkipUserOOBE**）；写 `W:\Windows\Setup\Scripts\SetupComplete.cmd`
+  进行 certutil 信任与 `pnputil /add-driver /install` 并记录日志。指纹：
+  helper `54155a5c960e0925528dd448195a9a7b74c4f1430b3220494e723f47292301cc`
+  （74,752 B）、WIM
+  `c9a17c66db534e050c3f388449817a9705ad1eeed5cc88b1a244e94875886bfb`
+  （652,703,637 B）、ESP
+  `23d1c3fa7d86f311848f3a5e3739d6b86e1bb0b3ecdc335699ee094a78de4a4d`
+  （1 GiB）。
+- **实机验证**：EDL 写入 acpi182 boot_a（LUN4）与 ufs28 ESP（LUN0）均回读
+  一致；重启进入 ufs28 WinPE 自动清空重装 21 号分区 → 自动重启 → Windows
+  首次启动到 `mojito` 桌面，用户确认**触屏可用**。写入前 boot_a 备份
+  `private/analysis/before_acpi182_boot_a.img`（acpi181 target1
+  `2320497b…`）。
+- 完整步骤/构建/排错/指纹见
+  [`repro/uefi/stages/woa-acpi182-touch-hid.md`](../repro/uefi/stages/woa-acpi182-touch-hid.md)。
 
 ## 2026-12-16 晚：Windows 分区导致 Android SPSS 崩溃与 GPT BIT1 修复（acpi181）
 

@@ -7,7 +7,8 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 3 秒选择页。请求页清零时默认进 Android；把请求页 target 设为 1 可默认进 UEFI。
 128G 用户数据方案会缩小 `userdata`（Fedora root 最初的标准起点），见实验 8
 文档；2026-12-16 为 WOA 又将 `sunuefi_root` 从 128 GiB 缩至 48 GiB，并在
-80 GiB 空区建立 19/20/21 号 Windows 分区，见 `docs/WOA-进展.md`。
+80 GiB 空区建立 19/20/21 号 Windows 分区、离线安装 Windows 11 到桌面
+（触摸 HID 可用），见 `docs/WOA-进展.md`。
 
 > **⚠️ 128G 风险提示（2026-12-08 复查）**：128G 方案使用 f2fs
 > partial-shrink（WIP）离线缩小 `userdata`。作者机复查**未发现**可归因
@@ -41,7 +42,7 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 | Linux 启动 | ✅ | ESP UKI direct entry，Fedora 45 + KDE；16 GB 标称 / 约 13 GiB 可用；冷启动约 10.6 s |
 | 根文件系统 | ✅ | btrfs 单分区（`/dev/sda17`，`subvol=root`，2026-12-16 为 WOA 缩至 48 GiB）；80 GiB 空区已建 19 `win_install` / 20 MSR / 21 `Windows` 分区；旧 128G 与 32G+96G 两设备方案已取代；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
 | 双启动 | ✅ | kit 请求页 target=1（默认 UEFI）；清零则默认 Android；`boot_a` 写入只走 EDL |
-| Windows/WinPE（WOA） | ⚠️ | 独立实验线：WinPE 已完整启动到 **Windows Setup 语言选择界面**（acpi175，2026-12-15）；**Setup 界面触屏已可点击**（NT36536E 驱动 + 固件重下载 + IOCTL→SendInput relay，2026-12-15）；**UFS 磁盘识别已通**（ufs19–ufs21）；**Windows 11 Pro 26200 ARM64 已离线安装到 UFS 并启动到 Windows 11 登录界面**（ufs27，2026-12-16；DISM apply + UFS/证书/unattend 注入 + BCD `TreatAsSystem=1`）；当前登录界面还无输入驱动/自动登录，OOBE 未完成；Fedora root 48G、80 GiB 中已建 19/20/21 号分区；acpi180 修复 UEFI 触摸 GPI 交接，acpi181 修复 Windows 分区导致的 Android SPSS 崩溃；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/uefi/stages/woa-windows-offline-install.md](repro/uefi/stages/woa-windows-offline-install.md)、[repro/uefi/stages/woa-android-spss-gpt-bit1.md](repro/uefi/stages/woa-android-spss-gpt-bit1.md) |
+| Windows/WinPE（WOA） | ✅ 基本可用 | 独立实验线：WinPE 到 Setup 语言界面（acpi175）且 Setup 触屏可点；UFS 磁盘识别与 `mojito_ufs` 驱动打通（ufs18–ufs21）；**Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号分区并进入桌面**（ufs28，2026-12-16；DISM apply + UFS/触摸驱动/证书注入 + 修正 unattend/SetupComplete + BCD `TreatAsSystem=1`）；**acpi182 增加 ACPI 触摸节点 + KMDF/VHF HID 驱动，多点触控实机可用**；acpi181 修复 Windows 分区导致的 Android SPSS 崩溃，Android/Windows/Fedora 共存；GPU/亮度/Wi-Fi/蓝牙/音频/按键/电池/USB 等正式驱动待做；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/uefi/stages/woa-acpi182-touch-hid.md](repro/uefi/stages/woa-acpi182-touch-hid.md) |
 | GPU | ✅ | Adreno 830，freedreno/KWin |
 | Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
 | 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |
@@ -123,15 +124,16 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 2026-12-14 起在同一条合体 BOOT 固件上推进 Windows/WinPE，与 Linux 线并行、
 互不改动（两线在远程仓库中同等对待：固件侧源码、补丁、复现步骤与指纹均入仓）。
 
-**当前状态（2026-12-16 晚）**：Windows 11 Pro（build 26200.6584，ARM64）
-已离线安装到内部 UFS LUN0 的 21 号分区，并经同一合体 BOOT 固件启动到
-**Windows 11 登录界面**（`Other user`）。同日修复了 Windows 分区导致的
-**Android SPSS 早期崩溃**：19 `win_install` / 21 `Windows` 同为 Microsoft
-Basic Data，与原厂 UEFI `SPSSDxe` 的唯一分区查找冲突；给二者设置 GPT 属性
-BIT1，并在产品固件 `PartitionDxe` 放行 BIT1 分区（acpi181）后，Android 恢复
-正常启动（`sys.boot_completed=1`）、Windows 仍可到登录界面。完整复现步骤见
-[repro/uefi/stages/woa-windows-offline-install.md](repro/uefi/stages/woa-windows-offline-install.md)
-与 [repro/uefi/stages/woa-android-spss-gpt-bit1.md](repro/uefi/stages/woa-android-spss-gpt-bit1.md)。
+**当前状态（2026-12-16 晚，acpi182 + ufs28）**：Windows 11 Pro（build
+26200.6584，ARM64）已离线安装到内部 UFS LUN0 的 21 号分区，经同一合体
+BOOT 固件启动到 **Windows 11 桌面**，**NT36536 多点触控 HID 实机可用**
+（用户确认）。acpi182 DSDT 增加 `TCH0`（`_HID "MJT3653"`），ufs28 helper
+注入 KMDF 1.33 + VHF 触摸驱动、修正 unattend（本地账户 `mojito` + AutoLogon
++ 去掉弃用的 `SkipMachineOOBE/SkipUserOOBE`）并写 `SetupComplete.cmd`。
+同日修复了 Windows 分区导致的 **Android SPSS 早期崩溃**（GPT 19/21 BIT1 +
+acpi181 `PartitionDxe` 放行，Android `sys.boot_completed=1`）。完整复现见
+[repro/uefi/stages/woa-acpi182-touch-hid.md](repro/uefi/stages/woa-acpi182-touch-hid.md)、
+[repro/uefi/stages/woa-android-spss-gpt-bit1.md](repro/uefi/stages/woa-android-spss-gpt-bit1.md)。
 
 | 功能 | 状态 | 说明 |
 |---|---|---|
@@ -139,18 +141,21 @@ BIT1，并在产品固件 `PartitionDxe` 放行 BIT1 分区（acpi181）后，An
 | WinPE 触屏输入 | ✅ | NT36536E WDM 驱动 + 固件重下载/WDT 恢复 + IOCTL→用户态 `SendInput` relay |
 | 内部 UFS 识别与读写 | ✅ | acpi177 `UFS0` + acpi178 SMMU identity；`mojito_ufs`（passive init + BusChangeDetected）驱动在 WinPE 与已安装 Windows 均加载 |
 | Windows 11 安装 | ✅ | ufs27 离线 `diskpart + dism /Apply-Image + bcdboot`：19 `win_install`（3 GiB，install.esd）、20 MSR（16 MiB）、21 `Windows`（76.98 GiB NTFS）；复用 `sunuefi_esp` |
-| Windows 首次启动 | ⚠️ | 已启动到 Windows 11 Pro 26200 ARM64 登录界面（`Other user`）；尚未到桌面 |
-| Windows 登录 / OOBE | ⚠️ | 已安装 Windows 尚无触摸 HID / 键盘 / USB-host 驱动；`unattend.xml` 自动登录未生效 |
-| Windows 显示 | ⚠️ | UEFI GOP/基本显示可出登录界面；GPU/正式显示驱动未做 |
-| Windows 触摸 / 键盘 / USB host | ⬜ | 待做（目前仅 WinPE 内有触摸 relay） |
+| Windows 首次启动 | ✅ | ufs28 经 Windows Boot Manager 首次启动，specialize/oobeSystem 与 PnP 驱动安装成功，进入桌面（用户确认） |
+| Windows 登录 / OOBE | ✅ | 新 unattend：本地管理员 `mojito`（密码 `mojito`）+ AutoLogon（LogonCount=1）+ 隐藏 OOBE/在线账户页 + SetupComplete 二次安装驱动；已不再出现 `Other user` |
+| Windows 显示 | ⚠️ | UEFI GOP / 基本显示出桌面；GPU/正式显示驱动、亮度控制待做 |
+| Windows 触摸 / 键盘 / USB host | ✅ 触摸 / ⬜ 其余 | acpi182 `TCH0` + KMDF/VHF `mojito_touch` 多点触控 HID 实机可用；物理键盘/电源音量键/USB host 待做 |
 | Windows 音频 / 网络 / 电池 / 电源 / GPU | ⬜ | 正式 Windows 驱动待做 |
-| 双启动与共存 | ✅ | Android `userdata` 未动；Fedora root 48 GiB 可用、acpi180 下触摸正常；**2026-12-16 晚修复 Android SPSS 崩溃**（GPT 19/21 BIT1 + acpi181 `PartitionDxe` 放行），Android `sys.boot_completed=1` 与 Windows 登录界面均已实机验证；Windows/Fedora 菜单整理待做 |
-| 固件与复现归档 | ✅ | acpi181（acpi180 + `PartitionDxe` BIT1 补丁）：FD `40801ade…`（按补丁重建；实测镜像 FD `961fe77f…`）、合体 BOOT `e87996c6…`（target=0）/`2320497b…`（target=1）；ufs22–ufs27 失败链、最终 ufs27 helper、GPT BIT1 工具/补丁/指纹均已入仓 |
+| 双启动与共存 | ✅ | Android `userdata` 未动；Fedora root 48 GiB 可用、acpi180 下触摸正常；**2026-12-16 晚修复 Android SPSS 崩溃**（GPT 19/21 BIT1 + acpi181 `PartitionDxe` 放行），Android `sys.boot_completed=1` 与 Windows 桌面/触摸均已实机验证；Windows/Fedora 菜单整理待做 |
+| 固件与复现归档 | ✅ | acpi182（acpi181 + DSDT `TCH0`/`MJT3653`）：FD `fa79cb7e…`，合体 BOOT target=0 `9eae4063…` / target=1 `ddd00b4a…`（seq=182）；ufs28 ESP `23d1c3fa…`、helper `54155a5c…`、KMDF/VHF 触摸驱动源码/构建/指纹均已入仓；acpi181 及 ufs22–ufs27 历史归档保留 |
 
 - 阶段记录与全部调试结论：[docs/WOA-进展.md](docs/WOA-进展.md)
-- **Windows 11 Pro 26200 离线安装里程碑（2026-12-16，已到登录界面）**：
-  [repro/uefi/stages/woa-windows-offline-install.md](repro/uefi/stages/woa-windows-offline-install.md)、
+- **Windows 11 桌面 + 触摸 HID 里程碑（2026-12-16 晚，acpi182 + ufs28）**：
+  [repro/uefi/stages/woa-acpi182-touch-hid.md](repro/uefi/stages/woa-acpi182-touch-hid.md)、
+  [repro/woa/touch-hid/README.md](repro/woa/touch-hid/README.md)、
   [repro/woa/ufs-winpe/README.md](repro/woa/ufs-winpe/README.md)
+- **Windows 11 Pro 26200 离线安装（2026-12-16，ufs22–ufs27）**：
+  [repro/uefi/stages/woa-windows-offline-install.md](repro/uefi/stages/woa-windows-offline-install.md)
 - **Android 共存修复（2026-12-16 晚，acpi181）**：GPT 19/21 BIT1 +
   `PartitionDxe` 放行，修复 SPSSDxe 唯一 Basic Data 冲突导致的 Android
   早期 panic；工具 `tools/mojito_gpt_hide_windows.py`，补丁

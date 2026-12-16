@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build mjt_init.exe (ufs27 offline-install helper) on a Linux host.
+# Build mjt_init.exe (ufs28 offline-install + touch-HID helper) on a Linux host.
 # Usage: SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin ./build_helper.sh [out.exe]
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)

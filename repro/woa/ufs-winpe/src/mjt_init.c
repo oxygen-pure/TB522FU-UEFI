@@ -1722,6 +1722,7 @@ static BYTE g_gptSnap[5 * 4096];
 static BYTE g_gptNow[5 * 4096];
 static DWORD g_snapOk, g_esdFound, g_applyExit, g_drvCopyOk;
 static DWORD g_drvDismExit, g_sysRegRc, g_swRegRc, g_certRootRc, g_certTpRc;
+static DWORD g_touchCopyOk, g_touchDismExit, g_setupCompleteOk;
 static DWORD g_bcdBakOk, g_bcdBootExit, g_bcdEditExit, g_gptRestoreState;
 static DWORD g_bcdDel, g_bcdPatchRc, g_bcdTreat, g_bcdSize;
 static char g_esdPathA[64];
@@ -1909,27 +1910,88 @@ static long OfflineInstallCert(void) {
 }
 static const char g_unattend[] =
   "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n"
-  "<unattend xmlns=\"urn:schemas-microsoft-com:unattend\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\">\r\n"
+  "<unattend xmlns=\"urn:schemas-microsoft-com:unattend\">\r\n"
   "  <settings pass=\"specialize\">\r\n"
+  "    <component name=\"Microsoft-Windows-Deployment\" processorArchitecture=\"arm64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\">\r\n"
+  "      <RunSynchronous>\r\n"
+  "        <RunSynchronousCommand wcm:action=\"add\">\r\n"
+  "          <Order>1</Order>\r\n"
+  "          <Path>reg add HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\OOBE /v BypassNRO /t REG_DWORD /d 1 /f</Path>\r\n"
+  "        </RunSynchronousCommand>\r\n"
+  "        <RunSynchronousCommand wcm:action=\"add\">\r\n"
+  "          <Order>2</Order>\r\n"
+  "          <Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f</Path>\r\n"
+  "        </RunSynchronousCommand>\r\n"
+  "        <RunSynchronousCommand wcm:action=\"add\">\r\n"
+  "          <Order>3</Order>\r\n"
+  "          <Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f</Path>\r\n"
+  "        </RunSynchronousCommand>\r\n"
+  "        <RunSynchronousCommand wcm:action=\"add\">\r\n"
+  "          <Order>4</Order>\r\n"
+  "          <Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f</Path>\r\n"
+  "        </RunSynchronousCommand>\r\n"
+  "      </RunSynchronous>\r\n"
+  "    </component>\r\n"
   "    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"arm64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">\r\n"
-  "      <ComputerName>MOJITO</ComputerName><TimeZone>UTC</TimeZone>\r\n"
+  "      <ComputerName>MOJITO</ComputerName>\r\n"
+  "      <TimeZone>China Standard Time</TimeZone>\r\n"
   "    </component>\r\n"
   "  </settings>\r\n"
   "  <settings pass=\"oobeSystem\">\r\n"
   "    <component name=\"Microsoft-Windows-International-Core\" processorArchitecture=\"arm64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">\r\n"
-  "      <InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>\r\n"
+  "      <InputLocale>en-US</InputLocale>\r\n"
+  "      <SystemLocale>en-US</SystemLocale>\r\n"
+  "      <UILanguage>en-US</UILanguage>\r\n"
+  "      <UserLocale>en-US</UserLocale>\r\n"
   "    </component>\r\n"
-  "    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"arm64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">\r\n"
-  "      <OOBE><HideEULAPage>true</HideEULAPage><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>\r\n"
-  "        <HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>\r\n"
-  "        <ProtectYourPC>3</ProtectYourPC><SkipMachineOOBE>true</SkipMachineOOBE><SkipUserOOBE>true</SkipUserOOBE></OOBE>\r\n"
-  "      <UserAccounts><LocalAccounts><LocalAccount wcm:action=\"add\">\r\n"
-  "        <Name>mojito</Name><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password>\r\n"
-  "      </LocalAccount></LocalAccounts></UserAccounts>\r\n"
-  "      <AutoLogon><Enabled>true</Enabled><Username>mojito</Username><Password><Value></Value><PlainText>true</PlainText></Password></AutoLogon>\r\n"
+  "    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"arm64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\">\r\n"
+  "      <OOBE>\r\n"
+  "        <HideEULAPage>true</HideEULAPage>\r\n"
+  "        <HideLocalAccountScreen>true</HideLocalAccountScreen>\r\n"
+  "        <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>\r\n"
+  "        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>\r\n"
+  "        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>\r\n"
+  "        <ProtectYourPC>3</ProtectYourPC>\r\n"
+  "      </OOBE>\r\n"
+  "      <UserAccounts>\r\n"
+  "        <LocalAccounts>\r\n"
+  "          <LocalAccount wcm:action=\"add\">\r\n"
+  "            <Name>mojito</Name>\r\n"
+  "            <DisplayName>mojito</DisplayName>\r\n"
+  "            <Group>Administrators</Group>\r\n"
+  "            <Password>\r\n"
+  "              <Value>mojito</Value>\r\n"
+  "              <PlainText>true</PlainText>\r\n"
+  "            </Password>\r\n"
+  "          </LocalAccount>\r\n"
+  "        </LocalAccounts>\r\n"
+  "      </UserAccounts>\r\n"
+  "      <AutoLogon>\r\n"
+  "        <Enabled>true</Enabled>\r\n"
+  "        <Username>mojito</Username>\r\n"
+  "        <Password>\r\n"
+  "          <Value>mojito</Value>\r\n"
+  "          <PlainText>true</PlainText>\r\n"
+  "        </Password>\r\n"
+  "        <LogonCount>1</LogonCount>\r\n"
+  "      </AutoLogon>\r\n"
   "    </component>\r\n"
   "  </settings>\r\n"
-  "</unattend>\r\n";
+  "</unattend>\n";
+
+static const char g_setupcomplete[] =
+  "@echo off\r\n"
+  "set LOG=C:\\Windows\\Temp\\mjt_setupcomplete.log\r\n"
+  "mkdir C:\\Windows\\Temp >nul 2>&1\r\n"
+  "echo === mojito ufs28 setupcomplete %DATE% %TIME% === > \"%LOG%\"\r\n"
+  "certutil -addstore -f Root C:\\Windows\\System32\\drivers\\mojito_touch\\mjt.crt >> \"%LOG%\" 2>&1\r\n"
+  "certutil -addstore -f TrustedPublisher C:\\Windows\\System32\\drivers\\mojito_touch\\mjt.crt >> \"%LOG%\" 2>&1\r\n"
+  "pnputil /add-driver C:\\Windows\\System32\\drivers\\mojito_touch\\mojito_touch.inf /install >> \"%LOG%\" 2>&1\r\n"
+  "pnputil /enum-devices /class HIDClass >> \"%LOG%\" 2>&1\r\n"
+  "reg query HKLM\\SYSTEM\\CurrentControlSet\\Services\\mojito_touch\\Status >> \"%LOG%\" 2>&1\r\n"
+  "bcdedit /enum {current} >> \"%LOG%\" 2>&1\r\n"
+  "exit /b 0\n";
+
 
 /* ---- ufs23: read installed-Windows boot logs from WinPE ---- */
 static wchar_t g_winRoot[8];
@@ -2260,7 +2322,7 @@ static void RepairBcd(void) {
 static void ShowInstallResult(int ok) {
   g_len = 0;
   g_buf[0] = 0;
-  App("mjt ufs22 offline install\n");
+  App("mjt ufs28 offline install\n");
   App("snap="); AppDec(g_snapOk);
   App(" dp="); AppHex(g_dpExit);
   App(" esd="); AppDec(g_esdFound);
@@ -2274,6 +2336,9 @@ static void ShowInstallResult(int ok) {
   App(" bcddel="); AppDec(g_bcdDel);
   App(" bcdboot="); AppHex(g_bcdBootExit);
   App(" bcdedit="); AppHex(g_bcdEditExit);
+  App("\ntouchcopy="); AppDec(g_touchCopyOk);
+  App(" touchdrv="); AppHex(g_touchDismExit);
+  App(" setupcomplete="); AppDec(g_setupCompleteOk);
   App("\nbcdpatch="); AppHex(g_bcdPatchRc);
   App(" bcdsz="); AppDec(g_bcdSize);
   App(" treat="); AppDec(g_bcdTreat);
@@ -2281,12 +2346,13 @@ static void ShowInstallResult(int ok) {
   if (!ok) {
     AppLogTail(L"X:\\mjt_apply_out.txt");
     AppLogTail(L"X:\\dism_drv_out.txt");
+    AppLogTail(L"X:\\dism_touch_out.txt");
     AppLogTail(L"X:\\bcdboot.log");
     AppLogTail(L"X:\\bcdedit.log");
   }
   MessageBoxTimeoutA(0, g_buf,
-                     ok ? "mjt ufs27 INSTALL OK (reboot in 30s)" :
-                          "mjt ufs27 FAILED (auto close 120s)",
+                     ok ? "mjt ufs28 INSTALL OK (reboot in 30s)" :
+                          "mjt ufs28 FAILED (auto close 120s)",
                      (ok ? 0x40 : 0x10) | 0x1000 | 0x10000, 0,
                      ok ? 30000 : 120000);
   if (ok) {
@@ -2400,6 +2466,33 @@ static void OfflineInstall(void) {
   WriteSimpleFile(L"X:\\mjt_drv.cmd", drvScript);
   g_drvDismExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\mjt_drv.cmd", 300000UL);
 
+  (void)CreateDirectoryW(L"W:\\Windows\\System32\\drivers\\mojito_touch", 0);
+  {
+    static const wchar_t *tsrc[] = {
+      L"X:\\Windows\\System32\\drivers\\mojito_touch\\mojito_touch.inf",
+      L"X:\\Windows\\System32\\drivers\\mojito_touch\\mojito_touch.cat",
+      L"X:\\Windows\\System32\\drivers\\mojito_touch\\mojito_touch.sys",
+      L"X:\\Windows\\System32\\drivers\\mojito_touch\\mjt.crt"
+    };
+    static const wchar_t *tdst[] = {
+      L"W:\\Windows\\System32\\drivers\\mojito_touch\\mojito_touch.inf",
+      L"W:\\Windows\\System32\\drivers\\mojito_touch\\mojito_touch.cat",
+      L"W:\\Windows\\System32\\drivers\\mojito_touch\\mojito_touch.sys",
+      L"W:\\Windows\\System32\\drivers\\mojito_touch\\mjt.crt"
+    };
+    g_touchCopyOk = 0;
+    for (i = 0; i < 4; i++) {
+      if (CopyFileW(tsrc[i], tdst[i], FALSE)) g_touchCopyOk++;
+    }
+    if (CopyFileW(L"X:\\Windows\\System32\\drivers\\mojito_touch\\mojito_touch.sys",
+                  L"W:\\Windows\\System32\\drivers\\mojito_touch.sys", FALSE)) g_touchCopyOk++;
+  }
+  WriteSimpleFile(L"X:\\mjt_touchdrv.cmd",
+    "@echo off\r\n"
+    "X:\\Windows\\System32\\dism.exe /Image:W:\\ /Add-Driver /Driver:X:\\Windows\\System32\\drivers\\mojito_touch\\mojito_touch.inf /ForceUnsigned /LogPath:X:\\dism_touch.log > X:\\dism_touch_out.txt 2>&1\r\n"
+    "exit /b %errorlevel%\r\n");
+  g_touchDismExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\mjt_touchdrv.cmd", 300000UL);
+
   g_sysRegRc = (DWORD)OfflineInstallService();
   g_swRegRc = (DWORD)OfflineInstallCert();
 
@@ -2407,6 +2500,10 @@ static void OfflineInstall(void) {
   (void)CreateDirectoryW(L"W:\\Windows\\Panther\\Unattend", 0);
   WriteSimpleFile(L"W:\\Windows\\Panther\\unattend.xml", g_unattend);
   WriteSimpleFile(L"W:\\Windows\\Panther\\Unattend\\unattend.xml", g_unattend);
+  (void)CreateDirectoryW(L"W:\\Windows\\Setup", 0);
+  (void)CreateDirectoryW(L"W:\\Windows\\Setup\\Scripts", 0);
+  WriteSimpleFile(L"W:\\Windows\\Setup\\Scripts\\SetupComplete.cmd", g_setupcomplete);
+  g_setupCompleteOk = FileExistsW(L"W:\\Windows\\Setup\\Scripts\\SetupComplete.cmd") ? 1UL : 0UL;
 
   g_bcdBakOk = CopyFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD",
                          L"S:\\EFI\\Microsoft\\Boot\\bcd.winpe", TRUE) ? 1UL : 0UL;
@@ -2434,7 +2531,8 @@ static void OfflineInstall(void) {
 
   GptRestoreIfNeeded();
   if (g_dpExit != 0 || !g_snapOk || g_applyExit != 0 || g_drvCopyOk != 4 ||
-      g_drvDismExit != 0 || g_sysRegRc != 0 || g_swRegRc != 0 ||
+      g_drvDismExit != 0 || g_touchCopyOk != 5 || g_touchDismExit != 0 ||
+      g_setupCompleteOk != 1 || g_sysRegRc != 0 || g_swRegRc != 0 ||
       g_certRootRc != 0 || g_certTpRc != 0 || g_bcdDel != 1 ||
       g_bcdBootExit != 0 || g_bcdEditExit != 0 || g_bcdPatchRc != 0 ||
       g_bcdSize <= 4096 || g_bcdTreat != 1) allOk = 0;
@@ -2577,9 +2675,9 @@ void mainCRTStartup(void) {
                      0x40 | 0x40000 | 0x1000 | 0x10000, 0, 5000);
   g_len = 0;
   g_buf[0] = 0;
-  App("mjt ufs27 fresh install starting...\n");
+  App("mjt ufs28 fresh install starting...\n");
   App("format W: -> dism apply -> driver/cert/BCD+TreatAsSystem\n");
-  MessageBoxTimeoutA(0, g_buf, "mjt ufs27 start (auto close 5s)",
+  MessageBoxTimeoutA(0, g_buf, "mjt ufs28 start (auto close 5s)",
                      0x40 | 0x40000 | 0x1000 | 0x10000, 0, 5000);
   OfflineInstall();
   for (;;) Sleep(1000);

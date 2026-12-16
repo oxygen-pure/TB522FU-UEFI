@@ -5,6 +5,10 @@
 076，`TB522FU_PRC/TB522FU:17/CQ2A.260712.001/10.076.261103C`）；Windows 11
 Pro 26200 ARM64 仍能经 UEFI SimpleInit 启动到登录界面（用户实机确认）。
 
+> **后续进展**：本页验证时 Windows 到登录界面（`Other user`）；后续
+> acpi182 + ufs28 已进入 Windows 桌面且触摸 HID 可用，见
+> [`woa-acpi182-touch-hid.md`](woa-acpi182-touch-hid.md)。
+
 ## 现象
 
 安装 Windows 后，在 3 秒选择页选 Android（请求页 `target=0` 或音量上）会在

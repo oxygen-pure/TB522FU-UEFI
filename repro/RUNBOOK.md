@@ -22,7 +22,9 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   启动在 `qcom_spss auth_and_reset` panic。必须用
   `tools/mojito_gpt_hide_windows.py` 给 19/21 号分区设置 GPT 属性 BIT1，
   并在产品固件中应用 `repro/uefi/patches/woa-partitiond-bit1-expose.patch`
-  （acpi181），详见 `repro/uefi/stages/woa-android-spss-gpt-bit1.md`。
+  （acpi181），详见 `repro/uefi/stages/woa-android-spss-gpt-bit1.md`；
+  当前触屏/桌面阶段为 acpi182 + ufs28，详见
+  `repro/uefi/stages/woa-acpi182-touch-hid.md`。
 - boot_a 在 UFS boot LUN（EDL LUN4 / Linux `/dev/sde12`）；已有 stock
   `boot_a` 备份（基线 `5cc96eae…`）；9008 EDL 救砖通道可用。
 - bootloader 已解锁；私有数据（WiFi 密码、蓝牙地址、序列号）不进仓。

@@ -1,0 +1,62 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745A17A0-74D3-11D0-B6FE-00A0C90F57DA}
+Provider=%Mfg%
+DriverVer=12/16/2026,1.1.0.0
+CatalogFile=mojito_touch.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Mfg%=Mojito,NTarm64
+
+[Mojito.NTarm64]
+%DeviceDesc%=Mojito_Install,ACPI\MJT3653
+
+[Mojito_Install.NTarm64]
+CopyFiles=@mojito_touch.sys
+
+[Mojito_Install.NTarm64.HW]
+AddReg=Mojito_HW
+
+[Mojito_HW]
+HKR,,LowerFilters,0x00010008,"vhf"
+
+[Mojito_Install.NTarm64.Services]
+AddService=mojito_touch,0x00000002,Mojito_Service
+AddService=vhf,0x00000000,Vhf_Service
+
+[Mojito_Service]
+DisplayName=%ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\mojito_touch.sys
+
+[Vhf_Service]
+DisplayName="Virtual HID Framework"
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\vhf.sys
+
+[Mojito_Install.NTarm64.Wdf]
+KmdfService=mojito_touch,Mojito_Kmdf
+
+[Mojito_Kmdf]
+KmdfLibraryVersion=1.33
+
+[SourceDisksNames]
+1=%Disk%,,,
+
+[SourceDisksFiles]
+mojito_touch.sys=1
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Strings]
+Mfg="mojito"
+DeviceDesc="Lenovo Y900 13 (TB522FU) Novatek NT36536 Touchscreen"
+ServiceDesc="Mojito NT36536 Touchscreen"
+Disk="Mojito Touch Driver"

@@ -1,4 +1,11 @@
-# WinPE Setup 触屏（2026-12-15 里程碑）
+# WinPE Setup 触屏（2026-12-15 里程碑，历史阶段）
+
+> **已安装 Windows 使用新的 KMDF + VHF HID 驱动**（2026-12-16 晚，acpi182 +
+> ufs28）：见 [`../touch-hid/README.md`](../touch-hid/README.md) 与阶段文档
+> [`../../uefi/stages/woa-acpi182-touch-hid.md`](../../uefi/stages/woa-acpi182-touch-hid.md)。
+> 本目录保留 WinPE 安装阶段的 WDM 驱动 + `SendInput` relay 作为历史复现档案；
+> ufs28 WIM 仍把旧驱动放在 `/Windows/System32/drivers/mojito_touch.sys` 供
+> WinPE 内触屏使用，新驱动放在其下的 `mojito_touch/` 子目录。
 
 Windows Setup 语言选择界面现在可以用触屏点击操作。这是 WOA 线第一个
 **WinPE 输入驱动里程碑**：驱动在 Windows PE 中重新下载并保持 NT36536E

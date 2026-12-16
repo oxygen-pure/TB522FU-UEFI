@@ -71,5 +71,19 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
             })
         }
 
+        Device (TCH0)
+        {
+            Name (_HID, "MJT3653")
+            Name (_UID, 0)
+            Name (_S0W, 3)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x0F130000, 0x00004000)
+                Memory32Fixed (ReadWrite, 0x0F1A1000, 0x00002000)
+            })
+        }
+
     }
 }

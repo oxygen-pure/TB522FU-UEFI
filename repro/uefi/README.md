@@ -118,8 +118,8 @@ Fedora 触摸均正常；FD
 `20c2977148b4120541bbd30a80913f74ad85b3241309220966b43ee59d9351c2`。
 
 Windows 11 Pro 26200 ARM64 的离线安装（WinPE `diskpart + DISM +
-bcdboot`、GPT 新增 19/20/21 号分区、`TreatAsSystem` BCD 修复、ufs22–ufs27
-失败链与实机指纹）见
+bcdboot`、GPT 新增 19/20/21 号分区、`TreatAsSystem` BCD 修复、ufs22–ufs28
+失败链/最终 ufs28 与实机指纹）见
 [`stages/woa-windows-offline-install.md`](stages/woa-windows-offline-install.md)
 与 [`repro/woa/ufs-winpe/README.md`](../woa/ufs-winpe/README.md)。
 
@@ -136,6 +136,20 @@ acpi181 在 acpi180 产品树上叠加
 Android `sys.boot_completed=1`、Windows 到登录界面均已实机验证。完整
 步骤/GPT 工具/排错见
 [`stages/woa-android-spss-gpt-bit1.md`](stages/woa-android-spss-gpt-bit1.md)。
+
+acpi182 在 acpi181 产品树上给 DSDT 增加 `TCH0` 触摸节点：
+`_HID="MJT3653"`，`_CRS` 声明 TLMM `0x0F130000/0x4000`（GPIO48-51）与
+`0x0F1A1000/0x2000`（GPIO161/162）。配合 `repro/woa/touch-hid/` 的
+KMDF/VHF 驱动（INF 匹配 `ACPI\MJT3653`）与 ufs28 helper，实机进入
+Windows 11 桌面、多点触控 HID 可用。作者机 FD
+`fa79cb7ec501190c312b764769a1a35643da06629adba05b9503428a9ff7f116`；
+合体 BOOT（seq=182,target=0）
+`9eae4063e2269acef370e6b8076f21f1b08d9d746cfc0647b1e058eb8ad7c864`、
+（seq=182,target=1）
+`ddd00b4a77f38747265af3454b13f2df4c2048f32557bc431bcf4ef922b18e60`。
+完整步骤/驱动构建/ufs28 指纹见
+[`stages/woa-acpi182-touch-hid.md`](stages/woa-acpi182-touch-hid.md) 与
+[`repro/woa/touch-hid/README.md`](../woa/touch-hid/README.md)。
 
 说明：
 

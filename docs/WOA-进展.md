@@ -181,14 +181,16 @@ acpi173–175 解决。历史细节见下方按时间排序章节与 `repro/uefi
 
 ## 下一步（2026-12-15 深夜）
 
-1. **继续 UFS 驱动启动冻结定位（当前，下一轮 ufs16+）**：已知
-   `StorPortGetDeviceBase` 正常（ufs14）；ufs15 在返回 FOUND +
-   `HwInitialize` 早返回 FALSE 时无 post-probe。下一步在
-   `HwFindAdapter` 内部继续二分：先测
-   `StorPortGetUncachedExtension` 成功后早返回（`FaStep=0x97`），再测
-   `StorPortGetPhysicalAddress` 成功后早返回（`FaStep=0x96`），最后区分
-   返回 FOUND 后 Storport 启动阶段（资源/中断/DMA/SMMU）与 HwInitialize
-   路径。详见 `docs/WOA-进展.md` 末尾与 `repro/woa/ufs-winpe/README.md`。
+1. **验证 passive initialization 修复（当前，ufs18）**：
+   - WDK 明确 `HwStorInitialize` 在 DIRQL 调用；此前的冻结源于在
+     HwInitialize 里调 `UfsRegDword`/重初始化。现已把实际初始化移入
+     `HaotianUfsPassiveInitialize`（通过
+     `StorPortNotification(EnablePassiveInitialization=0x1000,...)` 注册，
+     PASSIVE_LEVEL 执行），HwInitialize 只返回 TRUE。
+   - 若 ufs18 正常：看 `HwPassive=1/HwStep/...` 与 `PhysicalDrive0`；继续
+     调通 UFS 队列/分区发现与 SMMU/DMA。
+   - 若仍异常：按 `HwPassive/HwStep/HwErr` 定位到 UFS 初始化具体步骤。
+   - 后续再接 Windows 安装分区规划与正式驱动。
 2. 驱动成功启动并暴露 `\\.\PhysicalDrive0` 后，处理 UFS SMMU/IORT
    与 Windows 安装分区规划，再推进首次启动到桌面。
 3. 后续正式驱动：多指触摸 HID、键盘、显示/亮度、Wi-Fi、音频、电池/休眠等。
@@ -991,13 +993,33 @@ acpi177 指纹：
      - **结论**：`StorPortGetUncachedExtension(0x2B000)` 本身正常返回；冻结点在
        它之后（`memset(rawVa,0,allocBytes)`、`StorPortGetPhysicalAddress`
        或返回 `SP_RETURN_FOUND` 后的 Storport 启动链路）。
-   - **ufs17 判别实验（已构建，30min 后台等 EDL，待实机）**：恢复全量
-     HwFindAdapter，但在 `memset`/对齐/`StorPortGetPhysicalAddress` 成功
-     后立即写 `FaStep=0x96`、`FaDmaLo` 并返回 `SP_RETURN_BAD_CONFIG`
-     （helper 新增显示 `FaDma=` 项）。若 post-probe 出现，问题只在返回
-     `SP_RETURN_FOUND` 后的 Storport 启动阶段（资源/中断/DMA/SMMU/DPC 等）
-     或 HwInitialize 路径；若不出现，则卡在 `StorPortGetPhysicalAddress`
-     或其前 memset。
+   - **ufs17 实测结果（2026-12-16 09:56）**：在 `memset`/对齐/
+     `StorPortGetPhysicalAddress` 成功后写 `FaStep=0x96`、`FaDmaLo` 返回
+     `SP_RETURN_BAD_CONFIG`；post-probe 正常出现：
+     - `Entry=1 Stage=2 InitStatus=0`
+     - `FaStep=150 (0x96)`、`FaDma=0xEE2C8000`（`3995893760`）、
+       `FaMmio=1`、`FaMapBus=15`
+     - `prob=10 / ProbStatus=0xC0000182`
+     - **结论**：`StorPortGetUncachedExtension` 与
+       `StorPortGetPhysicalAddress` 都正常返回；冻结点不在 FindAdapter
+       的映射/分配/物理地址步骤。
+   - **关键发现（2026-12-16）：`HwStorInitialize` 在 DIRQL 调用**。
+     WDK 文档明确：`HwStorInitialize` 在 DIRQL 被 Storport 调用，耗时/
+     可阻塞初始化应放到 `HwStorPassiveInitializeRoutine`（通过
+     `StorPortEnablePassiveInitialization`/`StorPortNotification(
+     EnablePassiveInitialization=0x1000, ...)` 注册，Storport 在
+     PASSIVE_LEVEL 调用）。我们此前的诊断代码在 `HaotianUfsInitialize`
+     （HwInitialize）里调用 `UfsRegDword`（`RtlWriteRegistryValue`）以及
+     大量轮询/MMIO 初始化，**在 DIRQL 写注册表会直接冻结/崩溃**。这解释了
+     ufs15（HwInitialize 入口只写注册表就 return FALSE）为何没有
+     post-probe；之前沿 FindAdapter 后半段的二分走弯了路。
+   - **ufs18（修复验证，已构建，30min 后台等 EDL，待实机）**：恢复全量
+     FindAdapter 返回 `SP_RETURN_FOUND`；`HaotianUfsInitialize` 改为在
+     DIRQL 只调用 `StorPortNotification(0x1000, Ext,
+     HaotianUfsPassiveInitialize, &ok)` 并返回 TRUE；把原 HwInitialize
+     全部逻辑（`HwPassive=1`、`HwStep/HwErr`、MMIO/队列/UFS 初始化）移入
+     `HaotianUfsPassiveInitialize`，在 PASSIVE_LEVEL 执行。预期 post-probe
+     能看到 `HwPassive=1` 与 `HwStep` 进度，甚至 `PhysicalDrive0` 出现。
 
 ### 3. 相关 UEFI UFS 交接事实（源码阅读记录）
 
@@ -1018,7 +1040,8 @@ acpi177 指纹：
 | `esp_touch_ufs14.img`（GetDeviceBase 后早返回判别） | `215a14404881e368d911dab1d19ac57f19e20c2b71b9fcc29c1c1c651b0541b6` |
 | `esp_touch_ufs15.img`（HwInitialize 入口早返回；无 post-probe/冻结） | `f14ecb14a018f3a8a90cc107b23ec66b78db28970883b14527d50e06b1345180` |
 | `esp_touch_ufs16.img`（UncachedExtension 后早返回；FaStep=0x97） | `a786ddb7316b8a15944a3ad80178cd678223a1883e74d9b7c20fe3ede3b83626` |
-| `esp_touch_ufs17.img`（PhysicalAddress 后早返回，待实机） | `a372c4c8a51f21163477cdb7b5e991218617c883bd11bc2ab8d0c6dd8350a3f0` |
+| `esp_touch_ufs17.img`（PhysicalAddress 后早返回；FaStep=0x96/FaDma=0xEE2C8000） | `a372c4c8a51f21163477cdb7b5e991218617c883bd11bc2ab8d0c6dd8350a3f0` |
+| `esp_touch_ufs18.img`（HwInitialize→PassiveInitialize 修复，待实机） | `65a58db07d4a6141351a757dac920ecdf9048ddc012f1412f78fe07a0590c1f9` |
 
 （ufs3–ufs9 中间镜像、helper 版本与完整日志在作者机 `private/woa/`，不入库；
 当前源码快照与构建步骤已收进 `repro/woa/ufs-winpe/`。）

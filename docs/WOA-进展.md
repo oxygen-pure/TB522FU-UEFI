@@ -55,7 +55,7 @@
 | UEFI 替代固件启动 Windows | ✅ 已通（acpi175） |
 | WinPE / Windows Setup GUI | ✅ 已通 |
 | WinPE 触屏输入 | ✅ 已通 |
-| WinPE 识别内部 UFS / 磁盘 | 🔄 当前卡点（驱动启动冻结定位中） |
+| WinPE 识别内部 UFS / 磁盘 | ✅ 驱动已初始化（ufs18+acpi178；PD0/Setup 确认中） |
 | 把 Windows 装到 UFS 分区 | ⬜ 待做 |
 | 首次启动 Windows 到桌面 | ⬜ 待做 |
 | 基本驱动（显示/触屏/键盘/USB/电源） | ⬜ 大部分待做 |
@@ -1045,3 +1045,24 @@ acpi177 指纹：
 
 （ufs3–ufs9 中间镜像、helper 版本与完整日志在作者机 `private/woa/`，不入库；
 当前源码快照与构建步骤已收进 `repro/woa/ufs-winpe/`。）
+
+
+## 2026-12-16 上午：UFS 驱动打通的根因与里程碑（acpi178 + ufs18）
+
+- **passive initialization**：`HwStorInitialize` 在 DIRQL 调用，诊断/初始化的
+  注册表写入不能在 HwInitialize 做；ufs18 通过
+  `StorPortNotification(EnablePassiveInitialization=0x1000, ...)` 注册
+  `HaotianUfsPassiveInitialize`，实际初始化在 PASSIVE_LEVEL 执行。
+- **SMMU 根因**：SunUEFI 的 `PianoOwnedSmmu` 在 EBS 保留 UFS 的 SMMU domain；
+  同 SoC 参考 `nx789j-woa/PLAN.md` 说明 apps SMMU `sCR0.USFCFG=1`
+  （unmatched fault），UFS SID 0x60 的 CB 必须对 HLOS RAM 做 identity/bypass。
+- **acpi178 修复**：`PianoOwnedSmmuRetainForExit()` 对 UFS 的所有 CB 保留
+  SMR/S2CR 路由，改 `CBAR=0x1F000`、`CBA2R=1`、`SCTLR=0` 为 S1-off
+  identity bank。补丁 `repro/uefi/patches/woa-ufs-smmu-identity.patch`；
+  指纹见 `repro/uefi/stages/woa-acpi178-smmu-identity.md`（FD
+  `a88c7c04…`、合体 BOOT `0224fea4…`）。
+- **实机结果（ufs18 驱动 + acpi178 固件）**：`prob=0`、服务 RUNNING、
+  `HwStep=8 HwErr=0`、`CAP=0xD5C7031F HCE=1 HCS=0x10F`、
+  `Blocks=123871232 (0x07622000)`（4Kn ≈472.5 GiB），SetupAPI
+  Device Install SUCCESS。UFS 驱动初始化已打通；下一步确认
+  `\\.\PhysicalDrive0` / Windows Setup 磁盘列表，再做安装分区规划。

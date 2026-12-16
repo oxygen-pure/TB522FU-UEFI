@@ -1,0 +1,22 @@
+--- a/Mu_Basecore/MdeModulePkg/Universal/Disk/PartitionDxe/Gpt.c
++++ b/Mu_Basecore/MdeModulePkg/Universal/Disk/PartitionDxe/Gpt.c
+@@ -210,13 +210,15 @@
+     Entry = (EFI_PARTITION_ENTRY *)((UINT8 *)PartEntry + Index * PrimaryHeader->SizeOfPartitionEntry);
+     if (CompareGuid (&Entry->PartitionTypeGUID, &gEfiPartTypeUnusedGuid) ||
+         PEntryStatus[Index].OutOfRange ||
+-        PEntryStatus[Index].Overlap ||
+-        PEntryStatus[Index].OsSpecific
++        PEntryStatus[Index].Overlap
+         )
+     {
+       //
+-      // Don't use null EFI Partition Entries, Invalid Partition Entries or OS specific
+-      // partition Entries
++      // Don't use null EFI Partition Entries or Invalid Partition Entries.
++      // BIT1 partitions stay exposed: mojito uses BIT1 on the Windows
++      // partitions so the stock UEFI SPSS loader still finds a unique
++      // Basic Data partition (modem_a), while this product must still
++      // expose Windows to Boot Manager.
+       //
+       continue;
+     }

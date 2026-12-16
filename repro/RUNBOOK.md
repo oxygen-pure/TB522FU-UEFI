@@ -17,6 +17,12 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   3G、`#20 MSR` 16M、`#21 Windows` 76.98G（WOA Windows 分区）；
   `sgdisk --verify` 无问题。详见 `docs/WOA-进展.md` 与
   `repro/uefi/stages/woa-windows-offline-install.md`。
+  **⚠️ Android 共存必需**：19/21 号 Windows 分区与 LUN4 `modem_a` 同为
+  Microsoft Basic Data，会让原厂 UEFI 的 SPSSDxe 找不到唯一分区、Android
+  启动在 `qcom_spss auth_and_reset` panic。必须用
+  `tools/mojito_gpt_hide_windows.py` 给 19/21 号分区设置 GPT 属性 BIT1，
+  并在产品固件中应用 `repro/uefi/patches/woa-partitiond-bit1-expose.patch`
+  （acpi181），详见 `repro/uefi/stages/woa-android-spss-gpt-bit1.md`。
 - boot_a 在 UFS boot LUN（EDL LUN4 / Linux `/dev/sde12`）；已有 stock
   `boot_a` 备份（基线 `5cc96eae…`）；9008 EDL 救砖通道可用。
 - bootloader 已解锁；私有数据（WiFi 密码、蓝牙地址、序列号）不进仓。

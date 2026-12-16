@@ -55,6 +55,17 @@ end `123627175`。两者之间的空闲区 `102393512..123365031`
 - 工具：[`tools/mojito_gpt_add_windows.py`](../../../tools/mojito_gpt_add_windows.py)
   （读取 EDL 回读的 4 个原始文件，校验原布局、空闲槽位和 CRC，输出新
   entries/headers；不直接写设备）。
+- **⚠️ Android 共存必读（2026-12-16 晚修复）**：19 `win_install` 与
+  21 `Windows` 都是 Microsoft Basic Data，与 LUN4 `modem_a` 撞车；原厂
+  UEFI 的 `SPSSDxe`/`PILDxe` 通过 Basic Data GUID 查找唯一 FAT 分区，
+  多出这两个分区后找不到唯一 handle → SPSS 预加载失败 → Android 内核
+  `qcom_spss auth_and_reset` panic。修复：给 19/21 号分区设置 GPT 属性
+  BIT1（`tools/mojito_gpt_hide_windows.py`，原厂 UEFI 会跳过 BIT1 分区），
+  并在产品固件中应用
+  [`repro/uefi/patches/woa-partitiond-bit1-expose.patch`](../patches/woa-partitiond-bit1-expose.patch)
+  重新生成 acpi181 合体 BOOT（我们的产品固件忽略 BIT1 跳过逻辑，Windows
+  仍可见）。完整步骤/指纹/排错见
+  [`woa-android-spss-gpt-bit1.md`](woa-android-spss-gpt-bit1.md)。
 
 ## 安装源与 `win_install` 分区
 
@@ -242,8 +253,11 @@ Windows 11 登录界面。实机 `Windows 11` 蓝色锁屏/登录界面照片：
 | helper `mjt_init.exe`（ufs27） | `b13c6f339c359facb3c4bf992219ce1539d134b5d39febd30d666f1966700659` |
 | `boot_winpe_touch_ufs27.wim` | `ae9f4d4c651dab7f8ec8a29aabbfee266a7adbee2cd37d5ebd60bfd24379e93a` |
 | `esp_touch_ufs27.img` | `bdc87df619f68f6139e6f69005fc12ca254d35d89693da19afacacc3f49909c9` |
-| acpi180 FD（boot_a） | `348ec0ce1afd49f7c55390673bf95762db40336232e35cbd5c7a7cae8e1bd6f7` |
+| acpi180 FD（Windows 安装时 boot_a 的基线） | `348ec0ce1afd49f7c55390673bf95762db40336232e35cbd5c7a7cae8e1bd6f7` |
 | acpi180 合体 BOOT（seq=180,target=1） | `20c2977148b4120541bbd30a80913f74ad85b3241309220966b43ee59d9351c2` |
+| acpi181 FD（Android 共存修复；按补丁重建） | `40801aded8ffc44aaeeb879c26c084d9f2009e705a7590b2d8baa3b8a57d84d9` |
+| acpi181 合体 BOOT（seq=181,target=0 Android 默认，实测） | `e87996c62072f4a0dfd761f99c5227601bfca3c9e80c7dc0b2f0b176459bb96b` |
+| acpi181 合体 BOOT（seq=181,target=1 UEFI 默认，实测） | `2320497b8757f5db1b1a748b03b89d9b00e2ebfa265dc552ba4b8656792252d8` |
 
 > 历史中间 ESP（ufs22–ufs26）与失败日志保存在作者机 `private/woa/`，
 > 阶段哈希：ufs22 `4babb58e…`、ufs23 `411b1d34…`、ufs24 `74a2b006…`、

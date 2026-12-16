@@ -1,4 +1,10 @@
 # WOA 阶段存档：Windows 分区导致 Android SPSS 崩溃与 GPT BIT1 修复（acpi181）
+> **历史阶段说明（2026-12-17 审计）**：本文件是当时阶段的记录与作者机指纹；
+> 仓库当前 `repro/uefi/` 快照与补丁已更新到 **acpi201**。复现当前固件请用
+> [`../README.md`](../README.md) 的完整顺序；如需逐字节复现本阶段，请从本仓库
+> git 历史取出当时的 `Dsdt.asl`/源码快照与补丁（例如
+> `git log -- repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`）。
+
 
 日期：2026-12-16 晚
 状态：**已实机验证** —— Android 恢复启动到 `sys.boot_completed=1`（ZUX OS

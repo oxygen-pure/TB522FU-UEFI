@@ -1,6 +1,6 @@
 # TB522FU（mojito）完整复现指南
 
-_最后同步：2026-12-16。这是本项目的构建/刷写/验证总清单；**从缩分区之后
+_最后同步：2026-12-17。这是本项目的构建/刷写/验证总清单；**从缩分区之后
 （合体 BOOT + Fedora）的线性标准流程见 [`RUNBOOK.md`](RUNBOOK.md)**（9008/缩分区
 路径见其附录 A）。注意 root 方案：**当前标准是单分区 `sda17`（2026-12-16
 为 WOA 从 128 GiB 缩至 48 GiB；80 GiB 空区已建 19 `win_install` /
@@ -25,9 +25,11 @@ _最后同步：2026-12-16。这是本项目的构建/刷写/验证总清单；*
 root（btrfs，当前单分区 `sda17`；2026-12-16 为 WOA 缩至 48 GiB，原
 128G 容量与旧 sda17+sda19 两设备方案为历史，见 §6）、
 Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；Windows 11 Pro 26200
-已离线安装到 UFS 21 号分区，经 acpi190 + 维护 helper 启动到桌面，触摸 HID、
-音量按键、管理员账号与 USB 设备模式 PC 直连（`MojitoLink`：SYSTEM shell +
-分块文件读写）可用（音频端点/GPU/Wi-Fi/亮度等仍待做）。
+已离线安装到 UFS 21 号分区，经 acpi201 + 维护 helper 启动到桌面，触摸 HID、
+音量按键、管理员账号、USB 设备模式 PC 直连（`MojitoLink`：SYSTEM shell +
+分块文件读写）、Wi‑Fi（`qcom_smmu`/`qcom_wlan`，主适配器 Connected）与
+蓝牙（`nxbt`，HCI transport + Bluetooth Radio/协议栈）可用（音频端点/GPU/
+亮度/电池、蓝牙键鼠配对与高速波特率等仍待做）。
 2026-12-07 的 clean-room 进展：
 
 - 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
@@ -632,21 +634,30 @@ EDID 取模式。
 
 ## WOA（Windows/WinPE，独立实验线）
 
-与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-16 深夜，**acpi190 +
-USB link + 维护 helper**）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS
-21 号分区，经同一合体 BOOT 固件（seq=190,target=1）启动到 **Windows 11
-桌面**；**NT36536 多点触控 HID 实机可用**（acpi182/ufs28），**音量加/减键
-有响应**（acpi183 + `mojito_keys`），**`mojito` 账号已离线修入
-Administrators**（用户确认），**Windows 以 `1209:8752` USB 设备模式枚举，
-宿主机获 SYSTEM shell 与分块文件读写**（acpi187–acpi190 + `MojitoLink`；
-`ping`/`exec`/`read`/`write` 实机验证）。当前 Windows 无音频驱动/端点
-（音量滑块不随动、系统静音），电源键默认不上报；显示仍为 UEFI GOP 基本
-显示；GPU/亮度/音频端点/Wi-Fi/蓝牙/电池/USB host 鼠标等待做。acpi181
-修复了 19/21 号 Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区
-冲突导致的 **Android 早期 panic**：GPT BIT1
-（`tools/mojito_gpt_hide_windows.py`）+ 产品 `PartitionDxe` 放行补丁；
-Android 启动到 `sys.boot_completed=1`。
+与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-17 凌晨，**acpi201 +
+WCN7861 Wi‑Fi/蓝牙**）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号
+分区，经同一合体 BOOT 固件（seq=201,target=1）启动到 **Windows 11 桌面**；
+**NT36536 多点触控 HID**（acpi182/ufs28）、**音量加/减键**（acpi183 +
+`mojito_keys`）、**离线管理员修复**（`mojito` ∈ Administrators）、
+**USB 设备模式 PC 直连**（acpi187–acpi190，`MojitoLink` 提供 `1209:8752`
+枚举 / SYSTEM shell / 分块文件读写）、**Wi‑Fi**（acpi192–acpi201：UEFI
+PCIe0 十阶段初始化 + 动态 SSDT `WCN0` 四窗口 + DBI MSI target +
+`qcom_smmu`/`qcom_wlan`，主 `Wi‑Fi` 适配器 `Up/Connected`）与**蓝牙**
+（acpi191 `BTHU`/`HMRB7861` + acpi201 `nxbt`：`Phase=transport`、
+`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`，`Bluetooth Radio` 与
+LE/BTHBRB/RFCOMM/PAN 枚举、`bthserv`/`BTAGService`/`BthAvctpSvc` 运行）
+均已实机验证。当前 Windows 仍无音频驱动/端点（音量滑块不随动、系统静音），
+电源键默认不上报；显示仍为 UEFI GOP 基本显示；GPU/亮度/电池/USB host 鼠标
+等正式驱动待做；蓝牙键鼠配对与高速波特率未验证。acpi181 修复了 19/21 号
+Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致的
+**Android 早期 panic**（GPT BIT1 + `PartitionDxe` 放行；Android
+`sys.boot_completed=1`）。
 
+- **Windows WCN7861 Wi‑Fi + 蓝牙（2026-12-17 凌晨，acpi191–acpi201）**：
+  [`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`](uefi/stages/woa-acpi191-201-wcn-pcie.md)、
+  [`repro/woa/wcn/README.md`](woa/wcn/README.md)
+  （PCIe0 十阶段、动态 `WCN0`/四窗口、DBI MSI target、SMMU 所有权、
+  acpi191–201 迭代指纹、qcom_wlan catalog 重签、nxbt 构建/注册表/固件映射）
 - **Windows USB 设备模式 PC 直连 + 离线管理员修复（2026-12-16 深夜，acpi187–acpi190）**：
   [`repro/uefi/stages/woa-acpi187-190-usb-link.md`](uefi/stages/woa-acpi187-190-usb-link.md)、
   [`repro/woa/link/README.md`](woa/link/README.md)
@@ -655,38 +666,29 @@ Android 启动到 `sys.boot_completed=1`。
 - **Windows 实体按键 + 维护型 helper（2026-12-16 晚，acpi183）**：
   [`repro/uefi/stages/woa-acpi183-keys-hid.md`](uefi/stages/woa-acpi183-keys-hid.md)、
   [`repro/woa/keys-hid/README.md`](woa/keys-hid/README.md)
-  （DSDT `KEY0`/`MJT4B59`、SPMI 只读按键驱动、`MJT_MAINT=1` 维护 helper、
-  acpi183 与 WIM/ESP 指纹）
 - **Windows 11 桌面 + 触摸 HID（2026-12-16 晚，acpi182 + ufs28）**：
   [`repro/uefi/stages/woa-acpi182-touch-hid.md`](uefi/stages/woa-acpi182-touch-hid.md)、
   [`repro/woa/touch-hid/README.md`](woa/touch-hid/README.md)
-  （DSDT `TCH0`/`MJT3653`、KMDF+VHF 驱动源码/构建、ufs28 helper 与全部指纹）
 - **Windows 11 Pro 26200 离线安装（2026-12-16，ufs22–ufs27）**：
   [`repro/uefi/stages/woa-windows-offline-install.md`](uefi/stages/woa-windows-offline-install.md)
-  （GPT 19 `win_install` / 20 MSR / 21 `Windows`、DISM、`TreatAsSystem`
-  BCD 修复、失败链与全部指纹）
 - **Android 共存修复（2026-12-16 晚，acpi181）**：
   [`repro/uefi/stages/woa-android-spss-gpt-bit1.md`](uefi/stages/woa-android-spss-gpt-bit1.md)
-  （SPSS 旧日志诊断、19/21 GPT BIT1、`PartitionDxe` 补丁、指纹与排错）
 - **UFS 驱动与离线安装 helper（ufs18–ufs28）**：
   [`repro/woa/ufs-winpe/README.md`](woa/ufs-winpe/README.md)
-  （`mjt_init.c` ufs28 快照、构建脚本、指纹与历史失败链）
-- **WinPE Setup 触屏（2026-12-15）**：NT36536E WDM 驱动 + 固件重置/下载/WDT
-  恢复 + IOCTL→用户态 `SendInput` relay；源码、签名、SYSTEM/BCD/WIM/ESP 组装
-  脚本与实机指纹见 [`repro/woa/touch-winpe/README.md`](woa/touch-winpe/README.md)
-  与 [`repro/uefi/stages/woa-touch-winpe-setup.md`](uefi/stages/woa-touch-winpe-setup.md)。
-- **acpi175 WinPE Setup 与 acpi177/178 UFS ACPI/SMMU**：
+- **WinPE Setup 触屏（2026-12-15）**：
+  [`repro/woa/touch-winpe/README.md`](woa/touch-winpe/README.md) 与
+  [`repro/uefi/stages/woa-touch-winpe-setup.md`](uefi/stages/woa-touch-winpe-setup.md)
+- **acpi175/177/178/179/180**：
   [`repro/uefi/stages/woa-acpi175-winpe-setup.md`](uefi/stages/woa-acpi175-winpe-setup.md)、
-  [`repro/uefi/stages/woa-acpi177-ufs-acpi.md`](uefi/stages/woa-acpi177-ufs-acpi.md)、
-  [`repro/uefi/stages/woa-acpi178-smmu-identity.md`](uefi/stages/woa-acpi178-smmu-identity.md)。
-- **acpi179/180/181 UEFI 触摸与 Windows/Android 共存**：
-  [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](uefi/stages/woa-acpi180-touch-ebs-release.md)
-  （acpi179 为历史过渡；acpi180 恢复触摸；acpi181 在其上加
-  `woa-partitiond-bit1-expose.patch` 与 GPT 19/21 BIT1，修复 Android
-  SPSS panic；acpi182 增加触摸 DSDT 节点，acpi183 增加按键 DSDT 节点，
-  acpi187–acpi190 增加 USB 设备模式 PC 直连；当前固件 acpi190）。
-- 早期 acpi160 蓝屏 0x1E 阶段存档：
+  [`woa-acpi177-ufs-acpi.md`](uefi/stages/woa-acpi177-ufs-acpi.md)、
+  [`woa-acpi178-smmu-identity.md`](uefi/stages/woa-acpi178-smmu-identity.md)、
+  [`woa-acpi179-touch-gpi-handoff.md`](uefi/stages/woa-acpi179-touch-gpi-handoff.md)、
+  [`woa-acpi180-touch-ebs-release.md`](uefi/stages/woa-acpi180-touch-ebs-release.md)
+- 早期 acpi160 蓝屏 0x1E 阶段：
   [`repro/uefi/stages/woa-acpi160-bsod.md`](uefi/stages/woa-acpi160-bsod.md)
-- 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`；WOA 补丁：
-  `repro/uefi/patches/woa-*.patch`、`mu-secureboot-multi-fs.patch`
+- 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`（`AcpiTables/` 当前 acpi201、
+  `Applications/AcpiProbe/`、`Applications/ProductCore/MojitoPcie*`、
+  `Drivers/EbsMarkerDxe/`）；WOA 补丁：`repro/uefi/patches/woa-*.patch`、
+  `mu-secureboot-multi-fs.patch`；完整干净构建顺序与 2026-12-17 审计结论见
+  [`repro/uefi/README.md`](uefi/README.md)
 - 过程与调试结论：`docs/WOA-进展.md`

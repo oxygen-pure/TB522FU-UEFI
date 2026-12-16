@@ -1,6 +1,6 @@
 # TB522FU（mojito）标准复现流程 — 起点：缩分区之后（合体 BOOT + Fedora）
 
-_2026-12-16 更新。**默认起点**：GPT 已缩分（userdata 318G /
+_2026-12-17 更新。**默认起点**：GPT 已缩分（userdata 318G /
 sunuefi_root 48G〔2026-12-16 为 WOA 从 128G 缩至 48G〕/ sunuefi_esp 1G，
 并在 80 GiB 空区新增 `#19 win_install` 3G / `#20 MSR` 16M /
 `#21 Windows` 76.98G；旧 128G 起点为历史），设备能进 UEFI，手上有一份可运行的
@@ -25,9 +25,10 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   （acpi181），详见 `repro/uefi/stages/woa-android-spss-gpt-bit1.md`；
   触屏/桌面阶段为 acpi182 + ufs28（`repro/uefi/stages/woa-acpi182-touch-hid.md`），
   按键/维护 helper 阶段为 acpi183 + `maint keys`
-  （`repro/uefi/stages/woa-acpi183-keys-hid.md`），当前固件为 acpi190 +
-  USB 设备模式 PC 直连与离线管理员修复（`repro/uefi/stages/woa-acpi187-190-usb-link.md`、
-  `repro/woa/link/README.md`）。
+  （`repro/uefi/stages/woa-acpi183-keys-hid.md`），USB 设备模式 PC 直连与离线
+  管理员修复为 acpi187–acpi190（`repro/uefi/stages/woa-acpi187-190-usb-link.md`、
+  `repro/woa/link/README.md`），**当前固件为 acpi201（含 WCN7861 Wi‑Fi/蓝牙）**
+  （`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`、`repro/woa/wcn/README.md`）。
 - boot_a 在 UFS boot LUN（EDL LUN4 / Linux `/dev/sde12`）；已有 stock
   `boot_a` 备份（基线 `5cc96eae…`）；9008 EDL 救砖通道可用。
 - bootloader 已解锁；私有数据（WiFi 密码、蓝牙地址、序列号）不进仓。

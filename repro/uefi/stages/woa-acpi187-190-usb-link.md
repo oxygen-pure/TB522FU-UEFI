@@ -1,4 +1,10 @@
 # WOA acpi187–acpi190：Windows USB 设备模式 PC 直连、离线管理员修复与维护 helper
+> **历史阶段说明（2026-12-17 审计）**：本文件是当时阶段的记录与作者机指纹；
+> 仓库当前 `repro/uefi/` 快照与补丁已更新到 **acpi201**。复现当前固件请用
+> [`../README.md`](../README.md) 的完整顺序；如需逐字节复现本阶段，请从本仓库
+> git 历史取出当时的 `Dsdt.asl`/源码快照与补丁（例如
+> `git log -- repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`）。
+
 
 **状态：2026-12-16 深夜实机验证。** 本阶段先修复了 USB host 交接的
 SimpleInit 旁路（acpi187，Windows 设备管理器 Code 43 消失），随后按用户
@@ -77,7 +83,7 @@ USB 控制器交接钩子从未执行；Windows 的 xHCI 控制器因此报 Code
 
 ### acpi189：DSDT 双角色节点
 
-`repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`（当前即 acpi190 快照）
+`repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`（本阶段当时即 acpi190 快照；当前快照已到 acpi201）
 在 `\_SB` 增加：
 
 ```asl
@@ -207,7 +213,7 @@ cp /path/to/repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl \
 - 写入前 `boot_a` 备份位于作者机 `private/analysis/`：
   `before_acpi189_boot_a.img`（sha256 `5246be2e…`，即 acpi187 镜像）、
   `before_acpi190_boot_a.img`（sha256 `86ebf4c3…`，即 acpi189 镜像）。
-- 设备当前 `boot_a` = acpi190 target1（seq=190），请求页 target=1
+- 本阶段结束时设备 `boot_a` = acpi190 target1（seq=190），请求页 target=1
   （UEFI/Windows 默认）。
 
 ## 3. Windows 侧：MojitoLink 服务与宿主机客户端
@@ -314,8 +320,10 @@ sha256 `faa180a8eb938a1be5c8800607dfa01dae4e5848516b892c06b1b3b0d77e756f`
 5. 升级 `mojito_link.exe` 到修复 `read`/`write` 的新版（经旧协议上传新
    exe 与批处理，再由 SYSTEM 计划任务 `taskkill`/`copy`/`sc start`），
    验证日志读取、文本写入与 139,500 B 分块读写校验。
-6. 设备当前状态：acpi190 + Windows 11 Pro 26200 桌面；USB link 正常；
-   无音频端点/正式 GPU/显示/Wi-Fi/蓝牙/电池驱动仍待后续。
+6. 本阶段结束时设备状态：acpi190 + Windows 11 Pro 26200 桌面；
+   USB link 正常；当时无音频端点/正式 GPU/显示/Wi-Fi/蓝牙/电池驱动。
+   **后续更新**：Wi‑Fi/蓝牙已由 acpi191–acpi201 打通，见
+   [`woa-acpi191-201-wcn-pcie.md`](woa-acpi191-201-wcn-pcie.md)。
 
 ## 7. 排错速查
 
@@ -337,8 +345,9 @@ sha256 `faa180a8eb938a1be5c8800607dfa01dae4e5848516b892c06b1b3b0d77e756f`
 
 ## 8. 后续
 
-- 蓝牙键鼠（过渡输入）；正式音频（WCD9390 + 6× AW88461 + ADSP）、
-  GPU/显示与亮度、Wi-Fi（WCN7861/PCIe0）、电池/充电、传感器/相机。
+- 蓝牙键鼠配对（`nxbt` HCI 已通，见 acpi191–201 阶段）；正式音频
+  （WCD9390 + 6× AW88461 + ADSP）、GPU/显示与亮度、电池/充电、传感器/相机。
+  Wi‑Fi（WCN7861/PCIe0）已由 acpi192–acpi201 打通。
 - 利用 USB link 做增量迭代：经维护 helper 或在线更新服务/驱动、远程
   抓日志与事件，无需重复 EDL；需要重刷固件时再回 EDL 通道。
 - 若后续接扩展坞需要 USB host 模式，可基于 `RoleSwitchMode=1` 与

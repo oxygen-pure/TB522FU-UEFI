@@ -9,6 +9,7 @@ RSA PKCS#1 v1.5 SHA-256 Authenticode catalog signature.
 """
 import hashlib
 import os
+import struct
 import sys
 import time
 
@@ -67,9 +68,37 @@ def utctime(ts: float) -> bytes:
     return tlv(0x17, time.strftime("%y%m%d%H%M%SZ", time.gmtime(ts)).encode("ascii"))
 
 
+def pe_digest_bytes(data: bytes, alg: str) -> bytes:
+    """Authenticode-style PE digest: skip CheckSum, security directory entry,
+    and the attribute certificate table (catalog member digests use this)."""
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        return hashlib.new(alg, data).digest()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if pe + 24 + 120 > len(data) or data[pe:pe+4] != b"PE\0\0":
+        return hashlib.new(alg, data).digest()
+    opt = pe + 24
+    magic = struct.unpack_from("<H", data, opt)[0]
+    if magic != 0x20B:
+        return hashlib.new(alg, data).digest()
+    csum = opt + 64
+    sec = opt + 112 + 4 * 8
+    cert_off, cert_sz = struct.unpack_from("<II", data, sec)
+    end = cert_off if 0 < cert_off <= len(data) else len(data)
+    if cert_sz and cert_off + cert_sz <= len(data):
+        tail = data[cert_off + cert_sz:]
+    else:
+        tail = b""
+    h = hashlib.new(alg)
+    h.update(data[:csum])
+    h.update(data[csum + 4:sec])
+    h.update(data[sec + 8:end])
+    h.update(tail)
+    return h.digest()
+
+
 def make_member(path: str, alg: str, with_indirect: bool, is_pe: bool) -> bytes:
     data = open(path, "rb").read()
-    digest = hashlib.new(alg, data).digest()
+    digest = pe_digest_bytes(data, alg) if is_pe else hashlib.new(alg, data).digest()
     fname = os.path.basename(path)
     tag = 0x80 if is_pe else 0x82  # CAT_MEMBERINFO2: PE image vs INF
     attrs = []

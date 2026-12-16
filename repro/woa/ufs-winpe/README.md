@@ -1,9 +1,11 @@
 # WinPE 内部 UFS 存储驱动与 Windows 离线安装（2026-12-16，已到 Windows 桌面 + 触屏可用）
 
 **状态：Windows 11 Pro 26200 ARM64 已离线安装到 UFS LUN0 并启动到
-Windows 11 桌面，HID 多点触控、音量按键、USB 设备模式 PC 直连与离线
-管理员修复可用**（2026-12-16 深夜，当前 **acpi190 + 维护型 helper**；
-ufs28 + acpi182 完成桌面/触屏，acpi183 完成按键）。WinPE 下
+Windows 11 桌面，HID 多点触控、音量按键、USB 设备模式 PC 直连、离线
+管理员修复、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）与蓝牙（`nxbt`）可用**
+（2026-12-17 凌晨，当前 **acpi201 + 维护型 helper**；ufs28 + acpi182 完成
+桌面/触屏，acpi183 完成按键，acpi187–190 USB 直连，acpi191–201 打通
+WCN7861 Wi‑Fi/蓝牙）。WinPE 下
 `mojito_ufs`（Storport miniport，ufs19 驱动不变）使
 `\\.\PhysicalDrive0` 在线可读写；**ufs28** helper 在 ufs27 流程上预注入
 KMDF/VHF 触摸驱动（`mojito_touch`，`ACPI\MJT3653`）、证书、修正的
@@ -20,8 +22,20 @@ Manager 首次启动自动登录到桌面。历史 ufs27 已到 Windows 登录�
 [`repro/uefi/stages/woa-acpi187-190-usb-link.md`](../../uefi/stages/woa-acpi187-190-usb-link.md)、
 [`repro/woa/link/README.md`](../link/README.md)、
 [`repro/uefi/stages/woa-acpi183-keys-hid.md`](../../uefi/stages/woa-acpi183-keys-hid.md)、
-[`repro/uefi/stages/woa-acpi182-touch-hid.md`](../../uefi/stages/woa-acpi182-touch-hid.md)
+[`repro/uefi/stages/woa-acpi182-touch-hid.md`](../../uefi/stages/woa-acpi182-touch-hid.md)、
+[`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`](../../uefi/stages/woa-acpi191-201-wcn-pcie.md)、
+[`repro/woa/wcn/README.md`](../wcn/README.md)
 和 [`repro/uefi/stages/woa-acpi178-smmu-identity.md`](../../uefi/stages/woa-acpi178-smmu-identity.md)。
+
+## 2026-12-17 凌晨更新：acpi191–acpi201 Wi‑Fi/蓝牙打通
+
+- PCIe0/WCN7861：`MojitoPcieInit` 十阶段 + 动态 SSDT `WCN0`
+  （PARF/DBI/CFG0/BAR0 四窗口）+ DBI MSI target；Windows `qcom_smmu` /
+  `qcom_wlan` Running，主 Wi‑Fi 适配器 `Up/Connected`。
+- 蓝牙：DSDT `BTHU`/`HMRB7861` + `nxbt`（`Baud=0` 115200 workaround，
+  `Phase=transport`、`ChildD0=1`）→ `Bluetooth Radio`/LE/BTHBRB/RFCOMM/PAN。
+- 复现/排错见 [`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`](../../uefi/stages/woa-acpi191-201-wcn-pcie.md)
+  与 [`repro/woa/wcn/README.md`](../wcn/README.md)。
 
 ## 2026-12-16 深夜更新（三）：acpi187–acpi190 USB 直连 + 管理员离线修复
 
@@ -413,10 +427,14 @@ hash 为当时刷入 `sunuefi_esp` 的镜像值。当前驱动源码快照对应
    音量键有响应，当前无音频端点）。
 3. ~~USB 设备模式 PC 直连 + 离线管理员修复~~：已完成（acpi187–acpi190 +
    `MojitoLink`；SYSTEM shell 与分块文件读写验证通过）。
-4. 正式 Windows 驱动：音频（WCD9390 + 6× AW88461 + ADSP，有端点后音量
-   滑块才会动）、显示/GPU、亮度/背光、Wi-Fi/蓝牙、电池/充电、传感器/相机；
+4. ~~Wi‑Fi/蓝牙驱动~~：Wi‑Fi（acpi192–201 `qcom_smmu`/`qcom_wlan`）与
+   蓝牙（acpi191/201 `nxbt`）已打通，见
+   [`repro/woa/wcn/README.md`](../wcn/README.md)；蓝牙键鼠配对与高速波特率
+   待验证。
+5. 正式 Windows 驱动：音频（WCD9390 + 6× AW88461 + ADSP，有端点后音量
+   滑块才会动）、显示/GPU、亮度/背光、电池/充电、传感器/相机；
    USB host 鼠标（用户暂不需要，后续接扩展坞时再做）。
-5. 双启动默认项/启动菜单整理；保留恢复通道。
+6. 双启动默认项/启动菜单整理；保留恢复通道。
 
 ## 2026-12-16 下午更新：ufs22–ufs27 —— Windows 11 Pro 离线安装到 UFS
 

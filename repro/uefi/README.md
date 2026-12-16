@@ -5,6 +5,12 @@
 没有它 `tools/mojito_product_prepare.py` 无法从 probe 生成 product，FD 也
 无法重建。2026-12-07 clean-room 时发现并打包。
 
+> **2026-12-17 审计同步**：`mojitoProductPkg/` 快照与补丁已更新到
+> **acpi201（WCN7861 Wi‑Fi/蓝牙）**；此前 `AcpiTables` 仅 acpi177、构建
+> 步骤漏列 overlay 与多个补丁，现已补齐并在“干净生成树 + overlay +
+> 依序补丁”上验证 `DeviceBuild.py build` 成功（3,145,728 B FD）。
+> 更新内容与验证边界见文末“2026-12-17 复现审计”。
+
 ## 命名约定（2026-12-11）
 
 产品/用户可见标识统一用 `mojito`：fastboot 的 `product` 返回
@@ -30,6 +36,7 @@
 | 文件 | 说明 |
 |---|---|
 | `mojitoProbePkg/` | 25 个作者文件：`DeviceBuild.py`（FD_BASE/FD_SIZE/SecureBoot=0）、`mojitoProbe.dsc/.dec/.fdf`、`mojito.toml`、`piano.toml`、`native-memory-map.json`、`native-modules.json`、`MemoryMapLib`、`ConfigurationMapLib`、`RamLogSerialPortLib`、`Stage0BootManagerLib`（含 `FoundationProbe.c`；`PianoKeys.c/.h` 与 Project-SunUEFI `uefi/core/input/` 逐字节相同，GPL-2.0-only，见 `THIRD_PARTY.md`）、`CapsuleArchNullDxe` |
+| `mojitoProductPkg/` | WOA 产品 overlay 源码快照（不是整包）：`AcpiTables/`（acpi201 DSDT：`UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0` + `UUPC`/`URS0`/`USB0`/`UFN0`；FADT/GTDT/MADT/PPTT/AcpiTables.inf）、`Applications/AcpiProbe/`、`Applications/ProductCore/MojitoPcieInit.c/.h` + `MojitoPcie0PhySeq.h` + `MojitoPcieSsdt.asl/.h`、`Drivers/EbsMarkerDxe/`。必须在 `mojito_product_prepare.py` 生成后复制到产品包 |
 | `prepare_simpleinit-ui-hooks.patch` | SunUEFI `tools/prepare_simpleinit.py` 的 1 行修复：写 manifest 时 `ui_hooks` 改用最终状态重算，否则 seal 报 `SimpleInit product UI/reboot hooks changed` |
 | `woa-simpleinit-prepare-boot.patch` | SunUEFI 根目录应用（`git apply`）：运行时协议 rev5 `PrepareBoot`、`PianoBootPolicy.c`/pump lib 包装、`PianoUsbService.h` 诊断标记、`tools/prepare_product_ui.py` 在 SimpleInit `boot/efi.c` 的 `LoadImage` 前调用 `PianoProductPrepareBoot(dp)`、`simpleinit_build_identity.py` 纳入 `efi.c`（acpi187） |
 | `woa-usb-ufn-handoff.patch` | `Mu-Silicium` 根目录 `patch -p1`（在 `mojito_product_prepare.py` 之后）：产品 `PianoUsbController.c` 的 Windows/UEFN 交接（保留 DWC3 状态到 EBS、先 fence 再切 USB0 SMMU identity、诊断标记）与 `PianoUsbHost.c/.h` 的 `PianoUsbHostStartForWindows`（acpi187/190） |
@@ -43,155 +50,56 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 阶段固件（acpi175 → acpi181；最终 Windows 离线安装见独立阶段文档）
+## WOA 阶段固件与源码快照（acpi201）
 
-Windows/WinPE 线的驱动与产品侧改动不在 `mojitoProbePkg` 里，需在
-`mojito_product_prepare.py` **生成产品包之后**叠加。当前目录中的
-`mojitoProductPkg/Drivers/EbsMarkerDxe/` 与 `mojitoProductPkg/AcpiTables/`
-是 **acpi177** 的源码快照：在 acpi175 里程碑基础上，`AcpiTables/Dsdt.asl`
-新增了 `Device (UFS0)`（`_HID="MJT8750"`、`_CRS` 0x01D84000/0x31000 +
-GSI 297，详见 `stages/woa-acpi177-ufs-acpi.md`；acpi175 完整步骤与指纹见
-`stages/woa-acpi175-winpe-setup.md`；早期 acpi160 蓝屏阶段见
-`stages/woa-acpi160-bsod.md`）：
+Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上，**不会**
+改 `mojitoProbePkg` 骨架。当前 `repro/uefi/mojitoProductPkg/` 是产品 overlay
+（只含需要覆盖/新增的文件）：
 
-```bash
-SUN=/path/to/Project-SunUEFI
-MU=$SUN/upstream/Mu-Silicium
-KIT=/path/to/TB522FU-UEFI
+- `AcpiTables/`：acpi201 的 `Dsdt.asl`（`UFS0`=`MJT8750`、`TCH0`=`MJT3653`、
+  `KEY0`=`MJT4B59`、`BTHU`=`HMRB7861`、`MMU0`=`HMRI8750`、`UUPC`/`URS0`/
+  `USB0`/`UFN0` 双角色）、`Fadt.aslc`、`Gtdt.aslc`、`Madt.aslc`、`Pptt.aslc`、
+  `PianoAcpi.h`、`AcpiTables.inf`；
+- `Applications/AcpiProbe/`（ACPI 表探测应用，DSC/FDF 引用）；
+- `Applications/ProductCore/MojitoPcieInit.c/.h`、`MojitoPcie0PhySeq.h`、
+  `MojitoPcieSsdt.asl/.h`（PCIe0 + WCN7861 + 动态 SSDT `WCN0`）；
+- `Drivers/EbsMarkerDxe/`（EBS/SVAM 诊断驱动）。
 
-# 1) 放入诊断驱动源码与 ACPI 表（生成步骤会 rmtree 产品目录，必须放在生成之后）
-cp -a "$KIT/repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe" \
-      "$MU/Platforms/Xiaomi/mojitoProductPkg/Drivers/"
-cp -a "$KIT/repro/uefi/mojitoProductPkg/AcpiTables" \
-      "$MU/Platforms/Xiaomi/mojitoProductPkg/"
+当前 `patches/` 全量补丁与顺序（均在生成产品包之后应用；`product-bringup`
+在产品目录，其余在 Mu-Silicium 根目录）：
 
-# 2) 产品包改动：DSC/FDF 集成（EbsMarkerDxe + AcpiTables）+ LLCC_LPI 行
-cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-product.patch"
+| 顺序 | 补丁 | 作用/阶段 |
+|---:|---|---|
+| 1 | `../product-bringup.patch`（相对 `mojitoProductPkg/`） | 真实 DRAM 行、cold-HOB 回退、direct-entry 诊断（acpi160 基础） |
+| 2 | `woa-diagnostics-product.patch` | `EnableACPIFallback=1`、`LLCC_LPI` 映射、DSC/FDF 接入 `AcpiTables`/`AcpiProbe`/`EbsMarkerDxe` + `AcpiTableDxe`/`AcpiPlatformDxe`/`ACPITABLE`；**必须在 product-bringup 之后应用** |
+| 3 | `woa-ufs-smmu-identity.patch` | UFS stream 0x60 SMMU CB → S1-off identity（acpi178） |
+| 4 | `woa-touch-ebs-release.patch` | 触摸 EBS 用纯 MMIO 释放 GPI（acpi180） |
+| 5 | `woa-usb-ufn-handoff.patch` | Windows/UEFN DWC3 保留交接、USB0 SMMU identity、`PianoUsbHostStartForWindows`（acpi187/190） |
+| 6 | `woa-pcie-wcn.patch` | 接入 `MojitoPcieInit.c` + `gEfiAcpiTableProtocolGuid`，在 ProductCore 发布 ESP 后调用（acpi192–201） |
+| 7 | `woa-diagnostics-outside.patch` | `PcdDebugPropertyMask=0x02` 关 ASSERT deadloop、DxeCore `GetMemoryMap` 排序 |
+| 8 | `mu-secureboot-multi-fs.patch` | `SecureBootHandlerLib` 支持多个 SimpleFileSystem handle |
+| 9 | `woa-partitiond-bit1-expose.patch` | `PartitionDxe` 放行 GPT BIT1 的 Windows 分区（acpi181；修复 Android SPSS panic） |
 
-# 3) 产品包之外的改动：DEBUG ASSERT 关死循环 + DxeCore 内存图排序
-cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/woa-diagnostics-outside.patch"
-
-# 3b) SecureBootHandler 多 SimpleFileSystem handle 修复
-cd "$MU" && patch -p1 < "$KIT/repro/uefi/patches/mu-secureboot-multi-fs.patch"
-
-# 4) 构建与刷写见 docs/WOA-进展.md 与 stages/woa-acpi175-winpe-setup.md
-```
-
-acpi175 指纹：FD `eb2d24c532726d2b76eb5e564e3d68a334679ae646c4596533f3d6f665a8a030`；
-合体镜像（seq=175,target=1）
-`4778ac3ec5b18ecc86dea707738b2b564a203e993cf8a77099555af9ddad285e`；
-实机结果为旋转转圈走完后进入 **Windows Setup 语言选择界面**；
-同日进一步打通 Setup 界面触屏（驱动/固件重下载/IOCTL→SendInput relay，
-不涉及 UEFI FD 改动），见
-[`repro/woa/touch-winpe/README.md`](../woa/touch-winpe/README.md) 与
-[`stages/woa-touch-winpe-setup.md`](stages/woa-touch-winpe-setup.md)。
-
-acpi177 指纹（DSDT 加 UFS0）：FD
-`8ad538f2921711d7b0dc6a1e3c6c47dc0caba973f19bf9466b5c2f9589602d6f`；
-合体镜像（seq=177,target=1）
-`af0195c507844df87fe800a28ed63879d2d2ef3bc87b1eea4ee9fe7df3453f20`；
-实机 WinPE 能枚举到 `ACPI\MJT8750`；后续 ufs18–ufs27 已打通
-`mojito_ufs` 并将 Windows 11 Pro 26200 离线安装到 UFS 21 号分区、启动到
-Windows 11 登录界面（[`repro/woa/ufs-winpe/README.md`](../woa/ufs-winpe/README.md)
-与 [`stages/woa-windows-offline-install.md`](stages/woa-windows-offline-install.md)）。
-
-acpi178 增加 `PianoOwnedSmmuRetainForExit` 的 UFS SMMU identity 修复
-（`repro/uefi/patches/woa-ufs-smmu-identity.patch`，
-`stages/woa-acpi178-smmu-identity.md`）：FD
-`a88c7c0480351d5391304c7532a3511bb53df606955b74535035a4fd73c715d2`，
-合体镜像（seq=178,target=1）
-`0224fea43ed5358fcf4bc20724c50f74ff0ced5f599f3ed42716b607387becce`。
-
-acpi179 在 acpi178 基础上叠加 `woa-disable-uefi-touch.patch`（SimpleInit
-直接启动 EFI/UKI 时 UEFI 触摸服务不退出导致 GPI 泄漏、破坏 Fedora 触摸；
-**历史过渡**，副作用是 UEFI 菜单无触摸；详见
-`stages/woa-acpi179-touch-gpi-handoff.md`）：FD
-`ba8d73dacaa77737e87bd99a631394c42f49b2d2f2508117dce7fdd5cad4cc3c`，
-合体镜像（seq=179,target=1）
-`81a5d5003a00e05bdea56ca1598d3d5a7f4a34fc7a26cbe65b3a5d5290e99a37`。
-
-acpi180 恢复 UEFI 触摸并在 ExitBootServices 通知里用纯 MMIO 清理 GPI
-（不释放 DMA/SMMU，留给 OS）：在 **acpi178 产品树**（不要叠加 acpi179 的
-禁用补丁）上应用 `repro/uefi/patches/woa-touch-ebs-release.patch`，
-详见 `stages/woa-acpi180-touch-ebs-release.md`。实机验证 UEFI 菜单触摸与
-Fedora 触摸均正常；FD
-`348ec0ce1afd49f7c55390673bf95762db40336232e35cbd5c7a7cae8e1bd6f7`，
-合体镜像（seq=180,target=1）
-`20c2977148b4120541bbd30a80913f74ad85b3241309220966b43ee59d9351c2`。
-
-Windows 11 Pro 26200 ARM64 的离线安装（WinPE `diskpart + DISM +
-bcdboot`、GPT 新增 19/20/21 号分区、`TreatAsSystem` BCD 修复、ufs22–ufs28
-失败链/最终 ufs28 与实机指纹）见
-[`stages/woa-windows-offline-install.md`](stages/woa-windows-offline-install.md)
-与 [`repro/woa/ufs-winpe/README.md`](../woa/ufs-winpe/README.md)。
-
-acpi181 在 acpi180 产品树上叠加
-`repro/uefi/patches/woa-partitiond-bit1-expose.patch`：`PartitionDxe`
-创建 GPT 子句柄时不再跳过 `PEntryStatus[i].OsSpecific`（GPT BIT1），与
-19/21 号 Windows 分区的 GPT BIT1 属性配合：原厂 UEFI 跳过这两个分区、
-保留唯一 Basic Data `modem_a` 供 `SPSSDxe` 预加载（修复 Android 的
-`spss auth_and_reset` panic），我们的产品固件仍向 Windows Boot Manager
-暴露 Windows 分区。作者机按 patch 重建 FD
-`40801aded8ffc44aaeeb879c26c084d9f2009e705a7590b2d8baa3b8a57d84d9`；
-实测合体 BOOT（seq=181,target=0）
-`e87996c62072f4a0dfd761f99c5227601bfca3c9e80c7dc0b2f0b176459bb96b`；
-Android `sys.boot_completed=1`、Windows 到登录界面均已实机验证。完整
-步骤/GPT 工具/排错见
-[`stages/woa-android-spss-gpt-bit1.md`](stages/woa-android-spss-gpt-bit1.md)。
-
-acpi183 在 acpi182 产品树上增加 `KEY0` 按键 ACPI 节点：`_HID="MJT4B59"`
-（EISA 风格 7 字符 HID 后缀必须全十六进制），且无 `_CRS`（驱动直接映射
-SPMI arbiter）。配合 `repro/woa/keys-hid/` 的 KMDF/VHF 按键驱动与维护型
-WinPE helper（`MJT_MAINT=1`，不清空 Windows），实机音量加/减键有响应。
-FD `18c2127b69e232d947102da8fe5a0f8c6f478b0d5527896ae5d1768be3dc123c`；
-合体 BOOT（seq=183,target=0）
-`b0b87735058168b3e9800c8c16aa4b02261e03845a1fe282b009fd59e8b84a29`、
-（seq=183,target=1）
-`287e966a324fdbefe5f5bd685670027168fd0d81f830d146d7f04310f9dc4f3e`。
-详见 [`stages/woa-acpi183-keys-hid.md`](stages/woa-acpi183-keys-hid.md)。
-
-acpi187–acpi190 在 acpi183 产品树上叠加 USB 设备模式 PC 直连：
-`woa-simpleinit-prepare-boot.patch` 给 SimpleInit 增加 `PrepareBoot` 钩子
-（runtime rev5；SimpleInit 26,828,800 B `97fe5022…`，APP payload
-26,828,864 B `a67771de…`）；`woa-usb-ufn-handoff.patch` 修改产品
-`PianoUsbController.c`/`PianoUsbHost.c`（acpi187 host 交接；acpi190
-Windows 分支保留 live DWC3 状态到 EBS，服务退出先 fence DWC3 再切 USB0
-SMMU CB identity）。`repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`
-当前为 acpi190 快照（`UUPC` + `URS0`/`USB0`/`UFN0`）。配合
-`repro/woa/link/` 的 `MojitoLink` 服务与 `mojitolink.py`，Windows 以
-`1209:8752` 枚举，宿主机获得 SYSTEM shell 与分块文件读写。作者机指纹：
-acpi187 FD
-`502a39173c666f433aa88c715b80f806425aa63353b67e8a2d8b072f15cdeff2`
-/ target1 `5246be2e…`；acpi189 FD `5f66b7c0…` / target1 `86ebf4c3…`；
-**acpi190 FD
-`944bdaa33f781064a18d45a96187d1f992fcea51e4fcde7eab26dd98c0055150`**，
-合体 BOOT（seq=190,target=1）
-`3c36cbab869bc7f14f8b05ab74973b8b47ef56935414dd65ba6da48bdef2251f`
-（零请求页 `06beeb04…`）。完整步骤/DSDT/协议/排错见
-[`stages/woa-acpi187-190-usb-link.md`](stages/woa-acpi187-190-usb-link.md)
-与 [`repro/woa/link/README.md`](../woa/link/README.md)。
-
-acpi182 在 acpi181 产品树上给 DSDT 增加 `TCH0` 触摸节点：
-`_HID="MJT3653"`，`_CRS` 声明 TLMM `0x0F130000/0x4000`（GPIO48-51）与
-`0x0F1A1000/0x2000`（GPIO161/162）。配合 `repro/woa/touch-hid/` 的
-KMDF/VHF 驱动（INF 匹配 `ACPI\MJT3653`）与 ufs28 helper，实机进入
-Windows 11 桌面、多点触控 HID 可用。作者机 FD
-`fa79cb7ec501190c312b764769a1a35643da06629adba05b9503428a9ff7f116`；
-合体 BOOT（seq=182,target=0）
-`9eae4063e2269acef370e6b8076f21f1b08d9d746cfc0647b1e058eb8ad7c864`、
-（seq=182,target=1）
-`ddd00b4a77f38747265af3454b13f2df4c2048f32557bc431bcf4ef922b18e60`。
-完整步骤/驱动构建/ufs28 指纹见
-[`stages/woa-acpi182-touch-hid.md`](stages/woa-acpi182-touch-hid.md) 与
-[`repro/woa/touch-hid/README.md`](../woa/touch-hid/README.md)。
-
-说明：
-
-- 两个补丁已在“先回退、再正向应用”的基线副本上验证 `patch -p1` 干净通过。
-- 第 3 个补丁里的 `PcdDebugPropertyMask=0x02` 是**诊断期**策略；正式构建是否
-  恢复 `0x2F` 需单独评估。
-- `GTDT` 的 GSIV（NS PL1 = 30）由 `mojitoProductPkg/AcpiTables/Gtdt.aslc`
-  直接带入，不是补丁改动；复现时用 `grep NonSecurePL1TimerGSIV` 核对即可。
+另外：
+- SunUEFI 根目录补丁（在重建 SimpleInit 之前）：`prepare_simpleinit-ui-hooks.patch`
+  （1 行 manifest 修复）与 `woa-simpleinit-prepare-boot.patch`（runtime rev5
+  `PrepareBoot` + SimpleInit `LoadImage` 前调用 + `simpleinit_build_identity.py`
+  纳入 `efi.c`；acpi187）。
+- `woa-disable-uefi-touch.patch` 是 acpi179 的**历史过渡**，已被 `woa-touch-ebs-release.patch`
+  取代，当前不要应用。
+- 历史阶段文档中出现的旧 `Dsdt.asl` 覆盖步骤仅适用于当时快照；当前统一复制
+  整个 `repro/uefi/mojitoProductPkg/.` overlay。各阶段指纹保留为当时作者机记录。
+- 当前 acpi201 指纹：FD（3,145,728 B）
+  `dbfc3dd1fdbefc56943bcf091fcd34f66d277b61aacedaea1a51f52a735451c3`；
+  合体 BOOT target=1（seq=201）
+  `26a2205240bdaf794a003b8e4112b6ca9c9f16c9cd99651710745520d1ea05d2`；
+  零请求页 `7e9cf1d7ae563943014e4793be0175a792d583627bbccd4a2e12301ee487cbd1`。
+  SimpleInit 26,828,800 B `97fe5022…`，APP payload 26,828,864 B
+  `a67771de…`。历史里程碑：acpi175 WinPE Setup、acpi177/178 UFS、
+  acpi179/180 触摸、acpi181 Android 共存、acpi182 触摸 HID、acpi183 按键+
+  维护 helper、acpi187–190 USB 直连/管理员修复、acpi191–201 WCN7861。
+  完整逐阶段文档见 [`stages/`](stages/) 与
+  [`stages/woa-acpi191-201-wcn-pcie.md`](stages/woa-acpi191-201-wcn-pcie.md)。
 
 ## Pin
 
@@ -203,14 +111,16 @@ Windows 11 桌面、多点触控 HID 可用。作者机 FD
 | upstream/simple-init | `3d66a6e7` |
 | 固件补丁 | `$SUN/patches/firmware/series.json`（9 个：mu-basecore、mu-silicium、simple-init、input-hotplug 等） |
 
-## 构建顺序（作者机验证过的路径）
+## 构建顺序（作者机验证路径，2026-12-17 审计更新）
 
 ```bash
 SUN=$PWD/sources/uefi_ref/Project-SunUEFI
+MU=$SUN/upstream/Mu-Silicium
+KIT=$PWD/release/TB522FU-UEFI   # 或本仓库检出路径
+P=$MU/Platforms/Xiaomi/mojitoProductPkg
+export MOJITO_ROOT=$PWD SUNUEFI_ROOT=$SUN
 
-# 0) 干净树 + 子模块 + 官方固件补丁 + 本目录的 1 行修复
-#    子模块必须在 foundation stage 之前初始化：stage 会往 Binaries/mojito
-#    写文件，先写会让 Binaries 子模块 clone 失败。
+# 0) 干净树 + 子模块 + 官方固件补丁 + SimpleInit 侧钩子
 git -C $SUN submodule update --init upstream/Mu-Silicium upstream/simple-init
 git -C $SUN/upstream/simple-init submodule update --init libs/freetype
 git -C $SUN/upstream/Mu-Silicium submodule update --init \
@@ -223,67 +133,59 @@ git -C $SUN/upstream/Mu-Silicium/Mu_Basecore submodule update --init \
   MdePkg/Library/BaseFdtLib/libfdt \
   MdePkg/Library/MipiSysTLib/mipisyst \
   SecurityPkg/DeviceSecurity/SpdmLib/libspdm
-python3 $SUN/tools/apply_firmware_patches.py
-git -C $SUN apply repro/uefi/prepare_simpleinit-ui-hooks.patch
-# WOA acpi187 起：runtime rev5 PrepareBoot + SimpleInit 加载前钩子
-git -C $SUN apply repro/uefi/patches/woa-simpleinit-prepare-boot.patch
+$SUN/.venv/bin/python $SUN/tools/apply_firmware_patches.py
+git -C $SUN apply "$KIT/repro/uefi/prepare_simpleinit-ui-hooks.patch"
+git -C $SUN apply "$KIT/repro/uefi/patches/woa-simpleinit-prepare-boot.patch"
 
-# 1) 放回 probe 骨架（本目录提供）
-cp -a repro/uefi/mojitoProbePkg \
-      $SUN/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProbePkg
+# 1) 放回 probe 骨架
+cp -a "$KIT/repro/uefi/mojitoProbePkg" "$MU/Platforms/Xiaomi/mojitoProbePkg"
 
-# 2) vendor/mojito（设备私有字节，不入仓）
+# 2) vendor/mojito（设备私有 DTB，不入仓）
 #    uefi_a dump -> python3 tools/mojito_uefi_foundation_stage.py
 #    运行态 /sys/firmware/fdt 去掉 /chosen 的 bootargs/initrd/kaslr-seed/
 #    rng-seed/serial-number/uefi-mmap*（只留 stdout-path/phandle）
-#    -> vendor/mojito/dtb/mojito.dtb
+#      -> vendor/mojito/dtb/mojito.dtb
 #    xbl_config_a 偏移 0x8074、142,012 B -> vendor/mojito/dtb/xbl-config.dtb
 python3 tools/mojito_uefi_gen_foundation_table.py
-
-# 2b) 真实 DRAM 映射：把 ABL 链 Linux 的 /proc/device-tree/memory/reg 合进
-#     probe 的 MemoryMapLib.c（否则 UEFI 下 Linux 只有约 424 MB，会 OOM）。
-#     必须在 product prepare 之前跑，product 包会复制这一点。
+# 2b) 真实 DRAM 映射（必须在 product prepare 之前）
 python3 tools/mojito_memory_map.py \
-  --map $SUN/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProbePkg/Library/MemoryMapLib/MemoryMapLib.c \
+  --map $MU/Platforms/Xiaomi/mojitoProbePkg/Library/MemoryMapLib/MemoryMapLib.c \
   --memory-reg memory.reg
 
-# 3) SimpleInit.efi（出货 26,824,704 B；干净重建 26,828,800 B，4 KiB 差未定位）——需要主机工具链
-#    build/host-tools/usr/bin: clang/clang++ 包装器 + clang.real/clang++.real、
-#    lld/llvm-objcopy/llvm-rc、iasl、nasm
-#    .venv: edk2-pytool-library regex freetype-py
-#    主机字体: fonts-noto-cjk（NotoSansCJK-Regular.ttc）
-#    必须用 venv 的 Python 跑 prepare 脚本（系统 python 常缺 freetype）。
-#    顺序照 SunUEFI build_product.sh：handoff → pump → ui → nv guard。
-#    handoff 会把 PianoProductExitLib(Null) 等 stage 进 Mu_Basecore；
-#    漏了它 EDK2 报 `error 000E: ... PianoProductExitLibNull.inf`。
+# 3) SimpleInit.efi（需主机工具链 + venv + Noto CJK 字体；顺序固定）
 $SUN/.venv/bin/python $SUN/tools/prepare_product_handoff.py apply
 $SUN/.venv/bin/python $SUN/tools/prepare_product_pump.py apply
 $SUN/.venv/bin/python $SUN/tools/prepare_product_ui.py apply
 $SUN/.venv/bin/python $SUN/tools/prepare_nv_runtime_guard.py apply
 bash $SUN/tools/build_simpleinit.sh --product-gui-pump
 
-# 4) product 包 + 上机修复 + FD
-python3 tools/mojito_product_prepare.py
-# FatPkg 的 raw-write / NV guard 需要两个协议头（SunUEFI 的 uefi/core/Protocol/）
+# 4) 生成产品包 + 协议头
+python3 "$KIT/tools/mojito_product_prepare.py"
 cp $SUN/uefi/core/Protocol/PianoNvReady.h \
    $SUN/uefi/core/Protocol/PianoRawPartitionWrite.h \
-   $SUN/upstream/Mu-Silicium/Mu_Basecore/MdePkg/Include/Protocol/
-cp /path/to/repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl \
-   $SUN/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProductPkg/AcpiTables/Dsdt.asl
-# WOA acpi187/190 产品 USB 交接补丁（相对 Mu-Silicium 根目录）
-(cd $SUN/upstream/Mu-Silicium && patch -p1 < /path/to/repro/uefi/patches/woa-usb-ufn-handoff.patch)
-cd $SUN/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProductPkg
-patch -p1 < /path/to/repro/uefi/product-bringup.patch   # 必须：DRAM 映射/cold-HOB
-python3 DeviceBuild.py build
-# -> $SUN/upstream/Mu-Silicium/Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+   $MU/Mu_Basecore/MdePkg/Include/Protocol/
+
+# 5) 叠加 WOA overlay（脚本已 rmtree 产品目录，必须在这之后）
+cp -a "$KIT/repro/uefi/mojitoProductPkg/." "$P/"
+(cd "$P" && patch -p1 < "$KIT/repro/uefi/product-bringup.patch")
+cd "$MU"
+for p in woa-diagnostics-product woa-ufs-smmu-identity woa-touch-ebs-release \
+         woa-usb-ufn-handoff woa-pcie-wcn woa-diagnostics-outside \
+         mu-secureboot-multi-fs woa-partitiond-bit1-expose; do
+  patch -p1 < "$KIT/repro/uefi/patches/$p.patch"
+done
+
+# 6) 构建 FD
+export PATH=$SUN/build/host-tools/usr/bin:$SUN/.venv/bin:$PATH
+cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
+# -> $MU/Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+#    （必须恰好 3,145,728 B）
 ```
 
-`APP payload`（`SUNUEFI-APPv1` 头 + SimpleInit.efi；当前 acpi190 用
-26,828,864 B，sha256 `a67771de…`，SimpleInit 26,828,800 B
-`97fe5022…`；历史 26,824,768 B / `397046e9…` 为早期出货快照）由
-`tools/mojito_product_image.py` 的 `app_payload()` 组装；
-合体双启动镜像用 `tools/mojito_boot_combined.py`（作者机 dual2
-`1a09633d…`）。
+`APP payload` 由 `tools/mojito_product_image.py` 的 `app_payload()` 组装；
+合体双启动镜像用 `tools/mojito_boot_combined.py`（请求页位于文件偏移
+`37556224`：`MOJREQ1\0` + u32 target + u32 seq）。当前 SimpleInit/APP 指纹
+见上节。
 
 ## 注意
 
@@ -327,3 +229,27 @@ python3 DeviceBuild.py build
     `cleanroom/uefi/sun`），不是源差异；product 源只差生成的 SimpleInit
     摘要和 `PianoExt4Lib.inf` 的绝对路径。**构建与尺寸可复现，字节
     不可复现**（除非在完全相同的绝对路径下构建）。
+
+## 2026-12-17 复现审计
+
+- **已修复的复现缺口**：
+  1. `repro/uefi/mojitoProductPkg/AcpiTables/` 曾停留在 acpi177 描述，现更新
+     为 acpi201 快照（含 `BTHU`、`MMU0` 等全部节点）；
+  2. 新增 `Applications/AcpiProbe/` 与 `MojitoPcie*` overlay；旧
+     `woa-diagnostics-product.patch` 的 DSC/FDF hunk 假定 `AcpiProbe` 已在树中，
+     在干净生成树上失败；现按“干净生成树 + `product-bringup.patch`”基线重新
+     生成，补入 `EnableACPIFallback=1`、`AcpiTables`/`AcpiProbe`/`EbsMarkerDxe`
+     接线与 ACPI 模块；
+  3. `tools/mojito_product_prepare.py` 改为输出 `PianoProductExitLibNull` 与
+     与最终树一致的 `UFS_HCI`/`PCIE_0_WRAPPER`/`PCIE_0_ECAM_MEM` 行（旧版
+     输出 `PianoProductExitLib` 与重复 USB PHY 行，和 acpi201 作者树不一致）。
+- **已验证**：在干净生成的产品树上复制本目录 overlay 并依序应用上表 9 个
+  补丁（另加 SunUEFI 与 SimpleInit 侧补丁）后，`patch -p1` 全部无 fuzz，
+  `DeviceBuild.py build` 成功，FD 3,145,728 B。
+- **验证边界**：作者机 acpi201 产品树早于 2026-12-11 的 `mojito` 品牌
+  字符串提交（`PianoFastboot.c`/`PianoUsbControl.c` 仍是旧的 `piano-sunuefi`
+  字符串），且含构建路径/时间；因此干净重建的 FD 哈希与作者
+  `dbfc3dd1…` 不同，属预期，不声称 bit-reproducible。功能行为一致。
+- **仍未包进公开仓**：设备私有固件/DTB、Erhai 参考 Wi‑Fi 驱动二进制与
+  测试证书、Windows 测试签名私钥、原始 KO/镜像 dump；按各自文档从自己的
+  设备提取/准备。

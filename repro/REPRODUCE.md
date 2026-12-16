@@ -25,8 +25,8 @@ _最后同步：2026-12-16。这是本项目的构建/刷写/验证总清单；*
 root（btrfs，当前单分区 `sda17`；2026-12-16 为 WOA 缩至 48 GiB，原
 128G 容量与旧 sda17+sda19 两设备方案为历史，见 §6）、
 Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；Windows 11 Pro 26200
-已离线安装到 UFS 21 号分区，经 acpi182 + ufs28 首次启动到桌面、触摸 HID
-可用。
+已离线安装到 UFS 21 号分区，经 acpi183 + 维护 helper 启动到桌面、触摸 HID
+与音量按键可用（音频端点/GPU/Wi-Fi/亮度等仍待做）。
 2026-12-07 的 clean-room 进展：
 
 - 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
@@ -631,20 +631,23 @@ EDID 取模式。
 
 ## WOA（Windows/WinPE，独立实验线）
 
-与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-16 晚，**acpi182 +
-ufs28**）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号分区，经同一
-合体 BOOT 固件（seq=182,target=1）启动到 **Windows 11 桌面**，**NT36536
-多点触控 HID 实机可用**（用户确认）。acpi182 DSDT 增加 `TCH0`
-（`_HID="MJT3653"`）；ufs28 注入 KMDF/VHF 触摸驱动、测试证书、新
-`unattend.xml`（本地管理员 `mojito`/密码 `mojito` + AutoLogon，去掉
-`SkipMachineOOBE/SkipUserOOBE`）与 `SetupComplete.cmd`。UFS 驱动
-`mojito_ufs` 在 WinPE 与已安装 Windows 均加载；显示仍为 UEFI GOP 基本显示，
-GPU/亮度/Wi-Fi/音频/按键/电池/USB host 等待做。
-同日（acpi181）修复了 19/21 号 Windows 分区与原厂 UEFI `SPSSDxe` 的唯一
-Basic Data 分区冲突导致的 **Android 早期 panic**：GPT BIT1
+与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-16 晚，**acpi183 +
+维护 helper**）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号分区，经
+同一合体 BOOT 固件（seq=183,target=1）启动到 **Windows 11 桌面**；
+**NT36536 多点触控 HID 实机可用**（acpi182/ufs28），**音量加/减键有响应**
+（acpi183 + `mojito_keys`，非破坏性维护型 helper 注入）。当前 Windows 无
+音频驱动/端点（音量滑块不随动、系统静音），电源键默认不上报；显示仍为 UEFI
+GOP 基本显示；GPU/亮度/音频端点/Wi-Fi/蓝牙/电池/USB host 等待做。acpi181
+修复了 19/21 号 Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区
+冲突导致的 **Android 早期 panic**：GPT BIT1
 （`tools/mojito_gpt_hide_windows.py`）+ 产品 `PartitionDxe` 放行补丁；
 Android 启动到 `sys.boot_completed=1`。
 
+- **Windows 实体按键 + 维护型 helper（2026-12-16 晚，acpi183）**：
+  [`repro/uefi/stages/woa-acpi183-keys-hid.md`](uefi/stages/woa-acpi183-keys-hid.md)、
+  [`repro/woa/keys-hid/README.md`](woa/keys-hid/README.md)
+  （DSDT `KEY0`/`MJT4B59`、SPMI 只读按键驱动、`MJT_MAINT=1` 维护 helper、
+  acpi183 与 WIM/ESP 指纹）
 - **Windows 11 桌面 + 触摸 HID（2026-12-16 晚，acpi182 + ufs28）**：
   [`repro/uefi/stages/woa-acpi182-touch-hid.md`](uefi/stages/woa-acpi182-touch-hid.md)、
   [`repro/woa/touch-hid/README.md`](woa/touch-hid/README.md)
@@ -671,7 +674,8 @@ Android 启动到 `sys.boot_completed=1`。
   [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](uefi/stages/woa-acpi180-touch-ebs-release.md)
   （acpi179 为历史过渡；acpi180 恢复触摸；acpi181 在其上加
   `woa-partitiond-bit1-expose.patch` 与 GPT 19/21 BIT1，修复 Android
-  SPSS panic；acpi182 在 acpi181 上增加触摸 DSDT 节点，为当前固件）。
+  SPSS panic；acpi182 增加触摸 DSDT 节点，acpi183 增加按键 DSDT 节点，
+  为当前固件）。
 - 早期 acpi160 蓝屏 0x1E 阶段存档：
   [`repro/uefi/stages/woa-acpi160-bsod.md`](uefi/stages/woa-acpi160-bsod.md)
 - 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`；WOA 补丁：

@@ -39,7 +39,20 @@
   SMMU，留给 OS）。实测 UEFI SimpleInit 菜单触摸正常，启动 Fedora 后触摸
   也正常。详见
   [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](../repro/uefi/stages/woa-acpi180-touch-ebs-release.md)。
-- **acpi182（当前，已验证）：ACPI 触摸节点 + KMDF/VHF HID 驱动 + ufs28
+- **acpi183（当前，已验证）：实体按键 HID + 非破坏性维护型 WinPE helper**：
+  DSDT 增加 `KEY0`（`_HID="MJT4B59"`；ACPI EISA HID 后缀必须全十六进制，
+  故不是 `MJTKEY1`）；`mojito_keys` 为 KMDF 1.33 + VHF 驱动，只读 SPMI
+  arbiter v7 observer 读取 PMK8550 PON（PPID 0x013，RT_STS 0x1310）与
+  PM8550 GPIO6（PPID 0x18D，STATUS 0x8D10），20 ms 去抖轮询并向 VHF 提交
+  System Control/Consumer 报告；音量加/减键实机有响应（当前无音频驱动/
+  端点，音量滑块不随动、系统静音），电源键默认不上报（`PowerEnable=0`，
+  避免未验证的睡眠）。维护型 helper（`MJT_MAINT=1`）只给已安装 Windows
+  离线复制/`dism /Add-Driver` 驱动、确认证书、重建 BCD 与
+  `TreatAsSystem=1`（不格式化/不重装 21 号分区），重建 WinPE WIM/ESP，
+  回读校验后重启。详见
+  [`repro/uefi/stages/woa-acpi183-keys-hid.md`](../repro/uefi/stages/woa-acpi183-keys-hid.md)
+  与 [`repro/woa/keys-hid/README.md`](../repro/woa/keys-hid/README.md)。
+- **acpi182（已验证）：ACPI 触摸节点 + KMDF/VHF HID 驱动 + ufs28
   到 Windows 桌面**：DSDT 增加 `TCH0`（`_HID="MJT3653"`，`_CRS` 声明
   TLMM 0xF130000/0x4000 与 0xF1A1000/0x2000）；`mojito_touch` 改为
   KMDF 1.33 PnP 函数驱动 + VHF HID digitizer（`ACPI\MJT3653`，INF
@@ -73,17 +86,20 @@
   （`Other user`），UFS 驱动与显示工作。详见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
-**当前状态（2026-12-16 晚，acpi182 + ufs28）：已到桌面，触屏可用**
+**当前状态（2026-12-16 晚，acpi183 + 维护 helper）：桌面、触屏、音量键可用**
 
-- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=182,
-  target=1）→ UEFI acpi182 → SimpleInit → Windows Boot Manager` 首次启动，
-  自动登录进入桌面（本地账户 `mojito`，密码 `mojito`），用户确认
-  **HID 多点触控可用**；
-- acpi182 DSDT 新增 `TCH0`（`_HID="MJT3653"`）；ufs28 注入的
-  `mojito_touch` 是 KMDF 1.33 PnP 函数驱动 + VHF HID，不再是 WinPE 的
-  WDM relay；
+- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=183,
+  target=1）→ UEFI acpi183 → SimpleInit → Windows Boot Manager` 启动，
+  本地账户 `mojito`（密码 `mojito`）；
+- acpi182 DSDT 新增 `TCH0`（`MJT3653`）+ ufs28 注入 KMDF/VHF
+  `mojito_touch`：用户确认**多点触控 HID 可用**，自动登录到桌面；
+- acpi183 DSDT 新增 `KEY0`（`MJT4B59`）+ 维护型 helper 注入 `mojito_keys`：
+  用户确认**音量加/减键有响应**；当前无音频驱动/音频端点，所以系统音量
+  滑块不随动、图标静音（下一步音频驱动）；
+- 电源键默认不上报（`PowerEnable=0`，避免未验证的睡眠/挂起）；维护型
+  WinPE helper 从本阶段起用于后续驱动迭代（不重装 Windows）；
 - 当前仍用 UEFI GOP / 基本显示（GPU 驱动与亮度未做）；Wi-Fi/蓝牙/音频/
-  按键/电池/USB host 等正式驱动尚未适配（下一步清单）。
+  电池/USB host/实体键盘等正式驱动尚未适配。
 
 **总体进度（WOA 线）**
 
@@ -99,7 +115,7 @@
 | 把 Windows 装到 UFS 分区 | ✅ 已通（ufs27 离线 DISM，Windows 11 Pro 26200 ARM64，2026-12-16） |
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
-| 基本驱动（显示/触屏/键盘/USB/电源） | ⚠️ 基本显示 + 触摸 HID 可用；键盘/USB host/按键/电源待做、GPU/亮度待做 |
+| 基本驱动（显示/触屏/键盘/USB/电源） | ⚠️ 基本显示 + 触摸 HID + 音量键可用；音频端点/键盘/USB host/电源键/GPU/亮度待做 |
 | 完整日用手感（Wi-Fi/音频/GPU/电池/休眠等） | ⬜ 长期工作 |
 
 ## 关键结论（复现时不要重复踩坑）
@@ -1313,6 +1329,44 @@ entries 与 headers 同时更新并校验 CRC；旧 GPT 备份在作者机
   `unattend.xml` 自动登录未生效（显示 `Other user`），尚未到桌面。
 - 完整复现步骤、EDL 命令、失败链与哈希见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
+
+## 2026-12-16 晚（三）：acpi183 + 维护型 helper + 音量按键 HID
+
+- **背景与目标**：桌面/触屏已可用，下一步补实体按键并建立**不重装
+  Windows** 的增量驱动更新路径（后续音频/Wi-Fi/GPU 等都需要）。
+- **acpi183**：`Dsdt.asl` 增加 `Device (KEY0)`，`_HID="MJT4B59"`（首次用
+  `MJTKEY1` 被 iasl 以 `_HID suffix must be all hex digits` 拒绝）、
+  `_UID=0`、`_STA=0x0F`。FD
+  `18c2127b69e232d947102da8fe5a0f8c6f478b0d5527896ae5d1768be3dc123c`；
+  合体 BOOT target=0
+  `b0b87735058168b3e9800c8c16aa4b02261e03845a1fe282b009fd59e8b84a29`、
+  target=1
+  `287e966a324fdbefe5f5bd685670027168fd0d81f830d146d7f04310f9dc4f3e`
+  （seq=183）。
+- **按键驱动**：`repro/woa/keys-hid/` 的 `mojito_keys`（KMDF 1.33 + VHF）
+  只读 SPMI arbiter v7 observer（CORE 0x0C400000/0x3000、CFG
+  0x0C42D000/0x1000、OBS 0x0C440000/0x8000），查 PPID `0x013`
+  （PON RT_STS 0x1310 bit7 电源/bit6 音量减）与 `0x18D`（GPIO6 STATUS
+  0x8D10 bit0 低有效音量加），20 ms 轮询 + 2 次去抖；VHF 报告 ID1
+  System Control / ID2 Consumer。默认 `PowerEnable=0`，只报音量键。驱动/
+  INF/CAT sha256 `e876572c…` / `2dabc58d…` / `54d9d4f2…`。
+- **维护型 helper**：同一 `mjt_init.c` 增加 `#ifdef MJT_MAINT` 的
+  `OfflineMaint()`：分配 W/S 盘符（不 format）→ 复制 `mojito_keys` 文件并
+  `dism /Image:W:\ /Add-Driver /ForceUnsigned` → 离线证书 → 重建 Windows
+  BCD（`testsigning`/`nointegritychecks`/`TreatAsSystem=1`）→ 可选恢复
+  GPT 快照 → 自动重启。构建加 `EXTRA_CFLAGS="-DMJT_MAINT=1"`。指纹：
+  `mjt_maint_keys.exe`
+  `d339ee7d45856cbeff562dcac9c63072e1cf088e124f5d89e15719e5d5149081`
+  （66,048 B）、WIM
+  `e0d92643c07c4edb2a7fbffa419cbdc0aa4709b949b77e107f2c9177e6b71a00`
+  （654,291,701 B）、ESP
+  `900ea36d0feeb4b86d48329cca7c5997aeca847094de3e778b51d77c3661311e`。
+- **实机**：EDL 写 acpi183 boot_a + maintenance ESP 均回读一致（原
+  boot_a/ESP 备份在 `private/analysis/`）；维护 helper 未清空 Windows，重建
+  BCD 后回 Windows；用户确认**音量加/减键有反应**，因尚无音频驱动/端点，
+  音量滑块不变、系统静音、图标静音；判定按键驱动与维护链路成功。
+- 完整步骤/构建/排错见
+  [`repro/uefi/stages/woa-acpi183-keys-hid.md`](../repro/uefi/stages/woa-acpi183-keys-hid.md)。
 
 ## 2026-12-16 晚（二）：acpi182 + ufs28 + KMDF/VHF 触摸 HID 到 Windows 桌面
 

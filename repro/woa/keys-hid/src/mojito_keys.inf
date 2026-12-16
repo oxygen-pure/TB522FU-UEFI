@@ -1,0 +1,62 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745A17A0-74D3-11D0-B6FE-00A0C90F57DA}
+Provider=%Mfg%
+DriverVer=12/16/2026,1.0.0.0
+CatalogFile=mojito_keys.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Mfg%=Mojito,NTarm64
+
+[Mojito.NTarm64]
+%DeviceDesc%=MojitoKeys_Install,ACPI\MJT4B59
+
+[MojitoKeys_Install.NTarm64]
+CopyFiles=@mojito_keys.sys
+
+[MojitoKeys_Install.NTarm64.HW]
+AddReg=MojitoKeys_HW
+
+[MojitoKeys_HW]
+HKR,,LowerFilters,0x00010008,"vhf"
+
+[MojitoKeys_Install.NTarm64.Services]
+AddService=mojito_keys,0x00000002,MojitoKeys_Service
+AddService=vhf,0x00000000,Vhf_Service
+
+[MojitoKeys_Service]
+DisplayName=%ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\mojito_keys.sys
+
+[Vhf_Service]
+DisplayName="Virtual HID Framework"
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\vhf.sys
+
+[MojitoKeys_Install.NTarm64.Wdf]
+KmdfService=mojito_keys,MojitoKeys_Kmdf
+
+[MojitoKeys_Kmdf]
+KmdfLibraryVersion=1.33
+
+[SourceDisksNames]
+1=%Disk%,,,
+
+[SourceDisksFiles]
+mojito_keys.sys=1
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Strings]
+Mfg="mojito"
+DeviceDesc="Lenovo Y900 13 (TB522FU) Power and Volume Keys"
+ServiceDesc="Mojito Power and Volume Keys"
+Disk="Mojito Keys Driver"

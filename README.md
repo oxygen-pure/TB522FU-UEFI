@@ -122,20 +122,23 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 互不改动（两线在远程仓库中同等对待：固件侧源码、补丁、复现步骤与指纹均入仓）。
 
 **当前状态（2026-12-16 下午）**：Windows 11 Pro（build 26200.6584，ARM64）
-已通过 WinPE 离线 `diskpart + dism /Apply-Image + bcdboot` 安装到内部 UFS
-LUN0 的 21 号分区，并经同一合体 BOOT 固件启动到 **Windows 11 登录界面**
-（`Other user`）。UFS 链路：自研 Storport miniport `mojito_ufs`（passive
-init + acpi178 SMMU identity）在 WinPE 与已安装 Windows 启动阶段均加载；
-80 GiB 空区已建 19 号 `win_install`（3 GiB，install.esd）、20 号 MSR
-（16 MiB）、21 号 `Windows`（76.98 GiB NTFS），复用现有 `sunuefi_esp`。
-关键修复：`bcdboot` 后 BCD 缺 `Description\TreatAsSystem=1` 会使 Sysprep
-`0xC0000098` 失败，需要离线 `RegLoadKey` 显式写入；首次失败后的
-`GeneralizationState=6` 会让后续启动报 `0x8030000C`，ufs27 通过干净重装
-+ 一体化 BCD 修复通过。当前限制：已安装 Windows 还无触摸 HID/键盘/USB
-host 驱动，`unattend.xml` 自动登录未生效，尚未到桌面；GPU/Wi-Fi/音频/
-电源等正式驱动待做。WinPE Setup GUI 和触屏输入、acpi175/178/180 里程碑
-保持可用；完整复现步骤见
+已离线安装到内部 UFS LUN0 的 21 号分区，并经同一合体 BOOT 固件启动到
+**Windows 11 登录界面**（`Other user`）。完整复现步骤见
 [repro/uefi/stages/woa-windows-offline-install.md](repro/uefi/stages/woa-windows-offline-install.md)。
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| WinPE / Windows Setup 启动 | ✅ | acpi175：WinPE 完整启动到 Setup 语言选择界面；WinPE 内离线安装器继续沿用 |
+| WinPE 触屏输入 | ✅ | NT36536E WDM 驱动 + 固件重下载/WDT 恢复 + IOCTL→用户态 `SendInput` relay |
+| 内部 UFS 识别与读写 | ✅ | acpi177 `UFS0` + acpi178 SMMU identity；`mojito_ufs`（passive init + BusChangeDetected）驱动在 WinPE 与已安装 Windows 均加载 |
+| Windows 11 安装 | ✅ | ufs27 离线 `diskpart + dism /Apply-Image + bcdboot`：19 `win_install`（3 GiB，install.esd）、20 MSR（16 MiB）、21 `Windows`（76.98 GiB NTFS）；复用 `sunuefi_esp` |
+| Windows 首次启动 | ⚠️ | 已启动到 Windows 11 Pro 26200 ARM64 登录界面（`Other user`）；尚未到桌面 |
+| Windows 登录 / OOBE | ⚠️ | 已安装 Windows 尚无触摸 HID / 键盘 / USB-host 驱动；`unattend.xml` 自动登录未生效 |
+| Windows 显示 | ⚠️ | UEFI GOP/基本显示可出登录界面；GPU/正式显示驱动未做 |
+| Windows 触摸 / 键盘 / USB host | ⬜ | 待做（目前仅 WinPE 内有触摸 relay） |
+| Windows 音频 / 网络 / 电池 / 电源 / GPU | ⬜ | 正式 Windows 驱动待做 |
+| 双启动与共存 | ✅ | Android `userdata` 未动；Fedora root 48 GiB 可用、acpi180 下触摸正常；Windows/Fedora 菜单整理待做 |
+| 固件与复现归档 | ✅ | acpi180 FD `348ec0ce…`、合体 BOOT `20c29771…`；ufs22–ufs27 失败链、最终 ufs27 helper 源码/脚本/指纹均已入仓 |
 
 - 阶段记录与全部调试结论：[docs/WOA-进展.md](docs/WOA-进展.md)
 - **Windows 11 Pro 26200 离线安装里程碑（2026-12-16，已到登录界面）**：

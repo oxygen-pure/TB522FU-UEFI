@@ -1,9 +1,11 @@
-# WinPE 内部 UFS 存储驱动 bring-up（2026-12-15，进行中）
+# WinPE 内部 UFS 存储驱动 bring-up（2026-12-16，已打通）
 
-**状态：尚未打通**。本目录记录 WOA 线当前卡点（让 WinPE / Windows 安装程序
-识别内部 UFS）的实测结论、诊断工具与当前源码快照，便于继续复现定位。完整
-进度与时间线见 [`docs/WOA-进展.md`](../../../docs/WOA-进展.md) 和
-[`repro/uefi/stages/woa-acpi177-ufs-acpi.md`](../../uefi/stages/woa-acpi177-ufs-acpi.md)。
+**状态：UFS 已打通；Windows Setup 已完整识别 Disk 0**（UFS / GPT /
+4Kn / 18 分区）。当前阻塞是 **UFS 整盘没有可安装空间**（只剩 953 MiB
+未分配，18 个分区均为 Android/Fedora 类型），Setup 磁盘页因此没有可选项。
+本目录记录驱动 bring-up 的实测结论、诊断工具与当前源码快照；完整进度与
+时间线见 [`docs/WOA-进展.md`](../../../docs/WOA-进展.md) 和
+[`repro/uefi/stages/woa-acpi178-smmu-identity.md`](../../uefi/stages/woa-acpi178-smmu-identity.md)。
 
 ## 当前目标与结论摘要
 
@@ -132,16 +134,16 @@ Storport miniport `mojito_ufs`（源码源自 `haotianufs`/Windows 11 ARM64
 `HKLM\SYSTEM\CurrentControlSet\Services\mojito_ufs\Status`（RtlWriteRegistryValue，
 `RTL_REGISTRY_SERVICES`）。
 
-## 驱动源码（`src/`，WIP 快照）
+## 驱动源码（`src/`，当前快照）
 
 - `mojito_ufs.c/.h`：从 `haotianufs` 适配的 Storport miniport（SM8750 UFS
   HCI 轮询/queue 实现、诊断注册表值、`PORT_CONFIGURATION_INFORMATION` /
   `HW_INITIALIZATION_DATA` / `SCSI_REQUEST_BLOCK` 布局静态断言）。
-  **本快照对应 ufs12 全量实现**（DriverEntry 有 `Entry=1, Stage=1/2`、
-  无 FbMark 调用；HwFindAdapter 完整流程 + FaStep 标记；HwInitialize 带
-  HwStep/HwErr/CAP/VER/HCS/HCE/MCFG 标记）。ufs13 判别实验的改动是在
-  `HaotianUfsFindAdapter` 开头写 `FaStep=0x99` 后立即
-  `return SP_RETURN_BAD_CONFIG`（其余保留不可达代码）。
+  **本快照对应 ufs19 全量实现**：passive initialization（DIRQL 只注册
+  `HaotianUfsPassiveInitialize` 并返回 TRUE）；未初始化时 `EXECUTE_SCSI`
+  返回 `SRB_STATUS_BUSY`；passive init 完成置 `Initialized=TRUE` 后调用
+  `StorPortNotification(BusChangeDetected, Ext, 0)` 触发重新扫描；全 LUN0
+  暴露（`WinStartLba=0`、`WinBlockCount=Lun0TotalBlocks`）。
 - `mojito_ufs.inf`：`Class=SCSIAdapter`、`StartType=0`、
   `LoadOrderGroup=SCSI Miniport`，匹配 `ACPI\MJT8750` 与
   `ACPI\QCOM24A5`；`PnpInterface` 键同 haotianufs。
@@ -205,26 +207,22 @@ EOF
 | ufs16 ESP（UncachedExtension 后早返回；FaStep=0x97） | `a786ddb7316b8a15944a3ad80178cd678223a1883e74d9b7c20fe3ede3b83626` |
 | ufs17 ESP（PhysicalAddress 后早返回；FaStep=0x96/FaDma=0xEE2C8000） | `a372c4c8a51f21163477cdb7b5e991218617c883bd11bc2ab8d0c6dd8350a3f0` |
 | ufs18 ESP（HwInitialize→PassiveInitialize 修复，待实机） | `65a58db07d4a6141351a757dac920ecdf9048ddc012f1412f78fe07a0590c1f9` |
+| ufs19 ESP（BUSY-while-init + BusChangeDetected；PD0 上线） | `05d4c9c2c6ec3c6a9fb443f9f22f1dabccf5c6016f90874013c72ee4584fb248` |
+| ufs20 ESP（ProbeDiskExtra 诊断：Attrs/Geom/Layout/diskpart） | `1ac194b73254266df6f36e00528efd0da5c9aa6f747298367ed35fab111ad103` |
+| ufs21 ESP（Setup DiskInfo 日志取证；去掉 ProbeDiskExtra） | `04c797b1462017a2fd1964fc5375fb55987844a42c7e99cf79bb71a55839d78e` |
 
 注：ufs10/ufs11 等中间镜像与日志在作者机 `private/woa/`（不入库）；
-`esp_touch_ufs15.img` 的结果已回写 `docs/WOA-进展.md`（2026-12-15 午夜）；
-下一轮从 ufs16 继续。
+hash 为当时刷入 `sunuefi_esp` 的镜像值。当前源码快照对应 ufs19 驱动 + ufs21
+helper。
 
 ## 下一步
 
-1. 验证 ufs18 passive initialization 修复：
-   - 预期 post-probe 出现并显示 `HwPassive=1`、`HwStep/HwErr/CAP/VER/...`
-     进度，甚至 `PD0`（PhysicalDrive0）出现；
-   - 若 UFS 初始化在 HwPassive 中停住/报错，按 HwStep/HwErr 定位；
-   - 后续再处理 UFS SMMU/IORT、磁盘分区识别与 Windows 安装。
-2. 驱动成功启动并暴露 `PhysicalDrive0` 后：
-   - 处理 UFS SMMU/IORT（之前 UEFI 保留的 SMMU 域可能影响 DMA）；
-   - 让 Windows Setup 识别磁盘并规划安装分区（注意现有 Android/Fedora
-     数据与双启动边界）；
-   - 之后再补正式触摸 HID、键盘、GPU/显示/电源等驱动。
-3. 需要注意：帧缓冲标记（`MmMapIoSpaceEx`）在 DriverEntry/PnP 启动上下文
-   中会阻塞 DriverEntry（见 ufs11 现象）；若需要驱动内屏幕标记，应改为由
-   独立 worker 线程或在驱动已完成后执行，或继续用 helper 读取注册表弹框。
+1. **划出 Windows 可安装空间**（当前卡点）：整盘仅余 953 MiB 未分配，
+   18 个分区均为 Android/Fedora 类型。需从现有分区划出约 64–80 GiB
+   （候选：缩 Fedora root `sunuefi_root` 128G 或缩 Android `userdata`
+   318G），再让 Windows Setup 创建/格式化 Windows 分区。
+2. 安装 Windows 到 UFS 分区，首次启动到桌面；之后补正式触摸 HID、键盘、
+   GPU/显示/电源等驱动。
 
 ## 2026-12-16 10:23 更新：UFS 驱动初始化成功（acpi178 + ufs18）
 
@@ -236,3 +234,29 @@ EOF
 - ufs18 + acpi178 实机：`prob=0`、`Svc state=4 RUNNING`、`HwStep=8`、
   `HwErr=0`、`CAP=0xD5C7031F`、`HCE=1`、`HCS=0x10F`、`MCFG=0`、
   `Blocks=123871232 (0x07622000)`。驱动已完整初始化并发现介质。
+
+## 2026-12-16 中午更新：ufs19–ufs21（PhysicalDrive0 与 Setup DiskInfo）
+
+- **ufs19**：修复 passive init 与 Storport 扫描的竞态：初始化完成前
+  `EXECUTE_SCSI` 返回 `SRB_STATUS_BUSY`；passive init 完成后调用
+  `StorPortNotification(BusChangeDetected, Ext, 0)` 重新扫描。实测
+  `PreSrb=0 PreBusy=0 BusChg=1`、`PD0 err=0 len=0x76220 MiB`、
+  `RD=0 got=8192 GPT=1`。随后磁盘探针确认 `W=1 Attr=0 off=0 ro=0`、
+  `Geom bps=4096 media=12`、`Layout style=1(GPT) parts=18`、`San=1`
+  （OnlineAll）；`diskpart` 显示 `Disk 0 Online 472 GB 952 MB`、
+  `LENOVO MOJITO UFS WIN SCSI Disk Device`、`Type : UFS`、`Status : Online`。
+- **ufs20 注意**：helper 中 `ProbeDiskExtra` 的 `IOCTL_DISK_UPDATE_PROPERTIES`
+  / `diskpart` 之后，主 GPT 头 `partition_entry_lba` 被改为 `5`（分区项仍在
+  LBA2），导致 EDL 按 GPT 头找分区失败；已用修正为 `entry_lba=2`、重算 CRC
+  的主头写回 LBA1 并 `printgpt` 验证 18 分区正常。ufs21 已移除整个
+  ProbeDiskExtra。
+- **ufs21 / Setup 日志**：helper 读取完整 `setupact.log` 提取 `DiskInfo:`
+  行，实机输出：
+  `Disk number [0]`、`LENOVO MOJITO UFS WIN SCSI Disk Device`、
+  `Disk ID guid [{566EA95A-6BFA-3BCB-B63E-C63C149010C0}]`、
+  `Size (bytes) [507376566272 / 0x7622000000]`、`Sector size (bytes) [4096]`、
+  `Disk bus type: [UFS]`、`Partition style: GPT`、
+  `20 region(s), 18 partition(s), 18 toplevel partition(s)`，
+  `Callback_GatherDiskInfo: Exit`。
+  结论：Setup 完整识别 Disk 0；磁盘页为空是因为没有可安装区域（整盘仅余
+  953 MiB 未分配），下一步需先划出 Windows 分区空间。

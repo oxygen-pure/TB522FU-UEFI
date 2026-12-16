@@ -133,6 +133,8 @@ typedef struct _HAOTIAN_UFS_EXT {
     ULONG               DiagReadCount;
     ULONG               DiagWriteCount;
     ULONG               DiagErrorCount;
+    ULONG               PreSrbCount;
+    ULONG               PreBusyCount;
     HAOTIAN_DIAG_SRB    DiagRing[64];
 
     ULONG               ActiveSlotMask;
@@ -734,9 +736,19 @@ static ULONG HaotianUfsFindAdapter(
     return SP_RETURN_FOUND;
 }
 
+static BOOLEAN HaotianUfsPassiveInitialize(PVOID DeviceExtension);
+
 static BOOLEAN HaotianUfsInitialize(PVOID DeviceExtension) {
     PHAOTIAN_UFS_EXT Ext = (PHAOTIAN_UFS_EXT)DeviceExtension;
+    BOOLEAN ok = FALSE;
+    StorPortNotification(0x1000UL, Ext, HaotianUfsPassiveInitialize, &ok);
+    return TRUE;
+}
 
+static BOOLEAN HaotianUfsPassiveInitialize(PVOID DeviceExtension) {
+    PHAOTIAN_UFS_EXT Ext = (PHAOTIAN_UFS_EXT)DeviceExtension;
+
+    UfsRegDword(L"HwPassive", 1);
     UfsRegDword(L"HwStep", 1);
     UfsRegDword(L"HwErr", 0);
     ULONG cap = HciRead(Ext, UFS_REG_CAP);
@@ -854,6 +866,11 @@ static BOOLEAN HaotianUfsInitialize(PVOID DeviceExtension) {
 
     Ext->Initialized = TRUE;
     UfsRegDword(L"HwStep", 8);
+    UfsRegDword(L"PreSrb", Ext->PreSrbCount);
+    UfsRegDword(L"PreBusy", Ext->PreBusyCount);
+    __builtin_arm_dmb(0xF);
+    UfsRegDword(L"BusChg", 1);
+    StorPortNotification(BusChangeDetected, Ext, 0);
     UFS_LOG("HwInitialize COMPLETE!\n");
     return TRUE;
 }
@@ -1455,7 +1472,15 @@ static BOOLEAN HaotianUfsStartIo(PVOID DeviceExtension, PSCSI_REQUEST_BLOCK Srb)
             break;
 
         case SRB_FUNCTION_EXECUTE_SCSI: {
-            if (!Ext->Initialized || Srb->PathId != 0 || Srb->TargetId != 0 || Srb->Lun != 0) {
+            if (!Ext->Initialized) {
+                // Passive init may still be running after HwInitialize returned;
+                // keep Storport scanning requests pending rather than failing the LUN.
+                Ext->PreSrbCount++;
+                Ext->PreBusyCount++;
+                Srb->SrbStatus = SRB_STATUS_BUSY;
+                break;
+            }
+            if (Srb->PathId != 0 || Srb->TargetId != 0 || Srb->Lun != 0) {
                 Srb->SrbStatus = SRB_STATUS_NO_DEVICE;
                 break;
             }

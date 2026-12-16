@@ -5,7 +5,7 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
-## 当前状态（2026-12-15 深夜）
+## 当前状态（2026-12-16 中午）
 
 **已完成里程碑**
 
@@ -14,39 +14,29 @@
 - **WinPE Setup 触屏**：NT36536E WDM 驱动 + 固件重下载/WDT 恢复 +
   IOCTL→用户态 `SendInput` relay，Setup 语言界面可触屏点击
   （[`repro/woa/touch-winpe/README.md`](../repro/woa/touch-winpe/README.md)）。
-- **acpi177**：DSDT 增加 ACPI `UFS0` 节点（`_HID="MJT8750"`、
-  `_CRS` 0x01D84000/0x31000 + GSI 297），WinPE 能枚举到
-  `ACPI\MJT8750` 设备
-  （[`repro/uefi/stages/woa-acpi177-ufs-acpi.md`](../repro/uefi/stages/woa-acpi177-ufs-acpi.md)）。
+- **acpi177 / acpi178**：DSDT 增加 ACPI `UFS0`（`_HID="MJT8750"`），
+  `PianoOwnedSmmu` 在 EBS 把 UFS stream 0x60 的 CB 切成 S1-off identity；
+  配合 ufs18 passive initialization 修复，UFS Storport 驱动完整初始化
+  （[`repro/uefi/stages/woa-acpi178-smmu-identity.md`](../repro/uefi/stages/woa-acpi178-smmu-identity.md)）。
+- **ufs19–ufs21：UFS 磁盘全链路打通**：`\\.\PhysicalDrive0` 在线可读写
+  （`GetLastError=0`、`IOCTL_DISK_IS_WRITABLE` 成功、`READ` 8 KiB 读到
+  `EFI PART`、`IOCTL_DISK_GET_DRIVE_LAYOUT_EX` GPT 18 分区）；`diskpart`
+  显示 `Disk 0 Online 472 GB 952 MB`、`LENOVO MOJITO UFS WIN SCSI Disk
+  Device`、`Type : UFS`；Windows Setup `GatherDiskInfo` 完整识别 Disk 0
+  （UFS / GPT / 507,376,566,272 B / 4Kn / 18 分区 / 20 region）。详见
+  [`repro/woa/ufs-winpe/README.md`](../repro/woa/ufs-winpe/README.md)。
 
-**当前卡点：WinPE / Windows 安装程序识别内部 UFS**
+**当前卡点：没有可安装区域**
 
-- 用 `SwDeviceCreate` 造 SWD 软件设备时，Storport AddDevice 失败
-  （`prob=31 CM_PROB_FAILED_ADD`、`ProbStatus=0xC000000E
-  STATUS_NO_SUCH_DEVICE`）；自研 `mojito_ufs` 与 inbox `storufs` 同样失败
-  → Storport miniport 需要真实 ACPI 设备。
-- 用 `_HID="QCOM24A5"`（acpi176）时 inbox `storufs` 会在 WinPE 启动阶段
-  自动绑定并卡死（徽标下转圈不停）；改用 `_HID="MJT8750"` 后由 helper
-  显式安装自研驱动。
-- acpi177 下设备枚举、INF 安装、服务键/驱动文件落地都成功
-  （`prob=28 / ProbStatus=0xC0000490 STATUS_PNP_NO_COMPAT_DRIVERS` 为安装前
-  正常状态；服务键 `Start=0`、`ImagePath` REG_EXPAND_SZ、驱动文件
-  0x6218 B），但 `UpdateDriverForPlugAndPlayDevicesW` 卡在
-  `Install Device: Starting device ACPI\MJT8750` 不返回。
-- ufs11（DriverEntry 在 `Entry=1` 后先调用 `MmMapIoSpaceEx` 画帧缓冲标记）
-  post-probe 可显示 `Entry=1` 但 `InitStatus` 缺失；ufs12 去掉帧缓冲映射后
-  驱动继续执行、post-probe 不再出现（系统硬冻结）。
-- 二分进展：ufs13（`HwFindAdapter` 入口写 `FaStep=0x99` 即返回
-  `SP_RETURN_BAD_CONFIG`）post-probe 正常出现，证明
-  `StorPortInitialize`/AddDevice/StartDevice/HwFindAdapter 入口均正常；
-  ufs14 进一步证明 `StorPortGetDeviceBase` 映射 ACPI 资源正常
-  （`FaMmio=1/FaMapBus=15`）；ufs15（返回 FOUND 但 `HwInitialize` 入口
-  早返回 FALSE）post-probe 不出现 → 冻结点在 GetDeviceBase 之后：
-  `StorPortGetUncachedExtension`/`StorPortGetPhysicalAddress`/返回 FOUND
-  后的 Storport 启动链路或 `HwInitialize` 返回 FALSE 的处理路径。详细
-  实验与当前源码快照见
-  [`repro/woa/ufs-winpe/README.md`](../repro/woa/ufs-winpe/README.md) 与
-  本文末尾「2026-12-15 深夜」章节。
+- UFS LUN0 已基本占满：`userdata` 318 GiB、`sunuefi_root` 128 GiB、
+  `sunuefi_esp` 1 GiB、Android 系统分区约 25 GiB，GPT 尾部仅剩
+  **953 MiB 未分配**；18 个分区均为 Android/Fedora 类型，没有 NTFS/
+  Windows 可安装分区。
+- Setup 日志确认 Disk 0 已被完整枚举，但 `20 region(s), 18 partition(s)`
+  中没有足够大的可安装区域，因此磁盘选择页没有可选项（显示为无驱动器 /
+  Load driver）。下一步需从现有分区划出约 **64–80 GiB**
+  （候选：缩 Fedora root `sunuefi_root` 128G，或缩 Android `userdata`
+  318G），再由 Setup 创建/格式化 Windows 分区。
 
 **总体进度（WOA 线）**
 
@@ -55,8 +45,8 @@
 | UEFI 替代固件启动 Windows | ✅ 已通（acpi175） |
 | WinPE / Windows Setup GUI | ✅ 已通 |
 | WinPE 触屏输入 | ✅ 已通 |
-| WinPE 识别内部 UFS / 磁盘 | ✅ 驱动已初始化（ufs18+acpi178；PD0/Setup 确认中） |
-| 把 Windows 装到 UFS 分区 | ⬜ 待做 |
+| WinPE 识别内部 UFS / 磁盘 | ✅ 已通（ufs19–ufs21；Setup DiskInfo 确认 Disk 0） |
+| 把 Windows 装到 UFS 分区 | ⬜ 待划出可安装区域 |
 | 首次启动 Windows 到桌面 | ⬜ 待做 |
 | 基本驱动（显示/触屏/键盘/USB/电源） | ⬜ 大部分待做 |
 | 完整日用手感（Wi-Fi/音频/GPU/电池/休眠等） | ⬜ 长期工作 |
@@ -1066,3 +1056,46 @@ acpi177 指纹：
   `Blocks=123871232 (0x07622000)`（4Kn ≈472.5 GiB），SetupAPI
   Device Install SUCCESS。UFS 驱动初始化已打通；下一步确认
   `\\.\PhysicalDrive0` / Windows Setup 磁盘列表，再做安装分区规划。
+
+## 2026-12-16 中午：ufs19–ufs21 —— PhysicalDrive0 上线，Setup 枚举到 Disk 0
+
+- **ufs19（驱动修复：passive init 后重新扫描总线）**：
+  - 问题：`HwStorInitialize` 返回 TRUE 时 passive init 尚未完成，首次
+    Storport 扫描若早于初始化完成会收到 `SRB_STATUS_NO_DEVICE`；passive
+    init 完成后又没有通知 Storport 重新扫描，导致磁盘 PDO 不出现
+    （ufs18 时 helper 的 `PhysicalDrive0` 为 `err=2`）。
+  - 修复：未初始化时 `EXECUTE_SCSI` 返回 `SRB_STATUS_BUSY`；passive init
+    完成并置 `Initialized=TRUE` 后调用
+    `StorPortNotification(BusChangeDetected, Ext, 0)`。
+  - 实机结果：`PreSrb=0 PreBusy=0 BusChg=1`、`HwStep=8 HwErr=0`、
+    `PD0 err=0 len=0x76220 MiB`（483,872 MiB）、`RD=0 got=8192 GPT=1`；
+    `DiskClass`/`IOCTL` 探针确认 `W=1`、`Attr=0 off=0 ro=0`、
+    `Geom bps=4096 media=12`、`Layout style=1(GPT) parts=18`、
+    `San=1`（OnlineAll）；`diskpart` 显示
+    `Disk 0 Online 472 GB 952 MB`、`LENOVO MOJITO UFS WIN SCSI Disk Device`、
+    `Type : UFS`、`Status : Online`。
+- **ufs20 的副作用（已处理）**：helper 的 ProbeDiskExtra 调用了
+  `IOCTL_DISK_UPDATE_PROPERTIES` 与 `diskpart`，之后主 GPT 头的
+  `partition_entry_lba` 从 `2` 变成 `5`（分区项仍在 LBA2，头 CRC 自洽），
+  导致 EDL `w sunuefi_esp` 按 LBA5 找不到分区。已用恢复后的 `entry_lba=2`
+  主头（重算 CRC）经 `edl.sh ws 1` 写回并 `printgpt` 验证分区正常；
+  ufs21 helper 已去掉 ProbeDiskExtra，避免再次触发。
+- **ufs21（Setup DiskInfo 取证）**：helper 读取完整 `setupact.log`，提取
+  `DiskInfo:` / `GatherDiskInfo` / `setuperr.log` 显示。实机日志：
+  - `GatherDiskInfo_ThreadFunc: Querying/Finished gathering disk information`
+  - `DiskInfo:===== Disk number [0] =====`
+  - `Friendly name: [LENOVO MOJITO UFS WIN SCSI Disk Device]`
+  - `Disk ID guid [{566EA95A-6BFA-3BCB-B63E-C63C149010C0}]`
+  - `Size (bytes) [507376566272 / 0x7622000000]`
+  - `Sector size (bytes) [4096]`
+  - `Disk bus type: [UFS]`
+  - `Partition style: GPT`
+  - `20 region(s), 18 partition(s), 18 toplevel partition(s)`
+  - `Callback_GatherDiskInfo: Exit`
+  结论：Setup 确实拿到了完整 Disk 0 信息；磁盘页没有可选项是因为整盘
+  只剩 953 MiB 未分配、没有可安装区域（18 个分区全是 Android/Fedora
+  分区类型），而非 UFS/驱动问题。
+- **镜像指纹**：ufs19 ESP `05d4c9c2c6ec3c6a9fb443f9f22f1dabccf5c6016f90874013c72ee4584fb248`；
+  ufs20 ESP `1ac194b73254266df6f36e00528efd0da5c9aa6f747298367ed35fab111ad103`；
+  ufs21 ESP `04c797b1462017a2fd1964fc5375fb55987844a42c7e99cf79bb71a55839d78e`
+  （均只刷 `sunuefi_esp`，`boot_a` 保持 acpi178）。

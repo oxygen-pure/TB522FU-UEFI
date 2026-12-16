@@ -100,10 +100,20 @@ acpi178 增加 `PianoOwnedSmmuRetainForExit` 的 UFS SMMU identity 修复
 
 acpi179 在 acpi178 基础上叠加 `woa-disable-uefi-touch.patch`（SimpleInit
 直接启动 EFI/UKI 时 UEFI 触摸服务不退出导致 GPI 泄漏、破坏 Fedora 触摸；
-详见 `stages/woa-acpi179-touch-gpi-handoff.md`）：FD
+**历史过渡**，副作用是 UEFI 菜单无触摸；详见
+`stages/woa-acpi179-touch-gpi-handoff.md`）：FD
 `ba8d73dacaa77737e87bd99a631394c42f49b2d2f2508117dce7fdd5cad4cc3c`，
 合体镜像（seq=179,target=1）
 `81a5d5003a00e05bdea56ca1598d3d5a7f4a34fc7a26cbe65b3a5d5290e99a37`。
+
+acpi180 恢复 UEFI 触摸并在 ExitBootServices 通知里用纯 MMIO 清理 GPI
+（不释放 DMA/SMMU，留给 OS）：在 **acpi178 产品树**（不要叠加 acpi179 的
+禁用补丁）上应用 `repro/uefi/patches/woa-touch-ebs-release.patch`，
+详见 `stages/woa-acpi180-touch-ebs-release.md`。实机验证 UEFI 菜单触摸与
+Fedora 触摸均正常；FD
+`348ec0ce1afd49f7c55390673bf95762db40336232e35cbd5c7a7cae8e1bd6f7`，
+合体镜像（seq=180,target=1）
+`20c2977148b4120541bbd30a80913f74ad85b3241309220966b43ee59d9351c2`。
 
 说明：
 

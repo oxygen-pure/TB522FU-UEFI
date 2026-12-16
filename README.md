@@ -39,7 +39,7 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 | Linux 启动 | ✅ | ESP UKI direct entry，Fedora 45 + KDE；16 GB 标称 / 约 13 GiB 可用；冷启动约 10.6 s |
 | 根文件系统 | ✅ | btrfs 单分区（`/dev/sda17`，`subvol=root`，原 128G；2026-12-16 WOA 准备缩至 48G 并留出 80 GiB 未分配）；旧 32G+96G 两设备方案已取代；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
 | 双启动 | ✅ | kit 请求页 target=1（默认 UEFI）；清零则默认 Android；`boot_a` 写入只走 EDL |
-| Windows/WinPE（WOA） | ⚠️ | 独立实验线：WinPE 已完整启动到 **Windows Setup 语言选择界面**（acpi175，2026-12-15）；**Setup 界面触屏已可点击**（NT36536E 驱动 + 固件重下载 + IOCTL→SendInput relay，2026-12-15）；**UFS 磁盘识别已通**（ufs19–ufs21：Setup GatherDiskInfo 完整识别 Disk 0）；**acpi179 修复 UEFI 触摸 GPI 泄漏**（Fedora 触摸恢复）；Fedora root 已缩至 48G、留出 80 GiB 给 Windows，安装待继续；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md](repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md) |
+| Windows/WinPE（WOA） | ⚠️ | 独立实验线：WinPE 已完整启动到 **Windows Setup 语言选择界面**（acpi175，2026-12-15）；**Setup 界面触屏已可点击**（NT36536E 驱动 + 固件重下载 + IOCTL→SendInput relay，2026-12-15）；**UFS 磁盘识别已通**（ufs19–ufs21：Setup GatherDiskInfo 完整识别 Disk 0）；**acpi180 修复 UEFI 触摸 GPI 交接**（UEFI 菜单触摸与 Fedora 触摸均正常，2026-12-16 验证）；Fedora root 已缩至 48G、留出 80 GiB 给 Windows，安装待继续；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/uefi/stages/woa-acpi180-touch-ebs-release.md](repro/uefi/stages/woa-acpi180-touch-ebs-release.md) |
 | GPU | ✅ | Adreno 830，freedreno/KWin |
 | Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
 | 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |
@@ -121,19 +121,21 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 2026-12-14 起在同一条合体 BOOT 固件上推进 Windows/WinPE，与 Linux 线并行、
 互不改动（两线在远程仓库中同等对待：固件侧源码、补丁、复现步骤与指纹均入仓）。
 
-**当前状态（2026-12-15）**：Windows ARM64 WinPE 已从同一合体 BOOT 固件
+**当前状态（2026-12-16）**：Windows ARM64 WinPE 已从同一合体 BOOT 固件
 **完整启动到 Windows Setup 语言选择界面**（语言/时区/键盘选择窗口）：
 Windows 徽标 + 旋转转圈正常走完，WinPE 用户态进入安装程序 GUI；并且
 **Setup 语言界面已可用触屏点击**（NT36536E 位操作 SPI 驱动、启动时/UEFI
 固件下载与 WDT 自动重下载、IOCTL 导出触点、用户态 `SendInput` relay）。
-关键修复证据链：ExitBootServices、winload 内核页表切换、ntoskrnl 入口
-`0xF7...87BA0` 执行、**AMU 寄存器读取绕过**（`0x48C0F4`/`0x49E7A0`，Gunyah
-下读 `amcntenset0_el0` 会未定义异常）、虚拟定时器 PPI 27 由内核处理、
-**固件 SetVirtualAddressMap 转发**（acpi175：复制 VirtualMap 到低地址缓冲 +
-切固件页表/驱动栈调用 `RuntimeDxe`，让 `VariableRuntimeDxe` 等 runtime 驱动
-完成 `VirtualAddressChange` 与指针转换，解决此前 0x1E 的
-`mVariableModuleGlobal` 物理指针访问违例）。触摸已在 WinPE Setup 打通；
-遗留：键盘、UFS 存储识别、系统安装与正式 Windows 驱动适配。
+UFS 存储链路已打通：自研 Storport miniport `mojito_ufs`（passive init +
+acpi178 SMMU identity）让 Windows Setup `GatherDiskInfo` 完整识别 Disk 0
+（`LENOVO MOJITO UFS WIN`，4Kn，18 分区）；Fedora root 已缩至 48 GiB，
+留出 80 GiB 未分配空间给 Windows（安装待继续）。WOA 固件下的触摸交接由
+acpi180 解决：保留 UEFI 菜单触摸，并在 ExitBootServices 通知中以纯 MMIO
+释放 GPI，Fedora 触摸正常。关键修复证据链：ExitBootServices、winload
+内核页表切换、ntoskrnl 入口 `0xF7...87BA0` 执行、**AMU 寄存器读取绕过**
+（`0x48C0F4`/`0x49E7A0`，Gunyah 下读 `amcntenset0_el0` 会未定义异常）、
+虚拟定时器 PPI 27 由内核处理、**固件 SetVirtualAddressMap 转发**（acpi175）。
+遗留：键盘、Windows 安装与正式 Windows 驱动适配。
 
 - 阶段记录与全部调试结论：[docs/WOA-进展.md](docs/WOA-进展.md)
 - **acpi175 可复现阶段**（FD `eb2d24c5…`，合体镜像 `4778ac3e…`，已用源码

@@ -5,7 +5,7 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
-## 当前状态（2026-12-16 中午）
+## 当前状态（2026-12-16 下午）
 
 **已完成里程碑**
 
@@ -26,12 +26,19 @@
   （UFS / GPT / 507,376,566,272 B / 4Kn / 18 分区 / 20 region）。详见
   [`repro/woa/ufs-winpe/README.md`](../repro/woa/ufs-winpe/README.md)。
 
-- **acpi179：修复 WOA 固件下 Fedora 触摸失效**：UEFI ProductCore 的触摸
-  服务在 SimpleInit 直接启动 EFI/UKI 时未被 retire，留下 GPI instance 1
-  的 ch0/ch1/event allocated，Linux `gpi` EV ALLOCATE 超时 → SPI 无 DMA →
-  `nt36536` 无法识别；acpi179 禁用 UEFI 触摸启动（GPI 保持干净），Fedora
-  触摸恢复正常。详见
+- **acpi179（历史过渡）：修复 WOA 固件下 Fedora 触摸失效**：UEFI ProductCore
+  的触摸服务在 SimpleInit 直接启动 EFI/UKI 时未被 retire，留下 GPI
+  instance 1 的 ch0/ch1/event allocated，Linux `gpi` EV ALLOCATE 超时 →
+  SPI 无 DMA → `nt36536` 无法识别；acpi179 禁用 UEFI 触摸启动（GPI 保持
+  干净），Fedora 触摸恢复正常，但副作用是 UEFI 菜单无触摸。详见
   [`repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md`](../repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md)。
+- **acpi180（当前，已验证）：恢复 UEFI 触摸并在 EBS 清理 GPI**：在 acpi178
+  基础上保留 `PianoTouchStart`，并在触摸服务注册 ExitBootServices 通知
+  （`TouchExitFence`）；EBS 时以纯 MMIO 停止/重置/释放 GPI instance 1 的
+  ch0/ch1/event 并恢复 SE/GPI 寄存器（不调用 boot services、不释放 DMA/
+  SMMU，留给 OS）。实测 UEFI SimpleInit 菜单触摸正常，启动 Fedora 后触摸
+  也正常。详见
+  [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](../repro/uefi/stages/woa-acpi180-touch-ebs-release.md)。
 - **安装空间已划出**：Fedora btrfs root 在线缩到 48 GiB，GPT `sunuefi_root`
   从 128 GiB 缩到 48 GiB（主/备分区表 CRC 校验通过），在 `sunuefi_root`
   与 `sunuefi_esp` 之间留出 **80.0 GiB** 未分配空间；Android `userdata`
@@ -51,7 +58,8 @@
 | WinPE / Windows Setup GUI | ✅ 已通 |
 | WinPE 触屏输入 | ✅ 已通 |
 | WinPE 识别内部 UFS / 磁盘 | ✅ 已通（ufs19–ufs21；Setup DiskInfo 确认 Disk 0） |
-| Fedora 触摸（WOA 固件下） | ✅ 已通（acpi179 修复 UEFI GPI 泄漏） |
+| Fedora 触摸（WOA 固件下） | ✅ 已通（acpi180：保留 UEFI 触摸 + EBS GPI 释放） |
+| UEFI 菜单触摸（WOA 固件） | ✅ 已通（acpi180 恢复） |
 | Windows 安装空间 | ✅ 已划出 80 GiB（sunuefi_root 缩到 48 GiB） |
 | 把 Windows 装到 UFS 分区 | ⬜ 下一步 |
 | 首次启动 Windows 到桌面 | ⬜ 待做 |
@@ -1108,7 +1116,7 @@ acpi177 指纹：
   （均只刷 `sunuefi_esp`，`boot_a` 保持 acpi178）。
 
 
-## 2026-12-16 下午：Fedora 触摸回归根因与 acpi179 修复；划出 Windows 80 GiB
+## 2026-12-16 下午：Fedora 触摸回归根因与 acpi179 → acpi180；划出 Windows 80 GiB
 
 ### 1. Fedora 触摸失效（WOA 固件副作用，已修）
 
@@ -1130,11 +1138,12 @@ acpi177 指纹：
   （`fw_ver=0x14`、`PID=60B1`），触摸恢复；acpi179 启动后 GPI.instance1
   为 Linux 正常占用（ch0 `0x1020001a`、ch1 `0x10200112` state=2 started，
   ev `0x10110012` state=1），`nt36536` IRQ 正常增长。
-- 修复：`ProductCore/PianoProductCore.c` 不启动 UEFI 触摸
-  （`TouchStart=EFI_NOT_FOUND; TouchStarted=FALSE;`，owner ledger 按
+- 历史修复（acpi179，过渡）：`ProductCore/PianoProductCore.c` 不启动 UEFI
+  触摸（`TouchStart=EFI_NOT_FOUND; TouchStarted=FALSE;`，owner ledger 按
   absent 分支处理），补丁
   `repro/uefi/patches/woa-disable-uefi-touch.patch`；副作用为 SimpleInit
   菜单改为音量键/电源键导航，WinPE 触摸由独立 Windows 驱动不受影响。
+  该副作用已由下方 acpi180 解除。
 - 指纹：acpi179 FD `ba8d73dacaa77737e87bd99a631394c42f49b2d2f2508117dce7fdd5cad4cc3c`；
   合体 BOOT（seq=179,target=1）
   `81a5d5003a00e05bdea56ca1598d3d5a7f4a34fc7a26cbe65b3a5d5290e99a37`；
@@ -1151,3 +1160,29 @@ acpi177 指纹：
   **80.0 GiB**；重新计算主/备 partition entries CRC 与 header CRC；
 - 工具 `tools/mojito_gpt_shrink.py`，实测 `df /` 48G、`/sys/block/sda/sda17/size`
   = `12582912` 扇区；Android `userdata` 未动。
+
+### 3. acpi180：恢复 UEFI 触摸并在 ExitBootServices 清理 GPI（2026-12-16 下午，已验证）
+
+- 背景：acpi179 禁用 UEFI 触摸后 SimpleInit 菜单变成纯按键，用户一度停在
+  UEFI 界面。acpi180 改为保留 UEFI 触摸，并在 EBS 通知中处理 GPI 交接。
+- 实现（补丁 `repro/uefi/patches/woa-touch-ebs-release.patch`，在 acpi178
+  产品树上叠加，**不应用** acpi179 的禁用补丁）：
+  - `ProductCore/PianoTouchStart`：创建 `gEfiEventExitBootServicesGuid`
+    的 TPL_NOTIFY 事件（`TouchExitFence`）；
+  - `TouchExitFence`：若 `mSpi` 仍有 Open/allocated/started/saved 状态，
+    调用 `PianoGeniSpiGpiShutdown()`，并清 `mSvc.Started/Unavailable`；
+  - `PianoGeniSpiGpiShutdown()`（`PianoGeniSpiGpi.c/.h`）：纯 MMIO 停止
+    已启动通道（opcode 2 state 3）、停 SE4、对 ch0/ch1/event 发
+    reset(9)+dealloc(10)、逆序恢复 `SeSaved[]`/`Saved[]` 寄存器；不调用
+    boot services、不 `PianoDmaFree`、不 `PianoOwnedSmmuClose`（DMA 缓冲
+    和 SMMU 路由留给 OS）。
+- 实机结果：写入 `boot_a`（EDL LUN4）回读校验通过；reset 回 UEFI 菜单
+  **触摸正常**；从 SimpleInit 启动 Fedora（直接 EFI/UKI 路径）后
+  **触摸也正常**，不再出现 `gpi ... EV ALLOCATE completion timeout`（用户
+  已确认）。
+- 指纹：acpi180 FD
+  `348ec0ce1afd49f7c55390673bf95762db40336232e35cbd5c7a7cae8e1bd6f7`；
+  合体 BOOT（seq=180,target=1）
+  `20c2977148b4120541bbd30a80913f74ad85b3241309220966b43ee59d9351c2`；
+  `sunuefi_esp` 仍为 ufs21 ESP `04c797b1…` 不改。完整步骤见
+  [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](../repro/uefi/stages/woa-acpi180-touch-ebs-release.md)。

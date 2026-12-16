@@ -1,8 +1,15 @@
 # WOA 阶段存档：acpi179 —— UEFI 触摸 GPI 占用导致 Fedora 触摸失效与修复
 
 日期：2026-12-16
-状态：**已验证** —— acpi179 固件启动 Fedora 后 `nt36536` 正常 probe、
-下载固件并响应触控（用户实机确认），不再出现 GPI `EV ALLOCATE` 超时。
+状态：**已验证（历史过渡修复）** —— acpi179 固件启动 Fedora 后 `nt36536`
+正常 probe、下载固件并响应触控（用户实机确认），不再出现 GPI
+`EV ALLOCATE` 超时。
+
+> 后续：acpi179 通过禁用 UEFI 触摸解决泄漏，导致 SimpleInit 菜单只能按键
+> 操作；**acpi180** 已恢复 UEFI 触摸并在 ExitBootServices 通知中做纯 MMIO
+> 的 GPI 清理，UEFI 菜单触摸与 Fedora 触摸均已实机验证正常。当前应使用
+> acpi180，见
+> [`woa-acpi180-touch-ebs-release.md`](woa-acpi180-touch-ebs-release.md)。
 
 ## 现象（acpi175–acpi178）
 
@@ -105,9 +112,11 @@ Owner ledger 里有 `AbsentOwnerMask` 分支，`TouchStarted=FALSE` 时把
 `PIANO_OWNER_TOUCH|PIANO_OWNER_GPI` 记为 absent，初始化/retire 均合法；
 `mSpi.Open` 保持 false，不再触碰 GPI/SE4。
 
-副作用：UEFI SimpleInit 启动菜单不再支持触摸点击，用音量 +/- 与电源键
-导航即可（ProductSplash 提示一致）；WinPE 触摸由独立 Windows 驱动负责，
-不受影响。
+副作用（acpi179 当时；已由 acpi180 解除）：UEFI SimpleInit 启动菜单不再
+支持触摸点击，用音量 +/- 与电源键导航即可（ProductSplash 提示一致）；
+WinPE 触摸由独立 Windows 驱动负责，不受影响。acpi180 保留 UEFI 触摸并在
+EBS 通知里释放 GPI，见
+[`woa-acpi180-touch-ebs-release.md`](woa-acpi180-touch-ebs-release.md)。
 
 补丁保存为 `repro/uefi/patches/woa-disable-uefi-touch.patch`，在
 `mojito_product_prepare.py` 生成产品包之后、`DeviceBuild.py` 之前应用：
@@ -153,8 +162,9 @@ cd "$MU/Platforms/Xiaomi/mojitoProductPkg"
      `nt36536_ts`（`gpi` 若被占用可不卸载；`gpi` 会在 SPI 重新 probe 时
      重新走 DMA 分配）；
    - 注意 `rmmod gpi` 可能因 refcount/busy 失败，不必强求。
-3. **永久修复**：用包含
-   `woa-disable-uefi-touch.patch` 的 acpi179（或以后保留 UEFI 触摸但
-   补上 SimpleInit 直接启动路径的 owner retire/停止回调）。
+3. **当前修复**：acpi180 = acpi178 产品树 + `woa-touch-ebs-release.patch`，
+   保留 UEFI 触摸并在 ExitBootServices 通知中做纯 MMIO 的 GPI 清理；
+   acpi179 的 `woa-disable-uefi-touch.patch` 仅作为历史过渡记录保留。详见
+   [`woa-acpi180-touch-ebs-release.md`](woa-acpi180-touch-ebs-release.md)。
 4. 不要将 Linux 正常工作后的 GPI `ch0/ch1 state=2` 误判为泄漏；泄漏时
    三者是 state=1 且 SPI 没有 DMA。

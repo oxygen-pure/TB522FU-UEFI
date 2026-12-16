@@ -1,0 +1,116 @@
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/MojitoTouchProbe.c
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/MojitoTouchProbe.c
+@@ -23,6 +23,7 @@
+ #include <Library/TimerLib.h>
+ #include <Library/FdtLib.h>
+ 
++#include <Guid/EventGroup.h>
+ #include <Protocol/EFIClock.h>
+ #include <Protocol/AbsolutePointer.h>
+ #include <Protocol/DevicePath.h>
+@@ -62,6 +63,8 @@
+ 
+ STATIC PIANO_SPI_GPI mSpi;
+ STATIC PIANO_OWNED_SMMU mSmmu;
++STATIC EFI_EVENT mTouchExitEvent;
++STATIC VOID EFIAPI TouchExitFence(EFI_EVENT Event, VOID *Context);
+ STATIC UINT8 mTx[2048];
+ STATIC UINT8 mRx[2048];
+ STATIC UINT32 mSeHz;
+@@ -1228,6 +1231,16 @@
+   if (mSvc.Frequency < 1000000ULL || Start == End) {
+     return EFI_UNSUPPORTED;
+   }
++  if (mTouchExitEvent == NULL) {
++    EFI_STATUS EventStatus = gBS->CreateEventEx(
++      EVT_NOTIFY_SIGNAL, TPL_NOTIFY, TouchExitFence, NULL,
++      &gEfiEventExitBootServicesGuid, &mTouchExitEvent);
++    if (EFI_ERROR(EventStatus) || mTouchExitEvent == NULL) {
++      mTouchExitEvent = NULL;
++      DEBUG((DEBUG_WARN, "MOJITO_TOUCH_START ebs_event status=%r\n", EventStatus));
++      return EFI_ERROR(EventStatus) ? EventStatus : EFI_DEVICE_ERROR;
++    }
++  }
+   mSvc.Started = TRUE;
+   mSvc.Step = 1;
+   DEBUG((DEBUG_WARN, "MOJITO_TOUCH_START armed fdt=%p\n", Fdt));
+@@ -1242,6 +1255,21 @@
+     mSvc.Published, mSvc.Unavailable));
+ }
+ 
++STATIC VOID EFIAPI TouchExitFence(EFI_EVENT Event, VOID *Context) {
++  (VOID)Event;
++  (VOID)Context;
++  // SimpleInit may start an EFI/UKI directly without owner retirement. Release
++  // the GPI hardware here (MMIO only) so Linux qup/gpi can allocate channels.
++  if (mSpi.Started && (mSpi.Open || mSpi.ChannelAllocated[0] ||
++      mSpi.ChannelAllocated[1] || mSpi.EventAllocated ||
++      mSpi.ChannelStarted[0] || mSpi.ChannelStarted[1] ||
++      mSpi.SavedCount || mSpi.SeSavedCount)) {
++    PianoGeniSpiGpiShutdown(&mSpi);
++  }
++  mSvc.Started = FALSE;
++  mSvc.Unavailable = TRUE;
++}
++
+ EFI_STATUS PianoTouchStop(IN VOID *Context, OUT PIANO_PRODUCT_INPUT_RETIRE_REPORT *Report) {
+   (VOID)Context;
+   if (Report == NULL) {
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoGeniSpiGpi.c
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoGeniSpiGpi.c
+@@ -535,3 +535,46 @@
+     S->Transfers,S->Failures,S->Events));
+   return S->CloseStatus=EFI_SUCCESS;
+ }
++
++VOID PianoGeniSpiGpiShutdown(PIANO_SPI_GPI *S) {
++  if(!S || !S->Started)return;
++  // MMIO only: this runs from ExitBootServices after SimpleInit's direct EFI
++  // boot bypassed owner retirement. Leave DMA buffers and SMMU state alone;
++  // the OS reclaims memory and programs its own IOMMU domains.
++  for(UINT32 K=0;K<2;++K)if(S->ChannelStarted[K]) {
++    (VOID)Command(S,K,2,3);
++    S->ChannelStarted[K]=FALSE;
++  }
++  if(S->SerialChanged) {
++    for(UINT32 Phase=0;Phase<3;++Phase) {
++      UINT32 Active=MmioRead32(SE_BASE+0x40);
++      if(!(Active&SE_ACTIVE))break;
++      if((Active&BIT12)||Phase==2)break;
++      MmioWrite32(SE_BASE+0x604,Phase?BIT1:BIT2);MemoryFence();
++      UINT64 Deadline=NowUs(S)+COMMAND_TIMEOUT_US;
++      while((MmioRead32(SE_BASE+0x40)&BIT0)&&NowUs(S)<Deadline)CpuPause();
++    }
++  }
++  for(UINT32 K=0;K<2;++K)if(S->ChannelAllocated[K]) {
++    if(Command(S,K,9,1)==EFI_SUCCESS)(VOID)Command(S,K,10,0);
++    S->ChannelAllocated[K]=FALSE;
++  }
++  if(S->EventAllocated) {
++    if(Command(S,2,9,1)==EFI_SUCCESS)(VOID)Command(S,2,10,0);
++    S->EventAllocated=FALSE;
++  }
++  while(S->SeSavedCount) {
++    UINT32 I=S->SeSavedCount-1;
++    MmioWrite32(SE_BASE+S->SeSaved[I].Offset,S->SeSaved[I].Value);MemoryFence();
++    --S->SeSavedCount;
++  }
++  S->SerialChanged=FALSE;
++  while(S->SavedCount) {
++    UINT32 I=S->SavedCount-1;
++    Write(S,S->Saved[I].Offset,S->Saved[I].Value);
++    --S->SavedCount;
++  }
++  S->Open=FALSE;
++  S->Started=FALSE;
++  S->Status=EFI_SUCCESS;
++}
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoGeniSpiGpi.h
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoGeniSpiGpi.h
+@@ -29,3 +29,6 @@
+ EFI_STATUS PianoGeniSpiGpiTransfer(PIANO_SPI_GPI *Spi,CONST UINT8 *Tx,UINT8 *Rx,UINTN Bytes,UINT32 TimeoutUs);
+ // A failed stop keeps the domain, buffers and clocks reachable by the caller.
+ EFI_STATUS PianoGeniSpiGpiClose(PIANO_SPI_GPI *Spi);
++// ExitBootServices fence: release GPI channels/event and restore SE/GPI
++// configuration with MMIO only; no boot services, DMA free, or SMMU teardown.
++VOID PianoGeniSpiGpiShutdown(PIANO_SPI_GPI *Spi);

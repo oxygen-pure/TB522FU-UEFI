@@ -1,8 +1,9 @@
 # WinPE 内部 UFS 存储驱动与 Windows 离线安装（2026-12-16，已到 Windows 桌面 + 触屏可用）
 
 **状态：Windows 11 Pro 26200 ARM64 已离线安装到 UFS LUN0 并启动到
-Windows 11 桌面，HID 多点触控可用**（2026-12-16 晚，**ufs28 + acpi182**）。
-WinPE 下 `mojito_ufs`（Storport miniport，ufs19 驱动不变）使
+Windows 11 桌面，HID 多点触控与音量按键可用**（2026-12-16 晚，当前
+**acpi183 + 维护型 helper**；ufs28 + acpi182 完成桌面/触屏）。WinPE 下
+`mojito_ufs`（Storport miniport，ufs19 驱动不变）使
 `\\.\PhysicalDrive0` 在线可读写；**ufs28** helper 在 ufs27 流程上预注入
 KMDF/VHF 触摸驱动（`mojito_touch`，`ACPI\MJT3653`）、证书、修正的
 `unattend.xml`（本地管理员 `mojito`/密码 `mojito` + AutoLogon，去掉
@@ -15,8 +16,51 @@ Manager 首次启动自动登录到桌面。历史 ufs27 已到 Windows 登录�
 本目录记录驱动/offline 安装的实测结论、诊断工具与当前源码快照；完整进度与
 时间线见 [`docs/WOA-进展.md`](../../../docs/WOA-进展.md)、
 [`repro/uefi/stages/woa-windows-offline-install.md`](../../uefi/stages/woa-windows-offline-install.md)、
+[`repro/uefi/stages/woa-acpi183-keys-hid.md`](../../uefi/stages/woa-acpi183-keys-hid.md)、
 [`repro/uefi/stages/woa-acpi182-touch-hid.md`](../../uefi/stages/woa-acpi182-touch-hid.md)
 和 [`repro/uefi/stages/woa-acpi178-smmu-identity.md`](../../uefi/stages/woa-acpi178-smmu-identity.md)。
+
+## 2026-12-16 晚更新（二）：维护型 helper `maint keys` + acpi183
+
+- **目的**：桌面可用后，后续驱动迭代不再清空重装 Windows 21 号分区。
+  同一 `mjt_init.c` 支持 `-DMJT_MAINT=1` 编译出维护版 helper。
+- **固件 acpi183**：DSDT 新增 `KEY0`（`_HID="MJT4B59"`）；FD
+  `18c2127b69e232d947102da8fe5a0f8c6f478b0d5527896ae5d1768be3dc123c`；
+  合体 BOOT（seq=183,target=1）
+  `287e966a324fdbefe5f5bd685670027168fd0d81f830d146d7f04310f9dc4f3e`
+  （target=0 `b0b87735…`）。
+- **按键驱动**：`mojito_keys`（KMDF 1.33 + VHF，`ACPI\MJT4B59`）只读
+  SPMI arbiter v7 observer（PMK8550 PON PPID 0x013 + PM8550 GPIO6 PPID
+  0x18D），20 ms 去抖轮询，VHF 报 System Control/Consumer；默认
+  `PowerEnable=0` 只报音量键。源码/构建见
+  [`../keys-hid/README.md`](../keys-hid/README.md)。
+- **维护 helper 流程（`OfflineMaint`）**：`diskpart` 只分配盘符
+  （21→W、18→S，**不 format/不 dism apply**）→ 复制 `mojito_keys.{inf,cat,sys}`
+  与 `mjt.crt` 到 `W:\Windows\System32\drivers\mojito_keys\` 及根目录
+  `.sys` → `dism /Image:W:\ /Add-Driver /...\mojito_keys.inf /ForceUnsigned`
+  → 离线证书 → 备份/删除 WinPE BCD、`bcdboot W:\Windows /s S: /f UEFI`
+  重建 Windows BCD、设 `testsigning`/`nointegritychecks`/`hypervisorlaunchtype
+  off`/`recoveryenabled no`、写 `TreatAsSystem=1` → 必要时恢复 GPT 快照 →
+  `mjt maint keys OK (reboot in 15s)` 自动重启。失败弹框显示
+  `snap/dp/copy/dism/sys/sw/cert/bcd*` 与日志。
+- **构建**：
+  `EXTRA_CFLAGS="-DMJT_MAINT=1" bash src/build_helper.sh /path/mjt_maint_keys.exe`；
+  WIM 基线 `boot_winpe_touch_ufs28.wim` 替换 `/Windows/System32/mjt_init.exe`
+  并新增 `/Windows/System32/drivers/mojito_keys/{inf,cat,sys,mjt.crt}`；
+  再原位替换 ESP `/sources/boot.wim`。
+- **指纹**：`mjt_maint_keys.exe`
+  `d339ee7d45856cbeff562dcac9c63072e1cf088e124f5d89e15719e5d5149081`
+  （66,048 B）、`boot_winpe_maint_keys.wim`
+  `e0d92643c07c4edb2a7fbffa419cbdc0aa4709b949b77e107f2c9177e6b71a00`
+  （654,291,701 B）、`esp_maint_keys.img`
+  `900ea36d0feeb4b86d48329cca7c5997aeca847094de3e778b51d77c3661311e`
+  （1 GiB）；`mojito_keys.sys` `e876572c…`、`.inf` `2dabc58d…`、`.cat`
+  `54d9d4f2…`。
+- **实机**：EDL 写 acpi183 boot_a + `esp_maint_keys.img` 回读一致；维护
+  helper 更新已安装 Windows（未清空 21 号分区）并重建 BCD；用户确认
+  **音量加/减键有反应**。当前无音频驱动/端点，音量滑块不随动、系统静音；
+  电源键默认不上报。完整步骤/排错见
+  [`repro/uefi/stages/woa-acpi183-keys-hid.md`](../../uefi/stages/woa-acpi183-keys-hid.md)。
 
 ## 2026-12-16 晚更新：ufs28 + acpi182 —— 到 Windows 桌面，触摸 HID 可用
 
@@ -197,12 +241,14 @@ relay 触屏），流程（诊断段为历史中间版本，最终安装见下�
   Notification`、`RtlCreateRegistryKey/RtlWriteRegistryValue/DbgPrintEx`。
 - `make_cat.py`：自签 catalog 生成（与 touch 里程碑同一套自签测试证书，
   私钥不入库）。
-- `mjt_init.c`：**当前 ufs28 helper 源码快照**（sha256 `c2a8f8c1…`）：在
-  ufs27 干净重装流程上增加触摸驱动离线注入（copy + `dism /Add-Driver`）、
-  新 `unattend.xml`（`mojito`/`mojito` + AutoLogon，移除 `Skip*`）与
-  `SetupComplete.cmd`；保留早期 UFS/Setup 诊断、ufs23/ufs26 日志诊断、
-  ufs24/ufs25 BCD/TreatAsSystem 逻辑；内嵌公开测试证书 `g_cert[]`（私钥
-  不入库）。`setupcomplete.cmd` 为其写入已安装 Windows 的脚本快照。
+- `mjt_init.c`：**当前 helper 源码快照**（sha256 `20fcd2ec…`）：含 ufs28
+  干净重装流程（ufs27 + 触摸驱动离线注入 + 新 `unattend.xml`
+  `mojito`/`mojito` + AutoLogon + `SetupComplete.cmd`）与
+  `#ifdef MJT_MAINT` 的维护模式 `OfflineMaint()`（不 format，只更新已安装
+  Windows 的驱动/证书/BCD，当前用于 `mjt_maint_keys.exe`）；保留早期
+  UFS/Setup 诊断、ufs23/ufs26 日志诊断、ufs24/ufs25 BCD/TreatAsSystem
+  逻辑；内嵌公开测试证书 `g_cert[]`（私钥不入库）。`setupcomplete.cmd`
+  为写入已安装 Windows 的脚本快照。
 - `loadcfg.c`：helper 的 `_load_config_used` 最小定义（`/include:g_anchor` 之外
   链接所需）。
 - `build_helper.sh`：用 `clang-19`/`lld-link` + SDK/WDK 头/库重建
@@ -285,22 +331,30 @@ EOF
 | ufs28 `mjt_init.exe` | `54155a5c960e0925528dd448195a9a7b74c4f1430b3220494e723f47292301cc` |
 | ufs28 `boot_winpe_touch_ufs28.wim` | `c9a17c66db534e050c3f388449817a9705ad1eeed5cc88b1a244e94875886bfb` |
 | ufs28 `esp_touch_ufs28.img` | `23d1c3fa7d86f311848f3a5e3739d6b86e1bb0b3ecdc335699ee094a78de4a4d` |
+| acpi183 FD | `18c2127b69e232d947102da8fe5a0f8c6f478b0d5527896ae5d1768be3dc123c` |
+| acpi183 合体 BOOT（seq=183,target=1） | `287e966a324fdbefe5f5bd685670027168fd0d81f830d146d7f04310f9dc4f3e` |
+| `mjt_maint_keys.exe`（maint keys helper） | `d339ee7d45856cbeff562dcac9c63072e1cf088e124f5d89e15719e5d5149081` |
+| `boot_winpe_maint_keys.wim` | `e0d92643c07c4edb2a7fbffa419cbdc0aa4709b949b77e107f2c9177e6b71a00` |
+| `esp_maint_keys.img` | `900ea36d0feeb4b86d48329cca7c5997aeca847094de3e778b51d77c3661311e` |
 | ufs27 `boot_winpe_touch_ufs27.wim`（650,997,103 B） | `ae9f4d4c651dab7f8ec8a29aabbfee266a7adbee2cd37d5ebd60bfd24379e93a` |
 | `install.esd`（Windows 11 Pro 26200.6584 ARM64） | `842061048e58c8a9ce6706ae4e4126baa345084ad0958e6f0a9035346edd7b23` |
 | `win_install.img`（3 GiB 4Kn NTFS，含 install.esd） | `c78f053306d83583195e1d14e19c7eda9e1b8501ffa4b973ec434f1a9cb4062c` |
 
 注：ufs10/ufs11 等中间镜像与日志在作者机 `private/woa/`（不入库）；
 hash 为当时刷入 `sunuefi_esp` 的镜像值。当前驱动源码快照对应 ufs19
-`mojito_ufs.c`，helper 源码快照对应 **ufs28** `mjt_init.c`
-（源码 sha256 `c2a8f8c1…`；实机 exe sha256 `54155a5c…`；见上方 ufs28 小节）。
+`mojito_ufs.c`，helper 源码快照对应 **maint keys**（`20fcd2ec…`，含 ufs28
+重装与 `MJT_MAINT` 维护两种编译模式；ufs28 实机 exe `54155a5c…`，maint keys
+实机 exe `d339ee7d…`）。
 
 ## 下一步
 
-1. ~~Windows 首次登录/OOBE + 触摸 HID~~：已完成（ufs28 + acpi182 +
-   `repro/woa/touch-hid`，到桌面且触屏可用）。
-2. 正式 Windows 驱动：显示/GPU、亮度/背光、电源/音量按键、USB host、
-   Wi-Fi/蓝牙、电池/充电、音频、传感器/相机。
-3. 双启动默认项/启动菜单整理；保留恢复通道。
+1. ~~Windows 首次登录/OOBE + 触摸 HID~~：已完成（ufs28 + acpi182）。
+2. ~~音量按键 + 非破坏性维护 helper~~：已完成（acpi183 + maint keys；
+   音量键有响应，当前无音频端点）。
+3. 正式 Windows 驱动：音频（WCD9390 + 6× AW88461 + ADSP，有端点后音量
+   滑块才会动）、显示/GPU、亮度/背光、USB host、Wi-Fi/蓝牙、电池/充电、
+   传感器/相机。
+4. 双启动默认项/启动菜单整理；保留恢复通道。
 
 ## 2026-12-16 下午更新：ufs22–ufs27 —— Windows 11 Pro 离线安装到 UFS
 

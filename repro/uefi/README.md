@@ -137,6 +137,17 @@ Android `sys.boot_completed=1`、Windows 到登录界面均已实机验证。完
 步骤/GPT 工具/排错见
 [`stages/woa-android-spss-gpt-bit1.md`](stages/woa-android-spss-gpt-bit1.md)。
 
+acpi183 在 acpi182 产品树上增加 `KEY0` 按键 ACPI 节点：`_HID="MJT4B59"`
+（EISA 风格 7 字符 HID 后缀必须全十六进制），且无 `_CRS`（驱动直接映射
+SPMI arbiter）。配合 `repro/woa/keys-hid/` 的 KMDF/VHF 按键驱动与维护型
+WinPE helper（`MJT_MAINT=1`，不清空 Windows），实机音量加/减键有响应。
+FD `18c2127b69e232d947102da8fe5a0f8c6f478b0d5527896ae5d1768be3dc123c`；
+合体 BOOT（seq=183,target=0）
+`b0b87735058168b3e9800c8c16aa4b02261e03845a1fe282b009fd59e8b84a29`、
+（seq=183,target=1）
+`287e966a324fdbefe5f5bd685670027168fd0d81f830d146d7f04310f9dc4f3e`。
+详见 [`stages/woa-acpi183-keys-hid.md`](stages/woa-acpi183-keys-hid.md)。
+
 acpi182 在 acpi181 产品树上给 DSDT 增加 `TCH0` 触摸节点：
 `_HID="MJT3653"`，`_CRS` 声明 TLMM `0x0F130000/0x4000`（GPIO48-51）与
 `0x0F1A1000/0x2000`（GPIO161/162）。配合 `repro/woa/touch-hid/` 的

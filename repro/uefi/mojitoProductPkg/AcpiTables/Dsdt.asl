@@ -85,5 +85,13 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
             })
         }
 
+        Device (KEY0)
+        {
+            Name (_HID, "MJT4B59")
+            Name (_UID, 0)
+            Name (_S0W, 3)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+        }
+
     }
 }

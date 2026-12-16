@@ -2539,6 +2539,138 @@ static void OfflineInstall(void) {
   ShowInstallResult(allOk);
 }
 
+#ifdef MJT_MAINT
+static DWORD g_maintCopyOk, g_maintDismKeys;
+
+static void ShowMaintResult(int ok) {
+  g_len = 0;
+  g_buf[0] = 0;
+  App("mjt maint keys\n");
+  App("snap="); AppDec(g_snapOk);
+  App(" dp="); AppHex(g_dpExit);
+  App(" copy="); AppDec(g_maintCopyOk);
+  App("\ndism keys="); AppHex(g_maintDismKeys);
+  App(" sys="); AppHex(g_sysRegRc);
+  App(" sw="); AppHex(g_swRegRc);
+  App(" cert="); AppHex(g_certRootRc); App("/"); AppHex(g_certTpRc);
+  App("\nbcdbak="); AppDec(g_bcdBakOk);
+  App(" bcddel="); AppDec(g_bcdDel);
+  App(" bcdboot="); AppHex(g_bcdBootExit);
+  App(" bcdedit="); AppHex(g_bcdEditExit);
+  App("\nbcdpatch="); AppHex(g_bcdPatchRc);
+  App(" bcdsz="); AppDec(g_bcdSize);
+  App(" treat="); AppDec(g_bcdTreat);
+  App(" gptfix="); AppDec(g_gptRestoreState);
+  if (!ok) {
+    AppLogTail(L"X:\\dism_maint_keys.txt");
+    AppLogTail(L"X:\\bcdboot.log");
+    AppLogTail(L"X:\\bcdedit.log");
+  }
+  MessageBoxTimeoutA(0, g_buf,
+                     ok ? "mjt maint keys OK (reboot in 15s)" :
+                          "mjt maint keys FAILED (auto close 120s)",
+                     (ok ? 0x40 : 0x10) | 0x1000 | 0x10000, 0,
+                     ok ? 15000 : 120000);
+  if (ok) (void)RunProcessWait(L"X:\\Windows\\System32\\wpeutil.exe reboot", 10000UL);
+  for (;;) Sleep(1000);
+}
+
+static void OfflineMaint(void) {
+  static const char dpScript[] =
+    "select disk 0\r\n"
+    "select partition 21\r\n"
+    "assign letter=W\r\n"
+    "select partition 18\r\n"
+    "assign letter=S\r\n"
+    "exit\r\n";
+  static const char dismKeys[] =
+    "@echo off\r\n"
+    "X:\\Windows\\System32\\dism.exe /Image:W:\\ /Add-Driver /Driver:X:\\Windows\\System32\\drivers\\mojito_keys\\mojito_keys.inf /ForceUnsigned /LogPath:X:\\dism_maint_keys.log > X:\\dism_maint_keys.txt 2>&1\r\n"
+    "exit /b %errorlevel%\r\n";
+  static const char bcdScript[] =
+    "@echo off\r\n"
+    "X:\\Windows\\System32\\bcdboot.exe W:\\Windows /s S: /f UEFI > X:\\bcdboot.log 2>&1\r\n"
+    "exit /b %errorlevel%\r\n";
+  static const char bcdEditScript[] =
+    "@echo off\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} testsigning on >> X:\\bcdedit.log 2>&1\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} nointegritychecks on >> X:\\bcdedit.log 2>&1\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} hypervisorlaunchtype off >> X:\\bcdedit.log 2>&1\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} recoveryenabled no >> X:\\bcdedit.log 2>&1\r\n"
+    "exit /b 0\r\n";
+  wchar_t wdir[128], src[160], dst[160];
+  static const wchar_t *exts[] = { L"inf", L"cat", L"sys" };
+  DWORD i;
+  int allOk = 1;
+
+  g_snapOk = RawReadGpt(g_gptSnap, sizeof(g_gptSnap)) ? 1UL : 0UL;
+  WriteSimpleFile(L"X:\\mjt_maint_dp.txt", dpScript);
+  g_dpExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\Windows\\System32\\diskpart.exe /s X:\\mjt_maint_dp.txt > X:\\mjt_maint_dp.log 2>&1", 120000UL);
+  Sleep(3000);
+  if (!FileExistsW(L"W:\\Windows\\System32\\config\\SYSTEM") || !FileExistsW(L"S:\\")) {
+    GptRestoreIfNeeded();
+    ShowMaintResult(0);
+    return;
+  }
+
+  g_maintCopyOk = 0;
+  wdir[0] = L'W'; wdir[1] = L':'; wdir[2] = L'\\'; wdir[3] = 0;
+  WCat(wdir, L"Windows\\System32\\drivers\\mojito_keys", 128);
+  (void)CreateDirectoryW(wdir, 0);
+  for (i = 0; i < 3; i++) {
+    src[0] = L'X'; src[1] = L':'; src[2] = L'\\'; src[3] = 0;
+    WCat(src, L"Windows\\System32\\drivers\\mojito_keys\\mojito_keys.", 160);
+    WCat(src, exts[i], 160);
+    dst[0] = 0;
+    WCat(dst, wdir, 160);
+    WCat(dst, L"\\mojito_keys.", 160);
+    WCat(dst, exts[i], 160);
+    if (FileExistsW(src) && CopyFileW(src, dst, FALSE)) g_maintCopyOk++;
+  }
+  src[0] = L'X'; src[1] = L':'; src[2] = L'\\'; src[3] = 0;
+  WCat(src, L"Windows\\System32\\drivers\\mojito_keys\\mjt.crt", 160);
+  dst[0] = 0; WCat(dst, wdir, 160); WCat(dst, L"\\mjt.crt", 160);
+  if (FileExistsW(src) && CopyFileW(src, dst, FALSE)) g_maintCopyOk++;
+  if (CopyFileW(L"X:\\Windows\\System32\\drivers\\mojito_keys\\mojito_keys.sys",
+                L"W:\\Windows\\System32\\drivers\\mojito_keys.sys", FALSE)) g_maintCopyOk++;
+
+  WriteSimpleFile(L"X:\\mjt_maint_keys.cmd", dismKeys);
+  g_maintDismKeys = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\mjt_maint_keys.cmd", 300000UL);
+  g_sysRegRc = (DWORD)OfflineInstallService();
+  g_swRegRc = (DWORD)OfflineInstallCert();
+
+  g_bcdBakOk = CopyFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD",
+                         L"S:\\EFI\\Microsoft\\Boot\\bcd.winpe", TRUE) ? 1UL : 0UL;
+  g_bcdDel = DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD") ? 1UL : 0UL;
+  if (FileExistsW(L"S:\\EFI\\Microsoft\\Boot\\BCD")) g_bcdDel = 0;
+  DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG");
+  DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG1");
+  DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG2");
+  WriteSimpleFile(L"X:\\mjt_bcdboot.cmd", bcdScript);
+  g_bcdBootExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\mjt_bcdboot.cmd", 180000UL);
+  WriteSimpleFile(L"X:\\mjt_bcd.cmd", bcdEditScript);
+  g_bcdEditExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\mjt_bcd.cmd", 60000UL);
+  g_bcdSize = BcdFileSize(L"S:\\EFI\\Microsoft\\Boot\\BCD");
+  g_bcdTreat = (DWORD)FileContainsAscii(L"S:\\EFI\\Microsoft\\Boot\\BCD", "TreatAsSystem");
+  g_bcdPatchRc = 0;
+  if (!g_bcdTreat && g_bcdSize > 4096) {
+    g_bcdPatchRc = (DWORD)PatchTreatAsSystem();
+    DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG");
+    DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG1");
+    DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG2");
+    g_bcdSize = BcdFileSize(L"S:\\EFI\\Microsoft\\Boot\\BCD");
+    g_bcdTreat = (DWORD)FileContainsAscii(L"S:\\EFI\\Microsoft\\Boot\\BCD", "TreatAsSystem");
+  }
+
+  GptRestoreIfNeeded();
+  if (g_dpExit != 0 || !g_snapOk || g_maintCopyOk != 5 ||
+      g_maintDismKeys != 0 || g_swRegRc != 0 || g_certRootRc != 0 || g_certTpRc != 0 ||
+      g_bcdDel != 1 || g_bcdBootExit != 0 || g_bcdEditExit != 0 ||
+      g_bcdPatchRc != 0 || g_bcdSize <= 4096 || g_bcdTreat != 1) allOk = 0;
+  ShowMaintResult(allOk);
+}
+#endif
+
 void mainCRTStartup(void);
 void *volatile g_anchor = (void *)&mainCRTStartup;
 
@@ -2675,10 +2807,18 @@ void mainCRTStartup(void) {
                      0x40 | 0x40000 | 0x1000 | 0x10000, 0, 5000);
   g_len = 0;
   g_buf[0] = 0;
+#ifdef MJT_MAINT
+  App("mjt maint keys starting...\n");
+  App("copy keys -> dism add-driver -> bcdboot+TreatAsSystem\n");
+  MessageBoxTimeoutA(0, g_buf, "mjt maint start (auto close 5s)",
+                     0x40 | 0x40000 | 0x1000 | 0x10000, 0, 5000);
+  OfflineMaint();
+#else
   App("mjt ufs28 fresh install starting...\n");
   App("format W: -> dism apply -> driver/cert/BCD+TreatAsSystem\n");
   MessageBoxTimeoutA(0, g_buf, "mjt ufs28 start (auto close 5s)",
                      0x40 | 0x40000 | 0x1000 | 0x10000, 0, 5000);
   OfflineInstall();
+#endif
   for (;;) Sleep(1000);
 }

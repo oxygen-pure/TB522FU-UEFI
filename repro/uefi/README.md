@@ -91,6 +91,20 @@ acpi177 指纹（DSDT 加 UFS0）：FD
 实机 WinPE 能枚举到 `ACPI\MJT8750`，后续 `mojito_ufs` 驱动启动仍在定位
 （[`repro/woa/ufs-winpe/README.md`](../woa/ufs-winpe/README.md)）。
 
+acpi178 增加 `PianoOwnedSmmuRetainForExit` 的 UFS SMMU identity 修复
+（`repro/uefi/patches/woa-ufs-smmu-identity.patch`，
+`stages/woa-acpi178-smmu-identity.md`）：FD
+`a88c7c0480351d5391304c7532a3511bb53df606955b74535035a4fd73c715d2`，
+合体镜像（seq=178,target=1）
+`0224fea43ed5358fcf4bc20724c50f74ff0ced5f599f3ed42716b607387becce`。
+
+acpi179 在 acpi178 基础上叠加 `woa-disable-uefi-touch.patch`（SimpleInit
+直接启动 EFI/UKI 时 UEFI 触摸服务不退出导致 GPI 泄漏、破坏 Fedora 触摸；
+详见 `stages/woa-acpi179-touch-gpi-handoff.md`）：FD
+`ba8d73dacaa77737e87bd99a631394c42f49b2d2f2508117dce7fdd5cad4cc3c`，
+合体镜像（seq=179,target=1）
+`81a5d5003a00e05bdea56ca1598d3d5a7f4a34fc7a26cbe65b3a5d5290e99a37`。
+
 说明：
 
 - 两个补丁已在“先回退、再正向应用”的基线副本上验证 `patch -p1` 干净通过。

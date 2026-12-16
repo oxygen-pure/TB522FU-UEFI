@@ -1,0 +1,14 @@
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c
+@@ -772,7 +772,10 @@
+   // happens in the shared pump after the owner ledger below registers them
+   EFI_STATUS PogoStart=PianoPogoStart(Fdt);BOOLEAN PogoStarted=PogoStart==EFI_SUCCESS;
+   DEBUG((DEBUG_WARN,"PIANO_PRODUCT_POGO_START status=%r owner=%u\n",PogoStart,PogoStarted));
+-  EFI_STATUS TouchStart=PianoTouchStart(Fdt);BOOLEAN TouchStarted=TouchStart==EFI_SUCCESS;
++  // WOA/Linux handoff: keep GPI DMA untouched. The SimpleInit direct-EFI boot
++  // path does not retire the UEFI touch owner before starting an OS, which
++  // leaves GPI channels/event allocated and breaks Linux qup/gpi DMA.
++  EFI_STATUS TouchStart=EFI_NOT_FOUND;BOOLEAN TouchStarted=FALSE;
+   DEBUG((DEBUG_WARN,"PIANO_PRODUCT_TOUCH_START status=%r owner=%u\n",TouchStart,TouchStarted));
+   // Touch owns the GPI channels and closes their domain before USB and UFS.
+   PIANO_PRODUCT_OWNERS_CONFIG Config={.Revision=1,.Fdt=Fdt,.ExpectedOwnerMask=PIANO_OWNER_ALL_MASK,

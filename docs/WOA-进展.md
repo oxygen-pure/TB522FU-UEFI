@@ -26,17 +26,22 @@
   （UFS / GPT / 507,376,566,272 B / 4Kn / 18 分区 / 20 region）。详见
   [`repro/woa/ufs-winpe/README.md`](../repro/woa/ufs-winpe/README.md)。
 
-**当前卡点：没有可安装区域**
+- **acpi179：修复 WOA 固件下 Fedora 触摸失效**：UEFI ProductCore 的触摸
+  服务在 SimpleInit 直接启动 EFI/UKI 时未被 retire，留下 GPI instance 1
+  的 ch0/ch1/event allocated，Linux `gpi` EV ALLOCATE 超时 → SPI 无 DMA →
+  `nt36536` 无法识别；acpi179 禁用 UEFI 触摸启动（GPI 保持干净），Fedora
+  触摸恢复正常。详见
+  [`repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md`](../repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md)。
+- **安装空间已划出**：Fedora btrfs root 在线缩到 48 GiB，GPT `sunuefi_root`
+  从 128 GiB 缩到 48 GiB（主/备分区表 CRC 校验通过），在 `sunuefi_root`
+  与 `sunuefi_esp` 之间留出 **80.0 GiB** 未分配空间；Android `userdata`
+  未动。下一步可在 WinPE Setup 中对这 80 GiB 创建/格式化 Windows 分区。
 
-- UFS LUN0 已基本占满：`userdata` 318 GiB、`sunuefi_root` 128 GiB、
-  `sunuefi_esp` 1 GiB、Android 系统分区约 25 GiB，GPT 尾部仅剩
-  **953 MiB 未分配**；18 个分区均为 Android/Fedora 类型，没有 NTFS/
-  Windows 可安装分区。
-- Setup 日志确认 Disk 0 已被完整枚举，但 `20 region(s), 18 partition(s)`
-  中没有足够大的可安装区域，因此磁盘选择页没有可选项（显示为无驱动器 /
-  Load driver）。下一步需从现有分区划出约 **64–80 GiB**
-  （候选：缩 Fedora root `sunuefi_root` 128G，或缩 Android `userdata`
-  318G），再由 Setup 创建/格式化 Windows 分区。
+**当前卡点：Windows Setup 安装**
+
+- Setup 日志确认 Disk 0 已被完整枚举；此前磁盘页为空是因为没有可安装区域
+  （仅 953 MiB 未分配，18 个分区均为 Android/Fedora 类型）。现在已划出
+  80 GiB，等待在 WinPE Setup 中确认磁盘可见并开始安装 Windows。
 
 **总体进度（WOA 线）**
 
@@ -46,7 +51,9 @@
 | WinPE / Windows Setup GUI | ✅ 已通 |
 | WinPE 触屏输入 | ✅ 已通 |
 | WinPE 识别内部 UFS / 磁盘 | ✅ 已通（ufs19–ufs21；Setup DiskInfo 确认 Disk 0） |
-| 把 Windows 装到 UFS 分区 | ⬜ 待划出可安装区域 |
+| Fedora 触摸（WOA 固件下） | ✅ 已通（acpi179 修复 UEFI GPI 泄漏） |
+| Windows 安装空间 | ✅ 已划出 80 GiB（sunuefi_root 缩到 48 GiB） |
+| 把 Windows 装到 UFS 分区 | ⬜ 下一步 |
 | 首次启动 Windows 到桌面 | ⬜ 待做 |
 | 基本驱动（显示/触屏/键盘/USB/电源） | ⬜ 大部分待做 |
 | 完整日用手感（Wi-Fi/音频/GPU/电池/休眠等） | ⬜ 长期工作 |
@@ -1099,3 +1106,48 @@ acpi177 指纹：
   ufs20 ESP `1ac194b73254266df6f36e00528efd0da5c9aa6f747298367ed35fab111ad103`；
   ufs21 ESP `04c797b1462017a2fd1964fc5375fb55987844a42c7e99cf79bb71a55839d78e`
   （均只刷 `sunuefi_esp`，`boot_a` 保持 acpi178）。
+
+
+## 2026-12-16 下午：Fedora 触摸回归根因与 acpi179 修复；划出 Windows 80 GiB
+
+### 1. Fedora 触摸失效（WOA 固件副作用，已修）
+
+- 现象：WOA 固件（acpi175–acpi178）启动 Fedora 时触摸失效；
+  `dmesg`：`gpi a00000.dma-controller: cmd: EV ALLOCATE completion timeout:2` →
+  `geni_spi a90000.spi: Failed to get rx DMA ch` / `FIFO mode disabled` →
+  `nt36536 SPI transfer timed out` / `chip is not identified: -5`。
+- 根因：WOA 采用的新 SunUEFI ProductCore 带 UEFI 触摸服务
+  （`PianoTouchStart`/`PianoTouchPump` + `PianoGeniSpiGpi`，源码时间
+  Dec-07 22:42；WOA 前 Fedora 的 `wrapped_boot_dual2.img` 构建于 Dec-07
+  21:12，不含此服务）。SimpleInit 直接启动 EFI/UKI 的路径不经过
+  ProductCore 的 owner retirement，`PianoTouchStop` 未执行；GPI instance 1
+  的 ch0/ch1/event 被留在 allocated（context state=1，IRQ mask 0），
+  Linux `gpi` 无法再分配 event，SE4 无 DMA，触摸驱动失败。
+- 实机证据：`/dev/mem` 读 GPI instance 1（基址 offset `0x14000`）：
+  `ch0=0x1010001a ch1=0x10100112 ev=0x10110012`（state=1），`type_msk/
+  ch_msk/ev_msk=0`。向 ch0/ch1/ev 发 reset(9)+dealloc(10) 后重载
+  `nt36536_ts`/`spi_geni_qcom`，驱动成功 `Update firmware success!`
+  （`fw_ver=0x14`、`PID=60B1`），触摸恢复；acpi179 启动后 GPI.instance1
+  为 Linux 正常占用（ch0 `0x1020001a`、ch1 `0x10200112` state=2 started，
+  ev `0x10110012` state=1），`nt36536` IRQ 正常增长。
+- 修复：`ProductCore/PianoProductCore.c` 不启动 UEFI 触摸
+  （`TouchStart=EFI_NOT_FOUND; TouchStarted=FALSE;`，owner ledger 按
+  absent 分支处理），补丁
+  `repro/uefi/patches/woa-disable-uefi-touch.patch`；副作用为 SimpleInit
+  菜单改为音量键/电源键导航，WinPE 触摸由独立 Windows 驱动不受影响。
+- 指纹：acpi179 FD `ba8d73dacaa77737e87bd99a631394c42f49b2d2f2508117dce7fdd5cad4cc3c`；
+  合体 BOOT（seq=179,target=1）
+  `81a5d5003a00e05bdea56ca1598d3d5a7f4a34fc7a26cbe65b3a5d5290e99a37`；
+  只刷 `boot_a`（EDL LUN4），回读校验通过；`sunuefi_esp` 仍为 ufs21 ESP
+  `04c797b1…`。完整复现/诊断步骤见
+  [`repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md`](../repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md)。
+
+### 2. 划出 Windows 80 GiB（缩 Fedora root）
+
+- `btrfs filesystem resize 48G /`（在线；缩前 128G，使用约 14.3 GiB）；
+- GPT 主/备分区项更新：`sunuefi_root`（entry start `89810600`）end 从
+  `123365031` → `102393511`（48 GiB = `12,582,912` 个 4K 扇区），
+  `sunuefi_esp` start `123365032` 不变，中间留出 `20,971,520` 扇区 =
+  **80.0 GiB**；重新计算主/备 partition entries CRC 与 header CRC；
+- 工具 `tools/mojito_gpt_shrink.py`，实测 `df /` 48G、`/sys/block/sda/sda17/size`
+  = `12582912` 扇区；Android `userdata` 未动。

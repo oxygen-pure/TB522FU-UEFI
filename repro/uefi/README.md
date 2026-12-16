@@ -115,6 +115,12 @@ Fedora 触摸均正常；FD
 合体镜像（seq=180,target=1）
 `20c2977148b4120541bbd30a80913f74ad85b3241309220966b43ee59d9351c2`。
 
+Windows 11 Pro 26200 ARM64 的离线安装（WinPE `diskpart + DISM +
+bcdboot`、GPT 新增 19/20/21 号分区、`TreatAsSystem` BCD 修复、ufs22–ufs27
+失败链与实机指纹）见
+[`stages/woa-windows-offline-install.md`](stages/woa-windows-offline-install.md)
+与 [`repro/woa/ufs-winpe/README.md`](../woa/ufs-winpe/README.md)。
+
 说明：
 
 - 两个补丁已在“先回退、再正向应用”的基线副本上验证 `patch -p1` 干净通过。

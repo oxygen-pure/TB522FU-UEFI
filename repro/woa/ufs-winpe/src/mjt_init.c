@@ -166,6 +166,7 @@ __declspec(dllimport) DWORD GetFileSize(HANDLE, DWORD *);
 __declspec(dllimport) DWORD SetFilePointer(HANDLE, long, long *, DWORD);
 __declspec(dllimport) BOOL ReadFile(HANDLE, void *, DWORD, DWORD *, void *);
 __declspec(dllimport) BOOL WriteFile(HANDLE, const void *, DWORD, DWORD *, void *);
+__declspec(dllimport) BOOL FlushFileBuffers(HANDLE);
 __declspec(dllimport) HCERTSTORE CertOpenStore(LPCSTR, DWORD, unsigned long long, DWORD, const void *);
 __declspec(dllimport) BOOL CertAddEncodedCertificateToStore(HCERTSTORE, DWORD, const BYTE *, DWORD, DWORD, void **);
 __declspec(dllimport) BOOL CertCloseStore(HCERTSTORE, DWORD);
@@ -177,6 +178,15 @@ __declspec(dllimport) BOOL CloseServiceHandle(SC_HANDLE);
 __declspec(dllimport) long RegOpenKeyExW(HANDLE, LPCWSTR, DWORD, DWORD, HANDLE *);
 __declspec(dllimport) long RegQueryValueExW(HANDLE, LPCWSTR, DWORD *, DWORD *, BYTE *, DWORD *);
 __declspec(dllimport) long RegCloseKey(HANDLE);
+__declspec(dllimport) long RegLoadKeyW(HANDLE, LPCWSTR, LPCWSTR);
+__declspec(dllimport) long RegUnLoadKeyW(HANDLE, LPCWSTR);
+__declspec(dllimport) long RegCreateKeyExW(HANDLE, LPCWSTR, DWORD, wchar_t *, DWORD, DWORD, void *, HANDLE *, DWORD *);
+__declspec(dllimport) long RegSetValueExW(HANDLE, LPCWSTR, DWORD, DWORD, const BYTE *, DWORD);
+__declspec(dllimport) DWORD GetFileAttributesW(LPCWSTR);
+__declspec(dllimport) BOOL CreateDirectoryW(LPCWSTR, void *);
+__declspec(dllimport) BOOL CopyFileW(LPCWSTR, LPCWSTR, BOOL);
+__declspec(dllimport) BOOL DeleteFileW(LPCWSTR);
+__declspec(dllimport) long RtlAdjustPrivilege(DWORD, BOOL, BOOL, BOOL *);
 __declspec(dllimport) DWORD GetLastError(void);
 __declspec(dllimport) void Sleep(DWORD);
 __declspec(dllimport) BOOL CreateProcessW(LPCWSTR, wchar_t *, void *, void *, BOOL, DWORD, void *, LPCWSTR, STARTUPINFOW *, PROCESS_INFORMATION *);
@@ -277,10 +287,15 @@ void *memcpy(void *d, const void *s, unsigned long n) {
 }
 
 #define CERT_STORE_PROV_SYSTEM_W ((LPCSTR)10)
+#define CERT_STORE_PROV_REG ((LPCSTR)4)
 #define CERT_SYSTEM_STORE_LOCAL_MACHINE 0x00020000UL
 #define CERT_STORE_ADD_REPLACE_EXISTING 3UL
 #define X509_ASN_ENCODING 0x00000001UL
 #define PKCS_7_ASN_ENCODING 0x00010000UL
+#define KEY_ALL_ACCESS 0x000F003FUL
+#define REG_SZ 1UL
+#define REG_EXPAND_SZ 2UL
+#define REG_DWORD 4UL
 #define SC_MANAGER_CONNECT 0x0001UL
 #define SERVICE_START 0x0010UL
 #define SERVICE_QUERY_STATUS 0x0004UL
@@ -1702,6 +1717,730 @@ static void LaunchSetup(void) {
   }
 }
 
+/* ---- ufs22: offline Windows install into the 80 GiB gap ---- */
+static BYTE g_gptSnap[5 * 4096];
+static BYTE g_gptNow[5 * 4096];
+static DWORD g_snapOk, g_esdFound, g_applyExit, g_drvCopyOk;
+static DWORD g_drvDismExit, g_sysRegRc, g_swRegRc, g_certRootRc, g_certTpRc;
+static DWORD g_bcdBakOk, g_bcdBootExit, g_bcdEditExit, g_gptRestoreState;
+static DWORD g_bcdDel, g_bcdPatchRc, g_bcdTreat, g_bcdSize;
+static char g_esdPathA[64];
+
+static unsigned int WLen(const wchar_t *s) {
+  unsigned int n = 0;
+  while (s && s[n]) n++;
+  return n;
+}
+static int FileExistsW(LPCWSTR p) {
+  DWORD a = GetFileAttributesW(p);
+  return a != 0xFFFFFFFFUL;
+}
+static void AAppend(char *dst, const char *src, int max) {
+  int n = 0;
+  while (dst[n] && n + 1 < max) n++;
+  while (src && *src && n + 1 < max) dst[n++] = *src++;
+  dst[n] = 0;
+}
+static int BytesEqual(const BYTE *a, const BYTE *b, DWORD n) {
+  DWORD i;
+  for (i = 0; i < n; i++) if (a[i] != b[i]) return 0;
+  return 1;
+}
+static long SetRegSz(HANDLE k, const wchar_t *name, const wchar_t *val, DWORD type) {
+  DWORD bytes = (WLen(val) + 1) * 2;
+  return RegSetValueExW(k, name, 0, type, (const BYTE *)val, bytes);
+}
+static long SetRegDword(HANDLE k, const wchar_t *name, DWORD val) {
+  return RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE *)&val, 4);
+}
+static HANDLE CreateSubKey(HANDLE root, const wchar_t *path, long *rcOut) {
+  HANDLE k = 0;
+  DWORD disp = 0;
+  long rc = RegCreateKeyExW(root, path, 0, 0, 0, KEY_ALL_ACCESS, 0, &k, &disp);
+  if (rcOut) *rcOut = rc;
+  return rc == 0 ? k : 0;
+}
+static int RawReadGpt(void *buf, DWORD bytes) {
+  HANDLE h = CreateFileW(L"\\\\.\\PhysicalDrive0", GENERIC_READ, 7, 0, OPEN_EXISTING, 0, 0);
+  DWORD got = 0;
+  BOOL ok;
+  if (h == INVALID_HANDLE_VALUE || !h) return 0;
+  SetFilePointer(h, 4096L, 0, 0);
+  ok = ReadFile(h, buf, bytes, &got, 0);
+  CloseHandle(h);
+  return ok && got == bytes;
+}
+static int RawWriteGpt(const void *buf, DWORD bytes) {
+  HANDLE h = CreateFileW(L"\\\\.\\PhysicalDrive0", GENERIC_READ | GENERIC_WRITE, 7, 0, OPEN_EXISTING, 0, 0);
+  DWORD wr = 0;
+  BOOL ok;
+  if (h == INVALID_HANDLE_VALUE || !h) return 0;
+  SetFilePointer(h, 4096L, 0, 0);
+  ok = WriteFile(h, buf, bytes, &wr, 0);
+  if (ok) (void)FlushFileBuffers(h);
+  CloseHandle(h);
+  return ok && wr == bytes;
+}
+static void GptRestoreIfNeeded(void) {
+  g_gptRestoreState = 1;
+  if (!g_snapOk) return;
+  if (!RawReadGpt(g_gptNow, sizeof(g_gptNow))) { g_gptRestoreState = 2; return; }
+  if (BytesEqual(g_gptSnap, g_gptNow, sizeof(g_gptNow))) { g_gptRestoreState = 0; return; }
+  if (!RawWriteGpt(g_gptSnap, sizeof(g_gptSnap))) { g_gptRestoreState = 3; return; }
+  if (!RawReadGpt(g_gptNow, sizeof(g_gptNow)) || !BytesEqual(g_gptSnap, g_gptNow, sizeof(g_gptNow))) {
+    g_gptRestoreState = 4;
+  } else {
+    g_gptRestoreState = 5;
+  }
+}
+static void AppLogTail(LPCWSTR path) {
+  static BYTE b[700];
+  HANDLE f;
+  DWORD sz, want, got = 0, i;
+  f = CreateFileW(path, GENERIC_READ, 7, 0, OPEN_EXISTING, 0x80, 0);
+  if (f == INVALID_HANDLE_VALUE || !f) { App(" [no log]"); return; }
+  sz = GetFileSize(f, 0);
+  if (sz == 0xFFFFFFFFUL) { CloseHandle(f); App(" [log size err]"); return; }
+  want = sz > 600 ? 600 : sz;
+  if (sz > want) SetFilePointer(f, (long)(sz - want), 0, 0);
+  (void)ReadFile(f, b, want, &got, 0);
+  CloseHandle(f);
+  App("\n-- ");
+  AppW(path);
+  App(" --\n");
+  for (i = 0; i < got; i++) {
+    char c = (char)b[i];
+    if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+    if (c < 32 || c > 126) c = '.';
+    AppCh(c);
+  }
+}
+static long OfflineAddCertStore(const wchar_t *path) {
+  long rc = 0;
+  HANDLE k = CreateSubKey(HKEY_LOCAL_MACHINE, path, &rc);
+  HCERTSTORE h;
+  BOOL ok;
+  DWORD err;
+  if (!k) return rc ? (DWORD)rc : 0xE1000000UL;
+  h = CertOpenStore(CERT_STORE_PROV_REG, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, 0, k);
+  if (!h) {
+    err = GetLastError();
+    RegCloseKey(k);
+    return 0xE2000000UL | err;
+  }
+  ok = CertAddEncodedCertificateToStore(h, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                                        g_cert, sizeof(g_cert),
+                                        CERT_STORE_ADD_REPLACE_EXISTING, 0);
+  err = ok ? 0 : GetLastError();
+  CertCloseStore(h, 0);
+  RegCloseKey(k);
+  return ok ? 0 : (0xE3000000UL | err);
+}
+static long OfflineInstallService(void) {
+  long rc;
+  HANDLE k = 0;
+  BOOL old = 0;
+  (void)RtlAdjustPrivilege(18, TRUE, FALSE, &old); /* SeBackupPrivilege */
+  (void)RtlAdjustPrivilege(19, TRUE, FALSE, &old); /* SeRestorePrivilege */
+  rc = RegLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTSYS", L"W:\\Windows\\System32\\config\\SYSTEM");
+  if (rc) return (DWORD)rc;
+  k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Services\\mojito_ufs", &rc);
+  if (k) {
+    if (!rc) rc = SetRegSz(k, L"ImagePath", L"\\SystemRoot\\System32\\drivers\\mojito_ufs.sys", REG_EXPAND_SZ);
+    if (!rc) rc = SetRegDword(k, L"Type", 1);
+    if (!rc) rc = SetRegDword(k, L"Start", 0);
+    if (!rc) rc = SetRegDword(k, L"ErrorControl", 1);
+    if (!rc) rc = SetRegSz(k, L"Group", L"SCSI Miniport", REG_SZ);
+    RegCloseKey(k);
+  }
+  if (!rc) {
+    HANDLE p = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Services\\mojito_ufs\\Parameters", &rc);
+    if (p) { RegCloseKey(p); }
+  }
+  if (!rc) {
+    HANDLE p = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Services\\mojito_ufs\\Parameters\\PnpInterface", &rc);
+    if (p) {
+      if (!rc) rc = SetRegDword(p, L"0", 1);
+      if (!rc) rc = SetRegDword(p, L"5", 1);
+      if (!rc) rc = SetRegDword(p, L"15", 1);
+      if (!rc) rc = SetRegDword(p, L"17", 1);
+      RegCloseKey(p);
+    }
+  }
+  if (!rc) {
+    HANDLE p = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Services\\mojito_ufs\\Parameters\\Device", &rc);
+    if (p) {
+      if (!rc) rc = SetRegDword(p, L"BusType", 0x13);
+      RegCloseKey(p);
+    }
+  }
+  if (!rc) {
+    HANDLE p = HKEY_LOCAL_MACHINE;
+    HANDLE q = 0;
+    long rc2 = RegOpenKeyExW(p, L"MJTSYS\\ControlSet001\\Services\\mojito_ufs\\Parameters", 0, KEY_ALL_ACCESS, &q);
+    if (rc2 == 0 && q) {
+      rc = SetRegDword(q, L"BusType", 0x13);
+      if (!rc) rc = SetRegDword(q, L"IoTimeoutValue", 0x1E);
+      if (!rc) rc = SetRegDword(q, L"StorageSupportedFeatures", 1);
+      RegCloseKey(q);
+    } else rc = rc2;
+  }
+  {
+    long ur = RegUnLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTSYS");
+    if (!rc && ur) rc = 0xE4000000UL | (DWORD)ur;
+  }
+  return rc;
+}
+static long OfflineInstallCert(void) {
+  long rc;
+  BOOL old = 0;
+  (void)RtlAdjustPrivilege(18, TRUE, FALSE, &old);
+  (void)RtlAdjustPrivilege(19, TRUE, FALSE, &old);
+  rc = RegLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTSW", L"W:\\Windows\\System32\\config\\SOFTWARE");
+  if (rc) return (DWORD)rc;
+  g_certRootRc = (DWORD)OfflineAddCertStore(L"MJTSW\\Microsoft\\SystemCertificates\\ROOT");
+  g_certTpRc = (DWORD)OfflineAddCertStore(L"MJTSW\\Microsoft\\SystemCertificates\\TrustedPublisher");
+  (void)OfflineAddCertStore(L"MJTSW\\Microsoft\\SystemCertificates\\TestSignRoot");
+  {
+    long ur = RegUnLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTSW");
+    if (ur) return 0xE5000000UL | (DWORD)ur;
+  }
+  return 0;
+}
+static const char g_unattend[] =
+  "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n"
+  "<unattend xmlns=\"urn:schemas-microsoft-com:unattend\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\">\r\n"
+  "  <settings pass=\"specialize\">\r\n"
+  "    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"arm64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">\r\n"
+  "      <ComputerName>MOJITO</ComputerName><TimeZone>UTC</TimeZone>\r\n"
+  "    </component>\r\n"
+  "  </settings>\r\n"
+  "  <settings pass=\"oobeSystem\">\r\n"
+  "    <component name=\"Microsoft-Windows-International-Core\" processorArchitecture=\"arm64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">\r\n"
+  "      <InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>\r\n"
+  "    </component>\r\n"
+  "    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"arm64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">\r\n"
+  "      <OOBE><HideEULAPage>true</HideEULAPage><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>\r\n"
+  "        <HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>\r\n"
+  "        <ProtectYourPC>3</ProtectYourPC><SkipMachineOOBE>true</SkipMachineOOBE><SkipUserOOBE>true</SkipUserOOBE></OOBE>\r\n"
+  "      <UserAccounts><LocalAccounts><LocalAccount wcm:action=\"add\">\r\n"
+  "        <Name>mojito</Name><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password>\r\n"
+  "      </LocalAccount></LocalAccounts></UserAccounts>\r\n"
+  "      <AutoLogon><Enabled>true</Enabled><Username>mojito</Username><Password><Value></Value><PlainText>true</PlainText></Password></AutoLogon>\r\n"
+  "    </component>\r\n"
+  "  </settings>\r\n"
+  "</unattend>\r\n";
+
+/* ---- ufs23: read installed-Windows boot logs from WinPE ---- */
+static wchar_t g_winRoot[8];
+static BYTE g_diagRaw[65536];
+static char g_diagNorm[65536];
+
+static void WCopy(wchar_t *d, const wchar_t *s, int max) {
+  int i = 0;
+  while (s && s[i] && i + 1 < max) { d[i] = s[i]; i++; }
+  d[i] = 0;
+}
+static void WCat(wchar_t *d, const wchar_t *s, int max) {
+  int i = 0, j = 0;
+  while (d[i] && i + 1 < max) i++;
+  while (s && s[j] && i + j + 1 < max) { d[i + j] = s[j]; j++; }
+  d[i + j] = 0;
+}
+static void WinPath(wchar_t *out, const wchar_t *rel) {
+  out[0] = g_winRoot[0]; out[1] = L':'; out[2] = L'\\'; out[3] = 0;
+  WCat(out, rel, 128);
+}
+static int FindWinRoot(void) {
+  wchar_t p[96];
+  wchar_t c;
+  for (c = L'A'; c <= L'Z'; c++) {
+    g_winRoot[0] = c; g_winRoot[1] = L':'; g_winRoot[2] = 0;
+    WinPath(p, L"Windows\\System32\\config\\SYSTEM");
+    if (FileExistsW(p)) return 1;
+    WinPath(p, L"Windows\\Panther\\setupact.log");
+    if (FileExistsW(p)) return 1;
+  }
+  return 0;
+}
+static DWORD ReadLogNorm(LPCWSTR path, DWORD maxread) {
+  HANDLE f;
+  DWORD sz, want, got = 0, i, j = 0, nul = 0;
+  int utf16;
+  f = CreateFileW(path, GENERIC_READ, 7, 0, OPEN_EXISTING, 0x80, 0);
+  if (f == INVALID_HANDLE_VALUE || !f) return 0;
+  sz = GetFileSize(f, 0);
+  if (sz == 0xFFFFFFFFUL) { CloseHandle(f); return 0; }
+  want = sz > maxread ? maxread : sz;
+  if (sz > want) SetFilePointer(f, (long)(sz - want), 0, 0);
+  (void)ReadFile(f, g_diagRaw, want, &got, 0);
+  CloseHandle(f);
+  for (i = 0; i < got; i++) if (g_diagRaw[i] == 0) nul++;
+  utf16 = (got > 8 && nul > got / 4);
+  if (utf16) {
+    for (i = 0; i + 1 < got && j < sizeof(g_diagNorm) - 1; i += 2) {
+      char c = (char)g_diagRaw[i];
+      if (c == '\r' || c == '\t') c = ' ';
+      if (c == '\n' || (c >= 32 && c < 127)) g_diagNorm[j++] = c;
+    }
+  } else {
+    for (i = 0; i < got && j < sizeof(g_diagNorm) - 1; i++) {
+      char c = (char)g_diagRaw[i];
+      if (c == '\r' || c == '\t') c = ' ';
+      if (c == '\n' || (c >= 32 && c < 127)) g_diagNorm[j++] = c;
+    }
+  }
+  g_diagNorm[j] = 0;
+  return j;
+}
+static void AppendLogChars(DWORD cap) {
+  DWORD len = 0;
+  while (g_diagNorm[len]) len++;
+  if (cap < len) {
+    DWORD skip = len - cap;
+    while (skip < len && g_diagNorm[skip] != '\n') skip++;
+    if (skip < len) skip++;
+    memcpy(g_diagNorm, g_diagNorm + skip, len - skip);
+    g_diagNorm[len - skip] = 0;
+  }
+  {
+    DWORD i = 0;
+    while (g_diagNorm[i] && g_len + 1 < sizeof(g_buf)) {
+      AppCh(g_diagNorm[i]); i++;
+    }
+  }
+}
+static void AppendFilteredLog(DWORD cap) {
+  DWORD starts[64];
+  DWORD nstart = 0, i = 0, len = 0;
+  while (g_diagNorm[len]) len++;
+  while (i < len) {
+    DWORD s = i, e;
+    while (i < len && g_diagNorm[i] != '\n') i++;
+    e = i;
+    if (i < len) i++;
+    if (e <= s) continue;
+    if (AContainsNoCase(g_diagNorm + s, (int)(e - s), "error") ||
+        AContainsNoCase(g_diagNorm + s, (int)(e - s), "fail") ||
+        AContainsNoCase(g_diagNorm + s, (int)(e - s), "0x8") ||
+        AContainsNoCase(g_diagNorm + s, (int)(e - s), "0xc") ||
+        AContainsNoCase(g_diagNorm + s, (int)(e - s), "specialize") ||
+        AContainsNoCase(g_diagNorm + s, (int)(e - s), "sysprep") ||
+        AContainsNoCase(g_diagNorm + s, (int)(e - s), "hardware") ||
+        AContainsNoCase(g_diagNorm + s, (int)(e - s), "driver") ||
+        AContainsNoCase(g_diagNorm + s, (int)(e - s), "unattend") ||
+        AContainsNoCase(g_diagNorm + s, (int)(e - s), "setupcomplete")) {
+      if (nstart < 64) starts[nstart++] = s;
+      else {
+        DWORD k;
+        for (k = 0; k < 63; k++) starts[k] = starts[k + 1];
+        starts[63] = s;
+      }
+    }
+  }
+  {
+    DWORD begin = nstart > 18 ? nstart - 18 : 0;
+    DWORD k;
+    for (k = begin; k < nstart; k++) {
+      DWORD s = starts[k], e = s;
+      while (e < len && g_diagNorm[e] != '\n') e++;
+      if (cap < (e - s + 1)) continue;
+      if (g_len + (e - s) + 4 > 3900) break;
+      {
+        DWORD q;
+        for (q = s; q < e && g_len + 1 < sizeof(g_buf); q++) AppCh(g_diagNorm[q]);
+        AppCh('\n'); cap -= (e - s + 1);
+      }
+    }
+  }
+}
+static DWORD g_espLogState;
+static void CopyLogsToEsp(void) {
+  wchar_t p[128];
+  static const wchar_t *rels[] = {
+    L"Windows\\Panther\\setupact.log",
+    L"Windows\\Panther\\setuperr.log",
+    L"Windows\\Panther\\UnattendGC\\setupact.log",
+    L"Windows\\Panther\\UnattendGC\\setuperr.log",
+    L"Windows\\System32\\Sysprep\\Panther\\setupact.log",
+    L"Windows\\System32\\Sysprep\\Panther\\setuperr.log",
+    L"Windows\\INF\\setupapi.dev.log",
+    L"Windows\\Panther\\unattend.xml",
+    L"Windows\\Panther\\Unattend\\unattend.xml"
+  };
+  static const wchar_t *dsts[] = {
+    L"S:\\mjtlog\\setupact.log",
+    L"S:\\mjtlog\\setuperr.log",
+    L"S:\\mjtlog\\unattendgc_setupact.log",
+    L"S:\\mjtlog\\unattendgc_setuperr.log",
+    L"S:\\mjtlog\\sysprep_setupact.log",
+    L"S:\\mjtlog\\sysprep_setuperr.log",
+    L"S:\\mjtlog\\setupapi.dev.log",
+    L"S:\\mjtlog\\unattend_path.xml",
+    L"S:\\mjtlog\\unattend_sub.xml"
+  };
+  DWORD i, copied = 0;
+  if (!FileExistsW(L"S:\\")) {
+    WriteSimpleFile(L"X:\\mjt_dp_s.txt",
+                    "select disk 0\r\nselect partition 18\r\nassign letter=S\r\nexit\r\n");
+    (void)RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\Windows\\System32\\diskpart.exe /s X:\\mjt_dp_s.txt > X:\\mjt_dp_s.log 2>&1", 30000UL);
+    Sleep(1500);
+  }
+  if (!FileExistsW(L"S:\\")) { g_espLogState = 1; return; }
+  (void)CreateDirectoryW(L"S:\\mjtlog", 0);
+  for (i = 0; i < 9; i++) {
+    WinPath(p, rels[i]);
+    if (FileExistsW(p) && CopyFileW(p, dsts[i], FALSE)) copied++;
+  }
+  g_espLogState = 100 + copied;
+}
+static void DiagWinLogs(void) {
+  wchar_t p[128];
+  g_len = 0; g_buf[0] = 0;
+  App("mjt ufs26 Windows boot diag root="); AppCh((char)g_winRoot[0]); App("\n");
+  WinPath(p, L"Windows\\Panther\\setuperr.log");
+  if (FileExistsW(p)) {
+    App("-- setuperr.log --\n");
+    if (ReadLogNorm(p, 8000)) AppendLogChars(1500);
+    App("\n");
+  }
+  WinPath(p, L"Windows\\Panther\\UnattendGC\\setuperr.log");
+  if (FileExistsW(p)) {
+    App("-- UnattendGC setuperr --\n");
+    if (ReadLogNorm(p, 4000)) AppendLogChars(600);
+    App("\n");
+  }
+  WinPath(p, L"Windows\\System32\\Sysprep\\Panther\\setuperr.log");
+  if (FileExistsW(p)) {
+    App("-- Sysprep setuperr --\n");
+    if (ReadLogNorm(p, 4000)) AppendLogChars(600);
+    App("\n");
+  }
+  WinPath(p, L"Windows\\Panther\\setupact.log");
+  App("-- setupact filtered --\n");
+  if (ReadLogNorm(p, 131072)) AppendFilteredLog(1300);
+  CopyLogsToEsp();
+  App("\nesp_logs="); AppDec(g_espLogState);
+  MessageBoxTimeoutA(0, g_buf, "mjt ufs26 diag (auto close 120s)",
+                     0x40 | 0x40000 | 0x1000 | 0x10000, 0, 120000);
+  for (;;) Sleep(1000);
+}
+static int FileContainsAscii(LPCWSTR path, const char *needle) {
+  HANDLE f;
+  DWORD got = 0, i, j;
+  f = CreateFileW(path, GENERIC_READ, 7, 0, OPEN_EXISTING, 0x80, 0);
+  if (f == INVALID_HANDLE_VALUE || !f) return 0;
+  if (!ReadFile(f, g_diagRaw, sizeof(g_diagRaw) - 1, &got, 0)) { CloseHandle(f); return 0; }
+  CloseHandle(f);
+  g_diagRaw[got] = 0;
+  for (i = 0; i < got; i++) {
+    for (j = 0; needle[j] && i + j < got; j++) {
+      if (g_diagRaw[i + j] != (BYTE)needle[j]) break;
+    }
+    if (!needle[j]) return 1;
+  }
+  return 0;
+}
+static DWORD BcdFileSize(LPCWSTR path) {
+  HANDLE f = CreateFileW(path, GENERIC_READ, 7, 0, OPEN_EXISTING, 0x80, 0);
+  DWORD sz;
+  if (f == INVALID_HANDLE_VALUE || !f) return 0;
+  sz = GetFileSize(f, 0);
+  CloseHandle(f);
+  return sz == 0xFFFFFFFFUL ? 0 : sz;
+}
+static long PatchTreatAsSystem(void) {
+  wchar_t tmp[] = L"S:\\EFI\\Microsoft\\Boot\\BCD.tmp";
+  wchar_t bcd[] = L"S:\\EFI\\Microsoft\\Boot\\BCD";
+  long rc;
+  BOOL old = 0;
+  HANDLE k = 0;
+  DeleteFileW(tmp);
+  if (!CopyFileW(bcd, tmp, FALSE)) return 0xE6000000UL | GetLastError();
+  (void)RtlAdjustPrivilege(18, TRUE, FALSE, &old);
+  (void)RtlAdjustPrivilege(19, TRUE, FALSE, &old);
+  rc = RegLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTHIVE", tmp);
+  if (rc) { DeleteFileW(tmp); return 0xE7000000UL | (DWORD)rc; }
+  rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"MJTHIVE\\Description", 0, KEY_ALL_ACCESS, &k);
+  if (rc) {
+    k = 0;
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"MJTHIVE\\System\\Description", 0, KEY_ALL_ACCESS, &k);
+  }
+  if (rc == 0 && k) {
+    rc = SetRegDword(k, L"TreatAsSystem", 1);
+    RegCloseKey(k);
+  }
+  {
+    long ur = RegUnLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTHIVE");
+    if (!rc && ur) rc = 0xE8000000UL | (DWORD)ur;
+  }
+  if (rc) { DeleteFileW(tmp); return rc; }
+  DeleteFileW(bcd);
+  if (!CopyFileW(tmp, bcd, FALSE)) rc = 0xE9000000UL | GetLastError();
+  DeleteFileW(tmp);
+  return rc;
+}
+static void RepairBcd(void) {
+  wchar_t p[128];
+  char batch[512];
+  DWORD bak = 0, del = 0, logdel = 0, bcdsz = 0, treat = 0, patchrc = 0;
+  int ok;
+  g_len = 0; g_buf[0] = 0;
+  if (!FileExistsW(L"S:\\")) {
+    WriteSimpleFile(L"X:\\mjt_dp_s2.txt",
+                    "select disk 0\r\nselect partition 18\r\nassign letter=S\r\nexit\r\n");
+    (void)RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\Windows\\System32\\diskpart.exe /s X:\\mjt_dp_s2.txt > X:\\mjt_dp_s2.log 2>&1", 30000UL);
+    Sleep(1500);
+  }
+  if (!FileExistsW(L"S:\\")) {
+    g_len = 0; g_buf[0] = 0;
+    App("mjt ufs25 BCD FAILED: no S: ESP\n");
+    MessageBoxTimeoutA(0, g_buf, "mjt ufs25 BCD FAILED (auto close 120s)",
+                       0x10 | 0x40000 | 0x1000 | 0x10000, 0, 120000);
+    for (;;) Sleep(1000);
+  }
+  if (FileExistsW(L"S:\\EFI\\Microsoft\\Boot\\BCD")) {
+    bak = CopyFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD",
+                    L"S:\\EFI\\Microsoft\\Boot\\bcd.winpe", TRUE) ? 1UL : 0UL;
+    del = DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD") ? 1UL : 0UL;
+    if (FileExistsW(L"S:\\EFI\\Microsoft\\Boot\\BCD")) del = 0;
+  }
+  if (DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG")) logdel++;
+  if (DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG1")) logdel++;
+  if (DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG2")) logdel++;
+
+  batch[0] = 0;
+  AAppend(batch, "@echo off\r\nX:\\Windows\\System32\\bcdboot.exe ", sizeof(batch));
+  { char drv[4]; drv[0] = (char)g_winRoot[0]; drv[1] = ':'; drv[2] = '\\'; drv[3] = 0; AAppend(batch, drv, sizeof(batch)); }
+  AAppend(batch, "Windows /s S: /f UEFI > X:\\bcdboot2.log 2>&1\r\nexit /b %errorlevel%\r\n", sizeof(batch));
+  WriteSimpleFile(L"X:\\mjt_bcdboot2.cmd", batch);
+  g_bcdBootExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\mjt_bcdboot2.cmd", 180000UL);
+
+  WriteSimpleFile(L"X:\\mjt_bcd2.cmd",
+    "@echo off\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} testsigning on >> X:\\bcdedit2.log 2>&1\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} nointegritychecks on >> X:\\bcdedit2.log 2>&1\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} hypervisorlaunchtype off >> X:\\bcdedit2.log 2>&1\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} recoveryenabled no >> X:\\bcdedit2.log 2>&1\r\n"
+    "exit /b 0\r\n");
+  g_bcdEditExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\mjt_bcd2.cmd", 60000UL);
+  bcdsz = BcdFileSize(L"S:\\EFI\\Microsoft\\Boot\\BCD");
+  treat = (DWORD)FileContainsAscii(L"S:\\EFI\\Microsoft\\Boot\\BCD", "TreatAsSystem");
+  if (!treat && bcdsz > 4096) {
+    patchrc = (DWORD)PatchTreatAsSystem();
+    DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG");
+    DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG1");
+    DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG2");
+    bcdsz = BcdFileSize(L"S:\\EFI\\Microsoft\\Boot\\BCD");
+    treat = (DWORD)FileContainsAscii(L"S:\\EFI\\Microsoft\\Boot\\BCD", "TreatAsSystem");
+  }
+  ok = (bak == 1 && del == 1 && g_bcdBootExit == 0 && g_bcdEditExit == 0 &&
+        patchrc == 0 && bcdsz > 4096 && treat == 1);
+
+  g_len = 0; g_buf[0] = 0;
+  App("mjt ufs25 BCD repair root="); AppCh((char)g_winRoot[0]); App("\n");
+  App("bak="); AppDec(bak); App(" del="); AppDec(del);
+  App(" logs_del="); AppDec(logdel); App("\n");
+  App("bcdboot="); AppHex(g_bcdBootExit);
+  App(" bcdedit="); AppHex(g_bcdEditExit); App("\n");
+  App("patch="); AppHex(patchrc);
+  App(" bcd_sz="); AppDec(bcdsz); App(" TreatAsSystem="); AppDec(treat); App("\n");
+  if (!ok) {
+    AppLogTail(L"X:\\bcdboot2.log");
+    AppLogTail(L"X:\\bcdedit2.log");
+  }
+  MessageBoxTimeoutA(0, g_buf,
+                     ok ? "mjt ufs25 BCD OK (reboot in 15s)" :
+                          "mjt ufs25 BCD FAILED (auto close 120s)",
+                     (ok ? 0x40 : 0x10) | 0x40000 | 0x1000 | 0x10000, 0,
+                     ok ? 15000 : 120000);
+  if (ok) (void)RunProcessWait(L"X:\\Windows\\System32\\wpeutil.exe reboot", 10000UL);
+  for (;;) Sleep(1000);
+}
+static void ShowInstallResult(int ok) {
+  g_len = 0;
+  g_buf[0] = 0;
+  App("mjt ufs22 offline install\n");
+  App("snap="); AppDec(g_snapOk);
+  App(" dp="); AppHex(g_dpExit);
+  App(" esd="); AppDec(g_esdFound);
+  App("\napply="); AppHex(g_applyExit);
+  App(" copy="); AppDec(g_drvCopyOk);
+  App(" drv="); AppHex(g_drvDismExit);
+  App("\nsys="); AppHex(g_sysRegRc);
+  App(" sw="); AppHex(g_swRegRc);
+  App(" cert="); AppHex(g_certRootRc); App("/"); AppHex(g_certTpRc);
+  App("\nbcdbak="); AppDec(g_bcdBakOk);
+  App(" bcddel="); AppDec(g_bcdDel);
+  App(" bcdboot="); AppHex(g_bcdBootExit);
+  App(" bcdedit="); AppHex(g_bcdEditExit);
+  App("\nbcdpatch="); AppHex(g_bcdPatchRc);
+  App(" bcdsz="); AppDec(g_bcdSize);
+  App(" treat="); AppDec(g_bcdTreat);
+  App(" gptfix="); AppDec(g_gptRestoreState);
+  if (!ok) {
+    AppLogTail(L"X:\\mjt_apply_out.txt");
+    AppLogTail(L"X:\\dism_drv_out.txt");
+    AppLogTail(L"X:\\bcdboot.log");
+    AppLogTail(L"X:\\bcdedit.log");
+  }
+  MessageBoxTimeoutA(0, g_buf,
+                     ok ? "mjt ufs27 INSTALL OK (reboot in 30s)" :
+                          "mjt ufs27 FAILED (auto close 120s)",
+                     (ok ? 0x40 : 0x10) | 0x1000 | 0x10000, 0,
+                     ok ? 30000 : 120000);
+  if (ok) {
+    (void)RunProcessWait(L"X:\\Windows\\System32\\wpeutil.exe reboot", 10000UL);
+  }
+  for (;;) Sleep(1000);
+}
+
+static void OfflineInstall(void) {
+  static const char dpScript[] =
+    "select disk 0\r\n"
+    "select partition 19\r\n"
+    "assign letter=N\r\n"
+    "select partition 21\r\n"
+    "format fs=ntfs quick label=Windows\r\n"
+    "assign letter=W\r\n"
+    "select partition 18\r\n"
+    "assign letter=S\r\n"
+    "exit\r\n";
+  static const char drvScript[] =
+    "@echo off\r\n"
+    "X:\\Windows\\System32\\dism.exe /Image:W:\\ /Add-Driver /Driver:X:\\Windows\\System32\\drivers\\mojito_ufs\\mojito_ufs.inf /ForceUnsigned /LogPath:X:\\dism_drv.log > X:\\dism_drv_out.txt 2>&1\r\n"
+    "exit /b %errorlevel%\r\n";
+  static const char bcdScript[] =
+    "@echo off\r\n"
+    "X:\\Windows\\System32\\bcdboot.exe W:\\Windows /s S: /f UEFI > X:\\bcdboot.log 2>&1\r\n"
+    "exit /b %errorlevel%\r\n";
+  static const char bcdEditScript[] =
+    "@echo off\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} testsigning on >> X:\\bcdedit.log 2>&1\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} nointegritychecks on >> X:\\bcdedit.log 2>&1\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} hypervisorlaunchtype off >> X:\\bcdedit.log 2>&1\r\n"
+    "X:\\Windows\\System32\\bcdedit.exe /store S:\\EFI\\Microsoft\\Boot\\BCD /set {default} recoveryenabled no >> X:\\bcdedit.log 2>&1\r\n"
+    "exit /b 0\r\n";
+  wchar_t wpath[64];
+  wchar_t wdrvdir[64];
+  DWORD i;
+  int allOk = 1;
+
+  g_snapOk = RawReadGpt(g_gptSnap, sizeof(g_gptSnap)) ? 1UL : 0UL;
+  WriteSimpleFile(L"X:\\mjt_dp.txt", dpScript);
+  g_dpExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\Windows\\System32\\diskpart.exe /s X:\\mjt_dp.txt > X:\\mjt_dp.log 2>&1", 300000UL);
+  Sleep(3000);
+
+  g_esdFound = FileExistsW(L"N:\\install.esd") ? 1UL : 0UL;
+  if (!g_esdFound) {
+    for (i = 0; i < 26; i++) {
+      wchar_t wc = (wchar_t)(L'A' + i);
+      wpath[0] = wc; wpath[1] = L':'; wpath[2] = L'\\';
+      wpath[3] = L'i'; wpath[4] = L'n'; wpath[5] = L's'; wpath[6] = L't';
+      wpath[7] = L'a'; wpath[8] = L'l'; wpath[9] = L'l'; wpath[10] = L'.';
+      wpath[11] = L'e'; wpath[12] = L's'; wpath[13] = L'd'; wpath[14] = 0;
+      if (FileExistsW(wpath)) {
+        g_esdFound = 1;
+        g_esdPathA[0] = (char)wc; g_esdPathA[1] = ':'; g_esdPathA[2] = '\\';
+        g_esdPathA[3] = 0;
+        AAppend(g_esdPathA, "install.esd", sizeof(g_esdPathA));
+        break;
+      }
+    }
+  } else {
+    g_esdPathA[0] = 'N'; g_esdPathA[1] = ':'; g_esdPathA[2] = '\\';
+    g_esdPathA[3] = 0;
+    AAppend(g_esdPathA, "install.esd", sizeof(g_esdPathA));
+  }
+  if (!g_esdFound || g_esdPathA[0] != 'N' || !FileExistsW(L"W:\\") || !FileExistsW(L"S:\\")) {
+    g_applyExit = 0xE0000001UL;
+    g_gptRestoreState = 0;
+    GptRestoreIfNeeded();
+    ShowInstallResult(0);
+    return;
+  }
+
+  {
+    char dyn[1200];
+    dyn[0] = 0;
+    AAppend(dyn, "@echo off\r\n"
+                  "X:\\Windows\\System32\\dism.exe /Apply-Image /ImageFile:", sizeof(dyn));
+    AAppend(dyn, g_esdPathA, sizeof(dyn));
+    AAppend(dyn, " /Index:1 /ApplyDir:W:\\ /LogPath:X:\\dism_apply.log /LogLevel:2 > X:\\mjt_apply_out.txt 2>&1\r\n"
+                 "exit /b %errorlevel%\r\n", sizeof(dyn));
+    WriteSimpleFile(L"X:\\mjt_apply.cmd", dyn);
+  }
+  g_applyExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\mjt_apply.cmd", 1500000UL);
+  if (g_applyExit != 0 || !FileExistsW(L"W:\\Windows\\System32\\config\\SYSTEM")) {
+    allOk = 0;
+    GptRestoreIfNeeded();
+    ShowInstallResult(0);
+    return;
+  }
+
+  (void)CreateDirectoryW(L"W:\\Windows\\System32\\drivers\\mojito_ufs", 0);
+  {
+    static const wchar_t *srcs[] = {
+      L"X:\\Windows\\System32\\drivers\\mojito_ufs\\mojito_ufs.inf",
+      L"X:\\Windows\\System32\\drivers\\mojito_ufs\\mojito_ufs.cat",
+      L"X:\\Windows\\System32\\drivers\\mojito_ufs\\mojito_ufs.sys"
+    };
+    static const wchar_t *dsts[] = {
+      L"W:\\Windows\\System32\\drivers\\mojito_ufs\\mojito_ufs.inf",
+      L"W:\\Windows\\System32\\drivers\\mojito_ufs\\mojito_ufs.cat",
+      L"W:\\Windows\\System32\\drivers\\mojito_ufs\\mojito_ufs.sys"
+    };
+    g_drvCopyOk = 0;
+    for (i = 0; i < 3; i++) {
+      if (CopyFileW(srcs[i], dsts[i], FALSE)) g_drvCopyOk++;
+    }
+    if (CopyFileW(L"X:\\Windows\\System32\\drivers\\mojito_ufs\\mojito_ufs.sys",
+                  L"W:\\Windows\\System32\\drivers\\mojito_ufs.sys", FALSE)) g_drvCopyOk++;
+  }
+  WriteSimpleFile(L"X:\\mjt_drv.cmd", drvScript);
+  g_drvDismExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\mjt_drv.cmd", 300000UL);
+
+  g_sysRegRc = (DWORD)OfflineInstallService();
+  g_swRegRc = (DWORD)OfflineInstallCert();
+
+  (void)CreateDirectoryW(L"W:\\Windows\\Panther", 0);
+  (void)CreateDirectoryW(L"W:\\Windows\\Panther\\Unattend", 0);
+  WriteSimpleFile(L"W:\\Windows\\Panther\\unattend.xml", g_unattend);
+  WriteSimpleFile(L"W:\\Windows\\Panther\\Unattend\\unattend.xml", g_unattend);
+
+  g_bcdBakOk = CopyFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD",
+                         L"S:\\EFI\\Microsoft\\Boot\\bcd.winpe", TRUE) ? 1UL : 0UL;
+  g_bcdDel = DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD") ? 1UL : 0UL;
+  if (FileExistsW(L"S:\\EFI\\Microsoft\\Boot\\BCD")) g_bcdDel = 0;
+  DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG");
+  DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG1");
+  DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG2");
+  WriteSimpleFile(L"X:\\mjt_bcdboot.cmd", bcdScript);
+  g_bcdBootExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\mjt_bcdboot.cmd", 180000UL);
+  WriteSimpleFile(L"X:\\mjt_bcd.cmd", bcdEditScript);
+  g_bcdEditExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\mjt_bcd.cmd", 60000UL);
+  g_bcdSize = BcdFileSize(L"S:\\EFI\\Microsoft\\Boot\\BCD");
+  g_bcdTreat = (DWORD)FileContainsAscii(L"S:\\EFI\\Microsoft\\Boot\\BCD", "TreatAsSystem");
+  g_bcdPatchRc = 0;
+  if (!g_bcdTreat && g_bcdSize > 4096) {
+    g_bcdPatchRc = (DWORD)PatchTreatAsSystem();
+    DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG");
+    DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG1");
+    DeleteFileW(L"S:\\EFI\\Microsoft\\Boot\\BCD.LOG2");
+    g_bcdSize = BcdFileSize(L"S:\\EFI\\Microsoft\\Boot\\BCD");
+    g_bcdTreat = (DWORD)FileContainsAscii(L"S:\\EFI\\Microsoft\\Boot\\BCD", "TreatAsSystem");
+  }
+  (void)wdrvdir; (void)wpath;
+
+  GptRestoreIfNeeded();
+  if (g_dpExit != 0 || !g_snapOk || g_applyExit != 0 || g_drvCopyOk != 4 ||
+      g_drvDismExit != 0 || g_sysRegRc != 0 || g_swRegRc != 0 ||
+      g_certRootRc != 0 || g_certTpRc != 0 || g_bcdDel != 1 ||
+      g_bcdBootExit != 0 || g_bcdEditExit != 0 || g_bcdPatchRc != 0 ||
+      g_bcdSize <= 4096 || g_bcdTreat != 1) allOk = 0;
+  ShowInstallResult(allOk);
+}
+
 void mainCRTStartup(void);
 void *volatile g_anchor = (void *)&mainCRTStartup;
 
@@ -1834,23 +2573,14 @@ void mainCRTStartup(void) {
       RegCloseKey(k);
     }
   }
-  MessageBoxTimeoutA(0, g_buf, "mjt UFS post-probe (auto close 25s)",
-                     0x40 | 0x40000 | 0x1000 | 0x10000, 0, 25000);
-  LaunchSetup();
-  Sleep(35000);
-  CaptureSetupDiskLog();
+  MessageBoxTimeoutA(0, g_buf, "mjt UFS post-probe (auto close 5s)",
+                     0x40 | 0x40000 | 0x1000 | 0x10000, 0, 5000);
   g_len = 0;
   g_buf[0] = 0;
-  App("mjt UFS setup-log\n");
-  App("id="); AppDec(g_setupLogPath); App(" err="); AppHex(g_setupLogErr);
-  App(" sz="); AppDec(g_setupLogSize); App("\n");
-  {
-    DWORD li;
-    for (li = 0; li < g_setupLogN; li++) {
-      App(g_setupLogLines[li]); App("\n");
-    }
-  }
-  MessageBoxTimeoutA(0, g_buf, "mjt UFS setup-log (auto close 20s)",
-                     0x40 | 0x40000 | 0x1000 | 0x10000, 0, 20000);
+  App("mjt ufs27 fresh install starting...\n");
+  App("format W: -> dism apply -> driver/cert/BCD+TreatAsSystem\n");
+  MessageBoxTimeoutA(0, g_buf, "mjt ufs27 start (auto close 5s)",
+                     0x40 | 0x40000 | 0x1000 | 0x10000, 0, 5000);
+  OfflineInstall();
   for (;;) Sleep(1000);
 }

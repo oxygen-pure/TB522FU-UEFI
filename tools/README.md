@@ -57,6 +57,15 @@
     先试多设备挂载，失败后回退到普通 `subvol=root`）
 11. `../repro/configs/build-kernel.sh`（y900-linux + 补丁 + config +
     initramfs；`ROOT=` 指向你的工作区；fragment 已含 zram/zsmalloc）
+12. `mojito_gpt_shrink.py`（Fedora root 在线缩至 48 GiB 并更新 GPT 主/备分区表；
+    写盘后校验 CRC）
+13. `mojito_gpt_add_windows.py`（读取 EDL 回读的 LUN0 GPT 主/备 sectors，
+    校验当前布局、空闲 entry 与 CRC 后，在 80 GiB 空区生成 19 `win_install`
+    / 20 MSR / 21 `Windows` 三个分区的新 GPT；用法见
+    `repro/uefi/stages/woa-windows-offline-install.md`）
+14. `make_mojito_win_install_img.sh`（从 Windows ARM64 ISO 的
+    `sources/install.esd` 生成 3 GiB 4Kn-NTFS `win_install.img`，供 WinPE
+    helper 作为 DISM 安装源；ISO/ESD 不随仓库分发）
 
 ## 注意
 

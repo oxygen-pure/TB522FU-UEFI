@@ -39,7 +39,7 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 | Linux 启动 | ✅ | ESP UKI direct entry，Fedora 45 + KDE；16 GB 标称 / 约 13 GiB 可用；冷启动约 10.6 s |
 | 根文件系统 | ✅ | btrfs 单分区（`/dev/sda17`，`subvol=root`，原 128G；2026-12-16 WOA 准备缩至 48G 并留出 80 GiB 未分配）；旧 32G+96G 两设备方案已取代；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
 | 双启动 | ✅ | kit 请求页 target=1（默认 UEFI）；清零则默认 Android；`boot_a` 写入只走 EDL |
-| Windows/WinPE（WOA） | ⚠️ | 独立实验线：WinPE 已完整启动到 **Windows Setup 语言选择界面**（acpi175，2026-12-15）；**Setup 界面触屏已可点击**（NT36536E 驱动 + 固件重下载 + IOCTL→SendInput relay，2026-12-15）；**UFS 磁盘识别已通**（ufs19–ufs21：Setup GatherDiskInfo 完整识别 Disk 0）；**acpi180 修复 UEFI 触摸 GPI 交接**（UEFI 菜单触摸与 Fedora 触摸均正常，2026-12-16 验证）；Fedora root 已缩至 48G、留出 80 GiB 给 Windows，安装待继续；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/uefi/stages/woa-acpi180-touch-ebs-release.md](repro/uefi/stages/woa-acpi180-touch-ebs-release.md) |
+| Windows/WinPE（WOA） | ⚠️ | 独立实验线：WinPE 已完整启动到 **Windows Setup 语言选择界面**（acpi175，2026-12-15）；**Setup 界面触屏已可点击**（NT36536E 驱动 + 固件重下载 + IOCTL→SendInput relay，2026-12-15）；**UFS 磁盘识别已通**（ufs19–ufs21）；**Windows 11 Pro 26200 ARM64 已离线安装到 UFS 并启动到 Windows 11 登录界面**（ufs27，2026-12-16；DISM apply + UFS/证书/unattend 注入 + BCD `TreatAsSystem=1`）；当前登录界面还无输入驱动/自动登录，OOBE 未完成；Fedora root 48G、80 GiB 中已建 19/20/21 号分区；acpi180 修复 UEFI 触摸 GPI 交接；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/uefi/stages/woa-windows-offline-install.md](repro/uefi/stages/woa-windows-offline-install.md) |
 | GPU | ✅ | Adreno 830，freedreno/KWin |
 | Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
 | 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |
@@ -121,23 +121,26 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 2026-12-14 起在同一条合体 BOOT 固件上推进 Windows/WinPE，与 Linux 线并行、
 互不改动（两线在远程仓库中同等对待：固件侧源码、补丁、复现步骤与指纹均入仓）。
 
-**当前状态（2026-12-16）**：Windows ARM64 WinPE 已从同一合体 BOOT 固件
-**完整启动到 Windows Setup 语言选择界面**（语言/时区/键盘选择窗口）：
-Windows 徽标 + 旋转转圈正常走完，WinPE 用户态进入安装程序 GUI；并且
-**Setup 语言界面已可用触屏点击**（NT36536E 位操作 SPI 驱动、启动时/UEFI
-固件下载与 WDT 自动重下载、IOCTL 导出触点、用户态 `SendInput` relay）。
-UFS 存储链路已打通：自研 Storport miniport `mojito_ufs`（passive init +
-acpi178 SMMU identity）让 Windows Setup `GatherDiskInfo` 完整识别 Disk 0
-（`LENOVO MOJITO UFS WIN`，4Kn，18 分区）；Fedora root 已缩至 48 GiB，
-留出 80 GiB 未分配空间给 Windows（安装待继续）。WOA 固件下的触摸交接由
-acpi180 解决：保留 UEFI 菜单触摸，并在 ExitBootServices 通知中以纯 MMIO
-释放 GPI，Fedora 触摸正常。关键修复证据链：ExitBootServices、winload
-内核页表切换、ntoskrnl 入口 `0xF7...87BA0` 执行、**AMU 寄存器读取绕过**
-（`0x48C0F4`/`0x49E7A0`，Gunyah 下读 `amcntenset0_el0` 会未定义异常）、
-虚拟定时器 PPI 27 由内核处理、**固件 SetVirtualAddressMap 转发**（acpi175）。
-遗留：键盘、Windows 安装与正式 Windows 驱动适配。
+**当前状态（2026-12-16 下午）**：Windows 11 Pro（build 26200.6584，ARM64）
+已通过 WinPE 离线 `diskpart + dism /Apply-Image + bcdboot` 安装到内部 UFS
+LUN0 的 21 号分区，并经同一合体 BOOT 固件启动到 **Windows 11 登录界面**
+（`Other user`）。UFS 链路：自研 Storport miniport `mojito_ufs`（passive
+init + acpi178 SMMU identity）在 WinPE 与已安装 Windows 启动阶段均加载；
+80 GiB 空区已建 19 号 `win_install`（3 GiB，install.esd）、20 号 MSR
+（16 MiB）、21 号 `Windows`（76.98 GiB NTFS），复用现有 `sunuefi_esp`。
+关键修复：`bcdboot` 后 BCD 缺 `Description\TreatAsSystem=1` 会使 Sysprep
+`0xC0000098` 失败，需要离线 `RegLoadKey` 显式写入；首次失败后的
+`GeneralizationState=6` 会让后续启动报 `0x8030000C`，ufs27 通过干净重装
++ 一体化 BCD 修复通过。当前限制：已安装 Windows 还无触摸 HID/键盘/USB
+host 驱动，`unattend.xml` 自动登录未生效，尚未到桌面；GPU/Wi-Fi/音频/
+电源等正式驱动待做。WinPE Setup GUI 和触屏输入、acpi175/178/180 里程碑
+保持可用；完整复现步骤见
+[repro/uefi/stages/woa-windows-offline-install.md](repro/uefi/stages/woa-windows-offline-install.md)。
 
 - 阶段记录与全部调试结论：[docs/WOA-进展.md](docs/WOA-进展.md)
+- **Windows 11 Pro 26200 离线安装里程碑（2026-12-16，已到登录界面）**：
+  [repro/uefi/stages/woa-windows-offline-install.md](repro/uefi/stages/woa-windows-offline-install.md)、
+  [repro/woa/ufs-winpe/README.md](repro/woa/ufs-winpe/README.md)
 - **acpi175 可复现阶段**（FD `eb2d24c5…`，合体镜像 `4778ac3e…`，已用源码
   快照重建 FD 逐字节复验）：[repro/uefi/stages/woa-acpi175-winpe-setup.md](repro/uefi/stages/woa-acpi175-winpe-setup.md)
 - 早期 acpi160 蓝屏 0x1E 阶段：[repro/uefi/stages/woa-acpi160-bsod.md](repro/uefi/stages/woa-acpi160-bsod.md)

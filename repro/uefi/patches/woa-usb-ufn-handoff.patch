@@ -1,0 +1,254 @@
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoUsbController.c	2026-12-16 22:54:29.458052253 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoUsbController.c	2026-12-16 22:54:29.463052316 +0800
+@@ -11,6 +11,12 @@
+ #include <Library/BaseLib.h>
+ #include <Library/DebugLib.h>
+ #include <Library/BaseMemoryLib.h>
++#include <Library/MemoryAllocationLib.h>
++#include <Library/PrintLib.h>
++#include <Protocol/PartitionInfo.h>
++#include <Protocol/SimpleFileSystem.h>
++#include <Protocol/DevicePath.h>
++#include <Library/DevicePathLib.h>
+ #if defined(PIANO_USB_SERVICE) && PIANO_USB_SERVICE
+ #include <Guid/EventGroup.h>
+ #endif
+@@ -20,6 +26,23 @@
+ #define USB_BASE 0xA600000U
+ STATIC PIANO_OWNED_SMMU mUsbContext;
+ STATIC PIANO_DMA_DEVICE mUsbDevice;
++#if PIANO_USB_HOST
++STATIC BOOLEAN mUsbHostForWindows;
++// Hand USB0's owned SMMU context bank to Windows as S1-off identity (same
++// recipe as the UFS acpi178/181 handoff): keep SMR/S2CR route, set
++// CBAR=0x1F000 / CBA2R=VA64 / SCTLR=0 so Windows xHCI physical DMA works.
++STATIC VOID UsbSmmuIdentityForExit(VOID) {
++  if(!mUsbContext.After.Valid || !mUsbContext.After.Device[1].Present)return;
++  UINT8 Cb=mUsbContext.After.Device[1].ContextBank;
++  UINTN Gr1=(UINTN)mUsbContext.After.Base+(1U<<mUsbContext.After.PageShift);
++  UINTN CbBase=(UINTN)mUsbContext.After.Base+mUsbContext.After.ContextBase+((UINTN)Cb<<mUsbContext.After.PageShift);
++  MmioWrite32(Gr1+4U*Cb,0x0001F000U);
++  MmioWrite32(Gr1+0x800U+4U*Cb,1U);
++  MmioWrite32(CbBase+0x00U,0U);
++  MemoryFence();
++  DEBUG((DEBUG_WARN,"SUNUEFI_SMMU_USB_EXIT_IDENTITY slot=%u cb=%u\n",mUsbContext.After.Device[1].StreamIndex,Cb));
++}
++#endif
+ STATIC BOOLEAN mUsbCleanupBlocked,mUsbControllerRunning;
+ STATIC PIANO_SMMU_USB_RETIRE_EVIDENCE mControllerRetire;
+ STATIC BOOLEAN mControllerRetireValid,mRetireProofConsumed;
+@@ -669,6 +692,9 @@
+   if(PianoUsbHostFenceExit()!=EFI_SUCCESS)CpuDeadLoop();
+ #endif
+   if(PianoDwc3ServiceFenceExit()!=EFI_SUCCESS)CpuDeadLoop();
++#if PIANO_USB_HOST
++  if(mUsbHostForWindows)UsbSmmuIdentityForExit();
++#endif
+ }
+ STATIC BOOLEAN ControllerAtApp(VOID) {
+   if(mPersistent.ServicesLost || gBS==NULL || gBS->RaiseTPL==NULL || gBS->RestoreTPL==NULL)return FALSE;
+@@ -813,11 +839,147 @@
+   EFI_STATUS Status=ControllerDiagnosticsReady();if(Status!=EFI_SUCCESS)return Status;
+   return PianoDwc3ServicePumpDiagnostics(BudgetUs);
+ }
++#if PIANO_USB_HOST
++STATIC BOOLEAN PathContainsUtf16(CONST CHAR16 *S, UINTN Max, CONST CHAR16 *Needle) {
++  UINTN NL=0;while(Needle[NL])NL++;
++  for(UINTN I=0;I+NL<=Max;I++) {
++    UINTN J=0;while(J<NL && S[I+J]==Needle[J])J++;
++    if(J==NL)return TRUE;
++  }
++  return FALSE;
++}
++STATIC BOOLEAN PathLooksLikeWindows(CONST EFI_DEVICE_PATH_PROTOCOL *Path) {
++  CONST EFI_DEVICE_PATH_PROTOCOL *N=Path;
++  UINTN Guard=0;
++  while(N && !IsDevicePathEnd(N) && Guard++<32) {
++    if(DevicePathType(N)==MEDIA_DEVICE_PATH && DevicePathSubType(N)==MEDIA_FILEPATH_DP) {
++      CONST CHAR16 *S=((CONST FILEPATH_DEVICE_PATH *)N)->PathName;
++      UINTN Len=0;while(Len<512 && S[Len])Len++;
++      if(PathContainsUtf16(S,Len,L"Microsoft") || PathContainsUtf16(S,Len,L"bootmgfw"))return TRUE;
++    }
++    N=NextDevicePathNode(N);
++  }
++  return FALSE;
++}
++STATIC BOOLEAN PathLooksLikeLinux(CONST EFI_DEVICE_PATH_PROTOCOL *Path) {
++  CONST EFI_DEVICE_PATH_PROTOCOL *N=Path;
++  UINTN Guard=0;
++  while(N && !IsDevicePathEnd(N) && Guard++<32) {
++    if(DevicePathType(N)==MEDIA_DEVICE_PATH && DevicePathSubType(N)==MEDIA_FILEPATH_DP) {
++      CONST CHAR16 *S=((CONST FILEPATH_DEVICE_PATH *)N)->PathName;
++      UINTN Len=0;while(Len<512 && S[Len])Len++;
++      if(PathContainsUtf16(S,Len,L"BOOTAA64") || PathContainsUtf16(S,Len,L".linux") || PathContainsUtf16(S,Len,L"SimpleInit"))return TRUE;
++    }
++    N=NextDevicePathNode(N);
++  }
++  return FALSE;
++}
++STATIC VOID PathAscii(CONST EFI_DEVICE_PATH_PROTOCOL *Path,CHAR8 *Out,UINTN Max) {
++  if(!Out || !Max)return; Out[0]=0;
++  CONST EFI_DEVICE_PATH_PROTOCOL *N=Path; UINTN Guard=0;
++  while(N && !IsDevicePathEnd(N) && Guard++<32) {
++    if(DevicePathType(N)==MEDIA_DEVICE_PATH && DevicePathSubType(N)==MEDIA_FILEPATH_DP) {
++      CONST CHAR16 *S=((CONST FILEPATH_DEVICE_PATH *)N)->PathName; UINTN J=0;
++      while(S[J] && J+1<Max){Out[J]=(S[J]<128)?(CHAR8)S[J]:'?';J++;}
++      Out[J]=0;return;
++    }
++    N=NextDevicePathNode(N);
++  }
++  AsciiStrCpyS(Out,Max,"(no-filepath)");
++}
++STATIC VOID WriteUsbDiag(CONST CHAR8 *Text) {
++  EFI_HANDLE *H=NULL; UINTN N=0,I;
++  if(gBS==NULL)return;
++  EFI_STATUS LS=gBS->LocateHandleBuffer(ByProtocol,&gEfiSimpleFileSystemProtocolGuid,NULL,&N,&H);
++  if(EFI_ERROR(LS)){DEBUG((DEBUG_WARN,"SUNUEFI_USB_DIAG_LOCATE status=%r\n",LS));return;}
++  for(I=0;I<N;++I) {
++    EFI_PARTITION_INFO_PROTOCOL *P=NULL; EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *F=NULL;
++    if(gBS->HandleProtocol(H[I],&gEfiPartitionInfoProtocolGuid,(VOID **)&P)!=EFI_SUCCESS || P==NULL ||
++       P->Type!=PARTITION_TYPE_GPT || StrnCmp(P->Info.Gpt.PartitionName,L"persist",36))continue;
++    if(gBS->HandleProtocol(H[I],&gEfiSimpleFileSystemProtocolGuid,(VOID **)&F)!=EFI_SUCCESS || F==NULL)continue;
++    EFI_FILE_PROTOCOL *Root=NULL,*Dir=NULL,*File=NULL;
++    EFI_STATUS VS=F->OpenVolume(F,&Root);
++    if(VS!=EFI_SUCCESS){DEBUG((DEBUG_WARN,"SUNUEFI_USB_DIAG_VOLUME status=%r\n",VS));break;}
++    if(Root->Open(Root,&File,L"\\sunuefi\\usbdiag.txt",EFI_FILE_MODE_READ|EFI_FILE_MODE_WRITE,0)==EFI_SUCCESS && File){
++      File->Delete(File);File=NULL;
++    }
++    EFI_STATUS OS=Root->Open(Root,&File,L"\\sunuefi\\usbdiag.txt",EFI_FILE_MODE_READ|EFI_FILE_MODE_WRITE|EFI_FILE_MODE_CREATE,0);
++    if(OS!=EFI_SUCCESS){
++      EFI_STATUS DS=Root->Open(Root,&Dir,L"\\sunuefi",EFI_FILE_MODE_READ|EFI_FILE_MODE_WRITE|EFI_FILE_MODE_CREATE,EFI_FILE_DIRECTORY);
++      if(Dir){Dir->Close(Dir);Dir=NULL;}
++      OS=Root->Open(Root,&File,L"\\sunuefi\\usbdiag.txt",EFI_FILE_MODE_READ|EFI_FILE_MODE_WRITE|EFI_FILE_MODE_CREATE,0);
++      DEBUG((DEBUG_WARN,"SUNUEFI_USB_DIAG_OPEN dir=%r file=%r\n",DS,OS));
++    }
++    if(OS==EFI_SUCCESS && File){
++      UINTN Len=0;while(Text && Text[Len])Len++;
++      UINTN W=Len;EFI_STATUS WS=File->Write(File,&W,(VOID *)Text);
++      EFI_STATUS FS=File->Flush(File);File->Close(File);
++      DEBUG((DEBUG_WARN,"SUNUEFI_USB_DIAG_WRITE len=%lu written=%lu status=%r flush=%r\n",Len,W,WS,FS));
++    }else DEBUG((DEBUG_WARN,"SUNUEFI_USB_DIAG_FILE_FAIL status=%r\n",OS));
++    if(Root)Root->Close(Root);
++    break;
++  }
++  if(H)FreePool(H);
++}
++VOID PianoUsbControllerDiagMarker(CONST CHAR8 *Tag) {
++  if(Tag==NULL)Tag="?";
++  CHAR8 Buf[256];AsciiSPrint(Buf,sizeof(Buf),"stage=%a\n",Tag);
++  WriteUsbDiag(Buf);
++}
++#endif
+ EFI_STATUS PianoUsbControllerServicePrepareBoot(CONST EFI_DEVICE_PATH_PROTOCOL *Path) {
+ #if PIANO_USB_HOST
+-  if(!ControllerAtApp())return EFI_UNSUPPORTED;
+-  if(mRole.Failed)return mRole.FailStatus;
+-  if(mRole.BootingFromHost)return EFI_NOT_READY;
++  CHAR8 PathText[256];PathAscii(Path,PathText,sizeof(PathText));
++  if(!ControllerAtApp()){
++    CHAR8 Early[384];AsciiSPrint(Early,sizeof(Early),"stage=early_not_app\npath=%a\n",PathText);
++    WriteUsbDiag(Early);return EFI_UNSUPPORTED;
++  }
++  if(mRole.Failed){
++    CHAR8 Early[512];AsciiSPrint(Early,sizeof(Early),
++      "stage=early_role_failed failst=%lx parked=%u booting=%u\npath=%a\n",
++      (UINT64)mRole.FailStatus,mRole.Parked?1UL:0UL,mRole.BootingFromHost?1UL:0UL,PathText);
++    WriteUsbDiag(Early);return mRole.FailStatus;
++  }
++  if(mRole.BootingFromHost){
++    CHAR8 Early[512];AsciiSPrint(Early,sizeof(Early),
++      "stage=early_booting parked=%u active=%u\npath=%a\n",
++      mRole.Parked?1UL:0UL,PianoUsbHostActive()?1UL:0UL,PathText);
++    WriteUsbDiag(Early);return EFI_NOT_READY;
++  }
++  BOOLEAN IsWinPath=PathLooksLikeWindows(Path);
++  BOOLEAN IsLinuxPath=PathLooksLikeLinux(Path);
++  if(IsWinPath || !IsLinuxPath) {
++    // Windows UFN handoff (acpi190): keep the UEFI DWC3 device-mode register
++    // state, clocks and PHY intact; prevent RolePoll from changing role.
++    // ServiceExit halts DWC3 at EBS and then applies the USB0 SMMU identity
++    // so urssynopsys/ufxsynopsys can bring up the function controller.
++    mRole.BootingFromHost=TRUE;mUsbHostForWindows=TRUE;
++    {
++      PIANO_DWC3_SERVICE_STATUS DS;EFI_STATUS GS=EFI_NOT_READY;
++      ZeroMem(&DS,sizeof(DS));GS=PianoDwc3ServiceGetStatus(&DS);
++      CHAR8 Diag[768];
++      AsciiSPrint(Diag,sizeof(Diag),
++        "stage=prepareboot ufn=1 retain=1 winpath=%u linuxpath=%u failed=%u\n"
++        "dwc3gs=%lx started=%u phase=%u busy=%u bulk=%u work=%u dwret=%u dwlost=%u action=%u\n"
++        "mmu_attached=%u mmu_verified=%u mmu_after=%u mmu_dev1=%u mmu_cb=%u completed=%u\n"
++        "gctl=%08x dctl=%08x dsts=%08x guctl=%08x gusb2=%08x pipe=%08x\n"
++        "path=%a\n",
++        IsWinPath?1UL:0UL,IsLinuxPath?1UL:0UL,mRole.Failed?1UL:0UL,
++        (UINT64)GS,DS.Started?1UL:0UL,(UINT64)DS.Phase,DS.Busy?1UL:0UL,DS.BulkActive?1UL:0UL,
++        DS.WorkPending?1UL:0UL,DS.Retained?1UL:0UL,DS.ServicesLost?1UL:0UL,(UINT64)DS.Action,
++        mUsbContext.Attached?1UL:0UL,mUsbContext.Verified?1UL:0UL,mUsbContext.After.Valid?1UL:0UL,
++        (mUsbContext.After.Valid && mUsbContext.After.Device[1].Present)?1UL:0UL,
++        (mUsbContext.After.Valid && mUsbContext.After.Device[1].Present)?(UINT64)mUsbContext.After.Device[1].ContextBank:0xFFFFUL,
++        mCombinedBusy?1UL:0UL,
++        MmioRead32(USB_BASE+0xC110U),MmioRead32(USB_BASE+0xC704U),MmioRead32(USB_BASE+0xC70CU),
++        MmioRead32(USB_BASE+0xC12CU),MmioRead32(USB_BASE+0xC200U),MmioRead32(USB_BASE+0xC2C0U),
++        PathText);
++      WriteUsbDiag(Diag);
++    }
++    DEBUG((DEBUG_WARN,"SUNUEFI_USB_HOST_WINDOWS_UFN_RETAIN winpath=%u linuxpath=%u\n",
++      IsWinPath?1UL:0UL,IsLinuxPath?1UL:0UL));
++    return EFI_SUCCESS;
++  }
+   if(!mRole.Parked)return EFI_SUCCESS;
+   if(Path && PianoUsbHostOwnsPath(Path)){
+     if(!mPersistent.Started || mPersistent.Unknown || mPersistent.ServicesLost || mUsbCleanupBlocked ||
+@@ -854,6 +1016,9 @@
+ #endif
+ }
+ EFI_STATUS PianoUsbControllerServiceStart(CONST VOID *Fdt,CONST PIANO_DWC3_SERVICE_CONFIG *Config) {
++#if PIANO_USB_HOST
++  WriteUsbDiag("stage=service_start\n");
++#endif
+   if(Config==NULL || Config->NowUs==NULL)return EFI_INVALID_PARAMETER;
+   if(Config->Storage!=NULL && (Config->Storage->Ready==NULL || Config->Storage->Info==NULL || Config->Storage->ReadBlocks==NULL))return EFI_INVALID_PARAMETER;
+   if(mPersistent.DiagnosticsOnly)return EFI_ACCESS_DENIED;
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoUsbHost.c	2026-12-16 22:54:29.460052278 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoUsbHost.c	2026-12-16 22:54:29.464052329 +0800
+@@ -389,6 +389,30 @@
+   }
+   mHost.Active=FALSE;mHost.PciReady=FALSE;return EFI_SUCCESS;
+ }
++EFI_STATUS PianoUsbHostStartForWindows(PIANO_DMA_DEVICE *Device) {
++  // Lightweight DWC3 host programming for Windows handoff: same register
++  // Program/Inspect as PianoUsbHostStart, but do not publish PCI I/O or bind
++  // the UEFI XhciDxe/USB stack.  Windows USBXHCI resets and owns the xHC.
++  if(mHost.Retained || mHost.Lost)return EFI_ACCESS_DENIED;
++  if(mHost.Active || mHost.Programmed)return EFI_ALREADY_STARTED;
++  if(!AtApp())return EFI_UNSUPPORTED;
++  PIANO_OWNED_SMMU *Smmu=Device==NULL?NULL:Device->Context;
++  if(Device==NULL || Device->StreamId!=0x40 || Device->Map==NULL || Device->Unmap==NULL || Smmu==NULL ||
++     !Smmu->Attached || !Smmu->Verified || Smmu->ExitRetained)return EFI_NOT_READY;
++  if((Dr(DCTL)&BIT31) || !(Dr(DSTS)&BIT22))return EFI_NOT_READY;
++  ZeroMem(&mHost,sizeof(mHost));mHost.Device=Device;
++  for(UINTN I=0;I<ARRAY_SIZE(mRegs);++I)mHost.Saved[I]=MmioRead32(mRegs[I]);
++  EFI_STATUS S=Program();
++  if(S==EFI_SUCCESS)S=Inspect();
++  if(S==EFI_SUCCESS){
++    mHost.Active=TRUE;
++    DEBUG((DEBUG_WARN,"SUNUEFI_USB_HOST_WINDOWS_PROGRAMMED gctl=%08x opbase=%x\n",Dr(GCTL),mHost.OpBase));
++    return S;
++  }
++  EFI_STATUS Undo=Teardown();
++  DEBUG((DEBUG_WARN,"SUNUEFI_USB_HOST_WINDOWS_PROGRAM_FAILED status=%r undo=%r\n",S,Undo));
++  return S;
++}
+ EFI_STATUS PianoUsbHostStart(PIANO_DMA_DEVICE *Device) {
+   if(mHost.Retained || mHost.Lost)return EFI_ACCESS_DENIED;
+   if(mHost.Active || mHost.Programmed)return EFI_ALREADY_STARTED;
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoUsbHost.h	2026-12-16 22:54:29.461052291 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoUsbHost.h	2026-12-16 22:54:29.465052341 +0800
+@@ -5,6 +5,8 @@
+ // APP only. Caller holds GDSC, clocks, PHY and the USB0 SMMU domain and has
+ // stopped the device service (DCTL.RUN_STOP clear)
+ EFI_STATUS PianoUsbHostStart(PIANO_DMA_DEVICE *Device);
++// Lightweight host programming for Windows handoff (no PCI/HID publish).
++EFI_STATUS PianoUsbHostStartForWindows(PIANO_DMA_DEVICE *Device);
+ // APP only. EFI_NOT_READY: a consumer still holds the controller and nothing
+ // was released; any other error leaves the session retained
+ EFI_STATUS PianoUsbHostStop(VOID);

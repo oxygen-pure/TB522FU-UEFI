@@ -31,6 +31,8 @@
 |---|---|
 | `mojitoProbePkg/` | 25 个作者文件：`DeviceBuild.py`（FD_BASE/FD_SIZE/SecureBoot=0）、`mojitoProbe.dsc/.dec/.fdf`、`mojito.toml`、`piano.toml`、`native-memory-map.json`、`native-modules.json`、`MemoryMapLib`、`ConfigurationMapLib`、`RamLogSerialPortLib`、`Stage0BootManagerLib`（含 `FoundationProbe.c`；`PianoKeys.c/.h` 与 Project-SunUEFI `uefi/core/input/` 逐字节相同，GPL-2.0-only，见 `THIRD_PARTY.md`）、`CapsuleArchNullDxe` |
 | `prepare_simpleinit-ui-hooks.patch` | SunUEFI `tools/prepare_simpleinit.py` 的 1 行修复：写 manifest 时 `ui_hooks` 改用最终状态重算，否则 seal 报 `SimpleInit product UI/reboot hooks changed` |
+| `woa-simpleinit-prepare-boot.patch` | SunUEFI 根目录应用（`git apply`）：运行时协议 rev5 `PrepareBoot`、`PianoBootPolicy.c`/pump lib 包装、`PianoUsbService.h` 诊断标记、`tools/prepare_product_ui.py` 在 SimpleInit `boot/efi.c` 的 `LoadImage` 前调用 `PianoProductPrepareBoot(dp)`、`simpleinit_build_identity.py` 纳入 `efi.c`（acpi187） |
+| `woa-usb-ufn-handoff.patch` | `Mu-Silicium` 根目录 `patch -p1`（在 `mojito_product_prepare.py` 之后）：产品 `PianoUsbController.c` 的 Windows/UEFN 交接（保留 DWC3 状态到 EBS、先 fence 再切 USB0 SMMU identity、诊断标记）与 `PianoUsbHost.c/.h` 的 `PianoUsbHostStartForWindows`（acpi187/190） |
 | `product-bringup.patch` | 出货 FD（`075ee657…`）里有、但 `uefi/core` 里没有的 3 处上机修复：`MemoryMapLib.c` 的 DRAM_01..11 真实 16 GB 映射（否则 UEFI 下 Linux 只有约 424 MB）、`PianoProductMemory.c` 的 cold-HOB 回退（`NoColdHob`）、`PianoProductCore.c` 的 direct-entry 诊断。`mojito_product_prepare.py` 之后、`DeviceBuild.py` 之前 `patch -p1` |
 
 生成物不在内：`FoundationProbeTable.h`、`FoundationProbe.fdf.inc` 由
@@ -148,6 +150,27 @@ FD `18c2127b69e232d947102da8fe5a0f8c6f478b0d5527896ae5d1768be3dc123c`；
 `287e966a324fdbefe5f5bd685670027168fd0d81f830d146d7f04310f9dc4f3e`。
 详见 [`stages/woa-acpi183-keys-hid.md`](stages/woa-acpi183-keys-hid.md)。
 
+acpi187–acpi190 在 acpi183 产品树上叠加 USB 设备模式 PC 直连：
+`woa-simpleinit-prepare-boot.patch` 给 SimpleInit 增加 `PrepareBoot` 钩子
+（runtime rev5；SimpleInit 26,828,800 B `97fe5022…`，APP payload
+26,828,864 B `a67771de…`）；`woa-usb-ufn-handoff.patch` 修改产品
+`PianoUsbController.c`/`PianoUsbHost.c`（acpi187 host 交接；acpi190
+Windows 分支保留 live DWC3 状态到 EBS，服务退出先 fence DWC3 再切 USB0
+SMMU CB identity）。`repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`
+当前为 acpi190 快照（`UUPC` + `URS0`/`USB0`/`UFN0`）。配合
+`repro/woa/link/` 的 `MojitoLink` 服务与 `mojitolink.py`，Windows 以
+`1209:8752` 枚举，宿主机获得 SYSTEM shell 与分块文件读写。作者机指纹：
+acpi187 FD
+`502a39173c666f433aa88c715b80f806425aa63353b67e8a2d8b072f15cdeff2`
+/ target1 `5246be2e…`；acpi189 FD `5f66b7c0…` / target1 `86ebf4c3…`；
+**acpi190 FD
+`944bdaa33f781064a18d45a96187d1f992fcea51e4fcde7eab26dd98c0055150`**，
+合体 BOOT（seq=190,target=1）
+`3c36cbab869bc7f14f8b05ab74973b8b47ef56935414dd65ba6da48bdef2251f`
+（零请求页 `06beeb04…`）。完整步骤/DSDT/协议/排错见
+[`stages/woa-acpi187-190-usb-link.md`](stages/woa-acpi187-190-usb-link.md)
+与 [`repro/woa/link/README.md`](../woa/link/README.md)。
+
 acpi182 在 acpi181 产品树上给 DSDT 增加 `TCH0` 触摸节点：
 `_HID="MJT3653"`，`_CRS` 声明 TLMM `0x0F130000/0x4000`（GPIO48-51）与
 `0x0F1A1000/0x2000`（GPIO161/162）。配合 `repro/woa/touch-hid/` 的
@@ -202,6 +225,8 @@ git -C $SUN/upstream/Mu-Silicium/Mu_Basecore submodule update --init \
   SecurityPkg/DeviceSecurity/SpdmLib/libspdm
 python3 $SUN/tools/apply_firmware_patches.py
 git -C $SUN apply repro/uefi/prepare_simpleinit-ui-hooks.patch
+# WOA acpi187 起：runtime rev5 PrepareBoot + SimpleInit 加载前钩子
+git -C $SUN apply repro/uefi/patches/woa-simpleinit-prepare-boot.patch
 
 # 1) 放回 probe 骨架（本目录提供）
 cp -a repro/uefi/mojitoProbePkg \
@@ -243,14 +268,20 @@ python3 tools/mojito_product_prepare.py
 cp $SUN/uefi/core/Protocol/PianoNvReady.h \
    $SUN/uefi/core/Protocol/PianoRawPartitionWrite.h \
    $SUN/upstream/Mu-Silicium/Mu_Basecore/MdePkg/Include/Protocol/
+cp /path/to/repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl \
+   $SUN/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProductPkg/AcpiTables/Dsdt.asl
+# WOA acpi187/190 产品 USB 交接补丁（相对 Mu-Silicium 根目录）
+(cd $SUN/upstream/Mu-Silicium && patch -p1 < /path/to/repro/uefi/patches/woa-usb-ufn-handoff.patch)
 cd $SUN/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProductPkg
 patch -p1 < /path/to/repro/uefi/product-bringup.patch   # 必须：DRAM 映射/cold-HOB
 python3 DeviceBuild.py build
 # -> $SUN/upstream/Mu-Silicium/Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
 ```
 
-`APP payload`（`SUNUEFI-APPv1` 头 + SimpleInit.efi，作者机 26,824,768 B，
-sha256 `397046e9…`）由 `tools/mojito_product_image.py` 的 `app_payload()` 组装；
+`APP payload`（`SUNUEFI-APPv1` 头 + SimpleInit.efi；当前 acpi190 用
+26,828,864 B，sha256 `a67771de…`，SimpleInit 26,828,800 B
+`97fe5022…`；历史 26,824,768 B / `397046e9…` 为早期出货快照）由
+`tools/mojito_product_image.py` 的 `app_payload()` 组装；
 合体双启动镜像用 `tools/mojito_boot_combined.py`（作者机 dual2
 `1a09633d…`）。
 

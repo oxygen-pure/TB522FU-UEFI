@@ -285,6 +285,12 @@ void *memcpy(void *d, const void *s, unsigned long n) {
   while (n--) *p++ = *q++;
   return d;
 }
+int memcmp(const void *a, const void *b, unsigned long n) {
+  const BYTE *p = (const BYTE *)a;
+  const BYTE *q = (const BYTE *)b;
+  while (n--) { if (*p != *q) return (int)*p - (int)*q; p++; q++; }
+  return 0;
+}
 
 #define CERT_STORE_PROV_SYSTEM_W ((LPCSTR)10)
 #define CERT_STORE_PROV_REG ((LPCSTR)4)
@@ -296,6 +302,7 @@ void *memcpy(void *d, const void *s, unsigned long n) {
 #define REG_SZ 1UL
 #define REG_EXPAND_SZ 2UL
 #define REG_DWORD 4UL
+#define REG_BINARY 3UL
 #define SC_MANAGER_CONNECT 0x0001UL
 #define SERVICE_START 0x0010UL
 #define SERVICE_QUERY_STATUS 0x0004UL
@@ -1754,6 +1761,17 @@ static long SetRegSz(HANDLE k, const wchar_t *name, const wchar_t *val, DWORD ty
 static long SetRegDword(HANDLE k, const wchar_t *name, DWORD val) {
   return RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE *)&val, 4);
 }
+static long SetRegBin(HANDLE k, const wchar_t *name, const BYTE *data, DWORD len) {
+  return RegSetValueExW(k, name, 0, REG_BINARY, data, len);
+}
+static long SetRegMulti(HANDLE k, const wchar_t *name, const wchar_t *val) {
+  BYTE buf[128];
+  DWORD i, n = (WLen(val) + 2) * 2;
+  if (n > sizeof(buf)) n = sizeof(buf);
+  for (i = 0; i < sizeof(buf); i++) buf[i] = 0;
+  for (i = 0; i < WLen(val); i++) { buf[i * 2] = (BYTE)(val[i] & 0xff); buf[i * 2 + 1] = (BYTE)(val[i] >> 8); }
+  return RegSetValueExW(k, name, 0, 7, buf, n);
+}
 static HANDLE CreateSubKey(HANDLE root, const wchar_t *path, long *rcOut) {
   HANDLE k = 0;
   DWORD disp = 0;
@@ -1907,6 +1925,61 @@ static long OfflineInstallCert(void) {
     if (ur) return 0xE5000000UL | (DWORD)ur;
   }
   return 0;
+}
+static long OfflineConfigureLink(void) {
+  long rc = 0; BOOL old = 0; HANDLE k = 0;
+  static const BYTE desc[] = {
+    9, 4, 0, 0, 2, 0xFF, 0, 0, 0,
+    7, 5, 0x81, 2, 0, 2, 0,
+    7, 5, 0x01, 2, 0, 2, 0
+  };
+  (void)RtlAdjustPrivilege(18, TRUE, FALSE, &old);
+  (void)RtlAdjustPrivilege(19, TRUE, FALSE, &old);
+  rc = RegLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTSYS", L"W:\\Windows\\System32\\config\\SYSTEM");
+  if (rc) return (DWORD)rc;
+  k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Services\\MojitoLink", &rc);
+  if (k) {
+    if (!rc) rc = SetRegSz(k, L"ImagePath", L"C:\\Windows\\System32\\mojito_link.exe", REG_SZ);
+    if (!rc) rc = SetRegDword(k, L"Type", 0x10);
+    if (!rc) rc = SetRegDword(k, L"Start", 2);
+    if (!rc) rc = SetRegDword(k, L"ErrorControl", 1);
+    if (!rc) rc = SetRegSz(k, L"ObjectName", L"LocalSystem", REG_SZ);
+    if (!rc) rc = SetRegSz(k, L"DisplayName", L"Mojito USB Link", REG_SZ);
+    RegCloseKey(k);
+  }
+  if (!rc) {
+    k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Control\\USBFN", &rc);
+    if (k) {
+      if (!rc) rc = SetRegDword(k, L"idVendor", 0x1209);
+      if (!rc) rc = SetRegDword(k, L"idProduct", 0x8752);
+      if (!rc) rc = SetRegDword(k, L"bcdDevice", 0x0101);
+      if (!rc) rc = SetRegSz(k, L"ManufacturerString", L"mojito", REG_SZ);
+      if (!rc) rc = SetRegSz(k, L"ProductString", L"mojito Windows link", REG_SZ);
+      if (!rc) rc = SetRegSz(k, L"SerialNumberString", L"MOJITO0001", REG_SZ);
+      if (!rc) rc = SetRegSz(k, L"CurrentConfiguration", L"MojitoLink", REG_SZ);
+      RegCloseKey(k);
+    }
+  }
+  if (!rc) { k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Control\\USBFN\\Default", &rc); if (k) RegCloseKey(k); }
+  if (!rc) { k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Control\\USBFN\\Configurations", &rc); if (k) RegCloseKey(k); }
+  if (!rc) { k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Control\\USBFN\\Configurations\\Default", &rc); if (k) { if (!rc) rc = SetRegMulti(k, L"InterfaceList", L"GenericUsbFn"); RegCloseKey(k); } }
+  if (!rc) { k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Control\\USBFN\\Configurations\\MojitoLink", &rc); if (k) { if (!rc) rc = SetRegMulti(k, L"InterfaceList", L"GenericUsbFn"); RegCloseKey(k); } }
+  if (!rc) { k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Control\\USBFN\\Interfaces", &rc); if (k) RegCloseKey(k); }
+  if (!rc) { k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Control\\USBFN\\Interfaces\\GenericUsbFn", &rc); if (k) {
+      if (!rc) rc = SetRegSz(k, L"InterfaceGuid", L"{6D1E0B9A-4C2F-4B8E-9A8A-5E2F1C3D7A01}", REG_SZ);
+      if (!rc) rc = SetRegBin(k, L"InterfaceDescriptor", desc, sizeof(desc));
+      RegCloseKey(k);
+  } }
+  if (!rc) { k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Enum", &rc); if (k) RegCloseKey(k); }
+  if (!rc) { k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Enum\\ACPI", &rc); if (k) RegCloseKey(k); }
+  if (!rc) { k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Enum\\ACPI\\QCOM0C8B", &rc); if (k) RegCloseKey(k); }
+  if (!rc) { k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Enum\\ACPI\\QCOM0C8B\\0", &rc); if (k) RegCloseKey(k); }
+  if (!rc) { k = CreateSubKey(HKEY_LOCAL_MACHINE, L"MJTSYS\\ControlSet001\\Enum\\ACPI\\QCOM0C8B\\0\\Device Parameters", &rc); if (k) { if (!rc) rc = SetRegDword(k, L"RoleSwitchMode", 2); RegCloseKey(k); } }
+  {
+    long ur = RegUnLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTSYS");
+    if (!rc && ur) rc = 0xE6000000UL | (DWORD)ur;
+  }
+  return rc;
 }
 static const char g_unattend[] =
   "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n"
@@ -2541,8 +2614,315 @@ static void OfflineInstall(void) {
 
 #ifdef MJT_MAINT
 static DWORD g_maintCopyOk, g_maintDismKeys;
+static DWORD g_linkCopyOk, g_linkSvcRc;
 
-static void ShowMaintResult(int ok) {
+static DWORD g_adminRc, g_adminRid, g_adminWas, g_adminVerified, g_adminOldSz, g_adminNewSz;
+static char g_alog[8192];
+static DWORD g_alen;
+
+static void ALog(const char *s) {
+  while (s && *s && g_alen + 1 < sizeof(g_alog)) g_alog[g_alen++] = *s++;
+  if (g_alen + 1 < sizeof(g_alog)) g_alog[g_alen] = 0;
+}
+static void ALogCh(char c) { char t[2]; t[0] = c; t[1] = 0; ALog(t); }
+static void ALogDec(DWORD v) {
+  char t[12]; int n = 0;
+  if (!v) { ALog("0"); return; }
+  while (v) { t[n++] = (char)('0' + (v % 10)); v /= 10; }
+  while (n--) ALogCh(t[n]);
+}
+static void ALogHex(DWORD v) {
+  static const char hx[] = "0123456789abcdef";
+  int i;
+  ALog("0x");
+  for (i = 7; i >= 0; i--) ALogCh(hx[(v >> (i * 4)) & 15]);
+}
+static void ALogW(const wchar_t *s) {
+  unsigned int i = 0;
+  while (s && s[i] && g_alen + 1 < sizeof(g_alog)) { wchar_t c = s[i++]; g_alog[g_alen++] = (c > 0 && c < 128) ? (char)c : '?'; }
+  if (g_alen + 1 < sizeof(g_alog)) g_alog[g_alen] = 0;
+}
+static void ALogHexByte(BYTE v) {
+  static const char hx[] = "0123456789abcdef";
+  ALogCh(hx[(v >> 4) & 15]); ALogCh(hx[v & 15]);
+}
+static void ALogHexBytes(const BYTE *b, DWORD n) {
+  DWORD i;
+  for (i = 0; i < n; i++) { if (i) ALogCh(' '); ALogHexByte(b[i]); }
+}
+static DWORD Rd32(const BYTE *b, DWORD off) {
+  return (DWORD)b[off] | ((DWORD)b[off + 1] << 8) | ((DWORD)b[off + 2] << 16) | ((DWORD)b[off + 3] << 24);
+}
+static void Wr32(BYTE *b, DWORD off, DWORD v) {
+  b[off] = (BYTE)v; b[off + 1] = (BYTE)(v >> 8); b[off + 2] = (BYTE)(v >> 16); b[off + 3] = (BYTE)(v >> 24);
+}
+
+static void WAppendCh(wchar_t *d, wchar_t c) {
+  unsigned int n = WLen(d); d[n] = c; d[n + 1] = 0;
+}
+static void WAppendDec(wchar_t *d, DWORD v) {
+  wchar_t t[12]; int n = 0;
+  if (!v) { WAppendCh(d, L'0'); return; }
+  while (v) { t[n++] = (wchar_t)(L'0' + (v % 10)); v /= 10; }
+  while (n--) WAppendCh(d, t[n]);
+}
+static void WAppendHex8(wchar_t *d, DWORD v) {
+  static const wchar_t hx[] = L"0123456789ABCDEF";
+  int i;
+  for (i = 7; i >= 0; i--) WAppendCh(d, hx[(v >> (i * 4)) & 15]);
+}
+
+static void FixAdminOffline(void) {
+  static BYTE oldc[4096], newc[4096], vbuf[4096], tmp[256];
+  static BYTE target[28];
+  DWORD csz = 0, vsz = 0, usz = 0, type = 0;
+  DWORD nameOff, nameLen, usersOff, userCount, off, parsed, ml, i;
+  long rc;
+  BOOL old = 0;
+  HANDLE kn = 0, ka = 0, kv = 0, km = 0;
+  wchar_t mpath[256], mfull[320], ridname[16];
+  DWORD rid = 0, mapVal = 0;
+  int nameOk = 0, was = 0, canWrite = 1;
+
+  g_alen = 0; g_alog[0] = 0;
+  g_adminRc = 0xFFFFFFFFUL; g_adminRid = 0; g_adminWas = 0; g_adminVerified = 0;
+  g_adminOldSz = 0; g_adminNewSz = 0;
+  ALog("mjt adminfix start\n");
+  if (!FileExistsW(L"W:\\Windows\\System32\\config\\SAM")) {
+    g_adminRc = 1; ALog("no SAM file\n"); goto done;
+  }
+  (void)CreateDirectoryW(L"S:\\mjtlog", 0);
+  if (CopyFileW(L"W:\\Windows\\System32\\config\\SAM", L"S:\\mjtlog\\SAM.bak", FALSE)) {
+    ALog("backup SAM.bak ok\n");
+  } else {
+    ALog("backup SAM.bak failed err="); ALogHex(GetLastError()); ALog("\n");
+  }
+  (void)RtlAdjustPrivilege(18, TRUE, FALSE, &old); /* SeBackupPrivilege */
+  (void)RtlAdjustPrivilege(19, TRUE, FALSE, &old); /* SeRestorePrivilege */
+  rc = RegLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTSAM", L"W:\\Windows\\System32\\config\\SAM");
+  ALog("load SAM rc="); ALogDec((DWORD)rc); ALog("\n");
+  if (rc) { g_adminRc = 2; goto done; }
+
+  rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"MJTSAM\\SAM\\Domains\\Account\\Users\\Names\\mojito", 0, KEY_READ, &kn);
+  ALog("open Names\\mojito rc="); ALogDec((DWORD)rc); ALog("\n");
+  if (rc == 0 && kn) {
+    usz = sizeof(tmp); type = 0;
+    rc = RegQueryValueExW(kn, 0, 0, &type, tmp, &usz);
+    ALog("name default rc="); ALogDec((DWORD)rc); ALog(" type="); ALogDec(type); ALog(" sz="); ALogDec(usz); ALog("\n");
+    if (rc == 0) {
+      if (usz >= 4) rid = Rd32(tmp, 0);
+      /* SAM Names\<user> default value stores the RID in the value TYPE field. */
+      if (!rid) rid = type;
+      g_adminRid = rid;
+      ALog("rid="); ALogDec(rid); ALog(" ("); ALogHex(rid); ALog(") type="); ALogDec(type); ALog("\n");
+      ALog("name bytes="); ALogHexBytes(tmp, usz > 16 ? 16 : usz); ALog("\n");
+    }
+  }
+  if (kn) { RegCloseKey(kn); kn = 0; }
+  if (!rid) { g_adminRc = 3; ALog("no rid\n"); goto unload; }
+
+  rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"MJTSAM\\SAM\\Domains\\Account", 0, KEY_READ, &kv);
+  if (rc == 0 && kv) {
+    vsz = sizeof(vbuf); type = 0;
+    rc = RegQueryValueExW(kv, L"V", 0, &type, vbuf, &vsz);
+    ALog("Account V rc="); ALogDec((DWORD)rc); ALog(" type="); ALogDec(type); ALog(" sz="); ALogDec(vsz); ALog("\n");
+    if (rc == 0 && vsz >= 12) {
+      ALog("V tail="); ALogHexBytes(vbuf + vsz - 12, 12); ALog("\n");
+    } else rc = 1;
+  } else rc = 1;
+  if (kv) { RegCloseKey(kv); kv = 0; }
+  if (rc) { g_adminRc = 4; ALog("no domain sid\n"); goto unload; }
+
+  for (i = 0; i < 28; i++) target[i] = 0;
+  target[0] = 1; target[1] = 5; target[7] = 5;
+  Wr32(target, 8, 21);
+  for (i = 0; i < 12; i++) target[12 + i] = vbuf[vsz - 12 + i];
+  Wr32(target, 24, rid);
+  ALog("target sid="); ALogHexBytes(target, 28); ALog("\n");
+
+  rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"MJTSAM\\SAM\\Domains\\Builtin\\Aliases\\00000220", 0, KEY_READ | 0x0002, &ka);
+  ALog("open alias 220 rc="); ALogDec((DWORD)rc); ALog("\n");
+  if (rc != 0 || !ka) { g_adminRc = 5; goto unload; }
+  csz = sizeof(oldc); type = 0;
+  rc = RegQueryValueExW(ka, L"C", 0, &type, oldc, &csz);
+  ALog("alias C rc="); ALogDec((DWORD)rc); ALog(" type="); ALogDec(type); ALog(" sz="); ALogDec(csz); ALog("\n");
+  if (rc != 0 || csz < 52) { g_adminRc = 6; goto unload; }
+  g_adminOldSz = csz;
+  nameOff = Rd32(oldc, 16); nameLen = Rd32(oldc, 20);
+  usersOff = Rd32(oldc, 40); userCount = Rd32(oldc, 48);
+  ALog("nameOff="); ALogDec(nameOff); ALog(" nameLen="); ALogDec(nameLen);
+  ALog(" usersOff="); ALogDec(usersOff); ALog(" userCount="); ALogDec(userCount); ALog("\n");
+  if (52 + nameOff + nameLen <= csz && nameLen >= 28) {
+    wchar_t *wn = (wchar_t *)(void *)(oldc + 52 + nameOff);
+    nameOk = 1;
+    for (i = 0; i < 14; i++) if (wn[i] != L"Administrators"[i]) { nameOk = 0; break; }
+  }
+  ALog("name Administrators="); ALogDec(nameOk); ALog("\n");
+  ALog("C head="); ALogHexBytes(oldc, csz < 64 ? csz : 64); ALog("\n");
+  off = 52 + usersOff; parsed = 0;
+  if (usersOff > csz - 52) {
+    ALog("bad usersOff\n"); canWrite = 0;
+  } else {
+    while (off + 8 <= csz) {
+      BYTE rev = oldc[off], sc = oldc[off + 1];
+      if (rev != 1 || sc == 0 || sc > 15) break;
+      ml = 8 + 4 * (DWORD)sc;
+      if (off + ml > csz) break;
+      if (ml == 28 && memcmp(oldc + off, target, 28) == 0) was = 1;
+      ALog("member "); ALogDec(parsed); ALog(" off="); ALogDec(off); ALog(" rev="); ALogDec(rev);
+      ALog(" sub="); ALogDec(sc); ALog(" sid="); ALogHexBytes(oldc + off, ml); ALog("\n");
+      off += ml; parsed++;
+    }
+    ALog("parsed="); ALogDec(parsed); ALog(" end="); ALogDec(off); ALog(" sz="); ALogDec(csz); ALog("\n");
+    if (!nameOk || parsed != userCount) {
+      ALog("structure mismatch -> refuse write\n"); canWrite = 0;
+    }
+    for (i = off; i < csz; i++) if (oldc[i]) { ALog("nonzero trailing\n"); canWrite = 0; break; }
+  }
+  g_adminWas = was ? 1UL : 0UL;
+  ALog("wasMember="); ALogDec(g_adminWas); ALog(" canWrite="); ALogDec(canWrite); ALog("\n");
+  if (was) {
+    ALog("alias C already has member\n");
+  } else if (!canWrite) {
+    g_adminRc = 7; goto unload;
+  } else {
+    for (i = 0; i < csz; i++) newc[i] = oldc[i];
+    Wr32(newc, 48, userCount + 1);
+    for (i = 0; i < 28; i++) newc[csz + i] = target[i];
+    g_adminNewSz = csz + 28;
+    rc = RegSetValueExW(ka, L"C", 0, REG_BINARY, newc, g_adminNewSz);
+    ALog("set C rc="); ALogDec((DWORD)rc); ALog(" newSz="); ALogDec(g_adminNewSz); ALog("\n");
+    if (rc) { g_adminRc = 8; goto unload; }
+  }
+  if (ka) { RegCloseKey(ka); ka = 0; }
+
+  /* Mirror membership in Aliases\Members\<domain SID>\<user RID> -> alias RID.
+   * Value is stored with type REG_SZ but a 4-byte little-endian DWORD. */
+  WCopy(mpath, L"MJTSAM\\SAM\\Domains\\Builtin\\Aliases\\Members\\S-1-5-21-", 256);
+  WAppendDec(mpath, Rd32(vbuf, vsz - 12));
+  WAppendCh(mpath, L'-'); WAppendDec(mpath, Rd32(vbuf, vsz - 8));
+  WAppendCh(mpath, L'-'); WAppendDec(mpath, Rd32(vbuf, vsz - 4));
+  ridname[0] = 0; WAppendHex8(ridname, rid);
+  WCopy(mfull, mpath, 320); WAppendCh(mfull, L'\\'); WCopy(mfull + WLen(mfull), ridname, 320 - WLen(mfull));
+  rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE, mfull, 0, 0, 0, KEY_ALL_ACCESS, 0, &km, &i);
+  ALog("members key rc="); ALogDec((DWORD)rc); ALog(" name="); ALogW(mfull); ALog("\n");
+  if (rc == 0 && km) {
+    DWORD av = 0x220;
+    rc = RegSetValueExW(km, 0, 0, REG_SZ, (const BYTE *)&av, 4);
+    ALog("members value rc="); ALogDec((DWORD)rc); ALog("\n");
+    RegCloseKey(km); km = 0;
+  }
+  if (rc) { g_adminRc = 11; ALog("members map write failed\n"); goto unload; }
+
+  rc = RegUnLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTSAM");
+  ALog("unload rc="); ALogDec((DWORD)rc); ALog("\n");
+  if (rc) { g_adminRc = 9; goto done; }
+  rc = RegLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTSAMV", L"W:\\Windows\\System32\\config\\SAM");
+  ALog("reload verify rc="); ALogDec((DWORD)rc); ALog("\n");
+  if (rc == 0) {
+    int aliasOk = 0, mapOk = 0;
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"MJTSAMV\\SAM\\Domains\\Builtin\\Aliases\\00000220", 0, KEY_READ, &ka);
+    if (rc == 0 && ka) {
+      csz = sizeof(oldc); type = 0;
+      rc = RegQueryValueExW(ka, L"C", 0, &type, oldc, &csz);
+      if (rc == 0 && csz >= 52) {
+        usersOff = Rd32(oldc, 40); off = 52 + usersOff; was = 0;
+        while (off + 8 <= csz) {
+          BYTE rev = oldc[off], sc = oldc[off + 1];
+          if (rev != 1 || sc == 0 || sc > 15) break;
+          ml = 8 + 4 * (DWORD)sc;
+          if (off + ml > csz) break;
+          if (ml == 28 && memcmp(oldc + off, target, 28) == 0) was = 1;
+          off += ml;
+        }
+        aliasOk = was;
+        ALog("verify aliasMember="); ALogDec(aliasOk); ALog("\n");
+      }
+      RegCloseKey(ka); ka = 0;
+    }
+    {
+      wchar_t vpath[360];
+      WCopy(vpath, L"MJTSAMV\\SAM\\Domains\\Builtin\\Aliases\\Members\\S-1-5-21-", 360);
+      WAppendDec(vpath, Rd32(vbuf, vsz - 12));
+      WAppendCh(vpath, L'-'); WAppendDec(vpath, Rd32(vbuf, vsz - 8));
+      WAppendCh(vpath, L'-'); WAppendDec(vpath, Rd32(vbuf, vsz - 4));
+      WAppendCh(vpath, L'\\'); WAppendHex8(vpath + WLen(vpath), rid);
+      rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, vpath, 0, KEY_READ, &ka);
+      if (rc == 0 && ka) {
+        memset(&mapVal, 0, sizeof(mapVal));
+        usz = sizeof(mapVal); type = 0;
+        rc = RegQueryValueExW(ka, 0, 0, &type, (BYTE *)&mapVal, &usz);
+        ALog("verify members rc="); ALogDec((DWORD)rc); ALog(" type="); ALogDec(type);
+        ALog(" sz="); ALogDec(usz); ALog(" val="); ALogHex(mapVal); ALog("\n");
+        if (rc == 0 && usz >= 4 && mapVal == 0x220) mapOk = 1;
+        RegCloseKey(ka); ka = 0;
+      } else ALog("verify members open rc="); ALogDec((DWORD)rc); ALog("\n");
+    }
+    g_adminVerified = (aliasOk && mapOk) ? 1UL : 0UL;
+    (void)RegUnLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTSAMV");
+  }
+  if (g_adminVerified) { g_adminRc = 0; ALog("ADMIN OK\n"); }
+  else {
+    g_adminRc = 10; ALog("verify failed -> restore backup\n");
+    (void)CopyFileW(L"S:\\mjtlog\\SAM.bak", L"W:\\Windows\\System32\\config\\SAM", FALSE);
+  }
+  goto done;
+
+unload:
+  if (kn) RegCloseKey(kn);
+  if (ka) RegCloseKey(ka);
+  if (kv) RegCloseKey(kv);
+  (void)RegUnLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTSAM");
+done:
+  ALog("adminRc="); ALogDec(g_adminRc); ALog(" rid="); ALogDec(g_adminRid);
+  ALog(" was="); ALogDec(g_adminWas); ALog(" verified="); ALogDec(g_adminVerified);
+  ALog(" oldSz="); ALogDec(g_adminOldSz); ALog(" newSz="); ALogDec(g_adminNewSz); ALog("\n");
+  (void)CreateDirectoryW(L"S:\\mjtlog", 0);
+  WriteSimpleFile(L"S:\\mjtlog\\adminfix.txt", g_alog);
+}
+
+static void DumpLinkState(void) {
+  long rc; BOOL old = 0; HANDLE k = 0;
+  (void)CreateDirectoryW(L"S:\\mjtlog", 0);
+  g_len = 0; g_buf[0] = 0;
+  App("link diag\nexe="); AppDec(FileExistsW(L"W:\\Windows\\System32\\mojito_link.exe"));
+  App(" log="); AppDec(FileExistsW(L"W:\\Windows\\Temp\\mojito_link.log")); App("\n");
+  (void)RtlAdjustPrivilege(18, TRUE, FALSE, &old);
+  (void)RtlAdjustPrivilege(19, TRUE, FALSE, &old);
+  rc = RegLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTD", L"W:\\Windows\\System32\\config\\SYSTEM");
+  App("SysLoad rc="); AppDec((DWORD)rc); App("\n");
+  if (!rc) {
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"MJTD\\ControlSet001\\Services\\MojitoLink", 0, KEY_READ, &k);
+    App("SvcKey rc="); AppDec((DWORD)rc); App("\n");
+    if (rc == 0 && k) {
+      ShowStr(k, L"ImagePath", "ImagePath");
+      ShowDword(k, L"Start", "Start");
+      ShowDword(k, L"Type", "Type");
+      ShowStr(k, L"ObjectName", "ObjectName");
+      RegCloseKey(k); k = 0;
+    }
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"MJTD\\ControlSet001\\Enum\\ACPI\\QCOM0C8B\\0\\Device Parameters", 0, KEY_READ, &k);
+    App("UrsDp rc="); AppDec((DWORD)rc); App("\n");
+    if (rc == 0 && k) { ShowDword(k, L"RoleSwitchMode", "RoleSwitchMode"); RegCloseKey(k); k = 0; }
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"MJTD\\ControlSet001\\Control\\USBFN", 0, KEY_READ, &k);
+    App("UsbFn rc="); AppDec((DWORD)rc); App("\n");
+    if (rc == 0 && k) {
+      ShowDword(k, L"idVendor", "idVendor"); ShowDword(k, L"idProduct", "idProduct");
+      ShowStr(k, L"CurrentConfiguration", "CurCfg"); RegCloseKey(k); k = 0;
+    }
+    (void)RegUnLoadKeyW(HKEY_LOCAL_MACHINE, L"MJTD");
+  }
+  WriteSimpleFile(L"S:\\mjtlog\\linkstate.txt", g_buf);
+  if (FileExistsW(L"W:\\Windows\\Temp\\mojito_link.log")) {
+    (void)CopyFileW(L"W:\\Windows\\Temp\\mojito_link.log", L"S:\\mjtlog\\link_prev.log", FALSE);
+  }
+  (void)CopyFileW(L"W:\\Windows\\System32\\winevt\\Logs\\System.evtx", L"S:\\mjtlog\\System.evtx", FALSE);
+  (void)CopyFileW(L"W:\\Windows\\INF\\setupapi.dev.log", L"S:\\mjtlog\\setupapi.dev.log", FALSE);
+  g_len = 0; g_buf[0] = 0;
+}
+
+static void ShowMaintResult(int coreOk, int adminOk) {
+  int ok = coreOk && adminOk;
   g_len = 0;
   g_buf[0] = 0;
   App("mjt maint keys\n");
@@ -2561,17 +2941,29 @@ static void ShowMaintResult(int ok) {
   App(" bcdsz="); AppDec(g_bcdSize);
   App(" treat="); AppDec(g_bcdTreat);
   App(" gptfix="); AppDec(g_gptRestoreState);
+  App("\nadmin="); AppHex(g_adminRc);
+  App(" rid="); AppDec(g_adminRid);
+  App(" was="); AppDec(g_adminWas);
+  App(" verified="); AppDec(g_adminVerified);
+  App("\nlinkcopy="); AppDec(g_linkCopyOk);
+  App(" linksvc="); AppHex(g_linkSvcRc);
   if (!ok) {
     AppLogTail(L"X:\\dism_maint_keys.txt");
     AppLogTail(L"X:\\bcdboot.log");
     AppLogTail(L"X:\\bcdedit.log");
   }
+  if (FileExistsW(L"W:\\Windows\\Temp\\mojito_link.log")) {
+    AppLogTail(L"W:\\Windows\\Temp\\mojito_link.log");
+  }
+  (void)CreateDirectoryW(L"S:\\mjtlog", 0);
+  WriteSimpleFile(L"S:\\mjtlog\\maint.txt", g_buf);
   MessageBoxTimeoutA(0, g_buf,
-                     ok ? "mjt maint keys OK (reboot in 15s)" :
-                          "mjt maint keys FAILED (auto close 120s)",
-                     (ok ? 0x40 : 0x10) | 0x1000 | 0x10000, 0,
-                     ok ? 15000 : 120000);
-  if (ok) (void)RunProcessWait(L"X:\\Windows\\System32\\wpeutil.exe reboot", 10000UL);
+                     ok ? "mjt maint keys+admin OK (reboot in 15s)" :
+                     coreOk ? "mjt maint core OK, admin FAILED (log on ESP, reboot in 30s)" :
+                          "mjt maint FAILED (auto close 120s)",
+                     (ok ? 0x40 : coreOk ? 0x30 : 0x10) | 0x1000 | 0x10000, 0,
+                     ok ? 15000 : coreOk ? 30000 : 120000);
+  if (coreOk) (void)RunProcessWait(L"X:\\Windows\\System32\\wpeutil.exe reboot", 10000UL);
   for (;;) Sleep(1000);
 }
 
@@ -2609,9 +3001,22 @@ static void OfflineMaint(void) {
   Sleep(3000);
   if (!FileExistsW(L"W:\\Windows\\System32\\config\\SYSTEM") || !FileExistsW(L"S:\\")) {
     GptRestoreIfNeeded();
-    ShowMaintResult(0);
+    ShowMaintResult(0, 0);
     return;
   }
+
+  DumpLinkState();
+  FixAdminOffline();
+
+  (void)CreateDirectoryW(L"S:\\mjtlog", 0);
+  if (FileExistsW(L"W:\\Windows\\Temp\\mojito_link.log")) {
+    (void)CopyFileW(L"W:\\Windows\\Temp\\mojito_link.log", L"S:\\mjtlog\\link_prev.log", FALSE);
+  }
+  g_linkCopyOk = 0;
+  if (FileExistsW(L"X:\\Windows\\System32\\mjt\\mojito_link.exe") &&
+      CopyFileW(L"X:\\Windows\\System32\\mjt\\mojito_link.exe",
+                L"W:\\Windows\\System32\\mojito_link.exe", FALSE)) g_linkCopyOk = 1;
+  g_linkSvcRc = (DWORD)OfflineConfigureLink();
 
   g_maintCopyOk = 0;
   wdir[0] = L'W'; wdir[1] = L':'; wdir[2] = L'\\'; wdir[3] = 0;
@@ -2667,7 +3072,7 @@ static void OfflineMaint(void) {
       g_maintDismKeys != 0 || g_swRegRc != 0 || g_certRootRc != 0 || g_certTpRc != 0 ||
       g_bcdDel != 1 || g_bcdBootExit != 0 || g_bcdEditExit != 0 ||
       g_bcdPatchRc != 0 || g_bcdSize <= 4096 || g_bcdTreat != 1) allOk = 0;
-  ShowMaintResult(allOk);
+  ShowMaintResult(allOk, g_adminRc == 0 && g_adminVerified == 1);
 }
 #endif
 

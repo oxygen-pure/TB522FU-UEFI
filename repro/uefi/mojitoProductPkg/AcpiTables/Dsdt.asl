@@ -93,5 +93,169 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
             Method (_STA, 0, NotSerialized) { Return (0x0F) }
         }
 
+        // USB Type-C port container shared by the URS host/function children.
+        Device (UUPC)
+        {
+            Name (_HID, EisaId ("PNP0A05"))
+            Name (_UID, "Mojito USB _UPC Container")
+            Name (UPCC, Package (0x04)
+            {
+                0xFF,
+                0x09,
+                Zero,
+                Zero
+            })
+        }
+
+        // Dual-role Synopsys DWC3 controller: urssynopsys + ufxsynopsys.
+        // Child USB0 is the xHCI host role (PNP0D10 via ufxsynopsys host?),
+        // child UFN0 is the USB function role (GenericUsbFn).
+        Device (URS0)
+        {
+            Name (_HID, "QCOM0C8B")
+            Name (_CID, Package (0x02) { "PNP0CA1", "QCOMFFE1" })
+            Name (_UID, Zero)
+            Name (_CCA, One)
+            Name (_PLD, Package (0x01)
+            {
+                ToPLD (
+                    PLD_Revision           = 0x2,
+                    PLD_IgnoreColor        = 0x1,
+                    PLD_UserVisible        = 0x1,
+                    PLD_Panel              = "LEFT",
+                    PLD_VerticalPosition   = "CENTER",
+                    PLD_HorizontalPosition = "CENTER",
+                    PLD_Shape              = "OVAL",
+                    PLD_GroupToken         = 0x1,
+                    PLD_GroupPosition      = 0x1)
+            })
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x0A600000, 0x00100000)
+            })
+
+            Device (USB0)
+            {
+                Name (_ADR, Zero)
+                Name (_S0W, 0x03)
+                Method (_STA, 0, NotSerialized) { Return (0x0F) }
+                Method (_UPC, 0, NotSerialized) { Return (\_SB.UUPC.UPCC) }
+                Name (_PLD, Package (0x01)
+                {
+                    ToPLD (
+                        PLD_Revision           = 0x2,
+                        PLD_IgnoreColor        = 0x1,
+                        PLD_UserVisible        = 0x1,
+                        PLD_Panel              = "LEFT",
+                        PLD_VerticalPosition   = "CENTER",
+                        PLD_HorizontalPosition = "CENTER",
+                        PLD_Shape              = "OVAL",
+                        PLD_GroupToken         = 0x1,
+                        PLD_GroupPosition      = 0x1)
+                })
+                Name (_CRS, ResourceTemplate ()
+                {
+                    Interrupt (ResourceConsumer, Level, ActiveHigh, Shared)
+                        { 0x000000A5 }
+                    Interrupt (ResourceConsumer, Level, ActiveHigh, SharedAndWake)
+                        { 0x000000A2 }
+                    Interrupt (ResourceConsumer, Level, ActiveHigh, SharedAndWake)
+                        { 0x0000031A }
+                    Interrupt (ResourceConsumer, Edge, ActiveHigh, SharedAndWake)
+                        { 0x00000318 }
+                    Interrupt (ResourceConsumer, Edge, ActiveHigh, SharedAndWake)
+                        { 0x00000317 }
+                })
+                Method (_DSM, 4, Serialized)
+                {
+                    If (LEqual (Arg0, ToUUID ("ce2ee385-00e6-48cb-9f05-2edb927c4899")))
+                    {
+                        Switch (ToInteger (Arg2))
+                        {
+                            Case (Zero)
+                            {
+                                If (LEqual (ToInteger (Arg1), Zero)) { Return (Buffer (One) { 0x1D }) }
+                                Return (Buffer (One) { 0x01 })
+                            }
+                            Case (0x02) { Return (Zero) }
+                            Case (0x03) { Return (Zero) }
+                            Case (0x04) { Return (0x02) }
+                        }
+                    }
+                    Return (Buffer (One) { 0x00 })
+                }
+            }
+
+            Device (UFN0)
+            {
+                Name (_ADR, One)
+                Name (_S0W, 0x03)
+                Method (_STA, 0, NotSerialized) { Return (0x0F) }
+                Method (_UPC, 0, NotSerialized) { Return (\_SB.UUPC.UPCC) }
+                Name (_PLD, Package (0x01)
+                {
+                    ToPLD (
+                        PLD_Revision           = 0x2,
+                        PLD_IgnoreColor        = 0x1,
+                        PLD_UserVisible        = 0x1,
+                        PLD_Panel              = "LEFT",
+                        PLD_VerticalPosition   = "CENTER",
+                        PLD_HorizontalPosition = "CENTER",
+                        PLD_Shape              = "OVAL",
+                        PLD_GroupToken         = 0x1,
+                        PLD_GroupPosition      = 0x1)
+                })
+                Name (_CRS, ResourceTemplate ()
+                {
+                    Interrupt (ResourceConsumer, Level, ActiveHigh, Shared)
+                        { 0x000000A5 }
+                    Interrupt (ResourceConsumer, Level, ActiveHigh, SharedAndWake)
+                        { 0x000000A2 }
+                })
+                Method (_DSM, 4, Serialized)
+                {
+                    If (LEqual (Arg0, ToUUID ("fe56cfeb-49d5-4378-a8a2-2978dbe54ad2")))
+                    {
+                        Switch (ToInteger (Arg2))
+                        {
+                            Case (Zero)
+                            {
+                                If (LEqual (ToInteger (Arg1), Zero)) { Return (Buffer (One) { 0x03 }) }
+                                Return (Buffer (One) { 0x01 })
+                            }
+                            Case (One) { Return (0x20) }
+                        }
+                    }
+                    ElseIf (LEqual (Arg0, ToUUID ("18de299f-9476-4fc9-b43b-8aeb713ed751")))
+                    {
+                        Switch (ToInteger (Arg2))
+                        {
+                            Case (Zero)
+                            {
+                                If (LEqual (ToInteger (Arg1), Zero)) { Return (Buffer (One) { 0x03 }) }
+                                Return (Buffer (One) { 0x01 })
+                            }
+                            Case (One) { Return (0x39) }
+                        }
+                    }
+                    ElseIf (LEqual (Arg0, ToUUID ("732b85d5-b7a7-4a1b-9ba0-4bbd00ffd511")))
+                    {
+                        Switch (ToInteger (Arg2))
+                        {
+                            Case (Zero)
+                            {
+                                If (LEqual (ToInteger (Arg1), Zero)) { Return (Buffer (One) { 0x03 }) }
+                                Return (Buffer (One) { 0x01 })
+                            }
+                            Case (0x09) { Return (0x02) }
+                        }
+                    }
+                    Return (Buffer (One) { 0x00 })
+                }
+            }
+        }
+
     }
 }

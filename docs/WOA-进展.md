@@ -5,7 +5,7 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
-## 当前状态（2026-12-16 晚）
+## 当前状态（2026-12-16 深夜）
 
 **已完成里程碑**
 
@@ -39,7 +39,23 @@
   SMMU，留给 OS）。实测 UEFI SimpleInit 菜单触摸正常，启动 Fedora 后触摸
   也正常。详见
   [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](../repro/uefi/stages/woa-acpi180-touch-ebs-release.md)。
-- **acpi183（当前，已验证）：实体按键 HID + 非破坏性维护型 WinPE helper**：
+- **acpi187–acpi190（当前，已验证）：USB 设备模式 PC 直连 + 管理员离线修复**：
+  acpi187 给 SimpleInit 增加 `PrepareBoot` 运行钩子（runtime rev5），在
+  `LoadImage` OS EFI 前调用 ProductCore `PianoUsbControllerServicePrepareBoot`，
+  并在 DSDT `USB0`/`PNP0D10` 上完成 DWC3 host 交接（Windows Code 43 消失；
+  后续按用户优先级转向 UFN）。acpi189 把 DSDT 改为 `UUPC` + `URS0`
+  （`QCOM0C8B`/`PNP0CA1`/`QCOMFFE1`）及 `USB0`/`UFN0` 双角色子设备，
+  Windows `urssynopsys` 绑定；`MojitoLink` 服务设 `RoleSwitchMode=2`、
+  打开 `GenericUsbFn`，但因 UEFI 提前 `RoleStopDevice` 恢复 DWC3 寄存器导致
+  `TRANSFER_OUT` 返回 error 170。**acpi190 改为保留 UEFI DWC3 device 状态
+  到 EBS（先 fence DWC3 再切 USB0 SMMU identity）**，实机枚举
+  `1209:8752 Generic mojito Windows link`，Host 端 `ping`/`exec`（SYSTEM）
+  与分块 `read`/`write` 均验证通过。维护 helper 离线修 SAM（Alias C +
+  Members 映射）使 `mojito` 成为管理员（用户确认），并安装 link 服务、
+  采集诊断日志。详见
+  [`repro/uefi/stages/woa-acpi187-190-usb-link.md`](../repro/uefi/stages/woa-acpi187-190-usb-link.md)
+  与 [`repro/woa/link/README.md`](../repro/woa/link/README.md)。
+- **acpi183（历史阶段，已验证）：实体按键 HID + 非破坏性维护型 WinPE helper**：
   DSDT 增加 `KEY0`（`_HID="MJT4B59"`；ACPI EISA HID 后缀必须全十六进制，
   故不是 `MJTKEY1`）；`mojito_keys` 为 KMDF 1.33 + VHF 驱动，只读 SPMI
   arbiter v7 observer 读取 PMK8550 PON（PPID 0x013，RT_STS 0x1310）与
@@ -86,20 +102,23 @@
   （`Other user`），UFS 驱动与显示工作。详见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
-**当前状态（2026-12-16 晚，acpi183 + 维护 helper）：桌面、触屏、音量键可用**
+**当前状态（2026-12-16 深夜，acpi190 + USB link + 维护 helper）：桌面、触屏、音量键、PC 直连可用**
 
-- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=183,
-  target=1）→ UEFI acpi183 → SimpleInit → Windows Boot Manager` 启动，
-  本地账户 `mojito`（密码 `mojito`）；
-- acpi182 DSDT 新增 `TCH0`（`MJT3653`）+ ufs28 注入 KMDF/VHF
-  `mojito_touch`：用户确认**多点触控 HID 可用**，自动登录到桌面；
-- acpi183 DSDT 新增 `KEY0`（`MJT4B59`）+ 维护型 helper 注入 `mojito_keys`：
-  用户确认**音量加/减键有响应**；当前无音频驱动/音频端点，所以系统音量
-  滑块不随动、图标静音（下一步音频驱动）；
-- 电源键默认不上报（`PowerEnable=0`，避免未验证的睡眠/挂起）；维护型
-  WinPE helper 从本阶段起用于后续驱动迭代（不重装 Windows）；
+- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=190,
+  target=1）→ UEFI acpi190 → SimpleInit → Windows Boot Manager` 启动，
+  本地账户 `mojito`（密码 `mojito`），已离线修复为 Administrators 组成员；
+- acpi182 DSDT `TCH0`（`MJT3653`）+ ufs28 注入 KMDF/VHF `mojito_touch`：
+  多点触控 HID 可用；acpi183 `KEY0`（`MJT4B59`）+ `mojito_keys`：
+  音量加/减键有响应；当前无音频驱动/音频端点，音量滑块不随动；电源键
+  默认不上报（`PowerEnable=0`）；
+- **acpi190 `URS0`/`UFN0` + `MojitoLink`**：Windows 以 USB 设备模式
+  `1209:8752 Generic mojito Windows link` 枚举，宿主机通过
+  `repro/woa/link/src/mojitolink.py` 获得 SYSTEM shell 与分块文件读写
+  （`ping`/`exec`/`read`/`write` 实机验证；139,500 B 写入回读一致）；
+- 维护型 WinPE helper 增加离线 SAM 管理员修复、link 服务/USBFN 配置与
+  日志诊断采集，后续驱动迭代不重装 Windows；
 - 当前仍用 UEFI GOP / 基本显示（GPU 驱动与亮度未做）；Wi-Fi/蓝牙/音频/
-  电池/USB host/实体键盘等正式驱动尚未适配。
+  电池/USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）等正式驱动尚未适配。
 
 **总体进度（WOA 线）**
 
@@ -1329,6 +1348,73 @@ entries 与 headers 同时更新并校验 CRC；旧 GPT 备份在作者机
   `unattend.xml` 自动登录未生效（显示 `Other user`），尚未到桌面。
 - 完整复现步骤、EDL 命令、失败链与哈希见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
+
+## 2026-12-16 深夜：acpi187–acpi190 —— USB 设备模式 PC 直连与管理员离线修复
+
+- **acpi187（SimpleInit 旁路修复 + USB host 交接）**：SimpleInit 直接
+  `LoadImage` Windows Boot Manager，绕过 ProductCore 的
+  `PrepareInstalledSystem`，导致 Windows USB host 交接从未执行、设备管理器
+  Code 43。新增运行时协议 rev5 `PrepareBoot`：`PianoProductRuntime.h` 扩展
+  协议、`PianoBootPolicy.c` 实现（调用
+  `PianoUsbControllerDiagMarker` + `PianoUsbControllerServicePrepareBoot`）、
+  pump lib 增加 `PianoProductPrepareBoot`、`tools/prepare_product_ui.py`
+  给 `simple-init/src/boot/efi.c` 注入加载前调用、`simpleinit_build_identity.py`
+  纳入 `efi.c`。重建 SimpleInit 26,828,800 B
+  `97fe5022…`，APP payload 26,828,864 B `a67771de…`。DSDT 当时为
+  `USB0`/`PNP0D10`，`PianoUsbHostStartForWindows`（轻量 host 编程，不发布
+  PCI/xHCI）与 `Program/Inspect` 生效，Code 43 消失；后因用户优先 USB
+  通信改为 UFN。
+- **acpi189（双角色 DSDT + MojitoLink 失败定位）**：DSDT 替换为 `UUPC`
+  容器 + `URS0`（`_HID QCOM0C8B`、`_CID PNP0CA1/QCOMFFE1`、`_PLD ToPLD`、
+  `_CRS` 0x0A600000/0x100000）含 `USB0`（`_ADR 0`，IRQ 0xA5/0xA2/0x31A/
+  0x318/0x317，`_DSM ce2ee385` func0=0x1D func4=2）与 `UFN0`（`_ADR 1`，
+  IRQ 0xA5/0xA2，`_DSM fe56cfeb` func1=0x20、`18de299f` func1=0x39、
+  `732b85d5` func9=2）。Windows `urssynopsys.sys` + `qcursext.inf` 正常绑定；
+  `MojitoLink` 服务（`0x22C03A` 取管道、`0x22C02C` 激活、
+  `0x22C016`/`0x22C011` 批量收发）能启动并 `activated`，但
+  `TRANSFER_OUT` 立即 error 170（`ERROR_BUSY`）循环。通过 ESP 诊断
+  （`linkstate.txt`、`link_prev.log`、`setupapi.dev.log`）确认配置/绑定
+  正确，根因是 acpi189 的 UEFI Windows 分支先 `RoleStopDevice()` 恢复
+  DWC3 寄存器并停止 device 控制器，Windows `ufxsynopsys` 无法再拉起。
+- **acpi190（保留 DWC3 状态到 EBS）**：`PianoUsbControllerServicePrepareBoot`
+  Windows/UEFN 分支不再停止 device service，仅设
+  `BootingFromHost=TRUE`/`mUsbHostForWindows=TRUE` 冻结 RolePoll 并保留
+  寄存器/时钟/PHY；`ServiceExit` 顺序改为
+  `PianoUsbHostFenceExit` → `PianoDwc3ServiceFenceExit`（halt DWC3）→
+  `UsbSmmuIdentityForExit`（USB0 owned SMMU CB → CBAR=0x1F000、CBA2R=1、
+  SCTLR=0）。实机 Windows 启动后主机 `lsusb`：
+  `ID 1209:8752 Generic mojito Windows link`；`MojitoLink` 日志
+  `usbfn configured → role 2 set → initial restart URS → interface found →
+  activated`，`ping`/`exec whoami` 成功返回 `nt authority\system`。
+- **MojitoLink 协议与在线升级**：`ping`/`exec`/`readfile`/`writefile` 四个
+  操作；修复旧版 read 路径未按 payload 截断/补 NUL 导致 error 2/3，并改为
+  分块 `writefile`（offset + path\0 + data）。2026-12-16 深夜实机验证
+  `read C:\Windows\Temp\mojito_link.log` 6411 B、`write/read` 23 B 与
+  139,500 B 二进制 `cmp` 一致；服务 exe 20,480 B
+  `576fadbdf3911347d0dc873a7b307b1ce4800224daf48234d672fe92d1fb41bf`。
+  宿主机需要 udev 规则
+  `SUBSYSTEM=="usb", ATTRS{idVendor}=="1209", ATTRs{idProduct}=="8752", MODE="0666"`。
+- **离线管理员修复**：`FixAdminOffline()` 备份 SAM 到 ESP，加载
+  `MJTSAM\SAM\...`，从 `Names\mojito` 默认值的 **type 字段**读取 RID
+  `0x3e8`；同时更新 `Builtin\Aliases\00000220` 的 `C` 成员表（追加
+  28 字节用户 SID、UserCount+1）与
+  `Aliases\Members\S-1-5-21-<domain>\<RID8hex>` 默认值（REG_SZ 存 4 字节
+  LE `0x220`），重载校验失败自动还原。用户确认“管理员好了”，远端
+  `whoami /groups` 显示 Administrators Enabled。
+- **维护 helper 扩展**：`OfflineConfigureLink()` 写 `Services\MojitoLink`
+  （ImagePath `C:\Windows\System32\mojito_link.exe`、Type 0x10、Start 2）、
+  `Control\USBFN` 全部配置与 `RoleSwitchMode=2`；`DumpLinkState()` 写
+  `S:\mjtlog\linkstate.txt` 并复制 link 日志/System.evtx/setupapi.dev.log；
+  维护流程复制 `mojito_link.exe` 到 Windows 并采集诊断。
+- **指纹**：acpi187 FD `502a3917…` / target1 `5246be2e…`（seq=187）；
+  acpi189 FD `5f66b7c0…` / target1 `86ebf4c3…`（seq=189）；
+  acpi190 FD `944bdaa3…` / target1 `3c36cbab…`（seq=190）/ zero
+  `06beeb04…`。补丁
+  `repro/uefi/patches/woa-simpleinit-prepare-boot.patch`、
+  `repro/uefi/patches/woa-usb-ufn-handoff.patch`；DSDT 与 link 源文件已入仓。
+- 完整步骤/配置/协议/排错见
+  [`repro/uefi/stages/woa-acpi187-190-usb-link.md`](../repro/uefi/stages/woa-acpi187-190-usb-link.md)
+  与 [`repro/woa/link/README.md`](../repro/woa/link/README.md)。
 
 ## 2026-12-16 晚（三）：acpi183 + 维护型 helper + 音量按键 HID
 

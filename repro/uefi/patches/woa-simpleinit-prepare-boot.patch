@@ -1,0 +1,137 @@
+diff --git a/tools/prepare_product_ui.py b/tools/prepare_product_ui.py
+index 58d67a9..0f807d7 100644
+--- a/tools/prepare_product_ui.py
++++ b/tools/prepare_product_ui.py
+@@ -471,6 +471,16 @@ for path in (SI+'src/boot/bootdef.c', SI+'src/boot/uefi_option.c',
+              SI+'src/gui/interface/apps/uefi_bootmenu.c'):
+     include(path,'#include<Library/UefiBootManagerLib.h>\n')
+ hook(SI+'src/boot/SimpleInitBoot.inf','[LibraryClasses]\n','[LibraryClasses]\n  PianoProductPumpLib\n')
++hook(SI+'src/boot/efi.c','#include"boot.h"\n',
++     '#include"boot.h"\n#include<Library/PianoProductPumpLib.h>\n')
++hook(SI+'src/boot/efi.c',
++     '\tif(!dp){\n\t\ttlog_error("efi file not found, abort");\n\t\tERET(ENOENT);\n\t}\n',
++     '\tif(!dp){\n\t\ttlog_error("efi file not found, abort");\n\t\tERET(ENOENT);\n\t}\n'
++     '\tif(PianoProductRebootManaged()){\n'
++     '\t\tEFI_STATUS ProductStatus=PianoProductPrepareBoot(dp);\n'
++     '\t\tif(EFI_ERROR(ProductStatus))\n'
++     '\t\t\ttlog_warn("product prepare boot failed: %s",efi_status_to_string(ProductStatus));\n'
++     '\t}\n')
+ hook(SI+'src/boot/bootdef.c','static void load_uefi_boot(){\n\tUINTN cnt=0,i=0;\n',
+      'static void load_uefi_boot(){\n\tUINTN cnt=0,i=0;\n\tbool found=false;\n')
+ hook(SI+'src/boot/bootdef.c','\telse for(i=0;i<cnt;i++){\n\t\tCopyMem(opt,def,sizeof(struct boot_config));',
+diff --git a/tools/simpleinit_build_identity.py b/tools/simpleinit_build_identity.py
+index fc66a78..2eaad56 100644
+--- a/tools/simpleinit_build_identity.py
++++ b/tools/simpleinit_build_identity.py
+@@ -9,6 +9,7 @@ from prepare_product_pump import ROOT, prepare
+ 
+ PRODUCT_NAVIGATION_SOURCES = (
+     'upstream/simple-init/src/boot/bootdef.c',
++    'upstream/simple-init/src/boot/efi.c',
+     'upstream/simple-init/src/boot/SimpleInitBoot.inf',
+     'upstream/simple-init/src/gui/interface/core/bootmenu.c',
+     'upstream/simple-init/src/gui/interface/apps/uefi_shell.c',
+diff --git a/uefi/components/product-pump/Mu_Basecore/MdePkg/Include/Library/PianoProductPumpLib.h b/uefi/components/product-pump/Mu_Basecore/MdePkg/Include/Library/PianoProductPumpLib.h
+index 9ead831..9a83d18 100644
+--- a/uefi/components/product-pump/Mu_Basecore/MdePkg/Include/Library/PianoProductPumpLib.h
++++ b/uefi/components/product-pump/Mu_Basecore/MdePkg/Include/Library/PianoProductPumpLib.h
+@@ -22,6 +22,7 @@ EFI_STATUS EFIAPI PianoProductRequestContinue(VOID);
+ EFI_STATUS EFIAPI PianoProductOpenSimpleInit(VOID);
+ EFI_STATUS EFIAPI PianoProductSelectBootOption(UINT16 Number);
+ BOOLEAN EFIAPI PianoProductIsSimpleInitOption(CONST EFI_DEVICE_PATH_PROTOCOL *Path);
++EFI_STATUS EFIAPI PianoProductPrepareBoot(CONST EFI_DEVICE_PATH_PROTOCOL *Path);
+ // CPU-only implementation identity; unsupported targets must not bypass owners.
+ BOOLEAN EFIAPI PianoProductRebootManaged(VOID);
+ // CPU-only local fence check; never calls a cached provider after EBS.
+diff --git a/uefi/components/product-pump/Mu_Basecore/MdePkg/Library/PianoProductPumpLib/PianoProductPumpLib.c b/uefi/components/product-pump/Mu_Basecore/MdePkg/Library/PianoProductPumpLib/PianoProductPumpLib.c
+index e4872a1..d5ded4c 100644
+--- a/uefi/components/product-pump/Mu_Basecore/MdePkg/Library/PianoProductPumpLib/PianoProductPumpLib.c
++++ b/uefi/components/product-pump/Mu_Basecore/MdePkg/Library/PianoProductPumpLib/PianoProductPumpLib.c
+@@ -207,6 +207,14 @@ BOOLEAN EFIAPI PianoProductIsSimpleInitOption(CONST EFI_DEVICE_PATH_PROTOCOL *Pa
+   mBusy=FALSE;
+   return Match;
+ }
++EFI_STATUS EFIAPI PianoProductPrepareBoot(CONST EFI_DEVICE_PATH_PROTOCOL *Path) {
++  if(!Path)return EFI_INVALID_PARAMETER;
++  EFI_STATUS Status=Enter();if(Status!=EFI_SUCCESS)return Status;
++  Status=mRuntime->PrepareBoot?mRuntime->PrepareBoot(mRuntime,Path):EFI_UNSUPPORTED;
++  if(!PianoProductPumpBootServicesAlive()){CpuDeadLoop();return EFI_ABORTED;}
++  mBusy=FALSE;
++  return Exact(Status);
++}
+ EFI_STATUS EFIAPI PianoProductPumpLibDestructor(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable) {
+   (VOID)Image;(VOID)SystemTable;
+   // Never leave a callback pointing into an unloaded GUI/app module. If the
+diff --git a/uefi/components/product-pump/Mu_Basecore/MdePkg/Library/PianoProductPumpLibNull/PianoProductPumpLibNull.c b/uefi/components/product-pump/Mu_Basecore/MdePkg/Library/PianoProductPumpLibNull/PianoProductPumpLibNull.c
+index 02f5cec..bdc4984 100644
+--- a/uefi/components/product-pump/Mu_Basecore/MdePkg/Library/PianoProductPumpLibNull/PianoProductPumpLibNull.c
++++ b/uefi/components/product-pump/Mu_Basecore/MdePkg/Library/PianoProductPumpLibNull/PianoProductPumpLibNull.c
+@@ -17,3 +17,4 @@ BOOLEAN EFIAPI PianoProductRebootManaged(VOID){return FALSE;}
+ EFI_STATUS EFIAPI PianoProductOpenSimpleInit(VOID) { return EFI_UNSUPPORTED; }
+ EFI_STATUS EFIAPI PianoProductSelectBootOption(UINT16 Number) { (VOID)Number;return EFI_UNSUPPORTED; }
+ BOOLEAN EFIAPI PianoProductIsSimpleInitOption(CONST EFI_DEVICE_PATH_PROTOCOL *Path) { (VOID)Path;return FALSE; }
++EFI_STATUS EFIAPI PianoProductPrepareBoot(CONST EFI_DEVICE_PATH_PROTOCOL *Path) { (VOID)Path;return EFI_SUCCESS; }
+diff --git a/uefi/core/Protocol/PianoProductRuntime.h b/uefi/core/Protocol/PianoProductRuntime.h
+index 346f875..b08d7b2 100644
+--- a/uefi/core/Protocol/PianoProductRuntime.h
++++ b/uefi/core/Protocol/PianoProductRuntime.h
+@@ -8,7 +8,7 @@
+ 
+ #define PIANO_PRODUCT_RUNTIME_PROTOCOL_GUID \
+   {0x618c4e8d,0x29ab,0x4fdc,{0xa4,0x13,0x60,0x2b,0x46,0x39,0x72,0xa1}}
+-#define PIANO_PRODUCT_RUNTIME_REVISION 4ULL
++#define PIANO_PRODUCT_RUNTIME_REVISION 5ULL
+ #define PIANO_PRODUCT_PUMP_WAIT_EVENT BIT0
+ #define PIANO_PRODUCT_PUMP_GUI        BIT1
+ #define PIANO_PRODUCT_PUMP_APP        BIT2
+@@ -66,5 +66,8 @@ struct PIANO_PRODUCT_RUNTIME_PROTOCOL {
+   EFI_STATUS (EFIAPI *SelectBootOption)(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,UINT16 Number);
+   BOOLEAN (EFIAPI *IsSimpleInitOption)(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,
+                                       CONST EFI_DEVICE_PATH_PROTOCOL *Path);
++  // Called by the real UI immediately before loading an OS EFI image at APP TPL.
++  EFI_STATUS (EFIAPI *PrepareBoot)(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,
++                                  CONST EFI_DEVICE_PATH_PROTOCOL *Path);
+ };
+ #endif
+diff --git a/uefi/core/boot/PianoBootPolicy.c b/uefi/core/boot/PianoBootPolicy.c
+index 661aba0..3394586 100644
+--- a/uefi/core/boot/PianoBootPolicy.c
++++ b/uefi/core/boot/PianoBootPolicy.c
+@@ -8,6 +8,7 @@
+ #include "PianoUsbStorageExperiment.h"
+ #include "PianoRawLinuxBoot.h"
+ #include "PianoNvFile.h"
++#include "PianoUsbService.h"
+ #include "PianoPogoService.h"
+ #include <Protocol/SimpleTextInEx.h>
+ #include <Protocol/HiiDatabase.h>
+@@ -336,8 +337,17 @@ STATIC EFI_STATUS EFIAPI Pump(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,UINT32 Reason
+   }
+   mReport.Pumping=FALSE;return mReport.LastPump=Exact(S);
+ }
++STATIC EFI_STATUS EFIAPI PrepareBoot(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,CONST EFI_DEVICE_PATH_PROTOCOL *Path) {
++  if(This!=&mRuntime)return EFI_INVALID_PARAMETER;
++  if(Path==NULL)return EFI_INVALID_PARAMETER;
++  EFI_STATUS S=AtApp();if(S!=EFI_SUCCESS)return S;
++  if(mReport.Retained || mReport.ServicesLost)return EFI_ACCESS_DENIED;
++  PianoUsbControllerDiagMarker("prepareboot_enter");
++  S=PianoUsbControllerServicePrepareBoot(Path);RequireAlive();
++  return S;
++}
+ STATIC PIANO_PRODUCT_RUNTIME_PROTOCOL mRuntime={PIANO_PRODUCT_RUNTIME_REVISION,Pump,Alive,Request,Pending,Ack,
+-  OpenSimpleInit,SelectBootOption,IsSimpleInitOption};
++  OpenSimpleInit,SelectBootOption,IsSimpleInitOption,PrepareBoot};
+ STATIC EFI_STATUS RetireEsc(VOID) {
+   if(mReport.Retained)return EFI_COMPROMISED_DATA;
+   for(UINTN I=0;I<mKeysCount;++I){
+diff --git a/uefi/core/usb/PianoUsbService.h b/uefi/core/usb/PianoUsbService.h
+index 3ad995c..6fa8b70 100644
+--- a/uefi/core/usb/PianoUsbService.h
++++ b/uefi/core/usb/PianoUsbService.h
+@@ -27,5 +27,6 @@ EFI_STATUS PianoUsbControllerServicePrepareBoot(CONST EFI_DEVICE_PATH_PROTOCOL *
+ VOID PianoUsbControllerServiceFinishBoot(VOID);
+ // Report a failed host session for recovery diagnostics.
+ BOOLEAN PianoUsbControllerHostFailed(VOID);
++VOID PianoUsbControllerDiagMarker(CONST CHAR8 *Tag);
+ // The action in GetStatus is consumed by the product all-owner manager. These
+ // service APIs never ResetSystem or load/start an EFI image themselves.

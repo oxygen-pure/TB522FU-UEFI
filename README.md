@@ -124,16 +124,21 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 2026-12-14 起在同一条合体 BOOT 固件上推进 Windows/WinPE，与 Linux 线并行、
 互不改动（两线在远程仓库中同等对待：固件侧源码、补丁、复现步骤与指纹均入仓）。
 
-**当前状态（2026-12-16 晚，acpi183 + 维护 helper）**：Windows 11 Pro（build
-26200.6584，ARM64）已离线安装到内部 UFS LUN0 的 21 号分区，经同一合体
-BOOT 固件启动到 **Windows 11 桌面**，**NT36536 多点触控 HID 实机可用**
-（用户确认）。acpi182 增加 `TCH0`（`_HID "MJT3653"`）+ ufs28 注入 KMDF/VHF
-触摸驱动与修正 unattend/SetupComplete；**acpi183 增加 `KEY0`
-（`_HID "MJT4B59"`）+ 非破坏性维护型 WinPE helper 注入 `mojito_keys`
-KMDF/VHF 按键驱动，音量加/减键实机有响应**。当前 Windows 尚无音频驱动/
-音频端点，音量滑块不随动；电源键默认不上报。同日修复了 Windows 分区导致的
-**Android SPSS 早期崩溃**（GPT 19/21 BIT1 + acpi181 `PartitionDxe` 放行，
-Android `sys.boot_completed=1`）。完整复现见
+**当前状态（2026-12-16 深夜，acpi190 + USB link + 维护 helper）**：
+Windows 11 Pro（build 26200.6584，ARM64）已离线安装到内部 UFS LUN0 的
+21 号分区，经同一合体 BOOT 固件启动到 **Windows 11 桌面**，**NT36536
+多点触控 HID 与音量键实机可用**。acpi187 为 SimpleInit 补上
+`PrepareBoot` 钩子修复 USB host 交接（Code 43 消失）；**acpi189/acpi190
+在 DSDT 增加 `URS0`/`UFN0` 双角色节点，Windows `MojitoLink` 服务把 DWC3
+切到 function 模式，宿主机以 `1209:8752` 枚举并获得 SYSTEM 远程 shell 与
+分块文件读写**。同时离线修复 SAM 使 `mojito` 账号进入 Administrators
+（用户确认；远端 `whoami /groups` 验证），维护型 WinPE helper 增加链接
+服务安装/诊断采集。当前 Windows 尚无音频驱动/音频端点，音量滑块不随动；
+电源键默认不上报。同日修复了 Windows 分区导致的 **Android SPSS 早期
+崩溃**（GPT 19/21 BIT1 + acpi181 `PartitionDxe` 放行，Android
+`sys.boot_completed=1`）。完整复现见
+[repro/uefi/stages/woa-acpi187-190-usb-link.md](repro/uefi/stages/woa-acpi187-190-usb-link.md)、
+[repro/woa/link/README.md](repro/woa/link/README.md)、
 [repro/uefi/stages/woa-acpi183-keys-hid.md](repro/uefi/stages/woa-acpi183-keys-hid.md)、
 [repro/uefi/stages/woa-acpi182-touch-hid.md](repro/uefi/stages/woa-acpi182-touch-hid.md)、
 [repro/uefi/stages/woa-android-spss-gpt-bit1.md](repro/uefi/stages/woa-android-spss-gpt-bit1.md)。
@@ -147,12 +152,17 @@ Android `sys.boot_completed=1`）。完整复现见
 | Windows 首次启动 | ✅ | ufs28 经 Windows Boot Manager 首次启动，specialize/oobeSystem 与 PnP 驱动安装成功，进入桌面（用户确认） |
 | Windows 登录 / OOBE | ✅ | 新 unattend：本地管理员 `mojito`（密码 `mojito`）+ AutoLogon（LogonCount=1）+ 隐藏 OOBE/在线账户页 + SetupComplete 二次安装驱动；已不再出现 `Other user` |
 | Windows 显示 | ⚠️ | UEFI GOP / 基本显示出桌面；GPU/正式显示驱动、亮度控制待做 |
-| Windows 触摸 / 按键 / USB host | ✅ 触摸 / ✅ 音量键 / ⬜ 其余 | acpi182 `TCH0` + `mojito_touch` 多点触控 HID；acpi183 `KEY0`/`MJT4B59` + `mojito_keys` 音量加/减键有响应（电源键默认不上报）；物理键盘/USB host 待做 |
+| Windows 触摸 / 按键 / USB | ✅ 触摸 / ✅ 音量键 / ✅ USB 设备模式直连 | acpi182 `TCH0` + `mojito_touch` 多点触控 HID；acpi183 `KEY0`/`MJT4B59` + `mojito_keys` 音量加/减键有响应（电源键默认不上报）；acpi190 `URS0`/`UFN0` + `MojitoLink` 提供 `1209:8752` PC 直连（USB host 模式代码在 acpi187 验证过 Code 43 修复，暂不作为当前优先级） |
+| Windows 远程管理与管理员 | ✅ | `MojitoLink` 提供 SYSTEM shell 与分段文件读写（`ping`/`exec`/`read`/`write`）；维护 helper 离线修 SAM 使 `mojito` 属于 Administrators（用户确认），无需人工管理员命令 |
 | Windows 音频 / 网络 / 电池 / 电源 / GPU | ⬜ | 正式 Windows 驱动待做；当前无音频端点（音量滑块不动/静音图标），Wi-Fi/GPU/亮度/电池等未做 |
 | 双启动与共存 | ✅ | Android `userdata` 未动；Fedora root 48 GiB 可用、acpi180 下触摸正常；**2026-12-16 晚修复 Android SPSS 崩溃**（GPT 19/21 BIT1 + acpi181 `PartitionDxe` 放行），Android `sys.boot_completed=1` 与 Windows 桌面/触摸均已实机验证；Windows/Fedora 菜单整理待做 |
-| 固件与复现归档 | ✅ | acpi183（acpi182 + DSDT `KEY0`/`MJT4B59`）：FD `18c2127b…`，合体 BOOT target=0 `b0b87735…` / target=1 `287e966a…`（seq=183）；维护型 ESP `900ea36d…`、helper `d339ee7d…`、按键/触摸 KMDF/VHF 驱动源码/构建/指纹均已入仓；acpi182/181 及 ufs22–ufs28 历史归档保留 |
+| 固件与复现归档 | ✅ | acpi190（acpi187 `PrepareBoot` 钩子 + acpi189 `URS0`/`UFN0` + acpi190 DWC3 保留交接）：FD `944bdaa3…`，合体 BOOT target=1 `3c36cbab…`（seq=190），零请求页 `06beeb04…`；新增 DSDT 快照、`woa-simpleinit-prepare-boot.patch`、`woa-usb-ufn-handoff.patch`、`repro/woa/link/` 服务与客户端源码、维护 helper（含 SAM 管理员修复与 link 安装/诊断）；acpi183/182/181 及 ufs22–ufs28 历史归档保留 |
 
 - 阶段记录与全部调试结论：[docs/WOA-进展.md](docs/WOA-进展.md)
+- **Windows USB 设备模式 PC 直连 + 管理员离线修复（2026-12-16 深夜，acpi187–acpi190）**：
+  [repro/uefi/stages/woa-acpi187-190-usb-link.md](repro/uefi/stages/woa-acpi187-190-usb-link.md)、
+  [repro/woa/link/README.md](repro/woa/link/README.md)、
+  [repro/woa/ufs-winpe/README.md](repro/woa/ufs-winpe/README.md)
 - **Windows 实体按键 + 维护型 helper 里程碑（2026-12-16 晚，acpi183）**：
   [repro/uefi/stages/woa-acpi183-keys-hid.md](repro/uefi/stages/woa-acpi183-keys-hid.md)、
   [repro/woa/keys-hid/README.md](repro/woa/keys-hid/README.md)、

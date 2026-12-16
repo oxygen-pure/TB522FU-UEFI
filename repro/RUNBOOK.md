@@ -24,8 +24,10 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   并在产品固件中应用 `repro/uefi/patches/woa-partitiond-bit1-expose.patch`
   （acpi181），详见 `repro/uefi/stages/woa-android-spss-gpt-bit1.md`；
   触屏/桌面阶段为 acpi182 + ufs28（`repro/uefi/stages/woa-acpi182-touch-hid.md`），
-  当前按键/维护 helper 阶段为 acpi183 + `maint keys`，详见
-  `repro/uefi/stages/woa-acpi183-keys-hid.md`。
+  按键/维护 helper 阶段为 acpi183 + `maint keys`
+  （`repro/uefi/stages/woa-acpi183-keys-hid.md`），当前固件为 acpi190 +
+  USB 设备模式 PC 直连与离线管理员修复（`repro/uefi/stages/woa-acpi187-190-usb-link.md`、
+  `repro/woa/link/README.md`）。
 - boot_a 在 UFS boot LUN（EDL LUN4 / Linux `/dev/sde12`）；已有 stock
   `boot_a` 备份（基线 `5cc96eae…`）；9008 EDL 救砖通道可用。
 - bootloader 已解锁；私有数据（WiFi 密码、蓝牙地址、序列号）不进仓。

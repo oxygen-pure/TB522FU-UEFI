@@ -1,8 +1,9 @@
 # WinPE 内部 UFS 存储驱动与 Windows 离线安装（2026-12-16，已到 Windows 桌面 + 触屏可用）
 
 **状态：Windows 11 Pro 26200 ARM64 已离线安装到 UFS LUN0 并启动到
-Windows 11 桌面，HID 多点触控与音量按键可用**（2026-12-16 晚，当前
-**acpi183 + 维护型 helper**；ufs28 + acpi182 完成桌面/触屏）。WinPE 下
+Windows 11 桌面，HID 多点触控、音量按键、USB 设备模式 PC 直连与离线
+管理员修复可用**（2026-12-16 深夜，当前 **acpi190 + 维护型 helper**；
+ufs28 + acpi182 完成桌面/触屏，acpi183 完成按键）。WinPE 下
 `mojito_ufs`（Storport miniport，ufs19 驱动不变）使
 `\\.\PhysicalDrive0` 在线可读写；**ufs28** helper 在 ufs27 流程上预注入
 KMDF/VHF 触摸驱动（`mojito_touch`，`ACPI\MJT3653`）、证书、修正的
@@ -16,9 +17,53 @@ Manager 首次启动自动登录到桌面。历史 ufs27 已到 Windows 登录�
 本目录记录驱动/offline 安装的实测结论、诊断工具与当前源码快照；完整进度与
 时间线见 [`docs/WOA-进展.md`](../../../docs/WOA-进展.md)、
 [`repro/uefi/stages/woa-windows-offline-install.md`](../../uefi/stages/woa-windows-offline-install.md)、
+[`repro/uefi/stages/woa-acpi187-190-usb-link.md`](../../uefi/stages/woa-acpi187-190-usb-link.md)、
+[`repro/woa/link/README.md`](../link/README.md)、
 [`repro/uefi/stages/woa-acpi183-keys-hid.md`](../../uefi/stages/woa-acpi183-keys-hid.md)、
 [`repro/uefi/stages/woa-acpi182-touch-hid.md`](../../uefi/stages/woa-acpi182-touch-hid.md)
 和 [`repro/uefi/stages/woa-acpi178-smmu-identity.md`](../../uefi/stages/woa-acpi178-smmu-identity.md)。
+
+## 2026-12-16 深夜更新（三）：acpi187–acpi190 USB 直连 + 管理员离线修复
+
+- **acpi187**：`woa-simpleinit-prepare-boot.patch` 给 runtime protocol rev5
+  增加 `PrepareBoot` 并在 SimpleInit `boot/efi.c` 的 `LoadImage` 前调用；
+  `woa-usb-ufn-handoff.patch` 的 `PianoUsbHostStartForWindows` 完成轻量
+  host 交接，Windows 设备管理器 Code 43 消失（历史）。
+- **acpi189/acpi190**：DSDT 改为 `UUPC` + `URS0`（`QCOM0C8B`）及
+  `USB0`/`UFN0` 子设备；acpi189 因 UEFI 提前 `RoleStopDevice` 恢复 DWC3
+  寄存器导致 `MojitoLink` 的 `TRANSFER_OUT` 返回 error 170；acpi190
+  Windows 分支保留 live DWC3 状态到 EBS，EBS 先 `PianoUsbHostFenceExit`
+  → `PianoDwc3ServiceFenceExit` → `UsbSmmuIdentityForExit`。实机枚举
+  `1209:8752 Generic mojito Windows link`，Host `ping`/`exec`（SYSTEM）/
+  `read`/`write` 验证通过（139,500 B 写入回读一致）。链接服务/协议/客户端
+  见 [`../link/README.md`](../link/README.md)。
+- **维护 helper 新能力**：
+  - `FixAdminOffline()`：备份 SAM 后从 `Names\mojito` 默认值 type 字段
+    读 RID（0x3e8），修改 Administrators 的 `C` 成员表并写
+    `Aliases\Members\S-1-5-21-<domain>\<RID>` 映射（REG_SZ 4 字节
+    `0x220`），重载校验；失败还原备份。用户确认“管理员好了”，远端
+    `whoami /groups` 显示 Administrators Enabled。
+  - `OfflineConfigureLink()`：写 `Services\MojitoLink`（ImagePath
+    `C:\Windows\System32\mojito_link.exe`）、`Control\USBFN` 配置与
+    `RoleSwitchMode=2`；复制 `X:\Windows\System32\mjt\mojito_link.exe`
+    到 `W:\Windows\System32\mojito_link.exe`。
+  - `DumpLinkState()`：创建 `S:\mjtlog`，写 `linkstate.txt`，复制
+    `mojito_link.log`、`System.evtx`、`setupapi.dev.log`；维护日志/弹框新增
+    `linkcopy`、`linksvc`。
+- **源码快照**：`src/mjt_init.c` 当前 sha256
+  `6aa971a5d08a8c08bed8df83767fa6d308e7fe6f4ea4470541e8f5547dff488a`；
+  最近构建 helper `mjt_maint_admin.exe` 108,032 B
+  `0c8a001ab14578419507b1152cb94ced7595baf23b59d48c341be5b3a8c8bb88`；
+  诊断 ESP `esp_maint_diag2.img` `faa180a8…`
+  （WIM `boot_winpe_maint_diag2.wim` `9aacaca6…`）。
+- **指纹**：acpi190 FD
+  `944bdaa33f781064a18d45a96187d1f992fcea51e4fcde7eab26dd98c0055150`；
+  合体 BOOT（seq=190,target=1）
+  `3c36cbab869bc7f14f8b05ab74973b8b47ef56935414dd65ba6da48bdef2251f`
+  （零请求页 `06beeb04…`）；`mojito_link.exe` 20,480 B
+  `576fadbdf3911347d0dc873a7b307b1ce4800224daf48234d672fe92d1fb41bf`。
+  详见
+  [`repro/uefi/stages/woa-acpi187-190-usb-link.md`](../../uefi/stages/woa-acpi187-190-usb-link.md)。
 
 ## 2026-12-16 晚更新（二）：维护型 helper `maint keys` + acpi183
 
@@ -48,6 +93,10 @@ Manager 首次启动自动登录到桌面。历史 ufs27 已到 Windows 登录�
   WIM 基线 `boot_winpe_touch_ufs28.wim` 替换 `/Windows/System32/mjt_init.exe`
   并新增 `/Windows/System32/drivers/mojito_keys/{inf,cat,sys,mjt.crt}`；
   再原位替换 ESP `/sources/boot.wim`。
+- **WIM 打包补充（acpi187–190 起）**：除上述按键驱动外，还需把
+  `repro/woa/link/src/build.sh` 构建的 `mojito_link.exe` 加入
+  `/Windows/System32/mjt/mojito_link.exe`；helper 会复制到已安装 Windows
+  的 `System32` 并写服务配置。指纹见下方 acpi190 条目。
 - **指纹**：`mjt_maint_keys.exe`
   `d339ee7d45856cbeff562dcac9c63072e1cf088e124f5d89e15719e5d5149081`
   （66,048 B）、`boot_winpe_maint_keys.wim`
@@ -241,14 +290,18 @@ relay 触屏），流程（诊断段为历史中间版本，最终安装见下�
   Notification`、`RtlCreateRegistryKey/RtlWriteRegistryValue/DbgPrintEx`。
 - `make_cat.py`：自签 catalog 生成（与 touch 里程碑同一套自签测试证书，
   私钥不入库）。
-- `mjt_init.c`：**当前 helper 源码快照**（sha256 `20fcd2ec…`）：含 ufs28
-  干净重装流程（ufs27 + 触摸驱动离线注入 + 新 `unattend.xml`
+- `mjt_init.c`：**当前 helper 源码快照**（sha256
+  `6aa971a5d08a8c08bed8df83767fa6d308e7fe6f4ea4470541e8f5547dff488a`）：
+  含 ufs28 干净重装流程（ufs27 + 触摸驱动离线注入 + 新 `unattend.xml`
   `mojito`/`mojito` + AutoLogon + `SetupComplete.cmd`）与
   `#ifdef MJT_MAINT` 的维护模式 `OfflineMaint()`（不 format，只更新已安装
-  Windows 的驱动/证书/BCD，当前用于 `mjt_maint_keys.exe`）；保留早期
-  UFS/Setup 诊断、ufs23/ufs26 日志诊断、ufs24/ufs25 BCD/TreatAsSystem
-  逻辑；内嵌公开测试证书 `g_cert[]`（私钥不入库）。`setupcomplete.cmd`
-  为写入已安装 Windows 的脚本快照。
+  Windows 的驱动/证书/BCD；当前含 `FixAdminOffline()` 离线 SAM 管理员修复、
+  `OfflineConfigureLink()` 安装 `MojitoLink` 服务/USBFN/RoleSwitchMode、
+  `DumpLinkState()` 采集 link 诊断并复制日志；WIM 需提供
+  `/Windows/System32/mjt/mojito_link.exe`）；保留早期 UFS/Setup 诊断、
+  ufs23/ufs26 日志诊断、ufs24/ufs25 BCD/TreatAsSystem 逻辑；内嵌公开测试
+  证书 `g_cert[]`（私钥不入库）。`setupcomplete.cmd` 为写入已安装 Windows
+  的脚本快照。
 - `loadcfg.c`：helper 的 `_load_config_used` 最小定义（`/include:g_anchor` 之外
   链接所需）。
 - `build_helper.sh`：用 `clang-19`/`lld-link` + SDK/WDK 头/库重建
@@ -331,6 +384,13 @@ EOF
 | ufs28 `mjt_init.exe` | `54155a5c960e0925528dd448195a9a7b74c4f1430b3220494e723f47292301cc` |
 | ufs28 `boot_winpe_touch_ufs28.wim` | `c9a17c66db534e050c3f388449817a9705ad1eeed5cc88b1a244e94875886bfb` |
 | ufs28 `esp_touch_ufs28.img` | `23d1c3fa7d86f311848f3a5e3739d6b86e1bb0b3ecdc335699ee094a78de4a4d` |
+| acpi190 FD | `944bdaa33f781064a18d45a96187d1f992fcea51e4fcde7eab26dd98c0055150` |
+| acpi190 合体 BOOT（seq=190,target=1） | `3c36cbab869bc7f14f8b05ab74973b8b47ef56935414dd65ba6da48bdef2251f` |
+| acpi190 合体零请求页 | `06beeb04c4e6f403a72ddcecf9acd62bc974891be437869a5bb166435e585bb4` |
+| `esp_maint_diag2.img`（usbfn/link 诊断维护 ESP） | `faa180a8eb938a1be5c8800607dfa01dae4e5848516b892c06b1b3b0d77e756f` |
+| `boot_winpe_maint_diag2.wim` | `9aacaca67794480d23662e0dde8296bc8f813d0796940b9e747d6af63bf43f5b` |
+| `mjt_maint_admin.exe`（维护 helper 快照，108,032 B） | `0c8a001ab14578419507b1152cb94ced7595baf23b59d48c341be5b3a8c8bb88` |
+| `mojito_link.exe`（20,480 B） | `576fadbdf3911347d0dc873a7b307b1ce4800224daf48234d672fe92d1fb41bf` |
 | acpi183 FD | `18c2127b69e232d947102da8fe5a0f8c6f478b0d5527896ae5d1768be3dc123c` |
 | acpi183 合体 BOOT（seq=183,target=1） | `287e966a324fdbefe5f5bd685670027168fd0d81f830d146d7f04310f9dc4f3e` |
 | `mjt_maint_keys.exe`（maint keys helper） | `d339ee7d45856cbeff562dcac9c63072e1cf088e124f5d89e15719e5d5149081` |
@@ -351,10 +411,12 @@ hash 为当时刷入 `sunuefi_esp` 的镜像值。当前驱动源码快照对应
 1. ~~Windows 首次登录/OOBE + 触摸 HID~~：已完成（ufs28 + acpi182）。
 2. ~~音量按键 + 非破坏性维护 helper~~：已完成（acpi183 + maint keys；
    音量键有响应，当前无音频端点）。
-3. 正式 Windows 驱动：音频（WCD9390 + 6× AW88461 + ADSP，有端点后音量
-   滑块才会动）、显示/GPU、亮度/背光、USB host、Wi-Fi/蓝牙、电池/充电、
-   传感器/相机。
-4. 双启动默认项/启动菜单整理；保留恢复通道。
+3. ~~USB 设备模式 PC 直连 + 离线管理员修复~~：已完成（acpi187–acpi190 +
+   `MojitoLink`；SYSTEM shell 与分块文件读写验证通过）。
+4. 正式 Windows 驱动：音频（WCD9390 + 6× AW88461 + ADSP，有端点后音量
+   滑块才会动）、显示/GPU、亮度/背光、Wi-Fi/蓝牙、电池/充电、传感器/相机；
+   USB host 鼠标（用户暂不需要，后续接扩展坞时再做）。
+5. 双启动默认项/启动菜单整理；保留恢复通道。
 
 ## 2026-12-16 下午更新：ufs22–ufs27 —— Windows 11 Pro 离线安装到 UFS
 

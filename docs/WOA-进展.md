@@ -982,17 +982,22 @@ acpi177 指纹：
        资源/中断/队列初始化；或
      - Storport 对 `HwInitialize` 返回 FALSE 的处理路径。
      （`StorPortGetDeviceBase` 映射本身已由 ufs14 证明正常。）
-   - **下一步（次日继续，ufs16 起的二分计划）**：从 ufs12 全量
-     HwFindAdapter 出发，逐项早返回以夹出具体调用：
-     1. 在 `StorPortGetUncachedExtension` 成功（写 `FaStep=0x97`）后立即
-        返回 `SP_RETURN_BAD_CONFIG`；若 post-probe 出现则问题在该调用之后；
-        若不出现则卡在 UncachedExtension 内部。
-     2. 在 `StorPortGetPhysicalAddress` 成功后写 `FaStep=0x96` 返回
-        `SP_RETURN_BAD_CONFIG`；区分该调用与返回 FOUND 后的 Storport 启动。
-     3. 返回 `SP_RETURN_FOUND` + `HwInitialize` 早返回 FALSE（即 ufs15 对照）
-        可再拆出 Storport 启动阶段（资源/中断/DPC 等）。
-     4. 若全部调用正常，再逐步恢复 HwInitialize 的 MMIO 读（CAP/VER/HCS/
-        HCE）与 UFS 队列初始化。
+   - **ufs16 实测结果（2026-12-16 09:50，新证书重建镜像）**：在
+     `StorPortGetUncachedExtension` 成功后立即写 `FaStep=0x97` 返回
+     `SP_RETURN_BAD_CONFIG`；post-probe 正常出现：
+     - `Entry=1 Stage=2 InitStatus=0`
+     - `FaStep=151 (0x97)`、`FaNb=1`、`FaBus=17`、`FaMmio=1`、`FaMapBus=15`
+     - `prob=10 / ProbStatus=0xC0000182`
+     - **结论**：`StorPortGetUncachedExtension(0x2B000)` 本身正常返回；冻结点在
+       它之后（`memset(rawVa,0,allocBytes)`、`StorPortGetPhysicalAddress`
+       或返回 `SP_RETURN_FOUND` 后的 Storport 启动链路）。
+   - **ufs17 判别实验（已构建，30min 后台等 EDL，待实机）**：恢复全量
+     HwFindAdapter，但在 `memset`/对齐/`StorPortGetPhysicalAddress` 成功
+     后立即写 `FaStep=0x96`、`FaDmaLo` 并返回 `SP_RETURN_BAD_CONFIG`
+     （helper 新增显示 `FaDma=` 项）。若 post-probe 出现，问题只在返回
+     `SP_RETURN_FOUND` 后的 Storport 启动阶段（资源/中断/DMA/SMMU/DPC 等）
+     或 HwInitialize 路径；若不出现，则卡在 `StorPortGetPhysicalAddress`
+     或其前 memset。
 
 ### 3. 相关 UEFI UFS 交接事实（源码阅读记录）
 
@@ -1012,6 +1017,8 @@ acpi177 指纹：
 | `esp_touch_ufs13.img`（HwFindAdapter 入口早返回判别） | `45c772a262895ddfb4720e586e598e978e263fa181ef75ef5a24f2390dae41c6` |
 | `esp_touch_ufs14.img`（GetDeviceBase 后早返回判别） | `215a14404881e368d911dab1d19ac57f19e20c2b71b9fcc29c1c1c651b0541b6` |
 | `esp_touch_ufs15.img`（HwInitialize 入口早返回；无 post-probe/冻结） | `f14ecb14a018f3a8a90cc107b23ec66b78db28970883b14527d50e06b1345180` |
+| `esp_touch_ufs16.img`（UncachedExtension 后早返回；FaStep=0x97） | `a786ddb7316b8a15944a3ad80178cd678223a1883e74d9b7c20fe3ede3b83626` |
+| `esp_touch_ufs17.img`（PhysicalAddress 后早返回，待实机） | `a372c4c8a51f21163477cdb7b5e991218617c883bd11bc2ab8d0c6dd8350a3f0` |
 
 （ufs3–ufs9 中间镜像、helper 版本与完整日志在作者机 `private/woa/`，不入库；
 当前源码快照与构建步骤已收进 `repro/woa/ufs-winpe/`。）

@@ -225,3 +225,14 @@ EOF
 3. 需要注意：帧缓冲标记（`MmMapIoSpaceEx`）在 DriverEntry/PnP 启动上下文
    中会阻塞 DriverEntry（见 ufs11 现象）；若需要驱动内屏幕标记，应改为由
    独立 worker 线程或在驱动已完成后执行，或继续用 helper 读取注册表弹框。
+
+## 2026-12-16 10:23 更新：UFS 驱动初始化成功（acpi178 + ufs18）
+
+- 根因：`HwStorInitialize` 是 DIRQL，需用 passive init 回调；另 UEFI 保留的
+  UFS SMMU domain 需在 EBS 改成 S1-off identity bank（`CBAR=0x1F000`、
+  `CBA2R=1`、`SCTLR=0`，保留 SMR/S2CR）。补丁见
+  `repro/uefi/patches/woa-ufs-smmu-identity.patch`，阶段文档
+  `repro/uefi/stages/woa-acpi178-smmu-identity.md`。
+- ufs18 + acpi178 实机：`prob=0`、`Svc state=4 RUNNING`、`HwStep=8`、
+  `HwErr=0`、`CAP=0xD5C7031F`、`HCE=1`、`HCS=0x10F`、`MCFG=0`、
+  `Blocks=123871232 (0x07622000)`。驱动已完整初始化并发现介质。

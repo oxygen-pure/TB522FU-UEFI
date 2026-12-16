@@ -1,0 +1,80 @@
+# WOA 阶段存档：acpi178 —— EBS 时把 UFS SMMU CB 切成 identity/bypass
+
+日期：2026-12-16
+状态：**已验证** —— 配合 WinPE passive-init 驱动 `ufs18`，UFS 驱动完成初始化
+（`HwStep=8 HwErr=0`、`prob=0`、服务 running、发现 123,871,232 块 4Kn 介质）。
+
+## 背景
+
+`ufs18`（passive initialization 修复）已能完整进入 UFS 初始化，MMIO 读到
+`CAP=0xD5C7031F VER=0x400 HCS=0x10F HCE=1 MCFG=0`，但 `AdminSendNop` 失败
+（`HwStep=4 HwErr=4`）。原因：
+
+- SunUEFI 的 `PianoOwnedSmmu` 为 UFS stream `0x60` 创建并保留了一个 SMMU
+  domain（页表只映射 UEFI 自己的 DMA 缓冲）；EBS 时
+  `PianoOwnedSmmuRetainForExit` 保留该映射。
+- 同 SoC 参考 `nx789j-woa/PLAN.md` 记录：apps SMMU `sCR0.USFCFG=1`
+  （未匹配 stream 会 FAULT），UFS 的 SID 0x60 必须落在对 HLOS RAM 做
+  identity/bypass 的 context bank 上，Windows UFS 驱动才能用物理地址 DMA。
+- 因此不能简单清 SMR/S2CR（会变成 unmatched → fault），而要把该 CB 改成
+  S1-off identity bank：与 haotian 已验证的 bypass 编码一致：
+  `CBAR=0x0001F000`、`CBA2R=VA64 (1)`、`SCTLR=0`，并保持 SMR/S2CR 指向该 CB。
+
+## 改动
+
+只改一个文件（生成产品包之后叠加）：
+
+`Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoOwnedSmmu.c`
+
+```c
+// PianoOwnedSmmuRetainForExit(): 对 DeviceIndex==0 (UFS)
+UINT8 Cb     = C->After.Device[0].ContextBank;
+UINTN Gr1    = (UINTN)C->After.Base + (1U << C->After.PageShift);
+UINTN CbBase = (UINTN)C->After.Base + C->After.ContextBase + ((UINTN)Cb << C->After.PageShift);
+MmioWrite32(Gr1 + 4U*Cb,        0x0001F000U); // CBAR
+MmioWrite32(Gr1 + 0x800U + 4U*Cb, 1U);        // CBA2R VA64
+MmioWrite32(CbBase + 0x00U,     0U);          // SCTLR = 0 (S1 off identity)
+MemoryFence();
+```
+
+补丁保存在 `repro/uefi/patches/woa-ufs-smmu-identity.patch`：
+```bash
+cd "$MU"
+patch -p1 < "$KIT/repro/uefi/patches/woa-ufs-smmu-identity.patch"
+```
+
+## 构建与指纹
+
+```bash
+SUN=/path/to/Project-SunUEFI
+MU=$SUN/upstream/Mu-Silicium
+KIT=/path/to/TB522FU-UEFI
+export PATH=$SUN/build/host-tools/usr/bin:$SUN/.venv/bin:$PATH
+cd "$MU/Platforms/Xiaomi/mojitoProductPkg"
+"$SUN/.venv/bin/python" DeviceBuild.py build
+# FD -> $MU/Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+```
+
+| 产物 | sha256 |
+|---|---|
+| `SILICIUM_UEFI.fd`（acpi178） | `a88c7c0480351d5391304c7532a3511bb53df606955b74535035a4fd73c715d2` |
+| 合体 BOOT（seq=178,target=1，写完请求页） | `0224fea43ed5358fcf4bc20724c50f74ff0ced5f599f3ed42716b607387becce` |
+
+ESP 沿用 `ufs18`（`esp_touch_ufs18.img` sha256
+`65a58db07d4a6141351a757dac920ecdf9048ddc012f1412f78fe07a0590c1f9`，
+含 passive-init 驱动与诊断 helper）；只刷 `boot_a`（EDL LUN 4）。
+
+## 实机结果（2026-12-16 10:23）
+
+配合 `ufs18` post-probe：
+
+- `CM rc=0 st=0x01800A prob=0 ProbStatus=0`（设备启动成功）
+- `bind svc=mojito_ufs`，`Svc state=4 (RUNNING)`
+- `FaStep=4`、`FaMmio=1`、`FaMapBus=15`、`FaDma=0xE3EAA000`
+- `HwStep=8`、`HwErr=0`
+- `CAP=0xD5C7031F`、`VER=0x400`、`HCS=0x10F`、`HCE=1`、`MCFG=0`
+- `Blocks=123871232 (0x07622000)`（4Kn 介质，约 472.5 GiB）
+- SetupAPI `Device Install exit SUCCESS`
+
+结论：EBS 后 UFS SMMU 对 stream 0x60 走 identity，Windows 驱动 DMA/NOP/
+设备激活/分区发现全部跑通，`HwInitialize` 完整返回 TRUE。

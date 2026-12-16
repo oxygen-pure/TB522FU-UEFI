@@ -1,0 +1,25 @@
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoOwnedSmmu.c
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoOwnedSmmu.c
+@@ -456,6 +456,22 @@
+ EFI_STATUS PianoOwnedSmmuRetainForExit(PIANO_OWNED_SMMU *C) {
+   if(C==NULL)return EFI_INVALID_PARAMETER;
+   if(!C->Attached || !C->Verified)return EFI_NOT_READY;
++  // Turn the owned UFS context bank into the S1-off identity/bypass bank used
++  // by the stock firmware (same recipe as haotian PCIe bypass): keep the
++  // SMR/S2CR route pointing at this CB, but disable its S1 translation and set
++  // CBAR=0x1F000 / CBA2R=VA64 / SCTLR=0.  unmatched SID would fault because
++  // sCR0.USFCFG=1, so do NOT clear SMR/S2CR.
++  if(C->DeviceIndex==0 && C->After.Valid && C->After.Device[0].Present) {
++    UINT8 Cb=C->After.Device[0].ContextBank;
++    UINTN Gr1=(UINTN)C->After.Base+(1U<<C->After.PageShift);
++    UINTN CbBase=(UINTN)C->After.Base+C->After.ContextBase+((UINTN)Cb<<C->After.PageShift);
++    MmioWrite32(Gr1+4U*Cb,0x0001F000U);
++    MmioWrite32(Gr1+0x800U+4U*Cb,1U);
++    MmioWrite32(CbBase+0x00U,0U);
++    MemoryFence();
++    DEBUG((DEBUG_WARN,"SUNUEFI_SMMU_UFS_EXIT_IDENTITY slot=%u cb=%u\n",
++      C->After.Device[0].StreamIndex,Cb));
++  }
+   EFI_STATUS Status=PianoDmaRetainForExit(&C->TableMemory);
+   if(EFI_ERROR(Status))return Status;
+   C->ExitRetained=TRUE;

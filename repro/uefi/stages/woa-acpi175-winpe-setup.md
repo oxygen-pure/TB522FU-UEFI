@@ -153,5 +153,8 @@ tools/edl.sh reset
 
 - 预期：开机 → UEFI 选择页（BOOT 请求页 target=1）→ EbsMarkerDxe 诊断屏 →
   Windows 徽标 + 转圈 → **Windows Setup 语言选择界面**。
-- 遗留：WinPE 安装界面之后的输入（触摸/键盘）、内部 UFS 存储识别、系统
-  安装/驱动适配均尚未打通；本阶段只证明 WinPE 能在本机完整启动到 GUI。
+- 本阶段遗留（历史上）：WinPE 安装界面之后的输入（触摸/键盘）、内部 UFS
+  存储识别、系统安装/驱动适配当时尚未打通；本阶段只证明 WinPE 能在本机完整
+  启动到 GUI。后续 UFS 与 Windows 11 离线安装已完成，见
+  [`woa-windows-offline-install.md`](woa-windows-offline-install.md)；已安装
+  Windows 内输入 HID/正式驱动仍待做。

@@ -1,7 +1,9 @@
 # TB522FU（mojito）标准复现流程 — 起点：缩分区之后（合体 BOOT + Fedora）
 
-_2026-12-13 v2。**默认起点**：GPT 已经是 128G 方案（userdata 318G /
-sunuefi_root 128G / sunuefi_esp 1G），设备能进 UEFI，手上有一份可运行的
+_2026-12-16 更新。**默认起点**：GPT 已缩分（userdata 318G /
+sunuefi_root 48G〔2026-12-16 为 WOA 从 128G 缩至 48G〕/ sunuefi_esp 1G，
+并在 80 GiB 空区新增 `#19 win_install` 3G / `#20 MSR` 16M /
+`#21 Windows` 76.98G；旧 128G 起点为历史），设备能进 UEFI，手上有一份可运行的
 Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedora root 开始；
 从 9008 救砖包 + f2fs 缩分区的完整路径见附录 A。_
 
@@ -10,8 +12,11 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
 
 ## 0. 起点检查与产物
 
-- GPT（主 LUN，4K 扇区）：`#16 userdata` 318G、`#17 sunuefi_root` 128G、
-  `#18 sunuefi_esp` 1G；`sgdisk --verify` 无问题。
+- GPT（主 LUN，4K 扇区）：`#16 userdata` 318G、`#17 sunuefi_root` 48G
+  （2026-12-16 WOA 后；原 128G）、`#18 sunuefi_esp` 1G、`#19 win_install`
+  3G、`#20 MSR` 16M、`#21 Windows` 76.98G（WOA Windows 分区）；
+  `sgdisk --verify` 无问题。详见 `docs/WOA-进展.md` 与
+  `repro/uefi/stages/woa-windows-offline-install.md`。
 - boot_a 在 UFS boot LUN（EDL LUN4 / Linux `/dev/sde12`）；已有 stock
   `boot_a` 备份（基线 `5cc96eae…`）；9008 EDL 救砖通道可用。
 - bootloader 已解锁；私有数据（WiFi 密码、蓝牙地址、序列号）不进仓。
@@ -27,7 +32,7 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
 | UKI BOOTAA64.EFI | 39,014,400 B |
 | ESP | 1 GiB，FAT32，4K 扇区 |
 | dual2 合体 BOOT | 100,663,296 B（boot_a 整分区） |
-| Fedora root | 官方 Cloud 基底原位 dnf 约 1240 包（总 1737；2026-12-15 实测 1761），`/` 128G |
+| Fedora root | 官方 Cloud 基底原位 dnf 约 1240 包（总 1737；2026-12-15 实测 1761），当前 `/` 48G（2026-12-16 WOA 缩容；原 128G 为历史） |
 | `fedora-configs.tar.gz` | 本轮 `4d3069d3…` |
 | 第三方源码 | libssc `ca672ff0…`、hexagonrpc `9a0d218e…`、libcamera 0.7.2 `edc431e9…` |
 
@@ -132,7 +137,8 @@ python3 -m http.server 8001 --bind 0.0.0.0 --directory <含 serve.tar.gz 的目�
 ### 3.2 写入官方 Cloud 基底
 
 主机下载 Fedora 45 Cloud Base aarch64 磁盘镜像（5 GiB GPT），只取 Linux
-root 分区切片写进 `/dev/sda17`（128G 分区；**不要**把整盘镜像写进分区）：
+root 分区切片写进 `/dev/sda17`（当前 48 GiB 分区；2026-12-16 WOA 前为
+128 GiB，**不要**把整盘镜像写进分区）：
 
 - 从 YARP/adb：`adb push fedora45-lxroot.img /data/local/tmp/`；YARP 内
   `dd if=/data/local/tmp/fedora45-lxroot.img of=/dev/block/by-name/sunuefi_root
@@ -175,7 +181,8 @@ BT_ADDR=<你的蓝牙地址> bash /var/tmp/serve/setup-base.sh
 
 脚本依次做：
 
-- `btrfs filesystem resize max /`（4.9G → 128G）；
+- `btrfs filesystem resize max /`（4.9G → 当前分区上限：2026-12-16 WOA 后为
+  48G；原 128G 流程为历史）；
 - `dnf install` 1240 包。**必须**带
   `--setopt=proxy=http://10.42.0.215:8899`：dnf5 对 plain-http 源不读
   `http_proxy`，而设备此时没有 DNS；fedora-cisco-openh264 是 http 源，
@@ -310,5 +317,8 @@ bash hwcheck.sh     # 设备上 root
 2. f2fs 缩 userdata：TWRP 内 `resize.f2fs -s -t 83361792 /dev/block/dm-*`
    （不要 `-F`；先完整备份）。
 3. GPT：userdata 缩到 318G；尾部建 `sunuefi_root` 128G、`sunuefi_esp`
-   1G；`sgdisk --verify`。
+   1G；`sgdisk --verify`。（历史 Fedora-only 布局；2026-12-16 WOA 随后把
+   `sunuefi_root` 缩至 48G，并在 80G 空区建 19 `win_install`/20 MSR/
+   21 `Windows`，见 `docs/WOA-进展.md` 与
+   `repro/uefi/stages/woa-windows-offline-install.md`。）
 4. 之后接本文件 §1（构建）→ §2（刷写）→ §3（Fedora）。

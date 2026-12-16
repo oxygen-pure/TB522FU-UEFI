@@ -1,11 +1,14 @@
 # TB522FU（mojito）完整复现指南
 
-_最后同步：2026-12-15。这是本项目的构建/刷写/验证总清单；**从缩分区之后
+_最后同步：2026-12-16。这是本项目的构建/刷写/验证总清单；**从缩分区之后
 （合体 BOOT + Fedora）的线性标准流程见 [`RUNBOOK.md`](RUNBOOK.md)**（9008/缩分区
-路径见其附录 A）。注意两代 root 方案：**当前标准是单分区 128G（`sda17`，
-RUNBOOK v3 的原位流程）**；下文 §6/§8 仍保留旧的“32G + 96G 两设备”
-（`sda17`+`sda19`）变体，涉及 `device=/dev/sda19` 的段落只适用于后者。硬件细节见
-[`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与
+路径见其附录 A）。注意 root 方案：**当前标准是单分区 `sda17`（2026-12-16
+为 WOA 从 128 GiB 缩至 48 GiB；80 GiB 空区已建 19 `win_install` /
+20 MSR / 21 `Windows` 并离线安装 Windows 11，见
+[`uefi/stages/woa-windows-offline-install.md`](uefi/stages/woa-windows-offline-install.md)）**；
+下文 §6/§8 仍保留旧的“32G + 96G 两设备”（`sda17`+`sda19`）变体，涉及
+`device=/dev/sda19` 的段落只适用于后者；旧的 128 GiB root 说明为历史容量。
+硬件细节见 [`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与
 [`../README.md`](../README.md)。_
 
 ## 0. 状态：已实机验证，clean-room 部分通过
@@ -18,9 +21,11 @@ RUNBOOK v3 的原位流程）**；下文 §6/§8 仍保留旧的“32G + 96G 两
 > **本指南按“复现者已知悉并自行承担数据丢失风险”编写**；作者不为
 > shrink 的安全性背书，也不会再为它做额外防护。
 
-本机（作者设备）已经验证：Android + UEFI 双启动、Fedora 45 128G
-root（btrfs，当前单分区 `sda17`；旧 sda17+sda19 两设备方案见 §6）、
-Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
+本机（作者设备）已经验证：Android + UEFI 双启动、Fedora 45
+root（btrfs，当前单分区 `sda17`；2026-12-16 为 WOA 缩至 48 GiB，原
+128G 容量与旧 sda17+sda19 两设备方案为历史，见 §6）、
+Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；Windows 11 Pro 26200
+已离线安装到 UFS 21 号分区并启动到 Windows 11 登录界面。
 2026-12-07 的 clean-room 进展：
 
 - 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
@@ -73,7 +78,8 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
 - **2026-12-13 缩分区后原位 clean-room（本轮最终形态）**：把官方
   Fedora 45 Cloud aarch64 基底的 root 分区切片写到 `sda17`，经
   UEFI/UKI/initramfs 启动（串口 root 自动登录、usb0 10.42.0.1），在设备上
-  直接跑 `fedora/setup-base.sh`：btrfs 扩到 128G、原位 dnf 1240 包
+  直接跑 `fedora/setup-base.sh`：btrfs 扩到 128G（当时容量；2026-12-16 WOA
+  后 root 为 48G）、原位 dnf 1240 包
   （总 1737；2026-12-15 实测 1761）、finish、厂商固件、WiFi/ADSP/BT/音频、传感器文件、
   iio/libssc 与 libcamera 0.7.2。重启后 plasmalogin 自动登录 KDE；
   显示 3840×2560@144 / Adreno 830、触控（风暴 0）、音频、BT（使用你
@@ -93,8 +99,11 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动。
 
 - 联想拯救者 Y900 13（TB522FU，`mojito`，SM8750P），bootloader 已解锁。
 - 系统为 ZUX OS 2.5.10.093（A17 BETA）；分区布局与本文一致：
-  `sda16` userdata、`sda17` sunuefi_root、`sda18` sunuefi_esp、
-  `sda19` sunuefi_extra（96G，128G root 方案）。
+  `sda16` userdata、`sda17` sunuefi_root（当前 48 GiB，原 128G）、
+  `sda18` sunuefi_esp、`sda19` win_install（3 GiB，2026-12-16）、
+  `sda20` MSR（16 MiB）、`sda21` Windows（76.98 GiB，2026-12-16）。
+  注：GPT entry 18/19/20/21 对应 Linux 设备 `sda18`/`sda19`/`sda20`/`sda21`；
+  旧 32G+96G 方案的 `sunuefi_extra`（`sda19`）已不存在。
 - 能进 9008 EDL（本机 programmer 见 `device/README.md`），并能进
   YARP/TWRP recovery（initramfs 的 ramdisk 来源）。
 - 设备 UFS 4K 逻辑扇区；boot_a 在 UFS boot LUN（EDL LUN 4，Linux
@@ -367,6 +376,10 @@ EDID 取模式。
 
 ## 7. Fedora root 与 128G
 
+> 本节是 2026-12-16 之前的 128G Fedora root 历史方案；当前设备 root 为 48 GiB
+> 单分区并新增 19/20/21 号 Windows 分区，见 `docs/WOA-进展.md` 与
+> `uefi/stages/woa-windows-offline-install.md`。
+
 1. Fedora 45 Cloud aarch64 解到 `sunuefi_root`（btrfs，subvol
    `root`），`btrfs filesystem resize max /`；KDE、NetworkManager、
    resolved、UCM、服务等按 `fedora/README.md` + `fedora-configs.tar.gz`。
@@ -435,8 +448,9 @@ EDID 取模式。
 - `sha256sum boot_a` = dual2；`sha256sum sunuefi_esp` = ESP。
 - Android：`getprop sys.boot_completed`=1，`df -h /data`=318G，
   原数据在。
-- Fedora：`uname -r`=7.3.0-tb522fu-probe01+；`df -h /`=128G；
-  `btrfs filesystem show /`=2 devices；`ls /home/mojito`；
+- Fedora（历史 128G 两设备方案；当前 48G 单分区见 WOA 文档）：
+  `uname -r`=7.3.0-tb522fu-probe01+；当时 `df -h /`=128G；
+  当时 `btrfs filesystem show /`=2 devices；`ls /home/mojito`；
   `systemctl is-active sshd`。
 - 双启动：默认 Android；音量下+电源进 Fedora。
 - 相机：`systemctl is-active mojito-camera.service`；`cam -l` 列出
@@ -616,24 +630,30 @@ EDID 取模式。
 
 ## WOA（Windows/WinPE，独立实验线）
 
-与 Fedora/Linux 线并行、互不耦合。当前里程碑（2026-12-15，acpi175）：
-同一合体 BOOT 固件可完整启动 Windows ARM64 WinPE，转圈走完后进入
-**Windows Setup 语言/时区/键盘选择界面**；固件 `SetVirtualAddressMap`
-转发（VirtualMap 低地址副本 + 固件页表/驱动栈切换）已打通。
+与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-16 下午，acpi180 +
+ufs27）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号分区，经同一合体
+BOOT 固件启动到 **Windows 11 登录界面**（`Other user`）；UFS 驱动
+`mojito_ufs` 在 WinPE 与已安装 Windows 均加载。已安装 Windows 尚缺触摸
+HID/键盘/USB-host 驱动，`unattend.xml` 自动登录未生效，尚未到桌面。
 
-- 从零复现（源码快照、补丁、精确哈希、WinPE ESP 内容）：
-  [`repro/uefi/stages/woa-acpi175-winpe-setup.md`](uefi/stages/woa-acpi175-winpe-setup.md)
+- **Windows 11 Pro 26200 离线安装（2026-12-16，ufs22–ufs27）**：
+  [`repro/uefi/stages/woa-windows-offline-install.md`](uefi/stages/woa-windows-offline-install.md)
+  （GPT 19 `win_install` / 20 MSR / 21 `Windows`、DISM、`TreatAsSystem`
+  BCD 修复、失败链与全部指纹）
+- **UFS 驱动与离线安装 helper（ufs18–ufs27）**：
+  [`repro/woa/ufs-winpe/README.md`](woa/ufs-winpe/README.md)
+  （源码快照 `mjt_init.c`、构建脚本、指纹与当前卡点）
 - **WinPE Setup 触屏（2026-12-15）**：NT36536E WDM 驱动 + 固件重置/下载/WDT
   恢复 + IOCTL→用户态 `SendInput` relay；源码、签名、SYSTEM/BCD/WIM/ESP 组装
   脚本与实机指纹见 [`repro/woa/touch-winpe/README.md`](woa/touch-winpe/README.md)
   与 [`repro/uefi/stages/woa-touch-winpe-setup.md`](uefi/stages/woa-touch-winpe-setup.md)。
-- **ACPI UFS0 节点（2026-12-15 acpi177）**：DSDT 增加 `UFS0`（`_HID=MJT8750`，
-  MMIO `0x01D84000/0x31000`，GSI 297），WinPE 可枚举该 ACPI 设备；源码/构建/
-  指纹见 [`repro/uefi/stages/woa-acpi177-ufs-acpi.md`](uefi/stages/woa-acpi177-ufs-acpi.md)。
-- **内部 UFS 存储驱动（进行中）**：`mojito_ufs` Storport miniport 的启动
-  冻结定位、SWD 失败结论与诊断 helper 源码快照见
-  [`repro/woa/ufs-winpe/README.md`](woa/ufs-winpe/README.md)；当前进度与
-  下一步见 `docs/WOA-进展.md` 末尾。
+- **acpi175 WinPE Setup 与 acpi177/178 UFS ACPI/SMMU**：
+  [`repro/uefi/stages/woa-acpi175-winpe-setup.md`](uefi/stages/woa-acpi175-winpe-setup.md)、
+  [`repro/uefi/stages/woa-acpi177-ufs-acpi.md`](uefi/stages/woa-acpi177-ufs-acpi.md)、
+  [`repro/uefi/stages/woa-acpi178-smmu-identity.md`](uefi/stages/woa-acpi178-smmu-identity.md)。
+- **acpi179/180 UEFI 触摸与 Fedora 触摸交接**：
+  [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](uefi/stages/woa-acpi180-touch-ebs-release.md)
+  （acpi180 为当前固件；acpi179 为历史过渡）。
 - 早期 acpi160 蓝屏 0x1E 阶段存档：
   [`repro/uefi/stages/woa-acpi160-bsod.md`](uefi/stages/woa-acpi160-bsod.md)
 - 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`；WOA 补丁：

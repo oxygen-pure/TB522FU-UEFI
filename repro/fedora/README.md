@@ -1,7 +1,9 @@
 # Fedora root 构建与配置
 
 Fedora 45 Cloud aarch64，btrfs（`sunuefi_root`，subvol `root`）；128G 方案
-把 `sunuefi_extra` 96G 用 `btrfs device add` 并入 root。启动链见
+把 `sunuefi_extra` 96G 用 `btrfs device add` 并入 root（历史容量方案；
+2026-12-16 WOA 后 root 为 48 GiB，80 GiB 空区已建 19/20/21 号 Windows
+分区，见 `../uefi/stages/woa-windows-offline-install.md`）。启动链见
 `../REPRODUCE.md` §6、§7。
 
 > **⚠️ 128G 需要先缩 userdata**：该 f2fs partial-shrink 是 WIP。作者机
@@ -455,10 +457,13 @@ RTC 真持久化，需要改 PMIC/UEFI 固件权限或提供可写 nvmem/EFI off
 - GPU：`super` 的 `/firmware/gen80000_zap.mbn`（原厂签名）。
 - 全部从**自己的设备**提取；见 `../device/README.md`。
 
-## 128G 与验证
+## 128G 与验证（历史容量方案）
 
-见 `../REPRODUCE.md` §7、§9。`df /` = 128G；
+见 `../REPRODUCE.md` §7、§9。当时 `df /` = 128G；
 `btrfs filesystem show /` 两个设备；`/home/mojito` 在 root 上。
+2026-12-16 WOA 后 root 为单分区 48 GiB（80 GiB 空区已建 Windows 19/20/21
+分区），当前验证见 `../../docs/WOA-进展.md` 与
+`../uefi/stages/woa-windows-offline-install.md`。
 
 ## 2026-12-13 设备侧 clean-room 实测（非破坏式子卷）
 
@@ -631,7 +636,7 @@ Linux 侧的坏状态特征：`nt36536` 中断 **~700–800 次/秒但没有触�
 
 本轮不再用 `dnf --installroot` 建 root-new，而是把官方 Fedora 45 Cloud
 aarch64 的 root 分区切片写到 `sunuefi_root`，经 UEFI/UKI/initramfs 启动后
-在设备上原位执行 `setup-base.sh`（RUNBOOK §3）。结果：1737 包、`/` 128G、
+在设备上原位执行 `setup-base.sh`（RUNBOOK §3）。当时结果：1737 包、`/` 128G（2026-12-16 WOA 后缩至 48G）、
 plasmalogin 自动登录 KDE，显示/触控/音频/WiFi/BT/传感器/相机全部通过，
 `systemctl --failed` 为空。
 

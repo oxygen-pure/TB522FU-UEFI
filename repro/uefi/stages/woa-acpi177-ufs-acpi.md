@@ -1,9 +1,12 @@
 # WOA 阶段存档：acpi177 —— DSDT 增加 ACPI UFS0 节点
 
 日期：2026-12-15
-状态：UEFI 侧可复现；Windows 侧 UFS 驱动仍在定位（见
-[`repro/woa/ufs-winpe/README.md`](../../woa/ufs-winpe/README.md) 与
-`docs/WOA-进展.md` 最新一节）。
+状态（历史阶段）：UEFI 侧可复现、当时 Windows 侧 UFS 驱动仍在定位。
+后续 ufs18–ufs27 已打通 UFS 并离线安装 Windows 11 Pro 26200 到 UFS 21 号
+分区、启动到 Windows 11 登录界面，见
+[`repro/woa/ufs-winpe/README.md`](../../woa/ufs-winpe/README.md)、
+[`woa-windows-offline-install.md`](woa-windows-offline-install.md) 与
+`docs/WOA-进展.md` 最新一节。
 
 ## 为什么加这个节点
 

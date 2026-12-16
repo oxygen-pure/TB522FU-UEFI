@@ -4,10 +4,14 @@ _最后同步：2026-12-12（补充 HDR/传感器/计步与 Fedora root 非破�
 指引；正文的 10.6 s、zram、tty2、suspend/DPMS、boot_a EDL、
 时间/RTC 限制与 Fedora 构建内置的 fake-hwclock/chrony 方案见下文）。
 原始记录 2026-12-07，结果：通过。_
-> **后续变更（2026-12-14/15）**：root 已改为单分区 `sda17`（旧
-> sda17+sda19 两设备方案被取代）；熄屏→亮屏已修复；电源键改为切换屏幕；
-> sleep target 已 mask。本文中的 32G+96G、NoAction、"DPMS 不可靠"
-> 等描述只反映当时状态。_
+> **后续变更（2026-12-14/15/16）**：root 已改为单分区 `sda17`（旧
+> sda17+sda19 两设备方案被取代）；2026-12-16 为 WOA 将 root 缩至 48 GiB，
+> 在 80 GiB 空区建立 19/20/21 号 GPT 分区并离线安装 Windows 11 Pro 26200
+> 至登录界面（见 `docs/WOA-进展.md` 与
+> `repro/uefi/stages/woa-windows-offline-install.md`）；熄屏→亮屏已修复；
+> 电源键改为切换屏幕；sleep target 已 mask。本文中的 32G+96G、
+> 128G root、NoAction、"DPMS 不可靠" 等描述只反映当时状态；当前 Fedora
+> root 为 48 GiB。_
 设备从合体 BOOT 的 UEFI 分支进入产品核心，经
 `sunuefi_esp` 上的标准 UKI（systemd-stub direct entry）启动主线 7.3.0 内核，
 再进入 Fedora 45 Cloud 的 btrfs root（`sunuefi_root`）。USB-NCM/SSH root

@@ -106,7 +106,7 @@ Storport miniport `mojito_ufs`（源码源自 `haotianufs`/Windows 11 ARM64
      `UfsRegDword`（`RtlWriteRegistryValue`）以及重初始化，在 DIRQL 写
      注册表导致冻结——解释了 ufs15 无 post-probe，也说明 ufs12 的冻结
      很可能是同一原因，而不是 Storport 启动阶段/MMIO 本身。
-   - **ufs18 修复验证（已构建，30min 后台等 EDL，待实机）**：恢复全量
+   - **ufs18 修复验证（已构建；后续实机验证通过，见 ufs19–ufs27）**：恢复全量
      FindAdapter 返回 FOUND；`HaotianUfsInitialize` 在 DIRQL 只注册
      passive 回调并返回 TRUE；原全部 HwInitialize 逻辑移入
      `HaotianUfsPassiveInitialize`（PASSIVE_LEVEL；写 `HwPassive=1`、
@@ -225,7 +225,7 @@ EOF
 | ufs15 ESP（HwInitialize 入口早返回；无 post-probe/冻结） | `f14ecb14a018f3a8a90cc107b23ec66b78db28970883b14527d50e06b1345180` |
 | ufs16 ESP（UncachedExtension 后早返回；FaStep=0x97） | `a786ddb7316b8a15944a3ad80178cd678223a1883e74d9b7c20fe3ede3b83626` |
 | ufs17 ESP（PhysicalAddress 后早返回；FaStep=0x96/FaDma=0xEE2C8000） | `a372c4c8a51f21163477cdb7b5e991218617c883bd11bc2ab8d0c6dd8350a3f0` |
-| ufs18 ESP（HwInitialize→PassiveInitialize 修复，待实机） | `65a58db07d4a6141351a757dac920ecdf9048ddc012f1412f78fe07a0590c1f9` |
+| ufs18 ESP（HwInitialize→PassiveInitialize 修复；后续实机验证通过） | `65a58db07d4a6141351a757dac920ecdf9048ddc012f1412f78fe07a0590c1f9` |
 | ufs19 ESP（BUSY-while-init + BusChangeDetected；PD0 上线） | `05d4c9c2c6ec3c6a9fb443f9f22f1dabccf5c6016f90874013c72ee4584fb248` |
 | ufs20 ESP（ProbeDiskExtra 诊断：Attrs/Geom/Layout/diskpart） | `1ac194b73254266df6f36e00528efd0da5c9aa6f747298367ed35fab111ad103` |
 | ufs21 ESP（Setup DiskInfo 日志取证；去掉 ProbeDiskExtra） | `04c797b1462017a2fd1964fc5375fb55987844a42c7e99cf79bb71a55839d78e` |
@@ -308,5 +308,8 @@ hash 为当时刷入 `sunuefi_esp` 的镜像值。当前驱动源码快照对应
   `Disk bus type: [UFS]`、`Partition style: GPT`、
   `20 region(s), 18 partition(s), 18 toplevel partition(s)`，
   `Callback_GatherDiskInfo: Exit`。
-  结论：Setup 完整识别 Disk 0；磁盘页为空是因为没有可安装区域（整盘仅余
-  953 MiB 未分配），下一步需先划出 Windows 分区空间。
+  结论（2026-12-16 中午当时状态）：Setup 完整识别 Disk 0；磁盘页为空是因为
+  没有可安装区域（整盘仅余 953 MiB 未分配），下一步需先划出 Windows 分区空间。
+  该下一步已完成：Fedora root 缩至 48 GiB、建立 19/20/21 号分区并离线安装
+  Windows 11 Pro 26200 到登录界面，见
+  [`woa-windows-offline-install.md`](../../uefi/stages/woa-windows-offline-install.md)。

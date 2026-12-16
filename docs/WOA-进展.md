@@ -879,11 +879,14 @@ Novatek NT36536E 并把触摸事件送进安装程序窗口的完整链路。
 `repro/woa/touch-winpe/`；阶段存档：
 `repro/uefi/stages/woa-touch-winpe-setup.md`。
 
-## 2026-12-15 深夜：ACPI UFS0 与 Windows 存储驱动定位（进行中）
+## 2026-12-15 深夜：ACPI UFS0 与 Windows 存储驱动定位（历史阶段；后续已打通）
 
 **目标**：让 WinPE / Windows 安装程序识别内部 UFS（`\\.\PhysicalDrive0`），
-这是 WinPE Setup 之后安装 Windows 的前置条件。**状态：尚未打通**，当前在
-定位驱动启动时冻结的位置。诊断 helper 源码与实验指纹快照见
+这是 WinPE Setup 之后安装 Windows 的前置条件。**当时状态：尚未打通**，在
+定位驱动启动时冻结的位置；后续 ufs18–ufs27 已打通 UFS 并离线安装 Windows 11
+Pro 26200 到登录界面（见本页“2026-12-16 下午：Windows 11 Pro 26200 离线安装”
+与 [`woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)）。
+诊断 helper 源码与实验指纹快照见
 [`repro/woa/ufs-winpe/`](../repro/woa/ufs-winpe/README.md)；ACPI 节点复现见
 [`repro/uefi/stages/woa-acpi177-ufs-acpi.md`](../repro/uefi/stages/woa-acpi177-ufs-acpi.md)。
 
@@ -1031,7 +1034,7 @@ acpi177 指纹：
      大量轮询/MMIO 初始化，**在 DIRQL 写注册表会直接冻结/崩溃**。这解释了
      ufs15（HwInitialize 入口只写注册表就 return FALSE）为何没有
      post-probe；之前沿 FindAdapter 后半段的二分走弯了路。
-   - **ufs18（修复验证，已构建，30min 后台等 EDL，待实机）**：恢复全量
+   - **ufs18（修复验证，已构建；后续实机验证通过，见 ufs19–ufs27）**：恢复全量
      FindAdapter 返回 `SP_RETURN_FOUND`；`HaotianUfsInitialize` 改为在
      DIRQL 只调用 `StorPortNotification(0x1000, Ext,
      HaotianUfsPassiveInitialize, &ok)` 并返回 TRUE；把原 HwInitialize
@@ -1059,7 +1062,7 @@ acpi177 指纹：
 | `esp_touch_ufs15.img`（HwInitialize 入口早返回；无 post-probe/冻结） | `f14ecb14a018f3a8a90cc107b23ec66b78db28970883b14527d50e06b1345180` |
 | `esp_touch_ufs16.img`（UncachedExtension 后早返回；FaStep=0x97） | `a786ddb7316b8a15944a3ad80178cd678223a1883e74d9b7c20fe3ede3b83626` |
 | `esp_touch_ufs17.img`（PhysicalAddress 后早返回；FaStep=0x96/FaDma=0xEE2C8000） | `a372c4c8a51f21163477cdb7b5e991218617c883bd11bc2ab8d0c6dd8350a3f0` |
-| `esp_touch_ufs18.img`（HwInitialize→PassiveInitialize 修复，待实机） | `65a58db07d4a6141351a757dac920ecdf9048ddc012f1412f78fe07a0590c1f9` |
+| `esp_touch_ufs18.img`（HwInitialize→PassiveInitialize 修复；后续实机验证通过） | `65a58db07d4a6141351a757dac920ecdf9048ddc012f1412f78fe07a0590c1f9` |
 
 （ufs3–ufs9 中间镜像、helper 版本与完整日志在作者机 `private/woa/`，不入库；
 当前源码快照与构建步骤已收进 `repro/woa/ufs-winpe/`。）
@@ -1120,9 +1123,12 @@ acpi177 指纹：
   - `Partition style: GPT`
   - `20 region(s), 18 partition(s), 18 toplevel partition(s)`
   - `Callback_GatherDiskInfo: Exit`
-  结论：Setup 确实拿到了完整 Disk 0 信息；磁盘页没有可选项是因为整盘
-  只剩 953 MiB 未分配、没有可安装区域（18 个分区全是 Android/Fedora
-  分区类型），而非 UFS/驱动问题。
+  结论（2026-12-16 中午当时状态）：Setup 确实拿到了完整 Disk 0 信息；
+  当时磁盘页没有可选项是因为整盘只剩 953 MiB 未分配、没有可安装区域
+  （18 个分区全是 Android/Fedora 分区类型），而非 UFS/驱动问题。随后已缩
+  Fedora root 到 48 GiB、建立 19/20/21 号分区并离线安装 Windows 11 Pro
+  26200 到登录界面（见本页“2026-12-16 下午：Windows 11 Pro 26200 离线安装”
+  一节）。
 - **镜像指纹**：ufs19 ESP `05d4c9c2c6ec3c6a9fb443f9f22f1dabccf5c6016f90874013c72ee4584fb248`；
   ufs20 ESP `1ac194b73254266df6f36e00528efd0da5c9aa6f747298367ed35fab111ad103`；
   ufs21 ESP `04c797b1462017a2fd1964fc5375fb55987844a42c7e99cf79bb71a55839d78e`

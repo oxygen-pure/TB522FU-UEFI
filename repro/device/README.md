@@ -20,8 +20,11 @@ sha256sum boot_a_stock.img        # 作者机 5cc96eae41268d8a…
 - 主 LUN（EDL LUN 0）：`tools/edl.sh printgpt --lun=0` 或
   `sgdisk --backup`。
 - boot LUN（EDL LUN 4）：`tools/edl.sh printgpt --lun=4`；boot_a 在
-  `/dev/sde12`。128G 方案的关键：userdata #16、root #17、ESP #18、
-  extra #19；改 GPT 前先备份。
+  `/dev/sde12`。当前（2026-12-16 WOA 后）主 LUN 关键分区：`#16 userdata`、
+  `#17 sunuefi_root`（48G，原 128G）、`#18 sunuefi_esp`、`#19 win_install`、
+  `#20 MSR`、`#21 Windows`；旧 128G 两设备方案的 `extra #19` 已不存在。
+  改 GPT 前先备份；详见 `docs/WOA-进展.md` 与
+  `repro/uefi/stages/woa-windows-offline-install.md`。
 
 ## 3. uefi_a（Lenovo EDK2 DXE 集合）
 

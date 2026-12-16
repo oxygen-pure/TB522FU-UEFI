@@ -20,8 +20,9 @@ IOCTL 交给用户态 `mjt_init.exe`，再用 `SendInput` 注入鼠标移动/点
   - `IOCTL_MOJITO_GET_TOUCH` 返回触点；用户态 relay 在 Setup 语言界面
     实测可点击下拉框/按钮
 - 注意：`fwdl` 镜像是带 20+10 秒诊断对话框的里程碑版；`esp_touch_setup.img`
-  是去掉对话框和窗口动画的干净版（同一驱动与 relay，已构建并刷入，待下一次
-  实机复核）。
+  是去掉对话框和窗口动画的干净版（同一驱动与 relay，已构建并刷入；后续
+  已被 ufs22–ufs27 的 ESP 镜像继承/取代，后者实机安装 Windows 11 到登录
+  界面，见 `repro/woa/ufs-winpe/README.md`）。
 
 ## 验证过的产物指纹（2026-12-15 作者机）
 
@@ -218,6 +219,8 @@ tools/edl.sh reset
   已生效。
 - WDT 恢复逻辑只在启动时和运行期 0xFD/0xFE 帧检测时触发；若重新下载失败会
   每 128 帧重试。
-- 键盘、Windows 安装流程及后续正式驱动适配仍未做；UFS 存储识别已进入
-  `repro/woa/ufs-winpe/`（acpi177 ACPI UFS0 节点 + `mojito_ufs` 启动定位中），
-  现状见 `docs/WOA-进展.md` 最新章节。
+- 键盘与已安装 Windows 内的正式输入 HID/驱动仍未做；UFS 存储链路与
+  Windows 离线安装已在 `repro/woa/ufs-winpe/` 打通（ufs27：Windows 11 Pro
+  26200 已装到 UFS 21 号分区并启动到登录界面，但登录界面暂无输入驱动），
+  现状见 `docs/WOA-进展.md` 与
+  `repro/uefi/stages/woa-windows-offline-install.md`。

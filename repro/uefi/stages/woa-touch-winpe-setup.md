@@ -91,6 +91,8 @@ acpi175 把 WinPE 启动到语言选择界面，本阶段让该界面可以触�
 
 - 当前只是 WinPE 安装器的输入桥（单指鼠标注入），不是完整多指 HID 驱动；
   正式 Windows 侧可用 HID minidriver 或 KMDF+VHF+PnP INF。
-- 键盘、系统安装、正式驱动适配尚未进行；UFS 存储识别另见
-  `repro/uefi/stages/woa-acpi177-ufs-acpi.md` 与 `repro/woa/ufs-winpe/`
-  （当前在定位 `mojito_ufs` 驱动启动冻结）。
+- 本阶段当时键盘、系统安装、正式驱动适配尚未进行；后续 2026-12-16 已通过
+  `repro/woa/ufs-winpe/` 离线安装 Windows 11 Pro 26200 到 UFS 分区并启动到
+  Windows 11 登录界面（已安装 Windows 内仍缺正式触摸 HID/键盘/USB 驱动），
+  详见 [`woa-windows-offline-install.md`](woa-windows-offline-install.md) 与
+  `repro/woa/ufs-winpe/README.md`。

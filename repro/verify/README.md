@@ -9,6 +9,12 @@
 > 的警告已撤回。该工具没有安全证明，想保留 Android 数据的人先做完整
 > 块级备份。详见
 > [`../../docs/警告-128G-userdata-风险.md`](../../docs/警告-128G-userdata-风险.md)。
+>
+> **2026-12-16 布局更新**：作者机 Fedora root 已为 WOA 从 128 GiB 缩至
+> 48 GiB，空闲 80 GiB 已建 19/20/21 号 Windows 分区并离线安装 Windows 11
+> （见 `../../docs/WOA-进展.md`）；本清单中的 `128G`、`df -h / = 128G`、
+> `/home` 等条目针对 2026-12-16 之前的 128G clean-room 目标，复现当前设备时
+> 以 48 GiB root + Windows 分区为准。
 
 ## 作者机镜像哈希
 

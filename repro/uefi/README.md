@@ -41,7 +41,7 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 阶段固件（2026-12-15：acpi175 WinPE Setup 界面 → acpi177 ACPI UFS0）
+## WOA 阶段固件（acpi175 → acpi180；最终 Windows 离线安装见独立阶段文档）
 
 Windows/WinPE 线的驱动与产品侧改动不在 `mojitoProbePkg` 里，需在
 `mojito_product_prepare.py` **生成产品包之后**叠加。当前目录中的
@@ -88,8 +88,10 @@ acpi177 指纹（DSDT 加 UFS0）：FD
 `8ad538f2921711d7b0dc6a1e3c6c47dc0caba973f19bf9466b5c2f9589602d6f`；
 合体镜像（seq=177,target=1）
 `af0195c507844df87fe800a28ed63879d2d2ef3bc87b1eea4ee9fe7df3453f20`；
-实机 WinPE 能枚举到 `ACPI\MJT8750`，后续 `mojito_ufs` 驱动启动仍在定位
-（[`repro/woa/ufs-winpe/README.md`](../woa/ufs-winpe/README.md)）。
+实机 WinPE 能枚举到 `ACPI\MJT8750`；后续 ufs18–ufs27 已打通
+`mojito_ufs` 并将 Windows 11 Pro 26200 离线安装到 UFS 21 号分区、启动到
+Windows 11 登录界面（[`repro/woa/ufs-winpe/README.md`](../woa/ufs-winpe/README.md)
+与 [`stages/woa-windows-offline-install.md`](stages/woa-windows-offline-install.md)）。
 
 acpi178 增加 `PianoOwnedSmmuRetainForExit` 的 UFS SMMU identity 修复
 （`repro/uefi/patches/woa-ufs-smmu-identity.patch`，

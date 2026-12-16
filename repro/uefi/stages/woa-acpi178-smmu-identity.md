@@ -78,3 +78,19 @@ ESP 沿用 `ufs18`（`esp_touch_ufs18.img` sha256
 
 结论：EBS 后 UFS SMMU 对 stream 0x60 走 identity，Windows 驱动 DMA/NOP/
 设备激活/分区发现全部跑通，`HwInitialize` 完整返回 TRUE。
+
+## 后续结果（2026-12-16 中午，ufs19–ufs21）
+
+- **ufs19 驱动**：未初始化时 `EXECUTE_SCSI` 返回 `SRB_STATUS_BUSY`，passive
+  init 完成后调用 `StorPortNotification(BusChangeDetected, Ext, 0)` 触发
+  Storport 重新扫描。实机：`PD0 err=0 len=0x76220 MiB`、`RD=0 got=8192
+  GPT=1`、`Layout style=1(GPT) parts=18`、可写/在线/非只读、`San=1`；
+  `diskpart` 显示 Disk 0 Online 472 GB 952 MB、Type UFS。
+- **ufs21 helper / Setup 日志**：`setupact.log` 中 `GatherDiskInfo` 已完整
+  枚举 Disk 0（`LENOVO MOJITO UFS WIN SCSI Disk Device`、GPT、4Kn、
+  507,376,566,272 B、`20 region(s), 18 partition(s)`），证明 UEFI→WinPE→
+  Storport→Setup 的 UFS 链路全部打通。
+- 当前安装阻塞只是磁盘没有可安装空间（仅 953 MiB 未分配，18 个分区均为
+  Android/Fedora 类型）；镜像指纹与完整记录见
+  [`repro/woa/ufs-winpe/README.md`](../../woa/ufs-winpe/README.md) 与
+  `docs/WOA-进展.md`「2026-12-16 中午」一节。

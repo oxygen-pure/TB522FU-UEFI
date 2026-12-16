@@ -90,10 +90,13 @@ ESP 沿用 `ufs18`（`esp_touch_ufs18.img` sha256
   枚举 Disk 0（`LENOVO MOJITO UFS WIN SCSI Disk Device`、GPT、4Kn、
   507,376,566,272 B、`20 region(s), 18 partition(s)`），证明 UEFI→WinPE→
   Storport→Setup 的 UFS 链路全部打通。
-- 当前安装阻塞只是磁盘没有可安装空间（仅 953 MiB 未分配，18 个分区均为
-  Android/Fedora 类型）；镜像指纹与完整记录见
+- 当时（2026-12-16 中午）的安装阻塞是磁盘没有可安装空间（仅 953 MiB
+  未分配，18 个分区均为 Android/Fedora 类型）；随后已完成 80 GiB GPT
+  规划与 Windows 11 Pro 26200 离线安装并启动到 Windows 11 登录界面，见
+  [`woa-windows-offline-install.md`](woa-windows-offline-install.md)。
+  镜像指纹与完整记录见
   [`repro/woa/ufs-winpe/README.md`](../../woa/ufs-winpe/README.md) 与
-  `docs/WOA-进展.md`「2026-12-16 中午」一节。
+  `docs/WOA-进展.md`「2026-12-16 中午/下午」各节。
 
 ## 2026-12-16 下午补充：acpi179（Fedora 触摸与 GPI 交接）
 

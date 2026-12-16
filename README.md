@@ -37,9 +37,9 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 | UEFI 基础 | ✅ | 原厂 Foundation 18 个 DXE 驱动（含 SCMI 时钟链）；音量/电源键 SPMI 直读 |
 | UEFI 调试 | ✅ | `fastboot oem ramlog` + `fastboot get_staged` |
 | Linux 启动 | ✅ | ESP UKI direct entry，Fedora 45 + KDE；16 GB 标称 / 约 13 GiB 可用；冷启动约 10.6 s |
-| 根文件系统 | ✅ | 128G btrfs 单分区（`/dev/sda17`，`subvol=root`）；旧 32G+96G 两设备方案已取代；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
+| 根文件系统 | ✅ | btrfs 单分区（`/dev/sda17`，`subvol=root`，原 128G；2026-12-16 WOA 准备缩至 48G 并留出 80 GiB 未分配）；旧 32G+96G 两设备方案已取代；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
 | 双启动 | ✅ | kit 请求页 target=1（默认 UEFI）；清零则默认 Android；`boot_a` 写入只走 EDL |
-| Windows/WinPE（WOA） | ⚠️ | 独立实验线：WinPE 已完整启动到 **Windows Setup 语言选择界面**（acpi175，2026-12-15）；**Setup 界面触屏已可点击**（NT36536E 驱动 + 固件重下载 + IOCTL→SendInput relay，2026-12-15）；键盘/UFS 存储/系统安装未做；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/woa/touch-winpe/](repro/woa/touch-winpe/README.md) |
+| Windows/WinPE（WOA） | ⚠️ | 独立实验线：WinPE 已完整启动到 **Windows Setup 语言选择界面**（acpi175，2026-12-15）；**Setup 界面触屏已可点击**（NT36536E 驱动 + 固件重下载 + IOCTL→SendInput relay，2026-12-15）；**UFS 磁盘识别已通**（ufs19–ufs21：Setup GatherDiskInfo 完整识别 Disk 0）；**acpi179 修复 UEFI 触摸 GPI 泄漏**（Fedora 触摸恢复）；Fedora root 已缩至 48G、留出 80 GiB 给 Windows，安装待继续；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md](repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md) |
 | GPU | ✅ | Adreno 830，freedreno/KWin |
 | Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
 | 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |

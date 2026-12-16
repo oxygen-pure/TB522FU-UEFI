@@ -94,3 +94,12 @@ ESP 沿用 `ufs18`（`esp_touch_ufs18.img` sha256
   Android/Fedora 类型）；镜像指纹与完整记录见
   [`repro/woa/ufs-winpe/README.md`](../../woa/ufs-winpe/README.md) 与
   `docs/WOA-进展.md`「2026-12-16 中午」一节。
+
+## 2026-12-16 下午补充：acpi179（Fedora 触摸与 GPI 交接）
+
+WOA 固件带 UEFI 触摸服务后，SimpleInit 直接启动 Fedora EFI/UKI 的路径不会
+调用 ProductCore 的 owner retirement，导致 GPI instance 1 的 ch0/ch1/event
+留在 allocated 状态，Fedora Linux `gpi` 驱动 `EV ALLOCATE` 超时、SPI 无
+DMA、触摸失效。acpi179 在 `PianoProductCore.c` 禁用 UEFI 触摸启动
+（`woa-disable-uefi-touch.patch`）后 Fedora 触摸恢复；详见
+[`woa-acpi179-touch-gpi-handoff.md`](woa-acpi179-touch-gpi-handoff.md)。

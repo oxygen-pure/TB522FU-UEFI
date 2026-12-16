@@ -1,11 +1,18 @@
-# WinPE 内部 UFS 存储驱动 bring-up（2026-12-16，已打通）
+# WinPE 内部 UFS 存储驱动与 Windows 离线安装（2026-12-16，已打通到 Windows 登录界面）
 
-**状态：UFS 已打通；Windows Setup 已完整识别 Disk 0**（UFS / GPT /
-4Kn / 18 分区）。当前阻塞是 **UFS 整盘没有可安装空间**（只剩 953 MiB
-未分配，18 个分区均为 Android/Fedora 类型），Setup 磁盘页因此没有可选项。
-本目录记录驱动 bring-up 的实测结论、诊断工具与当前源码快照；完整进度与
-时间线见 [`docs/WOA-进展.md`](../../../docs/WOA-进展.md) 和
-[`repro/uefi/stages/woa-acpi178-smmu-identity.md`](../../uefi/stages/woa-acpi178-smmu-identity.md)。
+**状态：Windows 11 Pro 26200 ARM64 已离线安装到 UFS LUN0 并启动到
+Windows 11 登录界面**（2026-12-16 下午，ufs27）。WinPE 下 `mojito_ufs`
+（Storport miniport，ufs19 驱动不变）使 `\\.\PhysicalDrive0` 在线可读写；
+ufs27 helper 在 WinPE 内完成 `diskpart` + `dism /Apply-Image` + 驱动/证书/
+unattend 注入 + `bcdboot` + BCD `TreatAsSystem=1` 补丁，经合体 BOOT →
+UEFI → SimpleInit → Windows Boot Manager 启动到 Windows 11 登录界面
+（`Other user`）。当前限制：已安装 Windows 还无触摸 HID/键盘/USB host
+驱动，`unattend.xml` 自动登录未生效，尚未到桌面。
+
+本目录记录驱动/offline 安装的实测结论、诊断工具与当前源码快照；完整进度与
+时间线见 [`docs/WOA-进展.md`](../../../docs/WOA-进展.md)、
+[`repro/uefi/stages/woa-windows-offline-install.md`](../../uefi/stages/woa-windows-offline-install.md)
+和 [`repro/uefi/stages/woa-acpi178-smmu-identity.md`](../../uefi/stages/woa-acpi178-smmu-identity.md)。
 
 ## 当前目标与结论摘要
 
@@ -153,9 +160,15 @@ Storport miniport `mojito_ufs`（源码源自 `haotianufs`/Windows 11 ARM64
   Notification`、`RtlCreateRegistryKey/RtlWriteRegistryValue/DbgPrintEx`。
 - `make_cat.py`：自签 catalog 生成（与 touch 里程碑同一套自签测试证书，
   私钥不入库）。
-- `mjt_init.c`：诊断 helper 源码快照（内嵌公钥测试证书；实际构建见
-  [`repro/woa/touch-winpe/README.md`](../touch-winpe/README.md) 的 SDK/证书
-  流程）。
+- `mjt_init.c`：**最终 ufs27 helper 源码快照**（sha256 `5a769d6d…`）：包含
+  早期 UFS/Setup 诊断、ufs22 离线 DISM 安装、ufs23/ufs26 安装后日志诊断、
+  ufs24/ufs25 BCD 重建与 `TreatAsSystem` 补丁、以及 ufs27 最终干净重装流程；
+  内嵌公开测试证书 `g_cert[]` 与 `unattend.xml` 字符串（私钥不入库）。
+- `loadcfg.c`：helper 的 `_load_config_used` 最小定义（`/include:g_anchor` 之外
+  链接所需）。
+- `build_helper.sh`：用 `clang-19`/`lld-link` + SDK/WDK 头/库重建
+  `mjt_init.exe` 的脚本（用法见下；重建哈希因 PE timestamp/路径不同不要求
+  逐字节一致）。
 
 ## 构建（作者机验证命令，WIP）
 
@@ -174,10 +187,16 @@ $BIN/lld-link /OUT:/tmp/mojito_ufs.sys /SUBSYSTEM:NATIVE,10.0 /DRIVER \
   /TSAWARE:NO /FIXED:NO /RELEASE /tmp/mojito_ufs.obj \
   /tmp/storport.lib /tmp/ntoskrnl.lib
 # 用自签证书签名 .sys（osslsigncode），再用 src/make_cat.py 生成 .cat
-# helper mjt_init.exe：clang --target=aarch64-pc-windows-msvc 构建后
-# lld-link /subsystem:windows /entry:mainCRTStartup /nodefaultlib /dynamicbase
-#   /include:g_anchor /machine:arm64，链接 kernel32/AdvAPI32/Crypt32/User32/
-#   ntdll/swdevice/SetupAPI/newdev/cfgmgr32。
+```
+
+helper（ufs27）重建（作者机验证脚本，产物 70,144 B；实机 exe sha256
+`b13c6f33…`）：
+
+```bash
+SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang-r530567/bin \
+  bash repro/woa/ufs-winpe/src/build_helper.sh /tmp/mjt_init.exe
+# 注意：g_cert[] 内嵌的公钥证书必须与实际签名 mojito_ufs.sys/.cat 的证书匹配；
+# 若换用自己的测试证书，需要同步更新 mjt_init.c 中的 g_cert[]（私钥不入库）。
 ```
 
 WIM 组装（基线 `boot_winpe_touch_setup.wim`）：
@@ -210,19 +229,50 @@ EOF
 | ufs19 ESP（BUSY-while-init + BusChangeDetected；PD0 上线） | `05d4c9c2c6ec3c6a9fb443f9f22f1dabccf5c6016f90874013c72ee4584fb248` |
 | ufs20 ESP（ProbeDiskExtra 诊断：Attrs/Geom/Layout/diskpart） | `1ac194b73254266df6f36e00528efd0da5c9aa6f747298367ed35fab111ad103` |
 | ufs21 ESP（Setup DiskInfo 日志取证；去掉 ProbeDiskExtra） | `04c797b1462017a2fd1964fc5375fb55987844a42c7e99cf79bb71a55839d78e` |
+| ufs22 ESP（离线 DISM 安装首次成功；BCD 缺 TreatAsSystem） | `4babb58e4097c88b55a124b4101bdb2d63de36dcc26f871b090570e29e253efa` |
+| ufs23 ESP（安装后日志诊断；抓到 BCD File is not system store） | `411b1d34290449e1283be151caa9b89d2c8a623f875718b7efaca32610c64d98` |
+| ufs24 ESP（删除旧 BCD 重新 bcdboot；TreatAsSystem 仍为 0） | `74a2b006a711020636c5ac47859b6548c3457bcacd2874f76f8b39516152afa0` |
+| ufs25 ESP（RegLoadKey 补 TreatAsSystem=1 成功；后续 generalization state 6） | `b73e6931fa4abdbac7f96c3dbd12dc2a03c372e020ff16ec22847a8a5a9366c7` |
+| ufs26 ESP（新失败日志诊断；确认 GeneralizationState [6]） | `b6ede42078637c2faa723ea76351598bd69ea05a8814bbf3ee0a0cb415e41b4b` |
+| ufs27 ESP（**最终**：干净重装 + BCD TreatAsSystem；启动到 Windows 11 登录界面） | `bdc87df619f68f6139e6f69005fc12ca254d35d89693da19afacacc3f49909c9` |
+| ufs27 `mjt_init.exe` | `b13c6f339c359facb3c4bf992219ce1539d134b5d39febd30d666f1966700659` |
+| ufs27 `boot_winpe_touch_ufs27.wim`（650,997,103 B） | `ae9f4d4c651dab7f8ec8a29aabbfee266a7adbee2cd37d5ebd60bfd24379e93a` |
+| `install.esd`（Windows 11 Pro 26200.6584 ARM64） | `842061048e58c8a9ce6706ae4e4126baa345084ad0958e6f0a9035346edd7b23` |
+| `win_install.img`（3 GiB 4Kn NTFS，含 install.esd） | `c78f053306d83583195e1d14e19c7eda9e1b8501ffa4b973ec434f1a9cb4062c` |
 
 注：ufs10/ufs11 等中间镜像与日志在作者机 `private/woa/`（不入库）；
-hash 为当时刷入 `sunuefi_esp` 的镜像值。当前源码快照对应 ufs19 驱动 + ufs21
-helper。
+hash 为当时刷入 `sunuefi_esp` 的镜像值。当前驱动源码快照对应 ufs19
+`mojito_ufs.c`，helper 源码快照对应 **ufs27** `mjt_init.c`。
 
 ## 下一步
 
-1. **划出 Windows 可安装空间**（当前卡点）：整盘仅余 953 MiB 未分配，
-   18 个分区均为 Android/Fedora 类型。需从现有分区划出约 64–80 GiB
-   （候选：缩 Fedora root `sunuefi_root` 128G 或缩 Android `userdata`
-   318G），再让 Windows Setup 创建/格式化 Windows 分区。
-2. 安装 Windows 到 UFS 分区，首次启动到桌面；之后补正式触摸 HID、键盘、
-   GPU/显示/电源等驱动。
+1. **Windows 首次登录/OOBE**（当前卡点）：实机已到 Windows 11 登录界面
+   （`Other user`），但已安装镜像内还没有 Windows 触摸 HID/键盘/USB host
+   驱动，`unattend.xml` 自动登录未生效；先补输入驱动/调整 OOBE 配置到桌面。
+2. 正式 Windows 驱动：显示/GPU、触摸 HID、键盘/USB host、电源/电池、
+   Wi-Fi/蓝牙、音频、传感器/相机。
+3. 双启动默认项/启动菜单整理；保留恢复通道。
+
+## 2026-12-16 下午更新：ufs22–ufs27 —— Windows 11 Pro 离线安装到 UFS
+
+- 见独立阶段存档
+  [`repro/uefi/stages/woa-windows-offline-install.md`](../../uefi/stages/woa-windows-offline-install.md)
+  与 `docs/WOA-进展.md`。要点：
+  - Setup GUI 磁盘页为空且 ESP 无 `install.esd`，改用 WinPE 离线
+    `diskpart + dism /Apply-Image + bcdboot`；
+  - 80 GiB 空区新增 19 `win_install`（3 GiB NTFS，install.esd）、20 MSR
+    （16 MiB）、21 `Windows`（76.98 GiB NTFS），复用 18 `sunuefi_esp`；
+    工具 `tools/mojito_gpt_add_windows.py`，
+    `tools/make_mojito_win_install_img.sh`；
+  - **BCD `TreatAsSystem` 坑**：ufs22 装好后 Sysprep 报
+    `BCD: File is not system store ... Status=[0xC0000098]`；重新 bcdboot
+    （ufs24）仍 `TreatAsSystem=0`，ufs25 用 `RegLoadKey` 给
+    `Description\TreatAsSystem` 写 REG_DWORD 1 才通过；但首次失败已留下
+    `GeneralizationState=6`，下一次启动 `windeploy.exe` 报
+    `0x8030000C`，必须干净重装（ufs27）；
+  - ufs27 实机汇总全 0：`snap=1 dp=0 esd=1 apply=0 copy=4 drv=0 sys=0 sw=0
+    cert=0/0 bcdbak=1 bcddel=1 bcdboot=0 bcdedit=0 bcdpatch=0 bcdsz=20480
+    treat=1 gptfix=0`；重启到 Windows 11 登录界面。
 
 ## 2026-12-16 10:23 更新：UFS 驱动初始化成功（acpi178 + ufs18）
 

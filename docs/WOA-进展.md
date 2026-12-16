@@ -42,13 +42,26 @@
 - **安装空间已划出**：Fedora btrfs root 在线缩到 48 GiB，GPT `sunuefi_root`
   从 128 GiB 缩到 48 GiB（主/备分区表 CRC 校验通过），在 `sunuefi_root`
   与 `sunuefi_esp` 之间留出 **80.0 GiB** 未分配空间；Android `userdata`
-  未动。下一步可在 WinPE Setup 中对这 80 GiB 创建/格式化 Windows 分区。
+  未动。
+- **Windows 11 Pro 26200 ARM64 离线安装成功（ufs22–ufs27，2026-12-16 下午）**：
+  Setup 图形安装器磁盘页不列出该盘且 ESP 缺 `install.esd`，改用 WinPE 内
+  `diskpart + dism /Apply-Image + bcdboot` 离线安装；80 GiB 空区划为
+  19 号 `win_install`（3 GiB NTFS，放 install.esd）、20 号 MSR（16 MiB）、
+  21 号 `Windows`（76.98 GiB NTFS），复用现有 18 号 `sunuefi_esp`。
+  ufs27 完成干净 DISM 应用、UFS 驱动/证书/unattend 注入、BCD 新建并写
+  `Description\TreatAsSystem=1`；实机启动到 **Windows 11 登录界面**
+  （`Other user`），UFS 驱动与显示工作。详见
+  [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
-**当前卡点：Windows Setup 安装**
+**当前状态：Windows 已安装并到登录界面，输入/OOBE 待继续**
 
-- Setup 日志确认 Disk 0 已被完整枚举；此前磁盘页为空是因为没有可安装区域
-  （仅 953 MiB 未分配，18 个分区均为 Android/Fedora 类型）。现在已划出
-  80 GiB，等待在 WinPE Setup 中确认磁盘可见并开始安装 Windows。
+- Windows 11 Pro 26200 ARM64 已安装在 UFS 分区，经 `合体 BOOT → UEFI →
+  SimpleInit → Windows Boot Manager` 启动到登录界面；但尚未到桌面：
+  - Windows 镜像内还没有触摸 HID / 键盘 / USB host 等输入驱动，登录界面
+    目前无法操作；
+  - `unattend.xml` 的 `mojito` 自动登录没有生效（显示 `Other user`），
+    需要排查/调整 OOBE 与账号配置；
+  - GPU/Wi-Fi/蓝牙/音频/电池/USB 等正式 Windows 驱动尚未适配。
 
 **总体进度（WOA 线）**
 
@@ -60,10 +73,10 @@
 | WinPE 识别内部 UFS / 磁盘 | ✅ 已通（ufs19–ufs21；Setup DiskInfo 确认 Disk 0） |
 | Fedora 触摸（WOA 固件下） | ✅ 已通（acpi180：保留 UEFI 触摸 + EBS GPI 释放） |
 | UEFI 菜单触摸（WOA 固件） | ✅ 已通（acpi180 恢复） |
-| Windows 安装空间 | ✅ 已划出 80 GiB（sunuefi_root 缩到 48 GiB） |
-| 把 Windows 装到 UFS 分区 | ⬜ 下一步 |
-| 首次启动 Windows 到桌面 | ⬜ 待做 |
-| 基本驱动（显示/触屏/键盘/USB/电源） | ⬜ 大部分待做 |
+| Windows 安装空间 | ✅ 已划出 80 GiB（sunuefi_root 缩到 48 GiB）；19/20/21 号分区已建立 |
+| 把 Windows 装到 UFS 分区 | ✅ 已通（ufs27 离线 DISM，Windows 11 Pro 26200 ARM64，2026-12-16） |
+| 首次启动 Windows 到桌面 | ⚠️ 已到 Windows 11 登录界面（`Other user`）；输入/OOBE 待继续 |
+| 基本驱动（显示/触屏/键盘/USB/电源） | ⚠️ 显示可用（UEFI GOP/基本显示）；触屏/键盘/USB/电源待做 |
 | 完整日用手感（Wi-Fi/音频/GPU/电池/休眠等） | ⬜ 长期工作 |
 
 ## 关键结论（复现时不要重复踩坑）
@@ -1186,3 +1199,88 @@ acpi177 指纹：
   `20c2977148b4120541bbd30a80913f74ad85b3241309220966b43ee59d9351c2`；
   `sunuefi_esp` 仍为 ufs21 ESP `04c797b1…` 不改。完整步骤见
   [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](../repro/uefi/stages/woa-acpi180-touch-ebs-release.md)。
+
+## 2026-12-16 下午：Windows 11 Pro 26200 离线安装到 UFS（ufs22–ufs27）
+
+### 1. 从 Windows Setup GUI 转向离线 DISM
+
+- Setup `GatherDiskInfo` 已看到 80 GiB 空区（`21 region(s), 18
+  partition(s)`），但磁盘选择页仍为空；同时 1 GiB ESP 只有
+  `sources/boot.wim`、没有 `sources/install.esd`。Setup GUI 路线不可用
+  （与同 SoC 的 nx789j / 一加平板项目一致：它们也用离线 DISM）。
+- 安装源：`tiny11core_25H2_arm64.iso`（sha256
+  `dbc533be…`）中的 `sources/install.esd`（sha256 `84206104…`，Windows 11
+  Pro，26200.6584，ARM64，index 1）。
+- `tools/make_mojito_win_install_img.sh` 生成 3 GiB 4Kn NTFS 分区镜像
+  `win_install.img`（sha256 `c78f0533…`），内含 `/install.esd`。
+
+### 2. GPT 布局
+
+在 80 GiB 空区（LBA `102393512..123365031`）新增（工具
+`tools/mojito_gpt_add_windows.py`）：
+
+| # | 名称 | start..end（4Kn LBA） | 大小 | 类型 |
+|---|---|---|---|---|
+| 19 | `win_install` | `102393856..103180287` | 3.0 GiB | Basic Data |
+| 20 | `Microsoft reserved partition` | `103180288..103184383` | 16 MiB | MSR |
+| 21 | `Windows` | `103184384..123365031` | 76.98 GiB | Basic Data |
+
+复用 18 号 `sunuefi_esp` 作为 Windows ESP（不新建 ESP）；主/备 GPT
+entries 与 headers 同时更新并校验 CRC；旧 GPT 备份在作者机
+`private/analysis/gpt_pre_windows_20261216/`。EDL 写入使用 4Kn 扇区：
+`ws 2/1/123871230/123871231`，`printgpt` 确认 19/20/21 号分区。
+
+### 3. ufs22 → ufs27：安装与失败链
+
+- **ufs22**：WinPE helper 安装 UFS 驱动 → `diskpart` 分配 N/W/S、格式化
+  21 号 NTFS → `dism /Apply-Image install.esd 1 W:\` → 复制并
+  `dism /Add-Driver /ForceUnsigned` 注入 `mojito_ufs` → 离线写 SYSTEM
+  服务键/证书存储/unattend → `bcdboot` 到 ESP。首次安装显示
+  `mjt ufs22 INSTALL OK`，但启动到 `Getting ready` 后报
+  `Windows Setup could not configure Windows to run on this computer's
+  hardware.`。
+- **ufs23 诊断**：读取已安装 Windows 的
+  `Windows\Panther\setuperr.log`，看到
+  `SYSPRP BCD: File is not system store. File:
+  \Device\HarddiskVolume21\EFI\Microsoft\Boot\BCD` 与
+  `Sysprep_Specialize_Bcd: error opening the system store. Status=[0xC0000098]`
+  （`STATUS_FILE_INVALID`）。分析 `spbcd.dll`：Sysprep 要求 BCD hive 的
+  `Description` 键带 `TreatAsSystem`（REG_DWORD=1）。
+- **ufs24**：备份并删除旧 WinPE BCD 后重新 `bcdboot`，新 BCD 仍然
+  `TreatAsSystem=0` → 失败（说明不能只依赖 bcdboot）。
+- **ufs25**：用 `RegLoadKey` 加载 BCD 临时副本，在
+  `MJTHIVE\Description` 写入 `TreatAsSystem=1` 后卸载、校验 ASCII
+  `TreatAsSystem` 并替换回 ESP；实机显示
+  `mjt ufs25 BCD OK (reboot in 15s) ... patch=0x00000000 ... TreatAsSystem=1`。
+  但第一次失败启动已把 generalization state 留在 6，下一次启动
+  `UnattendGC\setuperr.log` 报 `[windeploy.exe] Found failed
+  generalization state [6]` / `0x8030000C`。
+- **ufs27（最终方案）**：只重新格式化 21 号 `Windows` 分区并干净应用
+  `install.esd`（不触碰其他分区/ESP 现有文件），同一轮注入驱动/证书/
+  unattend，删除旧 BCD 后新建 BCD、写 `TreatAsSystem=1`、校验
+  `TreatAsSystem=1`，并快照/必要时恢复主 GPT LBA1..5。实机汇总：
+
+  ```text
+  mjt ufs22 offline install
+  snap=1 dp=0x00000000 esd=1
+  apply=0x00000000 copy=4 drv=0x00000000
+  sys=0x00000000 sw=0x00000000 cert=0x00000000/0x00000000
+  bcdbak=1 bcddel=1 bcdboot=0x00000000 bcdedit=0x00000000
+  bcdpatch=0x00000000 bcdsz=20480 treat=1 gptfix=0
+  mjt ufs27 INSTALL OK (reboot in 30s)
+  ```
+
+  重启后经 UEFI SimpleInit → **启动 Windows** → Windows Boot Manager，
+  实机到达 **Windows 11 登录界面**（`Other user / Please enter a user name
+  and password`）。
+
+### 4. 指纹与当前限制
+
+- ufs27 helper 源码
+  `repro/woa/ufs-winpe/src/mjt_init.c`（sha256 `5a769d6d…`，ufs27 离线安装
+  + BCD 补丁；内嵌公开测试证书）；helper exe `b13c6f33…`；WIM
+  `ae9f4d4c…`；ESP `bdc87df6…`。
+- 当前限制：Windows 内尚无触摸 HID/键盘/USB host 驱动，登录界面无法输入；
+  `unattend.xml` 自动登录未生效（显示 `Other user`），尚未到桌面。
+- 完整复现步骤、EDL 命令、失败链与哈希见
+  [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。

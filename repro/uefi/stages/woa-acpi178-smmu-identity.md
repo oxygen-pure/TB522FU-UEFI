@@ -103,3 +103,6 @@ WOA 固件带 UEFI 触摸服务后，SimpleInit 直接启动 Fedora EFI/UKI 的�
 DMA、触摸失效。acpi179 在 `PianoProductCore.c` 禁用 UEFI 触摸启动
 （`woa-disable-uefi-touch.patch`）后 Fedora 触摸恢复；详见
 [`woa-acpi179-touch-gpi-handoff.md`](woa-acpi179-touch-gpi-handoff.md)。
+随后 acpi180 在 acpi178 基础上改用 ExitBootServices 通知做纯 MMIO 的 GPI
+清理，恢复 UEFI 菜单触摸并保持 Fedora 触摸正常，详见
+[`woa-acpi180-touch-ebs-release.md`](woa-acpi180-touch-ebs-release.md)。

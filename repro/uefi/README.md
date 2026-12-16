@@ -41,7 +41,7 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 阶段固件（acpi175 → acpi180；最终 Windows 离线安装见独立阶段文档）
+## WOA 阶段固件（acpi175 → acpi181；最终 Windows 离线安装见独立阶段文档）
 
 Windows/WinPE 线的驱动与产品侧改动不在 `mojitoProbePkg` 里，需在
 `mojito_product_prepare.py` **生成产品包之后**叠加。当前目录中的
@@ -122,6 +122,20 @@ bcdboot`、GPT 新增 19/20/21 号分区、`TreatAsSystem` BCD 修复、ufs22–
 失败链与实机指纹）见
 [`stages/woa-windows-offline-install.md`](stages/woa-windows-offline-install.md)
 与 [`repro/woa/ufs-winpe/README.md`](../woa/ufs-winpe/README.md)。
+
+acpi181 在 acpi180 产品树上叠加
+`repro/uefi/patches/woa-partitiond-bit1-expose.patch`：`PartitionDxe`
+创建 GPT 子句柄时不再跳过 `PEntryStatus[i].OsSpecific`（GPT BIT1），与
+19/21 号 Windows 分区的 GPT BIT1 属性配合：原厂 UEFI 跳过这两个分区、
+保留唯一 Basic Data `modem_a` 供 `SPSSDxe` 预加载（修复 Android 的
+`spss auth_and_reset` panic），我们的产品固件仍向 Windows Boot Manager
+暴露 Windows 分区。作者机按 patch 重建 FD
+`40801aded8ffc44aaeeb879c26c084d9f2009e705a7590b2d8baa3b8a57d84d9`；
+实测合体 BOOT（seq=181,target=0）
+`e87996c62072f4a0dfd761f99c5227601bfca3c9e80c7dc0b2f0b176459bb96b`；
+Android `sys.boot_completed=1`、Windows 到登录界面均已实机验证。完整
+步骤/GPT 工具/排错见
+[`stages/woa-android-spss-gpt-bit1.md`](stages/woa-android-spss-gpt-bit1.md)。
 
 说明：
 

@@ -273,6 +273,13 @@ hash 为当时刷入 `sunuefi_esp` 的镜像值。当前驱动源码快照对应
   - ufs27 实机汇总全 0：`snap=1 dp=0 esd=1 apply=0 copy=4 drv=0 sys=0 sw=0
     cert=0/0 bcdbak=1 bcddel=1 bcdboot=0 bcdedit=0 bcdpatch=0 bcdsz=20480
     treat=1 gptfix=0`；重启到 Windows 11 登录界面。
+  - **Android 共存坑（2026-12-16 晚已修）**：19/21 号分区是 Microsoft
+    Basic Data，与 LUN4 `modem_a` 冲突，原厂 UEFI `SPSSDxe` 的
+    `MountFatExt` 找不到唯一 Basic Data 分区 → SPSS 预加载失败 → Android
+    内核 `qcom_spss auth_and_reset` panic。修复：19/21 号 GPT 属性置 BIT1
+    （`tools/mojito_gpt_hide_windows.py`）+ 产品固件 `PartitionDxe` 放行
+    BIT1（`repro/uefi/patches/woa-partitiond-bit1-expose.patch`，acpi181）。
+    详见 [`repro/uefi/stages/woa-android-spss-gpt-bit1.md`](../../uefi/stages/woa-android-spss-gpt-bit1.md)。
 
 ## 2026-12-16 10:23 更新：UFS 驱动初始化成功（acpi178 + ufs18）
 

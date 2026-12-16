@@ -630,16 +630,23 @@ EDID 取模式。
 
 ## WOA（Windows/WinPE，独立实验线）
 
-与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-16 下午，acpi180 +
+与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-16 晚，acpi181 +
 ufs27）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号分区，经同一合体
 BOOT 固件启动到 **Windows 11 登录界面**（`Other user`）；UFS 驱动
 `mojito_ufs` 在 WinPE 与已安装 Windows 均加载。已安装 Windows 尚缺触摸
 HID/键盘/USB-host 驱动，`unattend.xml` 自动登录未生效，尚未到桌面。
+同日修复了 19/21 号 Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data
+分区冲突导致的 **Android 早期 panic**：GPT BIT1（`tools/mojito_gpt_hide_windows.py`）
++ 产品 `PartitionDxe` 放行补丁（acpi181）；Android 启动到
+`sys.boot_completed=1`，Windows 仍可到登录界面。
 
 - **Windows 11 Pro 26200 离线安装（2026-12-16，ufs22–ufs27）**：
   [`repro/uefi/stages/woa-windows-offline-install.md`](uefi/stages/woa-windows-offline-install.md)
   （GPT 19 `win_install` / 20 MSR / 21 `Windows`、DISM、`TreatAsSystem`
   BCD 修复、失败链与全部指纹）
+- **Android 共存修复（2026-12-16 晚，acpi181）**：
+  [`repro/uefi/stages/woa-android-spss-gpt-bit1.md`](uefi/stages/woa-android-spss-gpt-bit1.md)
+  （SPSS 旧日志诊断、19/21 GPT BIT1、`PartitionDxe` 补丁、指纹与排错）
 - **UFS 驱动与离线安装 helper（ufs18–ufs27）**：
   [`repro/woa/ufs-winpe/README.md`](woa/ufs-winpe/README.md)
   （源码快照 `mjt_init.c`、构建脚本、指纹与当前卡点）
@@ -651,9 +658,11 @@ HID/键盘/USB-host 驱动，`unattend.xml` 自动登录未生效，尚未到桌
   [`repro/uefi/stages/woa-acpi175-winpe-setup.md`](uefi/stages/woa-acpi175-winpe-setup.md)、
   [`repro/uefi/stages/woa-acpi177-ufs-acpi.md`](uefi/stages/woa-acpi177-ufs-acpi.md)、
   [`repro/uefi/stages/woa-acpi178-smmu-identity.md`](uefi/stages/woa-acpi178-smmu-identity.md)。
-- **acpi179/180 UEFI 触摸与 Fedora 触摸交接**：
+- **acpi179/180/181 UEFI 触摸与 Windows/Android 共存**：
   [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](uefi/stages/woa-acpi180-touch-ebs-release.md)
-  （acpi180 为当前固件；acpi179 为历史过渡）。
+  （acpi179 为历史过渡；acpi180 恢复触摸；acpi181 在其上加
+  `woa-partitiond-bit1-expose.patch` 与 GPT 19/21 BIT1，修复 Android
+  SPSS panic；acpi181 为当前固件）。
 - 早期 acpi160 蓝屏 0x1E 阶段存档：
   [`repro/uefi/stages/woa-acpi160-bsod.md`](uefi/stages/woa-acpi160-bsod.md)
 - 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`；WOA 补丁：

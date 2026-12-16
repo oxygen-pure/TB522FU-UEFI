@@ -5,7 +5,7 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
-## 当前状态（2026-12-16 下午）
+## 当前状态（2026-12-16 晚）
 
 **已完成里程碑**
 
@@ -32,13 +32,21 @@
   SPI 无 DMA → `nt36536` 无法识别；acpi179 禁用 UEFI 触摸启动（GPI 保持
   干净），Fedora 触摸恢复正常，但副作用是 UEFI 菜单无触摸。详见
   [`repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md`](../repro/uefi/stages/woa-acpi179-touch-gpi-handoff.md)。
-- **acpi180（当前，已验证）：恢复 UEFI 触摸并在 EBS 清理 GPI**：在 acpi178
+- **acpi180（已验证）：恢复 UEFI 触摸并在 EBS 清理 GPI**：在 acpi178
   基础上保留 `PianoTouchStart`，并在触摸服务注册 ExitBootServices 通知
   （`TouchExitFence`）；EBS 时以纯 MMIO 停止/重置/释放 GPI instance 1 的
   ch0/ch1/event 并恢复 SE/GPI 寄存器（不调用 boot services、不释放 DMA/
   SMMU，留给 OS）。实测 UEFI SimpleInit 菜单触摸正常，启动 Fedora 后触摸
   也正常。详见
   [`repro/uefi/stages/woa-acpi180-touch-ebs-release.md`](../repro/uefi/stages/woa-acpi180-touch-ebs-release.md)。
+- **acpi181（当前，已验证）：修复 Windows 分区导致的 Android SPSS 崩溃**：
+  19 `win_install` / 21 `Windows` 同为 Microsoft Basic Data，与原厂 UEFI
+  `SPSSDxe`/`PILDxe` 的唯一分区查找冲突 → SPSS 预加载失败 → Android 内核
+  `qcom_spss auth_and_reset` panic。修复：两分区 GPT 属性置 BIT1
+  （`tools/mojito_gpt_hide_windows.py`）+ 产品 `PartitionDxe` 忽略
+  OsSpecific/BIT1 跳过（`repro/uefi/patches/woa-partitiond-bit1-expose.patch`）。
+  实机验证 Android `sys.boot_completed=1`、Windows 仍到登录界面。详见
+  [`repro/uefi/stages/woa-android-spss-gpt-bit1.md`](../repro/uefi/stages/woa-android-spss-gpt-bit1.md)。
 - **安装空间已划出**：Fedora btrfs root 在线缩到 48 GiB，GPT `sunuefi_root`
   从 128 GiB 缩到 48 GiB（主/备分区表 CRC 校验通过），在 `sunuefi_root`
   与 `sunuefi_esp` 之间留出 **80.0 GiB** 未分配空间；Android `userdata`
@@ -75,6 +83,7 @@
 | UEFI 菜单触摸（WOA 固件） | ✅ 已通（acpi180 恢复） |
 | Windows 安装空间 | ✅ 已划出 80 GiB（sunuefi_root 缩到 48 GiB）；19/20/21 号分区已建立 |
 | 把 Windows 装到 UFS 分区 | ✅ 已通（ufs27 离线 DISM，Windows 11 Pro 26200 ARM64，2026-12-16） |
+| Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ⚠️ 已到 Windows 11 登录界面（`Other user`）；输入/OOBE 待继续 |
 | 基本驱动（显示/触屏/键盘/USB/电源） | ⚠️ 显示可用（UEFI GOP/基本显示）；触屏/键盘/USB/电源待做 |
 | 完整日用手感（Wi-Fi/音频/GPU/电池/休眠等） | ⬜ 长期工作 |
@@ -1290,3 +1299,43 @@ entries 与 headers 同时更新并校验 CRC；旧 GPT 备份在作者机
   `unattend.xml` 自动登录未生效（显示 `Other user`），尚未到桌面。
 - 完整复现步骤、EDL 命令、失败链与哈希见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
+
+## 2026-12-16 晚：Windows 分区导致 Android SPSS 崩溃与 GPT BIT1 修复（acpi181）
+
+- **现象**：安装 Windows 后，从 3 秒选择页/请求页进 Android 会在约 2.4 秒
+  早期崩溃；`rawdump` 的 `dmesg_dumps.bin` 显示
+  `Kernel panic - not syncing: Panicking, auth and reset failed for remoteproc 188101c.remoteproc-spss`
+  （调用栈 `spdaemon → spcom_device_ioctl → rproc_boot → spss_start`）。
+- **根因**：`logfs` 的 UEFI 日志显示 `SPSSDxe`/`PILDxe` 报
+  `[MountFatExt] Failed to get unique handle`、`pil-SPSS Mount partition
+  return Not Found`。`xbl-config.dtb` 的 SPSS 配置以 Microsoft Basic Data
+  GUID `ebd0a0a2-b9e5-4433-87c0-68b6b72699c7` 查找唯一 FAT 分区；原来只有
+  LUN4 `modem_a`，新增的 LUN0 19 `win_install`、21 `Windows` 也是 Basic
+  Data，共 3 个 → UEFI 的 SPSS 预加载失败；Android 内核回退加载 SPSS 时
+  `qcom_scm_pas_auth_and_reset()` 失败并触发 vendor panic。不是分区损坏：
+  `modem_a` 内容与 076 包 `NON-HLOS.bin` 前缀逐字节一致、`spss1p.*` 哈希
+  相同。
+- **修复（两步缺一不可）**：
+  1. GPT 主/备 19/21 号分区属性置 **BIT1**（`tools/mojito_gpt_hide_windows.py`，
+     `--clear` 可撤销），原厂 UEFI `PartitionDxe` 按 EDK2 `OsSpecific` 规则
+     跳过 BIT1 分区，只看到唯一 Basic Data `modem_a`，Android 恢复；
+  2. 产品固件在 `Mu_Basecore/.../PartitionDxe/Gpt.c` 创建子句柄时不再因
+     `PEntryStatus[Index].OsSpecific` 跳过，补丁
+     `repro/uefi/patches/woa-partitiond-bit1-expose.patch`，重建 acpi181
+     合体 BOOT；否则我们的 UEFI 也看不到 Windows 分区。
+- **指纹**：按补丁对原始 CRLF 源树重建 FD
+  `40801aded8ffc44aaeeb879c26c084d9f2009e705a7590b2d8baa3b8a57d84d9`
+  （作者机实测镜像 FD `961fe77f…`，仅编辑时 LF/CRLF 导致调试段差异）；
+  实测合体 BOOT（seq=181,target=0）
+  `e87996c62072f4a0dfd761f99c5227601bfca3c9e80c7dc0b2f0b176459bb96b`；
+  （seq=181,target=1）
+  `2320497b8757f5db1b1a748b03b89d9b00e2ebfa265dc552ba4b8656792252d8`；
+  BIT1 GPT 主 entries/HDR 与备 HDR 指纹见
+  [`repro/uefi/stages/woa-android-spss-gpt-bit1.md`](../repro/uefi/stages/woa-android-spss-gpt-bit1.md)。
+- **实机验证**：Android 启动到 `sys.boot_completed=1`（`ro.build.fingerprint`
+  `Lenovo/TB522FU_PRC/TB522FU:17/CQ2A.260712.001/10.076.261103C:user/release-keys`、
+  slot `_a`）；用户确认 3 秒选择页选 Android 正常；UEFI 菜单选 Windows 仍到
+  Windows 11 登录界面。设备当前为 acpi181、请求页 `target=1`（UEFI 默认，
+  音量上进 Android；改 target=0 则 Android 默认）。
+- 全部步骤/命令/指纹/排错见
+  [`repro/uefi/stages/woa-android-spss-gpt-bit1.md`](../repro/uefi/stages/woa-android-spss-gpt-bit1.md)。

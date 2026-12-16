@@ -31,7 +31,7 @@
 |---|---|---|
 | `MOJITO_ROOT` | 仓库根 | 项目根目录 |
 | `SUNUEFI_ROOT` | `<root>/sources/uefi_ref/Project-SunUEFI` | SunUEFI 参考树 |
-| `MOJITO_STOCK_BOOT` | `<root>/private/backup/yarp_backup/boot_a.img` | 原厂 boot_a 基座（作者机在自己的备份目录里；按你的备份路径设置） |
+| `MOJITO_STOCK_BOOT` | `<root>/private/backup/yarp_backup/boot_a.img` | 原厂 boot_a 基座（未设置时先找该路径，再自动匹配 `<root>/private/backup_*/yarp_backup/boot_a.img`；也可按自己的备份路径设置） |
 | `MOJITO_TOOLCHAIN` | `<root>/build/host-tools/usr/bin` | clang/lld/objcopy/nm |
 | `MOJITO_SERIAL` | 空 | `adb -s` 目标序列号（可选） |
 
@@ -66,6 +66,13 @@
 14. `make_mojito_win_install_img.sh`（从 Windows ARM64 ISO 的
     `sources/install.esd` 生成 3 GiB 4Kn-NTFS `win_install.img`，供 WinPE
     helper 作为 DISM 安装源；ISO/ESD 不随仓库分发）
+15. `mojito_gpt_hide_windows.py`（给 19 `win_install` / 21 `Windows` 设置
+    GPT 属性 BIT1；`--clear` 撤销。原厂 UEFI 的 `SPSSDxe` 要求唯一的
+    Microsoft Basic Data 分区（`modem_a`），否则 Android 启动会在
+    `qcom_spss auth_and_reset` panic；产品固件需同时应用
+    `repro/uefi/patches/woa-partitiond-bit1-expose.patch` 才能继续看到
+    Windows 分区。步骤见
+    `repro/uefi/stages/woa-android-spss-gpt-bit1.md`）
 
 ## 注意
 

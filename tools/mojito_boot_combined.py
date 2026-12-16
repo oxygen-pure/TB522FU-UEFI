@@ -5,11 +5,11 @@ Layout (file offsets; kernel-relative in comments):
 
   0x0000  stock BOOT v4 header (only kernel_size updated)
   0x1000  stock GKI Image + appended DTB (code1 patched to the selector)
-          kernel+span+0      request page (4 KiB, zeros = Android)
-          kernel+span+8192   selector (68 B, exp2 bytes proven on device)
-          kernel+span+12288  combined BootShim (writes SUNUEFI-EMBEDv1)
-          ...                product FD (0x300000)
-          ...                APPv1 payload (header + SimpleInit.efi)
+          kernel+span+0x0000  request page (4 KiB, zeros = Android)
+          kernel+span+0x1000  full startup picker (~31 KiB; 64 KiB slot)
+          kernel+span+0x11000 combined BootShim (writes SUNUEFI-EMBEDv1)
+          ...                 product FD (0x300000)
+          ...                 APPv1 payload (header + SimpleInit.efi)
   ...     zero padding, stock AVB vbmeta blob and partition-end footer intact
 
 Default boot: request page is zero -> selector jumps to the original Android
@@ -28,7 +28,21 @@ from pathlib import Path
 import os
 YARP = Path(os.environ.get("MOJITO_ROOT", Path(__file__).resolve().parents[1]))
 SUN = Path(os.environ.get("SUNUEFI_ROOT", YARP / "sources/uefi_ref/Project-SunUEFI"))
-STOCK = Path(os.environ.get("MOJITO_STOCK_BOOT", YARP / "private/backup/yarp_backup/boot_a.img"))
+
+
+def find_stock_boot():
+    env = os.environ.get("MOJITO_STOCK_BOOT")
+    if env:
+        return Path(env)
+    generic = YARP / "private/backup/yarp_backup/boot_a.img"
+    if generic.is_file():
+        return generic
+    for candidate in sorted(YARP.glob("private/backup_*/yarp_backup/boot_a.img")):
+        return candidate
+    return generic
+
+
+STOCK = find_stock_boot()
 FD = SUN / "upstream/Mu-Silicium/Build/mojitoProductPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
 APP = YARP / "private/analysis/mojito_product_app_payload.bin"
 SHIM_SRC = YARP / "tools/mojito_bootshim_embed.S"
@@ -129,6 +143,10 @@ def main():
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args()
 
+    if not args.stock.is_file():
+        raise SystemExit(
+            f"stock boot image not found: {args.stock} "
+            "(set MOJITO_STOCK_BOOT or pass --stock; see repro/device/README.md)")
     stock = bytearray(args.stock.read_bytes())
     fd = args.fd.read_bytes()
     app = args.app.read_bytes()

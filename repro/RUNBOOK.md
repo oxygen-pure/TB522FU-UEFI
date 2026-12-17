@@ -27,8 +27,11 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   按键/维护 helper 阶段为 acpi183 + `maint keys`
   （`repro/uefi/stages/woa-acpi183-keys-hid.md`），USB 设备模式 PC 直连与离线
   管理员修复为 acpi187–acpi190（`repro/uefi/stages/woa-acpi187-190-usb-link.md`、
-  `repro/woa/link/README.md`），**当前固件为 acpi201（含 WCN7861 Wi‑Fi/蓝牙）**
-  （`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`、`repro/woa/wcn/README.md`）。
+  `repro/woa/link/README.md`），WCN7861 Wi‑Fi/蓝牙为 acpi201
+  （`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`、`repro/woa/wcn/README.md`），
+  **当前固件为 acpi202（+ Adreno 830 GPU / KTZ8869 背光）**
+  （`repro/uefi/stages/woa-acpi202-gpu-display.md`、`repro/woa/gpu/README.md`、
+  `repro/woa/backlight/README.md`）。
 - boot_a 在 UFS boot LUN（EDL LUN4 / Linux `/dev/sde12`）；已有 stock
   `boot_a` 备份（基线 `5cc96eae…`）；9008 EDL 救砖通道可用。
 - bootloader 已解锁；私有数据（WiFi 密码、蓝牙地址、序列号）不进仓。

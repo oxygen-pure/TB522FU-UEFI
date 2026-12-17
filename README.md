@@ -8,7 +8,7 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 128G 用户数据方案会缩小 `userdata`（Fedora root 最初的标准起点），见实验 8
 文档；2026-12-16 为 WOA 又将 `sunuefi_root` 从 128 GiB 缩至 48 GiB，并在
 80 GiB 空区建立 19/20/21 号 Windows 分区、离线安装 Windows 11 到桌面
-（触控/音量键/Wi-Fi/蓝牙/USB 设备模式 PC 直连可用），见 `docs/WOA-进展.md`。
+（触控/音量键/Adreno 830 GPU/亮度/Wi-Fi/蓝牙/USB 设备模式 PC 直连可用），见 `docs/WOA-进展.md`。
 
 > **⚠️ 128G 风险提示（2026-12-08 复查）**：128G 方案使用 f2fs
 > partial-shrink（WIP）离线缩小 `userdata`。作者机复查**未发现**可归因
@@ -42,7 +42,7 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 | Linux 启动 | ✅ | ESP UKI direct entry，Fedora 45 + KDE；16 GB 标称 / 约 13 GiB 可用；冷启动约 10.6 s |
 | 根文件系统 | ✅ | btrfs 单分区（`/dev/sda17`，`subvol=root`，2026-12-16 为 WOA 缩至 48 GiB）；80 GiB 空区已建 19 `win_install` / 20 MSR / 21 `Windows` 分区；旧 128G 与 32G+96G 两设备方案已取代；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
 | 双启动 | ✅ | kit 请求页 target=1（默认 UEFI）；清零则默认 Android；`boot_a` 写入只走 EDL |
-| Windows/WinPE（WOA） | ✅ 基本可用 | 独立实验线：WinPE 到 Setup 语言界面（acpi175）且 Setup 触屏可点；UFS 磁盘识别与 `mojito_ufs` 驱动打通（ufs18–ufs21）；**Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号分区并进入桌面**（ufs28，2026-12-16；DISM apply + UFS/触摸驱动/证书注入 + 修正 unattend/SetupComplete + BCD `TreatAsSystem=1`）；**acpi182 触摸 HID + acpi183 音量键 + acpi187–190 USB 设备模式 PC 直连（`MojitoLink`）**；**acpi201 打通 WCN7861 Wi‑Fi（`qcom_wlan`/`qcom_smmu` 适配器 Connected）与蓝牙（`nxbt` HCI transport + Bluetooth Radio/协议栈）**；acpi181 修复 Windows 分区导致的 Android SPSS 崩溃，Android/Windows/Fedora 共存；音频/GPU/亮度/电池/USB host 等正式驱动待做，蓝牙键鼠配对与高速波特率待验证；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/uefi/stages/woa-acpi191-201-wcn-pcie.md](repro/uefi/stages/woa-acpi191-201-wcn-pcie.md)、[repro/uefi/stages/woa-acpi182-touch-hid.md](repro/uefi/stages/woa-acpi182-touch-hid.md) |
+| Windows/WinPE（WOA） | ✅ 基本可用 | 独立实验线：WinPE 到 Setup 语言界面（acpi175）且 Setup 触屏可点；UFS 磁盘识别与 `mojito_ufs` 驱动打通（ufs18–ufs21）；**Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号分区并进入桌面**（ufs28，2026-12-16；DISM apply + UFS/触摸驱动/证书注入 + 修正 unattend/SetupComplete + BCD `TreatAsSystem=1`）；**acpi182 触摸 HID + acpi183 音量键 + acpi187–190 USB 设备模式 PC 直连（`MojitoLink`）**；**acpi201 打通 WCN7861 Wi‑Fi（`qcom_wlan`/`qcom_smmu` 适配器 Connected）与蓝牙（`nxbt` HCI transport + Bluetooth Radio/协议栈）；acpi202 增加 `GPU0` ACPI 节点并打通 Adreno 830 GPU（qcom_gpu 26.12.4.137，D3D11 硬件 FL 11_0，3840×2560@~120Hz）与 KTZ8869 双芯背光亮度（`mojito_bl`，WMI 可调）**；acpi181 修复 Windows 分区导致的 Android SPSS 崩溃，Android/Windows/Fedora 共存；音频/电池/USB host 等正式驱动待做，蓝牙键鼠配对与高速波特率待验证；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/uefi/stages/woa-acpi202-gpu-display.md](repro/uefi/stages/woa-acpi202-gpu-display.md)、[repro/uefi/stages/woa-acpi191-201-wcn-pcie.md](repro/uefi/stages/woa-acpi191-201-wcn-pcie.md) |
 | GPU | ✅ | Adreno 830，freedreno/KWin |
 | Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
 | 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |
@@ -118,6 +118,12 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
   `PianoProductExitLibNull` 与 `UFS_HCI`/`PCIE_0_*` 内存图行。
   干净树“生成 → 复制 overlay → 依序应用补丁”已验证可完整产出与
   acpi201 等价的产品源码树（注释/品牌字符串差异见 repro 文档）。
+- **WOA acpi202 GPU/显示里程碑（2026-12-17 上午）**：`repro/uefi` DSDT 增加
+  `GPU0`（`HMRG0830`），新增 `repro/woa/gpu/README.md`（qcom_gpu 安装、
+  catalog 重签、D3D11 硬件验证）与 `repro/woa/backlight/`（`mojito_bl.c`
+  源码/构建/安装，KTZ8869A/B 双 I2C bit-bang → `\Device\ErhaiBacklight`）；
+  实机 GPU OK、3840×2560@119Hz、WMI 亮度可调并重启保持；acpi202 FD
+  `25b248d5…` / target1 `e6ad880c…` / zero `52dae671…`。
 - **音频**：`TB522FU.m4` 已找回（`tb522fu-debian` `e77aeae`），m4 + `alsatplg`
   重建与出货 `TB522FU-tplg.bin` 逐字节一致（`87ab7a2b…`）。
 - **Fedora 用户态**：2026-12-12 已在现有 btrfs 的独立 subvolume 里
@@ -136,10 +142,10 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 2026-12-14 起在同一条合体 BOOT 固件上推进 Windows/WinPE，与 Linux 线并行、
 互不改动（两线在远程仓库中同等对待：固件侧源码、补丁、复现步骤与指纹均入仓）。
 
-**当前状态（2026-12-17 凌晨，acpi201 + WCN7861 Wi‑Fi/蓝牙）**：
+**当前状态（2026-12-17 上午，acpi202 + WCN7861 + Adreno 830/背光）**：
 Windows 11 Pro（build 26200.6584，ARM64）已离线安装到内部 UFS LUN0 的
 21 号分区，经同一合体 BOOT 固件启动到 **Windows 11 桌面**，**NT36536
-多点触控、音量键、Wi‑Fi 与蓝牙实机可用**。acpi187 为 SimpleInit 补上
+多点触控、音量键、Adreno 830 GPU/显示、亮度、Wi‑Fi 与蓝牙实机可用**。acpi187 为 SimpleInit 补上
 `PrepareBoot` 钩子修复 USB host 交接（Code 43 消失）；**acpi189/acpi190
 在 DSDT 增加 `URS0`/`UFN0` 双角色节点，Windows `MojitoLink` 服务把 DWC3
 切到 function 模式，宿主机以 `1209:8752` 枚举并获得 SYSTEM 远程 shell 与
@@ -149,10 +155,17 @@ Windows 11 Pro（build 26200.6584，ARM64）已离线安装到内部 UFS LUN0 �
 初始化 + 动态 SSDT `WCN0`（PARF/DBI/CFG0/BAR0 四窗口）+ DBI MSI target；
 Windows `qcom_smmu`/`qcom_wlan` 驱动运行，主 Wi‑Fi 适配器为 `Up/Connected`；
 蓝牙 `nxbt` 完成 rampatch/NVM 并枚举 `Bluetooth Radio` 与协议栈**。
-当前 Windows 尚无音频驱动/音频端点，音量滑块不随动；电源键默认不上报；
-蓝牙键鼠配对/高速波特率未验证。同日修复了 Windows 分区导致的 **Android SPSS 早期
+**acpi202 增加 DSDT `GPU0`（`HMRG0830`），Windows 绑定 `qcom_gpu.sys`
+（26.12.4.137，WDDM 3.1）接管 Adreno 830 显示/3D：`Win32_VideoController`
+`OK`、3840×2560@119Hz、D3D11 硬件设备 FL 11_0；自写 `mojito_bl.sys` 以
+KTZ8869A/B 双 I2C bit-bang 暴露 `\Device\ErhaiBacklight`，WMI 亮度可调
+（30%/75% 实测）且重启后保持**。当前 Windows 尚无音频驱动/音频端点，
+音量滑块不随动；电源键默认不上报；蓝牙键鼠配对/高速波特率未验证。同日修复了 Windows 分区导致的 **Android SPSS 早期
 崩溃**（GPT 19/21 BIT1 + acpi181 `PartitionDxe` 放行，Android
 `sys.boot_completed=1`）。完整复现见
+[repro/uefi/stages/woa-acpi202-gpu-display.md](repro/uefi/stages/woa-acpi202-gpu-display.md)、
+[repro/woa/gpu/README.md](repro/woa/gpu/README.md)、
+[repro/woa/backlight/README.md](repro/woa/backlight/README.md)、
 [repro/uefi/stages/woa-acpi191-201-wcn-pcie.md](repro/uefi/stages/woa-acpi191-201-wcn-pcie.md)、
 [repro/woa/wcn/README.md](repro/woa/wcn/README.md)、
 [repro/uefi/stages/woa-acpi187-190-usb-link.md](repro/uefi/stages/woa-acpi187-190-usb-link.md)、
@@ -169,16 +182,21 @@ Windows `qcom_smmu`/`qcom_wlan` 驱动运行，主 Wi‑Fi 适配器为 `Up/Conn
 | Windows 11 安装 | ✅ | ufs27 离线 `diskpart + dism /Apply-Image + bcdboot`：19 `win_install`（3 GiB，install.esd）、20 MSR（16 MiB）、21 `Windows`（76.98 GiB NTFS）；复用 `sunuefi_esp` |
 | Windows 首次启动 | ✅ | ufs28 经 Windows Boot Manager 首次启动，specialize/oobeSystem 与 PnP 驱动安装成功，进入桌面（用户确认） |
 | Windows 登录 / OOBE | ✅ | 新 unattend：本地管理员 `mojito`（密码 `mojito`）+ AutoLogon（LogonCount=1）+ 隐藏 OOBE/在线账户页 + SetupComplete 二次安装驱动；已不再出现 `Other user` |
-| Windows 显示 | ⚠️ | UEFI GOP / 基本显示出桌面；GPU/正式显示驱动、亮度控制待做 |
+| Windows 显示 / GPU | ✅ | acpi202 `GPU0`（`HMRG0830`）+ `qcom_gpu` 26.12.4.137（WDDM 3.1）：3840×2560@119Hz、`Win32_VideoController` OK、D3D11 硬件设备 FL 11_0（`dxdiag` Feature Levels 11_0…）；未专项测 144Hz/HDR/游戏基准 |
+| Windows 亮度 / 背光 | ✅ | `mojito_bl`（KTZ8869A/B 双芯，i2c10 GPIO8/9 + i2c11 GPIO12/13 bit-bang，`\Device\ErhaiBacklight` 兼容 qcom_gpu）；WMI 亮度 30%/75% 实测，重启保持 |
 | Windows 触摸 / 按键 / USB | ✅ 触摸 / ✅ 音量键 / ✅ USB 设备模式直连 | acpi182 `TCH0` + `mojito_touch` 多点触控 HID；acpi183 `KEY0`/`MJT4B59` + `mojito_keys` 音量加/减键有响应（电源键默认不上报）；acpi190 `URS0`/`UFN0` + `MojitoLink` 提供 `1209:8752` PC 直连（USB host 模式代码在 acpi187 验证过 Code 43 修复，暂不作为当前优先级） |
 | Windows 远程管理与管理员 | ✅ | `MojitoLink` 提供 SYSTEM shell 与分段文件读写（`ping`/`exec`/`read`/`write`）；维护 helper 离线修 SAM 使 `mojito` 属于 Administrators（用户确认），无需人工管理员命令 |
 | Windows Wi‑Fi | ✅ | acpi201：WCN7861（Peach v2，PCIe `17cb:110e`）+ 动态 SSDT `WCN0` 四窗口 + DBI MSI target；`qcom_smmu`/`qcom_wlan` Running，主 `Wi‑Fi` 适配器 `Up/Connected`（6 GHz/Wi‑Fi 7 速率未专项测；不含 SSID/MAC） |
 | Windows 蓝牙 | ✅ 基础可用 | acpi191 `BTHU`/`HMRB7861` + acpi201 `nxbt`：完成 rampatch/NVM（`Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`），`Bluetooth Radio` 与 LE/BTHBRB/RFCOMM 等 OK；`Baud=0`（115200）workaround，键鼠配对/高速切换未验证 |
-| Windows 音频 / GPU / 亮度 / 电池 / 电源 | ⬜ | 正式 Windows 驱动待做；当前无音频端点（音量滑块不动/静音图标），GPU/亮度/电池等未做 |
+| Windows 音频 / 电池 / 电源 | ⬜ | 正式 Windows 驱动待做；当前无音频端点（音量滑块不动/静音图标），电池/电源键等未做 |
 | 双启动与共存 | ✅ | Android `userdata` 未动；Fedora root 48 GiB 可用、acpi180 下触摸正常；**2026-12-16 晚修复 Android SPSS 崩溃**（GPT 19/21 BIT1 + acpi181 `PartitionDxe` 放行），Android `sys.boot_completed=1` 与 Windows 桌面/触摸均已实机验证；Windows/Fedora 菜单整理待做 |
-| 固件与复现归档 | ✅ | acpi201（acpi192–201 PCIe0/WCN7861 初始化 + `BTHU`/`MMU0` DSDT + `MojitoPcie*`/`woa-pcie-wcn.patch` + 动态 `WCN0` SSDT）：FD `dbfc3dd1…`，合体 BOOT target=1 `26a22052…`（seq=201），零请求页 `7e9cf1d7…`；新增 `repro/woa/wcn/`（nxbt 源码/构建/签名与 Wi‑Fi/蓝牙安装步骤）与 acpi191–201 阶段文档；acpi190/187/183/182/181 与 ufs22–ufs28 历史归档保留 |
+| 固件与复现归档 | ✅ | acpi202（acpi201 + `GPU0` ACPI 节点）：FD `25b248d5…`，合体 BOOT target=1 `e6ad880c…`（seq=202），零请求页 `52dae671…`；新增 `repro/woa/gpu/`、`repro/woa/backlight/`（`mojito_bl.c`/`build.sh`）与 acpi202 阶段文档；acpi201/190/187/183/182/181 与 ufs22–ufs28 历史归档保留 |
 
 - 阶段记录与全部调试结论：[docs/WOA-进展.md](docs/WOA-进展.md)
+- **Windows Adreno 830 GPU + KTZ8869 背光里程碑（2026-12-17 上午，acpi202）**：
+  [repro/uefi/stages/woa-acpi202-gpu-display.md](repro/uefi/stages/woa-acpi202-gpu-display.md)、
+  [repro/woa/gpu/README.md](repro/woa/gpu/README.md)、
+  [repro/woa/backlight/README.md](repro/woa/backlight/README.md)
 - **Windows WCN7861 Wi‑Fi + 蓝牙里程碑（2026-12-17 凌晨，acpi201）**：
   [repro/uefi/stages/woa-acpi191-201-wcn-pcie.md](repro/uefi/stages/woa-acpi191-201-wcn-pcie.md)、
   [repro/woa/wcn/README.md](repro/woa/wcn/README.md)

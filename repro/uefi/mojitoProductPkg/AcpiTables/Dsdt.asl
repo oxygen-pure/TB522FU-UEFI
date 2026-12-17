@@ -93,6 +93,31 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
             Method (_STA, 0, NotSerialized) { Return (0x0F) }
         }
 
+        // Adreno 830 GPU (SM8750, 0x44050001): Windows qcom_gpu.sys binds HMRG0830.
+        // _CRS mirrors the SM8750/Erhai reference: GPU+GPUCC+SMMU window and
+        // GPU/GMU interrupts. _STA is unconditional: qcom_gpu + D3D11 hardware
+        // started without a UEFI ZAP pre-load on acpi202.
+        Device (GPU0)
+        {
+            Name (_HID, "HMRG0830")
+            Name (_UID, 0)
+            Name (_CCA, 1)
+            Name (_S0W, 3)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x03D00000, 0x000E0000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x0000014C }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x00000150 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x00000151 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x000002C2 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x000002C6 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x000002C7 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x00000073 }
+            })
+        }
+
         // Bluetooth HCI GENI high-speed UART (QUP2 SE6 / uart14) for WCN7861.
         // Our nxbt driver binds HMRB7861 and maps the SE window from _CRS;
         // the Erhai qcom_bt.sys reference expects the same node.

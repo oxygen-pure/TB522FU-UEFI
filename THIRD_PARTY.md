@@ -72,8 +72,13 @@ Wi‑Fi 驱动验证参考了公开 WOA 参考项目
 `051f87a9fa0048f271aa82b348d2581fce639ca8`）所用的 SM8750 Peach v2 参考
 驱动包（`qcom_smmu.sys`、`qcom_wlan.sys`、相关 INF/catalog/测试证书）。
 **本仓库不包含该驱动包的任何二进制、证书或固件**；`repro/woa/wcn/README.md`
-只记录安装步骤、INF/catalog 修改与自备文件的哈希。使用者需自行取得
-合法副本并遵守其许可；固件必须从自己设备的 stock 分区提取。
+只记录安装步骤、INF/catalog 修改与自备文件的哈希；`repro/woa/gpu/README.md`
+记录其 GPU 驱动（`qcom_gpu.sys`/UMD/固件，从 `01_DriverPack.zip` 自备）与
+catalog 重签步骤。使用者需自行取得合法副本并遵守其许可；固件必须从
+自己设备的 stock 分区提取。`repro/woa/backlight/src/mojito_bl.c` 是本项目
+按 KTZ8869A/B 硬件事实与 Linux `ktz8866.c`/mojito DTS 编写的 GPL-2.0
+驱动（未复制 Erhai `erhai_bl.sys` 二进制），仅实现其 `\Device\ErhaiBacklight`
+IOCTL 兼容接口。
 
 ## Mu-Silicium / EDK2 / Project Mu
 

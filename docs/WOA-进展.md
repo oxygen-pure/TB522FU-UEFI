@@ -5,10 +5,29 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
-## 当前状态（2026-12-17 凌晨）
+## 当前状态（2026-12-17 上午）
 
 **已完成里程碑**
 
+- **acpi202（当前，已验证）：Adreno 830 GPU + 显示/背光亮度打通**：
+- DSDT 增加 `GPU0`（`_HID="HMRG0830"`，`_CRS` 内存 `0x03D00000/0x000E0000`
+  + 7 个 GPU/GMU 中断），静态 `_STA=0x0F`；Windows 绑定 Erhai 参考
+  `qcom_gpu.sys` 26.12.4.137（WDDM 3.1，依赖 `qcom_smmu`）：
+  `ACPI\HMRG0830\0` OK、`Win32_VideoController` = `Qualcomm Adreno 830` /
+  `3840×2560 @ 119 Hz`、D3D11 `D3D11CreateDevice(HARDWARE)` 返回 `S_OK` /
+  FeatureLevel `11_0`；`dxdiag` Feature Levels 11_0…、Display Memory 7586 MB。
+- 自写 `mojito_bl.sys`（KTZ8869A i2c10 GPIO8/9 + KTZ8869B i2c11 GPIO12/13
+  bit-bang，`\Device\ErhaiBacklight` IOCTL 兼容 qcom_gpu）控制背光：
+  服务 System 启动，`PrimaryOk=1`/`SecondaryOk=1`/错误 0；WMI 亮度
+  75% → 30%（`Code=702/Raw=351`）→ 75%（`Code=2567/Raw=1283`）；重启后
+  GPU 与亮度保持。
+- 指纹：FD `25b248d53c3d9aa86581c3c88b6bd0bcf086bad2332379fa0031744cc905bfba`；
+  合体 target=1 `e6ad880c7c536c1efd002819aa25aaa8d6bbf4a3d54ad1ef3744a9c32a3ae420`
+  （seq=202）/ zero `52dae6710f35d7fb8b088c2c0eefcf4acc0ac03aa7329915f69f68eeeb179f12`。
+  未使用 UEFI ZAP/PIL 预加载；`qcom_gpu`/UMD/固件二进制不随仓库分发。
+  详见 [`repro/uefi/stages/woa-acpi202-gpu-display.md`](../repro/uefi/stages/woa-acpi202-gpu-display.md)、
+  [`repro/woa/gpu/README.md`](../repro/woa/gpu/README.md)、
+  [`repro/woa/backlight/README.md`](../repro/woa/backlight/README.md)。
 - **acpi191–acpi201（当前，已验证）：WCN7861 Wi‑Fi + 蓝牙打通**：
 - acpi191 DSDT 增加 `BTHU`（`HMRB7861`，QUP2 SE6/UART14 `0x00898000/0x4000`，
   GSI `0x1ED`）并安装 `nxbt` 总线驱动；acpi192 增加 `MMU0`（`HMRI8750`，
@@ -124,10 +143,10 @@
   （`Other user`），UFS 驱动与显示工作。详见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
-**当前状态（2026-12-17 凌晨，acpi201 + WCN7861）：桌面、触屏、音量键、PC 直连、Wi‑Fi、蓝牙可用**
+**当前状态（2026-12-17 上午，acpi202 + Adreno 830/背光）：桌面、触屏、音量键、GPU/显示、亮度、PC 直连、Wi‑Fi、蓝牙可用**
 
-- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=201,
-  target=1）→ UEFI acpi201 → SimpleInit → Windows Boot Manager` 启动，
+- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=202,
+  target=1）→ UEFI acpi202 → SimpleInit → Windows Boot Manager` 启动，
   本地账户 `mojito`（密码 `mojito`），已离线修复为 Administrators 组成员；
 - acpi182 DSDT `TCH0`（`MJT3653`）+ ufs28 注入 KMDF/VHF `mojito_touch`：
   多点触控 HID 可用；acpi183 `KEY0`（`MJT4B59`）+ `mojito_keys`：
@@ -145,8 +164,13 @@
   蓝牙 `nxbt` 完成 rampatch/NVM（`Phase=transport`、`ChildD0=1`），
   `Bluetooth Radio` 与 LE/BTHBRB/RFCOMM/PAN 枚举、`bthserv` 等运行中；
   当前以 `Baud=0`（115200）工作，键鼠配对与高速切换未验证；
-- 当前仍用 UEFI GOP / 基本显示（GPU 驱动与亮度未做）；音频/电池/
-  USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）等正式驱动尚未适配。
+- **acpi202 GPU/显示/背光**：DSDT `GPU0`（`HMRG0830`）+ Erhai `qcom_gpu`
+  26.12.4.137 运行于 `ACPI\HMRG0830\0`（OK），`Win32_VideoController`
+  `Qualcomm Adreno 830`、3840×2560@119Hz，D3D11 硬件 FL 11_0；自写
+  `mojito_bl` 驱动 KTZ8869A/B 双芯，WMI 亮度可调（30%/75% 实测），
+  System 启动重启保持；
+- 音频/电池/USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）等正式驱动
+  尚未适配；144Hz/HDR/游戏基准未测。
 
 **总体进度（WOA 线）**
 
@@ -162,10 +186,12 @@
 | 把 Windows 装到 UFS 分区 | ✅ 已通（ufs27 离线 DISM，Windows 11 Pro 26200 ARM64，2026-12-16） |
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
-| 基本驱动（显示/触屏/按键/USB/电源） | ⚠️ 基本显示 + 触摸 HID + 音量键 + USB 设备模式直连可用；音频端点/键盘/USB host/电源键/GPU/亮度待做 |
+| 基本驱动（显示/触屏/按键/USB/电源） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连可用；音频端点/键盘/USB host/电源键待做 |
+| Windows 显示 / GPU | ✅ 已通（acpi202：`GPU0` HMRG0830 + `qcom_gpu` 26.12.4.137 WDDM 3.1；3840×2560@119Hz；D3D11 硬件 FL 11_0；未测 144Hz/HDR/基准） |
+| Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；WMI 亮度 30%/75% 实测；重启保持） |
 | Windows Wi‑Fi（WCN7861/PCIe0） | ✅ 已通（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；主适配器 `Up/Connected`；6 GHz/Wi‑Fi 7 未专项测） |
 | Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`，`Phase=transport`、`Bluetooth Radio`/LE/BTHBRB 等 OK；`Baud=0` 115200 workaround；键鼠配对未验证） |
-| 完整日用手感（音频/GPU/亮度/电池/休眠等） | ⬜ 长期工作 |
+| 完整日用手感（音频/电池/休眠等） | ⬜ 长期工作 |
 
 ## 关键结论（复现时不要重复踩坑）
 
@@ -335,13 +361,13 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）。下�
    高速波特率切换（当前 `Baud=0` 115200 workaround）；继续减少启动延迟。
 2. **Windows 音频**：WCD9390 + 6× AW88461 + ADSP 音频 DSP/端点驱动；
    当前无音频端点，音量滑块不随动（HID 音量键已通）。
-3. **显示/GPU 与亮度**：Adreno 830 WDDM/UMD 与背光（双 KTZ8869A/B），
-   当前仍为 UEFI GOP 基本显示；可参考 haotian/Erhai 的 `haotiangpu`、
-   `haotiandisplay` 驱动。
+3. ~~显示/GPU 与亮度~~：已完成（acpi202 `qcom_gpu` + `mojito_bl`）；
+   后续可再测 144Hz/HDR/视频硬解与游戏性能、并考虑把驱动安装纳入维护
+   helper/离线包。
 4. **电池/充电与电源键**：ADSP battmgr/充电、`PowerEnable` 验证；
    电源键默认不上报避免未验证睡眠。
-5. **Wi‑Fi 深入**：6 GHz/Wi‑Fi 7、吞吐、省电/休眠恢复；
-   继续用维护 helper / MojitoLink 增量更新驱动，避免重复 EDL。
+5. **Wi‑Fi/蓝牙深入**：6 GHz/Wi‑Fi 7、吞吐、省电/休眠恢复；蓝牙键鼠
+   配对与 `Baud=0x11` 高速切换；继续用维护 helper / MojitoLink 增量更新。
 6. 其他：传感器/相机、USB host（等扩展坞）等；若需重刷 boot_a 再走
    EDL（先用 `tools/edl.sh r boot_a --lun=4` 备份并回读校验）。
 
@@ -364,6 +390,9 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）。下�
   `woa-diagnostics-outside.patch`、`mu-secureboot-multi-fs.patch`。
 - `repro/woa/wcn/`：Windows `nxbt.c/.inf/build.sh` 与 catalog 重签脚本，
   Wi‑Fi/蓝牙驱动安装、固件映射与验证（参考驱动二进制/固件不入仓）。
+- `repro/woa/gpu/`：Windows Adreno 830 `qcom_gpu` 安装/重签 catalog/
+  D3D11 验证；`repro/woa/backlight/`：`mojito_bl.c` + `build.sh`（KTZ8869
+  A/B 双芯 → `\Device\ErhaiBacklight`）。
 - `repro/woa/link/`：`MojitoLink` 服务/客户端源码；`repro/woa/touch-winpe/`、
   `repro/woa/touch-hid/`、`repro/woa/keys-hid/`、`repro/woa/ufs-winpe/`。
 - `repro/uefi/stages/`：各阶段文档（当前最新
@@ -378,7 +407,7 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）。下�
 |---|---|
 | `mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c` | `UFS_HCI`、`PCIE_0_WRAPPER 0x01C00000/0x100000`、`PCIE_0_ECAM_MEM 0x40000000/0x04000000`；`LLCC_LPI 0xFF800000/0x800000`；完整 DRAM 行 |
 | `mojitoProductPkg/Library/ConfigurationMapLib/ConfigurationMapLib.c` | `EnableACPIFallback=1` |
-| `mojitoProductPkg/AcpiTables/` | 当前 DSDT/FADT/GTDT/MADT/PPTT/Inf 整套；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
+| `mojitoProductPkg/AcpiTables/` | 当前 acpi202 DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `GPU0` HMRG0830）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
 | `mojitoProductPkg/Applications/AcpiProbe/` | ACPI 探测应用（DSC/FDF 引用） |
 | `mojitoProductPkg/Applications/ProductCore/` | `MojitoPcie*` + `ProductCore.inf`（`gEfiAcpiTableProtocolGuid`）+ `PianoProductCore.c` 调用；`woa-ufs-smmu-identity`、`woa-touch-ebs-release`、`woa-usb-ufn-handoff`、`product-bringup` |
 | `mojitoProductPkg/mojitoProduct.dsc` + `.fdf` | `PianoProductExitLibNull`、`AcpiTables/AcpiProbe/EbsMarkerDxe` 与 `AcpiTableDxe`/`AcpiPlatformDxe`/`ACPITABLE` |
@@ -1414,6 +1443,46 @@ entries 与 headers 同时更新并校验 CRC；旧 GPT 备份在作者机
 - 完整复现步骤、EDL 命令、失败链与哈希见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
+## 2026-12-17 上午：acpi202 —— Adreno 830 GPU 与 KTZ8869 背光/显示
+
+- **背景**：acpi201 下 Windows 仍用基本显示（`ROOT\BASICDISPLAY\0000`）；
+  Erhai 参考包提供 `qcom_gpu.sys`（220,808 B / 26.12.4.137，显示+3D KMD），
+  但需要 ACPI `GPU0`（`HMRG0830`）节点；其背光接口通过打开
+  `\Device\ErhaiBacklight` 发 `IOCTL 0x22200C` 实现（Erhai 用双 KTZ8868
+  + 自己的 `erhai_bl.sys`，不适用于 mojito 的 KTZ8869A/B）。
+- **acpi202**：DSDT 增加 `GPU0`（`_HID="HMRG0830"`、`_UID=0`、`_CCA=1`、
+  `_S0W=3`、`_STA=0x0F`、`_CRS` Memory32Fixed `0x03D00000/0x000E0000` +
+  7 个共享中断 GSI `0x14C/0x150/0x151/0x2C2/0x2C6/0x2C7/0x73`）；
+  FD `25b248d53c3d9aa86581c3c88b6bd0bcf086bad2332379fa0031744cc905bfba`，
+  合体 target1 `e6ad880c7c536c1efd002819aa25aaa8d6bbf4a3d54ad1ef3744a9c32a3ae420`
+  / zero `52dae6710f35d7fb8b088c2c0eefcf4acc0ac03aa7329915f69f68eeeb179f12`。
+  实测**不需要** UEFI ZAP/PIL 预加载即可启动 qcom_gpu。
+- **Windows GPU 安装**：Erhai 包 23 文件 + `firmware/qcom-gpu/`
+  （`gen80000_gmu.bin`/`gen80000_sqe.fw`/`gen80000_aqe.fw` 到
+  `C:\Windows\System32\drivers\qcom-gpu\`）；原始 `qcom_gpu.cat` 报
+  `0xE000024B`（`pnputil -536870325`），用 Windows `New-FileCatalog
+  -CatalogVersion 2.0` 生成未签名 catalog，再经 `sign_windows_cat.py`
+  用本地测试证书重签后安装为 `oem8.inf`。结果：`ACPI\HMRG0830\0`
+  Class=Display / OK，`Win32_VideoController` = `Qualcomm Adreno 830`
+  26.12.4.137 / OK / 3840×2560 / 119Hz；`dxdiag` WDDM 3.1、Feature Levels
+  11_0…；D3D11 硬件设备 `S_OK`、FeatureLevel `0xB000`；服务 telemetry
+  `ErhaiDpuDiag/Runtime/GpuPerfStats/GpuIrqDiag` 出现。
+- **背光 `mojito_bl.sys`**：mojito 背光为 KTZ8869A（i2c10 0x11，SDA GPIO8 /
+  SCL GPIO9）与 KTZ8869B（i2c11 0x11，SDA GPIO12 / SCL GPIO13）；驱动
+  bit-bang TLMM `0xF100000`，按 stock DTS 初始化序列配置两芯片，提供
+  `\Device\ErhaiBacklight` 的 IOCTL `0x222004/0x222008/0x22200C`；
+  qcom_gpu 的 raw 0..2047 映射到 KTZ8869 12-bit 0..4095。服务用
+  `sc create ... start= system` 加载；`Services\mojito_bl\Status`：
+  Stage 259、PrimaryOk=1、SecondaryOk=1、错误 0；WMI 亮度 75%→30%
+  （Code 702 / Raw 351）→75%（2567 / 1283）；重启后服务 System 启动、
+  GPU 与 75% 亮度保持。
+- **指纹/复现**：
+  [`repro/uefi/stages/woa-acpi202-gpu-display.md`](../repro/uefi/stages/woa-acpi202-gpu-display.md)、
+  [`repro/woa/gpu/README.md`](../repro/woa/gpu/README.md)、
+  [`repro/woa/backlight/README.md`](../repro/woa/backlight/README.md)。
+- **边界**：qcom_gpu/UMD/固件二进制不随仓库分发；未测 144Hz/HDR/WCG、
+  Iris 视频硬解、游戏基准与功耗；未测试音频/电池/相机。
+
 ## 2026-12-17 凌晨：acpi191–acpi201 —— PCIe0 / WCN7861 Wi‑Fi + 蓝牙打通
 
 - **acpi191（Bluetooth DSDT + nxbt）**：DSDT 在 `_SB` 增加
@@ -1448,7 +1517,7 @@ entries 与 headers 同时更新并校验 CRC；旧 GPT 备份在作者机
   `DBI+0x820=0x40100000`、`+0x824=0`；Stage9 用永不置位的
   `Diag.Flags BIT30` 跳过 `ConfigureAppsSmmuPcieBypass()`，把 APPS SMMU
   留给 Windows `qcom_smmu`（此前 UEFI 预占 SMR 使 `qcom_smmu` client
-  status=2、`qcom_wlan` 返回 `0xC000000D`）。修复后 `ACPI\HMRW7861 `
+  status=2、`qcom_wlan` 返回 `0xC000000D`）。修复后 `ACPI\HMRW7861\0`
   OK、`qcom_smmu`/`qcom_wlan` Running、主 Wi‑Fi 适配器 `Up/Connected`；
   扫描可见 5 个 2.4/5 GHz 802.11ax 网络。诊断示例：`Stage=10`、
   `Flags=0x80000000`、`VrmErrMask=0`、`CoreGdscCfg=0x04070000`、

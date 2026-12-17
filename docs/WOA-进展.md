@@ -218,10 +218,10 @@
   （`Other user`），UFS 驱动与显示工作。详见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
-**当前状态（2026-12-17 下午，acpi216 + WCN7861 + Adreno 830/背光 + 真实电池）：桌面、触屏、音量键、GPU/显示、亮度、PC 直连、Wi‑Fi、蓝牙、电池/充电状态可用**
+**当前状态（2026-12-17 下午，acpi217 + 固定 144Hz + WCN7861 + Adreno 830/背光 + 真实电池）：桌面、触屏、音量键、GPU/显示 144Hz、亮度、PC 直连、Wi‑Fi、蓝牙、电池/充电状态可用**
 
-- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=216,
-  target=1）→ UEFI acpi216 → SimpleInit → Windows Boot Manager` 启动，
+- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=217,
+  target=1）→ UEFI acpi217 → SimpleInit → Windows Boot Manager` 启动，
   本地账户 `mojito`（密码 `mojito`），已离线修复为 Administrators 组成员；
 - acpi182 DSDT `TCH0`（`MJT3653`）+ ufs28 注入 KMDF/VHF `mojito_touch`：
   多点触控 HID 可用；acpi183 `KEY0`（`MJT4B59`）+ `mojito_keys`：
@@ -241,10 +241,10 @@
   当前以 `Baud=0`（115200）工作，键鼠配对与高速切换未验证；
 - **acpi208 GPU/显示/背光（标准 ZAP）**：`MojitoGpuInit` 经 PAS/PIL 认证
   本机原厂 ZAP 后动态安装 `GPU0`（`HMRG0830`）；`qcom_gpu` 26.12.4.137
-  运行于 `ACPI\HMRG0830\0`（OK），`Win32_VideoController`
-  `Qualcomm Adreno 830`、3840×2560@119Hz，D3D11 硬件 FL 11_0；自写
-  `mojito_bl` 驱动 KTZ8869A/B 双芯，WMI 亮度可调（30%/75% 实测），
-  System 启动重启保持；
+  运行于 `ACPI\HMRG0830\0`（OK），D3D11 硬件 FL 11_0；自写
+  `mojito_bl` 驱动 KTZ8869A/B 双芯，亮度 30%/75% 实测、重启保持，
+  经 Windows WMI 亮度接口调节（`WmiMonitorBrightnessMethods`，
+  避免直接 `ErhaiBacklight` IOCTL 造成滑块/实际不同步）；
 - **acpi216 ADSP + 真实电池**：`MojitoAdspInit` 经 PAS/PIL 认证加载本机
   原厂 ADSP（ESP `\fw\adsp\` 68 文件，`MojitoAdspDiag` Stage=5
   Flags=0x1ffe）；DSDT 增加 `BAT0`（`MJTB0001`）；自写 `mojito_batt`
@@ -253,8 +253,16 @@
   PowerOnline=True/Voltage≈3713mV`）、`GetSystemPowerStatus`
   （`AC=1 Flag=8 LifePct=37`）；SimpleInit 日志环搬到 `0xA8200000`
   避免与已认证 ADSP carveout 冲突；连续重启保持；
+- **acpi217 固定 144Hz（2026-12-17 下午）**：`MojitoDisplayTiming` 在
+  UEFI 把 DSI0/1 + DPU INTF1/2 + PHY0 PLL0 切到 3840×2560@144（硬件
+  288 帧/2s = 144.00Hz，PLL `0x2b8d5` 锁定）；`qcom_gpu.sys` 144v8 补丁
+  （刷新率表首项 144、setter 白名单/兜底放行、像素时钟精确
+  1,456,358,400/10,113,600=144.0000）使 Windows 固定 3840×2560@144：
+  `Win32_VideoController` Current/Min/MaxRefreshRate=144、活动会话
+  `EnumDisplaySettings` 唯一模式 144、重启保持；
 - 音频/USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）等正式驱动
-  尚未适配；144Hz/HDR/游戏基准、拔线放电/充满截止/任务栏图标视觉确认未测。
+  尚未适配；其他刷新率切换（30/60/90/120/144 可切换）、HDR/游戏基准、
+  拔线放电/充满截止/任务栏图标视觉确认未测。
 
 **总体进度（WOA 线）**
 
@@ -271,8 +279,8 @@
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
 | 基本驱动（显示/触屏/按键/USB/电源/电池） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测可用；音频端点/键盘/USB host/电源键待做 |
-| Windows 显示 / GPU | ✅ 已通（acpi208：UEFI PAS/PIL ZAP 认证后动态 `GPU0` + `qcom_gpu` 26.12.4.137 WDDM 3.1；3840×2560@119Hz；D3D11 硬件 FL 11_0；未测 144Hz/HDR/基准） |
-| Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；WMI 亮度 30%/75% 实测；重启保持） |
+| Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，Win32/会话枚举/硬件均 144；D3D11 硬件 FL 11_0；其他刷新率切换/HDR/基准未测） |
+| Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
 | Windows 电池 / 充电遥测 | ✅ 已通（acpi216：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.3.0.0 SMEM GLINK battmgr；真实电量/电压/充电状态；`Win32_Battery`/`BatteryStatus`/`GetSystemPowerStatus` 实测，重启保持；未测拔线续航/充满截止/图标视觉） |
 | Windows Wi‑Fi（WCN7861/PCIe0） | ✅ 已通（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；主适配器 `Up/Connected`；6 GHz/Wi‑Fi 7 未专项测） |
 | Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`，`Phase=transport`、`Bluetooth Radio`/LE/BTHBRB 等 OK；`Baud=0` 115200 workaround；键鼠配对未验证） |
@@ -440,15 +448,19 @@ acpi173–175 解决。历史细节见下方按时间排序章节与 `repro/uefi
 ## 当前下一步（2026-12-17）
 
 当前已通：WinPE、Windows 安装与桌面、触摸 HID、音量按键、USB 设备模式
-PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）。下一步：
+PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真实电池
+（acpi216 ADSP + `mojito_batt`）、固定 144Hz（acpi217 UEFI MDSS +
+`qcom_gpu` 144v8）。下一步：
 
 1. **蓝牙实测与外设**：实测蓝牙键鼠配对/输入；调通 `Baud=0x11`
    高速波特率切换（当前 `Baud=0` 115200 workaround）；继续减少启动延迟。
 2. **Windows 音频**：WCD9390 + 6× AW88461 + ADSP 音频 DSP/端点驱动；
    当前无音频端点，音量滑块不随动（HID 音量键已通）。
 3. ~~显示/GPU 与亮度~~：已完成（acpi202 `qcom_gpu` + `mojito_bl`，acpi208
-   完成 UEFI PAS/PIL ZAP 标准收口与 GPU0 动态 SSDT）；后续可再测
-   144Hz/HDR/视频硬解与游戏性能、并考虑把驱动安装纳入维护 helper/离线包。
+   完成 UEFI PAS/PIL ZAP 标准收口与 GPU0 动态 SSDT，acpi217 完成 UEFI
+   144Hz 时序 + Windows 固定 144Hz 补丁）；后续可做 30/60/90/120/144
+   多刷新率切换（需同时考虑硬件时序切换路径）、HDR/视频硬解与游戏性能，
+   并考虑把驱动安装纳入维护 helper/离线包。
 4. ~~电池/充电~~：已完成（acpi216 标准 UEFI PAS/PIL 启动 ADSP + 自写
    `mojito_batt` 真实电池遥测/充电状态）；仍待做电源键上报/睡眠策略验证，
    以及拔线放电/充满截止/任务栏视觉确认。
@@ -462,10 +474,10 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）。下�
 - `repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe/`：EBS/SVAM 诊断驱动
   源码（`EbsMarkerDxe.c/.inf`）：阶段色块、`EBS/RET/ARM/TST/GIC/H/E`
   文本、内存图 dump 与定时器中断采样。
-- `repro/uefi/mojitoProductPkg/AcpiTables/`：当前 **acpi216** ACPI 表
-  （`Dsdt.asl` 含 `UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0`/`BAT0` + `UUPC`/`URS0`/
-  `USB0`/`UFN0`，`GPU0` 由动态 SSDT 提供；`Fadt`/`Gtdt`/`Madt`/`Pptt`/
-  `PianoAcpi.h`/`AcpiTables.inf`）。
+- `repro/uefi/mojitoProductPkg/AcpiTables/`：当前 **acpi216+（acpi217 沿用）**
+  ACPI 表（`Dsdt.asl` 含 `UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0`/`BAT0` +
+  `UUPC`/`URS0`/`USB0`/`UFN0`，`GPU0` 由动态 SSDT 提供；`Fadt`/`Gtdt`/`Madt`/
+  `Pptt`/`PianoAcpi.h`/`AcpiTables.inf`）。
 - `repro/uefi/mojitoProductPkg/Applications/AcpiProbe/`：ACPI 表探测应用。
 - `repro/uefi/mojitoProductPkg/Applications/ProductCore/MojitoPcie*`：
   PCIe0/WCN7861 UEFI 初始化与动态 SSDT（`MojitoPcieInit.c/.h`、
@@ -476,9 +488,12 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）。下�
 - `repro/uefi/mojitoProductPkg/Applications/ProductCore/MojitoAdspInit*`：
   acpi216 原厂 ADSP 的 PAS/PIL 加载/认证（`adsp_dtb.mdt` PAS `0x24` +
   `adsp.mdt` PAS `1`，`MojitoAdspDiag`）。
+- `repro/uefi/mojitoProductPkg/Applications/ProductCore/MojitoDisplayTiming*`：
+  acpi217 UEFI MDSS 144Hz 时序（`MojitoDisplayTiming.c/.h`）。
 - `repro/uefi/patches/`：`woa-pcie-wcn.patch`（acpi192–201）、
   `woa-gpu-zap.patch`（acpi208）、`woa-adsp-battery.patch`（acpi216）、
   `woa-adsp-ramlog.patch`（SunUEFI 根目录，acpi216）、
+  `woa-display-144.patch`（acpi217）、
   `woa-usb-ufn-handoff.patch`、`woa-simpleinit-prepare-boot.patch`、
   `woa-touch-ebs-release.patch`、`woa-ufs-smmu-identity.patch`、
   `woa-partitiond-bit1-expose.patch`、`woa-diagnostics-product.patch`、
@@ -486,50 +501,54 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）。下�
 - `repro/woa/wcn/`：Windows `nxbt.c/.inf/build.sh` 与 catalog 重签脚本，
   Wi‑Fi/蓝牙驱动安装、固件映射与验证（参考驱动二进制/固件不入仓）。
 - `repro/woa/gpu/`：Windows Adreno 830 `qcom_gpu` 安装/重签 catalog/
-  D3D11 验证；`repro/woa/backlight/`：`mojito_bl.c` + `build.sh`（KTZ8869
-  A/B 双芯 → `\Device\ErhaiBacklight`）；`repro/woa/battery/`：
+  D3D11 验证，`patch_qcom_gpu_144.py`（对自备原厂 sys 打 144v8 补丁）及
+  固定 144Hz 说明；`repro/woa/backlight/`：`mojito_bl.c` + `build.sh`
+  （KTZ8869 A/B 双芯 → `\Device\ErhaiBacklight`）；`repro/woa/battery/`：
   `mojito_batt.c/.inf/build.sh`（ADSP GLINK 电池 miniport、catalog、
   安装与验证）。
 - `repro/woa/link/`：`MojitoLink` 服务/客户端源码；`repro/woa/touch-winpe/`、
   `repro/woa/touch-hid/`、`repro/woa/keys-hid/`、`repro/woa/ufs-winpe/`。
 - `repro/uefi/stages/`：各阶段文档（当前最新
-  `woa-acpi216-adsp-battery.md`；历史 acpi175/177/178/179/180/181/182/183/
-  187-190/191-201/202/208 保留）。
+  `woa-acpi217-display-144.md`；历史 acpi175/177/178/179/180/181/182/183/
+  187-190/191-201/202/208/216 保留）。
 - `tools/mojito_boot_combined.py`：合体镜像装配（原厂 BOOT + 选择器 +
   BootShim + FD + APP），母本在 `private/`，不进仓库。
 
-产品侧改动（当前 acpi216；均由 `mojito_product_prepare.py` 生成后叠加）：
+产品侧改动（当前 acpi217，acpi216/208 为基底；均由
+`mojito_product_prepare.py` 生成后叠加）：
 
 | 路径 | 改动 |
 |---|---|
-| `mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c` | `UFS_HCI`、`PCIE_0_WRAPPER 0x01C00000/0x100000`、`PCIE_0_ECAM_MEM 0x40000000/0x04000000`；`LLCC_LPI 0xFF800000/0x800000`；完整 DRAM 行 |
+| `mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c` | `UFS_HCI`、`PCIE_0_WRAPPER 0x01C00000/0x100000`、`PCIE_0_ECAM_MEM 0x40000000/0x04000000`、`MDSS 0xAE00000/0xA0000`（acpi217）；`LLCC_LPI 0xFF800000/0x800000`；完整 DRAM 行 |
 | `mojitoProductPkg/Library/ConfigurationMapLib/ConfigurationMapLib.c` | `EnableACPIFallback=1`、`SmcInvokeConfig=0x20040100` |
-| `mojitoProductPkg/AcpiTables/` | 当前 acpi216 DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
+| `mojitoProductPkg/AcpiTables/` | 当前 acpi216+（acpi217 沿用）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
 | `mojitoProductPkg/Applications/AcpiProbe/` | ACPI 探测应用（DSC/FDF 引用） |
-| `mojitoProductPkg/Applications/ProductCore/` | `MojitoPcie*`、`MojitoGpu*`、`MojitoAdsp*` + `ProductCore.inf`（`gEfiAcpiTableProtocolGuid`/`gQcomScmProtocolGuid`）+ `PianoProductCore.c` 调用；`NativeProbe.c`/`PianoNativeImages.h` 原生模块结果追踪；`woa-ufs-smmu-identity`、`woa-touch-ebs-release`、`woa-usb-ufn-handoff`、`woa-gpu-zap`、`woa-adsp-battery`、`product-bringup` |
+| `mojitoProductPkg/Applications/ProductCore/` | `MojitoPcie*`、`MojitoGpu*`、`MojitoAdsp*`、`MojitoDisplayTiming*` + `ProductCore.inf`（`gEfiAcpiTableProtocolGuid`/`gQcomScmProtocolGuid`）+ `PianoProductCore.c` 调用；`NativeProbe.c`/`PianoNativeImages.h` 原生模块结果追踪；`woa-ufs-smmu-identity`、`woa-touch-ebs-release`、`woa-usb-ufn-handoff`、`woa-gpu-zap`、`woa-adsp-battery`、`woa-display-144`、`product-bringup` |
 | `mojitoProductPkg/mojitoProduct.dsc` + `.fdf` | `PianoProductExitLibNull`、`AcpiTables/AcpiProbe/EbsMarkerDxe` 与 `AcpiTableDxe`/`AcpiPlatformDxe`/`ACPITABLE` |
 | `Mo_Basecore`/Mu 根补丁 | `PcdDebugPropertyMask=0x02`、`CoreGetMemoryMap` 排序、SecureBoot 多 FS、PartitionDxe GPT BIT1 放行 |
 
 完整生成顺序见 [`repro/uefi/README.md`](../repro/uefi/README.md)
 （生成后复制整个 `repro/uefi/mojitoProductPkg/.` overlay，先
-`product-bringup.patch`，再依序 `woa-diagnostics-product` 等 10 个补丁
-（连 `product-bringup` 共 11 个；另加 SunUEFI 根的
+`product-bringup.patch`，再依序 `woa-diagnostics-product` 等产品补丁
+（acpi217 表中共 12 个，含 `woa-display-144.patch`；另加 SunUEFI 根的
 `woa-adsp-ramlog.patch`）；
 `woa-diagnostics-product.patch` 已按干净基线重生成，包含
 `AcpiProbe`/`AcpiTables`/`EbsMarkerDxe` 接线）。
 
 ### 验证状态（避免过度声称）
 
-- 已验证：完整干净生成产品包 + overlay + 9 补丁顺序 `patch -p1`
+- 已验证：完整干净生成产品包 + overlay + 补丁顺序 `patch -p1`
   无 fuzz，`DeviceBuild.py build` 成功（FD 3,145,728 B）；acpi201 实机
   Wi‑Fi 适配器 `Up/Connected`、蓝牙 `Phase=transport`、`Bluetooth Radio`
-  与协议栈枚举；`MojitoPcieDiag` 变量读到 Stage 10/`AcpiInstalled=1`。
+  与协议栈枚举；`MojitoPcieDiag` 变量读到 Stage 10/`AcpiInstalled=1`；
+  acpi217 实机硬件 144.00Hz、Windows 固定 144Hz 重启保持。
 - 历史阶段指纹保留在各自 `stages/` 文档；acpi175 FD 曾逐字节重建复验。
 - 不声称 bit-reproducible：构建绝对路径/时间戳、作者 acpi201 树早于
   branding 提交的字符串差异会影响 FD 哈希；功能行为一致。
 - 未验证：蓝牙键鼠配对、高速波特率、Wi‑Fi 6 GHz/Wi‑Fi 7 速率、音频/
-  USB host、电池拔线放电时长/充满截止/任务栏图标视觉确认；acpi216 补丁
-  顺序在临时树 dry-run 与实际构建树验证，未重跑从零 clean-room 全链路。
+  USB host、电池拔线放电时长/充满截止/任务栏图标视觉确认、多刷新率切换；
+  acpi216/acpi217 补丁顺序在临时树 dry-run 与实际构建树验证，未重跑从零
+  clean-room 全链路。
 
 ## 2026-12-14 晚间进展：winload 越过 EBS 后处理
 

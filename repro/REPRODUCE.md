@@ -25,14 +25,16 @@ _最后同步：2026-12-17。这是本项目的构建/刷写/验证总清单；*
 root（btrfs，当前单分区 `sda17`；2026-12-16 为 WOA 缩至 48 GiB，原
 128G 容量与旧 sda17+sda19 两设备方案为历史，见 §6）、
 Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；Windows 11 Pro 26200
-已离线安装到 UFS 21 号分区，经 acpi208 + 维护 helper 启动到桌面，触摸 HID、
+已离线安装到 UFS 21 号分区，经 acpi217 + 维护 helper 启动到桌面，触摸 HID、
 音量按键、管理员账号、USB 设备模式 PC 直连（`MojitoLink`：SYSTEM shell +
 分块文件读写）、Wi‑Fi（`qcom_smmu`/`qcom_wlan`，主适配器 Connected）、
 蓝牙（`nxbt`，HCI transport + Bluetooth Radio/协议栈）、Adreno 830 GPU
-（acpi208：UEFI PAS/PIL 认证本机原厂 ZAP 后动态安装 `GPU0` SSDT，
-`qcom_gpu` 26.12.4.137，WDDM 3.1，D3D11 硬件 FL 11_0，3840×2560@119Hz）
-与亮度（`mojito_bl` KTZ8869A/B，WMI 可调）可用（音频端点/电池、蓝牙键鼠
-配对与高速波特率等仍待做）。
+（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8 补丁，
+`qcom_gpu` 26.12.4.137，WDDM 3.1，D3D11 硬件 FL 11_0，固定
+3840×2560@144，硬件/Win32/会话枚举均 144）、亮度（`mojito_bl` KTZ8869A/B，
+通过 Windows WMI 亮度接口调节以保持滑块同步）与真实电池/充电状态
+（acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）可用（音频端点/USB host、
+蓝牙键鼠配对与高速波特率、其他刷新率切换/HDR/游戏基准等仍待做）。
 2026-12-07 的 clean-room 进展：
 
 - 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
@@ -637,28 +639,38 @@ EDID 取模式。
 
 ## WOA（Windows/WinPE，独立实验线）
 
-与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-17 上午，**acpi208 +
-WCN7861 Wi‑Fi/蓝牙 + Adreno 830/背光**）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号
-分区，经同一合体 BOOT 固件（seq=208,target=1）启动到 **Windows 11 桌面**；
+与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-17 下午，**acpi217 +
+固定 144Hz + WCN7861 Wi‑Fi/蓝牙 + 真实电池**）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号
+分区，经同一合体 BOOT 固件（seq=217,target=1）启动到 **Windows 11 桌面**；
 **NT36536 多点触控 HID**（acpi182/ufs28）、**音量加/减键**（acpi183 +
 `mojito_keys`）、**离线管理员修复**（`mojito` ∈ Administrators）、
 **USB 设备模式 PC 直连**（acpi187–acpi190，`MojitoLink` 提供 `1209:8752`
 枚举 / SYSTEM shell / 分块文件读写）、**Wi‑Fi**（acpi192–acpi201：UEFI
 PCIe0 十阶段初始化 + 动态 SSDT `WCN0` 四窗口 + DBI MSI target +
-`qcom_smmu`/`qcom_wlan`，主 `Wi‑Fi` 适配器 `Up/Connected`）与**蓝牙**
+`qcom_smmu`/`qcom_wlan`，主 `Wi‑Fi` 适配器 `Up/Connected`）、**蓝牙**
 （acpi191 `BTHU`/`HMRB7861` + acpi201 `nxbt`：`Phase=transport`、
 `PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`，`Bluetooth Radio` 与
 LE/BTHBRB/RFCOMM/PAN 枚举、`bthserv`/`BTAGService`/`BthAvctpSvc` 运行）
-均已实机验证。当前 Windows 仍无音频驱动/端点（音量滑块不随动、系统静音），
-电源键默认不上报；电池/USB host 鼠标等正式驱动待做；蓝牙键鼠配对与高速
-波特率未验证。显示/GPU 与亮度已由 acpi208 打通：UEFI PAS/PIL 认证加载
-本机原厂 `\fw\gen80000_zap.mbn` 后动态安装 `GPU0` SSDT，Windows 绑定
-`qcom_gpu` 26.12.4.137（WDDM 3.1，3840×2560@119Hz，D3D11 硬件 FL 11_0）+
-`mojito_bl`（KTZ8869A/B 双芯，WMI 亮度可调，重启保持）。acpi181 修复了 19/21 号
+与**真实电池/充电状态**（acpi216：UEFI PAS/PIL ADSP + `BAT0`/`MJTB0001` +
+`mojito_batt` 0.3.0.0）均已实机验证。当前 Windows 仍无音频驱动/端点
+（音量滑块不随动、系统静音），电源键默认不上报；USB host 鼠标等正式驱动
+待做；蓝牙键鼠配对与高速波特率、其他刷新率切换/HDR/游戏基准未验证。
+显示/GPU 与亮度由 acpi217 + `qcom_gpu` 144v8 打通：UEFI `MojitoDisplayTiming`
+把 MDSS 切到 3840×2560@144（硬件 144.00Hz），`qcom_gpu` 144v8 补丁
+（26.12.4.137，WDDM 3.1，D3D11 硬件 FL 11_0）使 `Win32_VideoController`
+与活动会话枚举固定 3840×2560@144；`mojito_bl`（KTZ8869A/B 双芯）通过
+Windows WMI 亮度接口调节（30%/75% 实测、重启保持）。acpi181 修复了 19/21 号
 Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致的
 **Android 早期 panic**（GPT BIT1 + `PartitionDxe` 放行；Android
 `sys.boot_completed=1`）。
 
+- **UEFI 144Hz + Windows 固定 144Hz（2026-12-17 下午，acpi217）**：
+  [`repro/uefi/stages/woa-acpi217-display-144.md`](uefi/stages/woa-acpi217-display-144.md)、
+  [`repro/woa/gpu/README.md`](woa/gpu/README.md)、
+  [`repro/woa/gpu/patch_qcom_gpu_144.py`](woa/gpu/patch_qcom_gpu_144.py)
+- **Windows 真实电池 + UEFI ADSP PAS/PIL（2026-12-17 下午，acpi216）**：
+  [`repro/uefi/stages/woa-acpi216-adsp-battery.md`](uefi/stages/woa-acpi216-adsp-battery.md)、
+  [`repro/woa/battery/README.md`](woa/battery/README.md)
 - **Windows Adreno 830 GPU + 显示/背光（2026-12-17 上午，acpi208）**：
   [`repro/uefi/stages/woa-acpi208-gpu-zap.md`](uefi/stages/woa-acpi208-gpu-zap.md)、
   [`repro/uefi/stages/woa-acpi202-gpu-display.md`](uefi/stages/woa-acpi202-gpu-display.md)、
@@ -697,9 +709,12 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
   [`woa-acpi180-touch-ebs-release.md`](uefi/stages/woa-acpi180-touch-ebs-release.md)
 - 早期 acpi160 蓝屏 0x1E 阶段：
   [`repro/uefi/stages/woa-acpi160-bsod.md`](uefi/stages/woa-acpi160-bsod.md)
-- 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`（`AcpiTables/` 当前 acpi201、
+- 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`（`AcpiTables/` 当前 acpi216+、
   `Applications/AcpiProbe/`、`Applications/ProductCore/MojitoPcie*`、
-  `Drivers/EbsMarkerDxe/`）；WOA 补丁：`repro/uefi/patches/woa-*.patch`、
-  `mu-secureboot-multi-fs.patch`；完整干净构建顺序与 2026-12-17 审计结论见
+  `MojitoGpu*`、`MojitoAdspInit*`、`MojitoDisplayTiming*`、
+  `Drivers/EbsMarkerDxe/`）；WOA 补丁：`repro/uefi/patches/woa-*.patch`
+  （含 acpi217 `woa-display-144.patch`）、`mu-secureboot-multi-fs.patch`；
+  Windows `qcom_gpu` 144v8 补丁脚本 `repro/woa/gpu/patch_qcom_gpu_144.py`；
+  完整干净构建顺序与 2026-12-17 审计结论见
   [`repro/uefi/README.md`](uefi/README.md)
 - 过程与调试结论：`docs/WOA-进展.md`

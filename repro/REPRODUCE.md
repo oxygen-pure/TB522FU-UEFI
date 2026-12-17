@@ -25,11 +25,13 @@ _最后同步：2026-12-17。这是本项目的构建/刷写/验证总清单；*
 root（btrfs，当前单分区 `sda17`；2026-12-16 为 WOA 缩至 48 GiB，原
 128G 容量与旧 sda17+sda19 两设备方案为历史，见 §6）、
 Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；Windows 11 Pro 26200
-已离线安装到 UFS 21 号分区，经 acpi201 + 维护 helper 启动到桌面，触摸 HID、
+已离线安装到 UFS 21 号分区，经 acpi202 + 维护 helper 启动到桌面，触摸 HID、
 音量按键、管理员账号、USB 设备模式 PC 直连（`MojitoLink`：SYSTEM shell +
-分块文件读写）、Wi‑Fi（`qcom_smmu`/`qcom_wlan`，主适配器 Connected）与
-蓝牙（`nxbt`，HCI transport + Bluetooth Radio/协议栈）可用（音频端点/GPU/
-亮度/电池、蓝牙键鼠配对与高速波特率等仍待做）。
+分块文件读写）、Wi‑Fi（`qcom_smmu`/`qcom_wlan`，主适配器 Connected）、
+蓝牙（`nxbt`，HCI transport + Bluetooth Radio/协议栈）、Adreno 830 GPU
+（`qcom_gpu` 26.12.4.137，WDDM 3.1，D3D11 硬件 FL 11_0，3840×2560@119Hz）
+与亮度（`mojito_bl` KTZ8869A/B，WMI 可调）可用（音频端点/电池、蓝牙键鼠
+配对与高速波特率等仍待做）。
 2026-12-07 的 clean-room 进展：
 
 - 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
@@ -634,8 +636,8 @@ EDID 取模式。
 
 ## WOA（Windows/WinPE，独立实验线）
 
-与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-17 凌晨，**acpi201 +
-WCN7861 Wi‑Fi/蓝牙**）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号
+与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-17 上午，**acpi202 +
+WCN7861 Wi‑Fi/蓝牙 + Adreno 830/背光**）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号
 分区，经同一合体 BOOT 固件（seq=201,target=1）启动到 **Windows 11 桌面**；
 **NT36536 多点触控 HID**（acpi182/ufs28）、**音量加/减键**（acpi183 +
 `mojito_keys`）、**离线管理员修复**（`mojito` ∈ Administrators）、
@@ -647,12 +649,18 @@ PCIe0 十阶段初始化 + 动态 SSDT `WCN0` 四窗口 + DBI MSI target +
 `PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`，`Bluetooth Radio` 与
 LE/BTHBRB/RFCOMM/PAN 枚举、`bthserv`/`BTAGService`/`BthAvctpSvc` 运行）
 均已实机验证。当前 Windows 仍无音频驱动/端点（音量滑块不随动、系统静音），
-电源键默认不上报；显示仍为 UEFI GOP 基本显示；GPU/亮度/电池/USB host 鼠标
-等正式驱动待做；蓝牙键鼠配对与高速波特率未验证。acpi181 修复了 19/21 号
+电源键默认不上报；电池/USB host 鼠标等正式驱动待做；蓝牙键鼠配对与高速
+波特率未验证。显示/GPU 与亮度已由 acpi202 打通：`qcom_gpu`
+26.12.4.137（WDDM 3.1，3840×2560@119Hz，D3D11 硬件 FL 11_0）+
+`mojito_bl`（KTZ8869A/B 双芯，WMI 亮度可调，重启保持）。acpi181 修复了 19/21 号
 Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致的
 **Android 早期 panic**（GPT BIT1 + `PartitionDxe` 放行；Android
 `sys.boot_completed=1`）。
 
+- **Windows Adreno 830 GPU + 显示/背光（2026-12-17 上午，acpi202）**：
+  [`repro/uefi/stages/woa-acpi202-gpu-display.md`](uefi/stages/woa-acpi202-gpu-display.md)、
+  [`repro/woa/gpu/README.md`](woa/gpu/README.md)、
+  [`repro/woa/backlight/README.md`](woa/backlight/README.md)
 - **Windows WCN7861 Wi‑Fi + 蓝牙（2026-12-17 凌晨，acpi191–acpi201）**：
   [`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`](uefi/stages/woa-acpi191-201-wcn-pcie.md)、
   [`repro/woa/wcn/README.md`](woa/wcn/README.md)

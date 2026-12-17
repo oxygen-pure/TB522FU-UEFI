@@ -1,0 +1,127 @@
+# Mojito 背光驱动（KTZ8869A/B → `\Device\ErhaiBacklight`）
+
+**状态：2026-12-17 上午实机验证。** Windows 11 Pro 26200 ARM64 在
+acpi202 + `qcom_gpu.sys` 下，亮度滑块/WMI 可控制本机双 KTZ8869 背光：
+
+- 驱动服务 `mojito_bl`（System 启动）加载成功，`PrimaryOk=1`、
+  `SecondaryOk=1`、错误计数 0；
+- Windows `WmiMonitorBrightness` 读取 75%，调用 `WmiSetBrightness(30)` 后
+  `Status\Code=702 / Raw=351`，恢复 75% 后 `Code=2567 / Raw=1283`；
+- 重启 Windows 后服务自动加载、GPU 与亮度状态保持（75%）。
+
+> 未验证/边界：未做整机电流/亮度曲线标定，未验证息屏/挂起后的背光恢复；
+> 本驱动仅提供 `qcom_gpu.sys` 亮度接口所需的原始背光控制，不负责面板
+> 初始化/显示时序（面板由 UEFI + `qcom_gpu` 显示路径保持）。
+
+## 1. 硬件与接口
+
+mojito 背光为两颗 Kinetic KTZ8869（不是 Erhai 的双 KTZ8868）：
+
+| 芯片 | Linux I2C 总线 | 引脚（SM8750 TLMM） | 7-bit 地址 |
+|---|---|---|---:|
+| KTZ8869A（主） | `i2c10` @ `0x00888000` | SDA GPIO8 / SCL GPIO9（func qup2_se2） | `0x11` |
+| KTZ8869B（副） | `i2c11` @ `0x0088c000` | SDA GPIO12 / SCL GPIO13（func qup2_se3） | `0x11` |
+
+- 本驱动直接以 TLMM GPIO bit-bang（TLMM 寄存器基址 `0x0F100000`，
+  GPIO `n` CTL 在 `+n*0x1000`、IO 在 `+4`），5 µs 位延时，100 kHz 级；
+  不写 PMIC、不配置 QUP/时钟/电源，不依赖 UEFI I2C 驱动。
+- 上电默认序列来自 mojito stock DTS（`sm8750-lenovo-y900-acm.dts`
+  的 `ktz,init-sequence`，两芯片相同）：
+
+  ```
+  0c 28  0d 1e  0e 1f  09 99  02 d2  15 f5  03 ed  14 aa
+  11 77  08 77  04 0c  05 65  01 01
+  ```
+
+- KTZ8869 亮度为 12-bit（0..4095）：`REG 0x04 = code & 0xF`、
+  `REG 0x05 = (code >> 4) & 0xFF`、`REG 0x01 = code ? 1 : 0`（全局使能）。
+- 设备名/符号链接与 Erhai `erhai_bl.sys` 一致：
+  `\Device\ErhaiBacklight` + `\DosDevices\ErhaiBacklight`，使未修改的
+  `qcom_gpu.sys` 亮度接口（`DXGK_BRIGHTNESS_INTERFACE`）可以直接调用；
+  qcom_gpu 发送的 IOCTL 与 erhai_bl 兼容：
+  - `0x222004`（`IOCTL_ERHAI_BL_SET`）：输入 `ULONG` 百分比 0..100；
+  - `0x222008`（`IOCTL_ERHAI_BL_GET`）：输出 `ULONG` 当前 raw（0..2047）；
+  - `0x22200C`（`IOCTL_ERHAI_BL_SET_RAW`）：输入 `ULONG` raw 0..2047；
+    本驱动线性映射到 KTZ8869 的 0..4095 并同时写主/副两颗芯片。
+  - IOCTL 定义：`CTL_CODE(0x22, 0x801/0x802/0x803, METHOD_BUFFERED, FILE_ANY_ACCESS)`。
+
+## 2. 构建
+
+```bash
+SDK_PKG=/path/to/sdk/pkg \
+CLANG_BIN=/path/to/clang-19/bin \
+CERT=/path/to/mjt.crt KEY=/path/to/mjt.key \
+OSSLSIGNCODE=osslsigncode \
+  bash repro/woa/backlight/src/build.sh /path/to/YARP /tmp/bl_out
+# 产物: /tmp/bl_out/mojito_bl.sys
+```
+
+- 参考构建参数与 `repro/woa/wcn/src/build.sh` 相同：clang-19 +
+  lld-link + WDK Kernel 10.0.26100.0 ARM64；`/entry:DriverEntry`，
+  `ntoskrnl.lib hal.lib bufferoverflowfastfailk.lib`；`osslsigncode`
+  用本地测试证书签名（测试签名模式已开启）。
+- 作者机源码/产物指纹：
+  `mojito_bl.c` `71d537997594743244d5d025ee53019ae6603de53ef9708a8f1c43be8cd33744`；
+  `build.sh` `2921decbb1ac23e2b4bbd824d4f50c01b0b10fe559ea92b91abccf62a4ffeb51`；
+  `mojito_bl.sys` 11,280 B
+  `cf767cef417db13272b64a0592aaf27e306c240f8985dd6a50bbb5c82bf738e7`
+  （重建时间戳/签名时间会改变 `.sys` 哈希，功能一致）。
+
+## 3. 安装（测试签名环境）
+
+无需 INF/catalog；按需求内核服务加载（作者机用 `MojitoLink` 的 SYSTEM
+`exec` 完成）：
+
+```bat
+copy /Y C:\Windows\Temp\mojito_bl.sys C:\Windows\System32\drivers\mojito_bl.sys
+sc create mojito_bl type= kernel start= system ^
+  binPath= C:\Windows\System32\drivers\mojito_bl.sys ^
+  DisplayName= "Mojito KTZ8869 Backlight"
+sc start mojito_bl
+```
+
+- `start= system` 使驱动开机自动加载（先于显示/GPU 使用）；
+  `sc stop mojito_bl` 可停止并卸载（恢复原 GPIO 配置）。
+- 若 `qcom_gpu` 已经运行但未发现新设备，可在启动本驱动后重启 GPU 设备
+  （`pnputil /restart-device "ACPI\HMRG0830\0"`）或重启 Windows。
+- 检查：`sc query mojito_bl` 应为 `RUNNING`；
+  `Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\mojito_bl\Status`
+  应有 `Stage=259`、`PrimaryOk=1`、`SecondaryOk=1`、`PrimaryErrors=0`、
+  `SecondaryErrors=0`、`Code/Raw/LastReg/LastVal`。
+
+## 4. 验证亮度
+
+```powershell
+Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness
+$m = Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods
+Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{ Timeout=0; Brightness=[byte]50 }
+```
+
+作者机实测（75% 默认）：
+
+- `WmiMonitorBrightness.CurrentBrightness=75`；
+- 设 30% → `Status.Code=702`、`Raw=351`；设 75% → `Code=2567`、`Raw=1283`；
+  主/副芯片 ACK 均成功（`PrimaryOk=1`/`SecondaryOk=1`，错误计数 0）；
+- 重启后 `mojito_bl` Running（System），WMI 亮度保持 75%。
+
+## 5. 排错
+
+- **`PrimaryOk=0` / `SecondaryOk=0` 或错误计数增长**：
+  - 确认运行的是 acpi202+ 固件且机型为 mojito（非 Erhai）；
+  - 检查 TLMM 页映射 `0xF100000/0x10000` 是否可访问（Windows 内核应允许）；
+  - GPIO8/9（i2c10）与 GPIO12/13（i2c11）是否被其他驱动占用；
+  - I2C 从机 ACK 失败时检查初始化序列/电源；`LastReg/LastVal` 指示最后访问。
+- **WMI 没有亮度类/方法**：确认 `qcom_gpu` 已加载（见 `repro/woa/gpu/README.md`），
+  且 `mojito_bl` 已启动；必要时重启 `ACPI\HMRG0830\0` 设备或重启 Windows。
+- **亮度不动/屏幕黑**：先用 `WmiSetBrightness` 设 75% 恢复；若仍无反应，
+  `sc stop mojito_bl` 卸载会恢复原 GPIO 配置，不会改 PMIC/显示供电。
+- 本驱动不写 `0x08` 以外的面板供电/DPU 寄存器；屏幕显示问题请看 GPU/UEFI
+  阶段（`repro/uefi/stages/woa-acpi202-gpu-display.md`）。
+
+## 6. 许可与来源
+
+`repro/woa/backlight/src/mojito_bl.c` 为本项目编写的 GPL-2.0 驱动；
+KTZ8869 寄存器/初始化序列与引脚映射来自本机 Linux DTS 与主线
+`drivers/video/backlight/ktz8866.c`；IOCTL 兼容性根据 Erhai 参考驱动
+`erhai_bl.sys` 的接口事实实现（未包含/复制其二进制）。Erhai 参考包
+许可证/来源见 `THIRD_PARTY.md`。

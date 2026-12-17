@@ -1,6 +1,6 @@
 # WOA acpi182：ACPI 触摸节点 + KMDF/VHF HID 驱动 + ufs28 到 Windows 桌面
 > **历史阶段说明（2026-12-17 审计）**：本文件是当时阶段的记录与作者机指纹；
-> 仓库当前 `repro/uefi/` 快照与补丁已更新到 **acpi201**。复现当前固件请用
+> 仓库当前 `repro/uefi/` 快照与补丁已更新到 **acpi202**。复现当前固件请用
 > [`../README.md`](../README.md) 的完整顺序；如需逐字节复现本阶段，请从本仓库
 > git 历史取出当时的 `Dsdt.asl`/源码快照与补丁（例如
 > `git log -- repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`）。

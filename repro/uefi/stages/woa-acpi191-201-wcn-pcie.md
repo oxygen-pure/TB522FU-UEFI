@@ -242,7 +242,7 @@ BootShim + FD + APPv1，APP payload 26,828,864 B / `a67771de…`）。
 
 acpi201 写入 `boot_a` 前备份为作者机
 `private/analysis/before_acpi201_boot_a.img`（即 acpi200 target1）；
-acpi201 设备 `boot_a` 写后回读哈希一致。设备当前 `boot_a` 为 acpi201
+acpi201 设备 `boot_a` 写后回读哈希一致。本阶段结束时设备 `boot_a` 为 acpi201
 target1（seq 请求页见上表；`target=1` 默认进 UEFI/Windows）。
 
 ## 5. 复现：UEFI 产品固件
@@ -467,6 +467,10 @@ target1（seq 请求页见上表；`target=1` 默认进 UEFI/Windows）。
   `0x00→0x80` 生效）与 `FwDir` 中 `brhbtfw20.tlv`。
 
 ## 9. 后续
+
+> **后续进展（2026-12-17 上午）**：acpi202 在本阶段基础上增加 `GPU0`
+> （`HMRG0830`）并打通 Adreno 830 GPU / 显示与 KTZ8869 背光，见
+> [`woa-acpi202-gpu-display.md`](woa-acpi202-gpu-display.md)。
 
 - 蓝牙：调通 3 Mbps 高速波特率切换（当前 115200 workaround）、实测
   键鼠配对/输入；音频（WCD9390 + 6× AW88461 + ADSP）、GPU/显示与亮度、

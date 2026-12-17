@@ -6,12 +6,14 @@
 无法重建。2026-12-07 clean-room 时发现并打包。
 
 > **2026-12-17 下午同步**：`mojitoProductPkg/` 快照与补丁已更新到
-> **acpi216（标准 UEFI PAS/PIL 启动/认证 ADSP + DSDT `BAT0` + Windows
-> `mojito_batt` 真实电池）**；此前快照为 acpi208（GPU ZAP）。acpi216 在
-> acpi208 基础上新增 `MojitoAdspInit.c/.h`、`Dsdt.asl` 的 `BAT0`、
-> `woa-adsp-battery.patch`（产品树）与 `woa-adsp-ramlog.patch`（SunUEFI
-> 根目录，SimpleInit 日志环移出 ADSP carveout）。验证边界见文末
-> “2026-12-17 下午 acpi216 复现更新”。
+> **acpi217（在 acpi216 ADSP/电池基础上，UEFI 144Hz MDSS 时序 +
+> Windows `qcom_gpu` 144v8 固定 3840×2560@144）**；此前快照为 acpi216。
+> acpi217 新增 `MojitoDisplayTiming.c/.h`、`woa-display-144.patch`（产品树
+> 接入与 `MemoryMapLib.c` 的 MDSS 窗口），Windows 侧补丁脚本见
+> [`../woa/gpu/patch_qcom_gpu_144.py`](../woa/gpu/patch_qcom_gpu_144.py)。
+> 验证边界见文末“2026-12-17 下午 acpi217 复现更新”。历史 acpi216 的
+> ADSP PAS/PIL、DSDT `BAT0`、`woa-adsp-battery.patch` 与
+> `woa-adsp-ramlog.patch` 保留。
 
 ## 命名约定（2026-12-11）
 
@@ -38,7 +40,7 @@
 | 文件 | 说明 |
 |---|---|
 | `mojitoProbePkg/` | 25 个作者文件：`DeviceBuild.py`（FD_BASE/FD_SIZE/SecureBoot=0）、`mojitoProbe.dsc/.dec/.fdf`、`mojito.toml`、`piano.toml`、`native-memory-map.json`、`native-modules.json`、`MemoryMapLib`、`ConfigurationMapLib`、`RamLogSerialPortLib`、`Stage0BootManagerLib`（含 `FoundationProbe.c`；`PianoKeys.c/.h` 与 Project-SunUEFI `uefi/core/input/` 逐字节相同，GPL-2.0-only，见 `THIRD_PARTY.md`）、`CapsuleArchNullDxe` |
-| `mojitoProductPkg/` | WOA 产品 overlay 源码快照（不是整包）：`AcpiTables/`（acpi216 DSDT：`UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0`/`BAT0` + `UUPC`/`URS0`/`USB0`/`UFN0`，不含 `GPU0`；FADT/GTDT/MADT/PPTT/AcpiTables.inf）、`Applications/AcpiProbe/`、`Applications/ProductCore/MojitoPcieInit.c/.h` + `MojitoPcie0PhySeq.h` + `MojitoPcieSsdt.asl/.h`、`MojitoGpuInit.c/.h` + `MojitoGpuSsdt.asl/.h`、`MojitoAdspInit.c/.h`（acpi216：ESP `\fw\adsp\` 原厂 ADSP 的 PAS/PIL 加载/认证）、`Drivers/EbsMarkerDxe/`。必须在 `mojito_product_prepare.py` 生成后复制到产品包 |
+| `mojitoProductPkg/` | WOA 产品 overlay 源码快照（不是整包）：`AcpiTables/`（acpi216 DSDT：`UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0`/`BAT0` + `UUPC`/`URS0`/`USB0`/`UFN0`，不含 `GPU0`；FADT/GTDT/MADT/PPTT/AcpiTables.inf）、`Applications/AcpiProbe/`、`Applications/ProductCore/MojitoPcieInit.c/.h` + `MojitoPcie0PhySeq.h` + `MojitoPcieSsdt.asl/.h`、`MojitoGpuInit.c/.h` + `MojitoGpuSsdt.asl/.h`、`MojitoAdspInit.c/.h`（acpi216：ESP `\fw\adsp\` 原厂 ADSP 的 PAS/PIL 加载/认证）、`MojitoDisplayTiming.c/.h`（acpi217：3840×2560@144 DSI/DPU/PLL 时序）、`Drivers/EbsMarkerDxe/`。必须在 `mojito_product_prepare.py` 生成后复制到产品包 |
 | `prepare_simpleinit-ui-hooks.patch` | SunUEFI `tools/prepare_simpleinit.py` 的 1 行修复：写 manifest 时 `ui_hooks` 改用最终状态重算，否则 seal 报 `SimpleInit product UI/reboot hooks changed` |
 | `woa-simpleinit-prepare-boot.patch` | SunUEFI 根目录应用（`git apply`）：运行时协议 rev5 `PrepareBoot`、`PianoBootPolicy.c`/pump lib 包装、`PianoUsbService.h` 诊断标记、`tools/prepare_product_ui.py` 在 SimpleInit `boot/efi.c` 的 `LoadImage` 前调用 `PianoProductPrepareBoot(dp)`、`simpleinit_build_identity.py` 纳入 `efi.c`（acpi187） |
 | `woa-usb-ufn-handoff.patch` | `Mu-Silicium` 根目录 `patch -p1`（在 `mojito_product_prepare.py` 之后）：产品 `PianoUsbController.c` 的 Windows/UEFN 交接（保留 DWC3 状态到 EBS、先 fence 再切 USB0 SMMU identity、诊断标记）与 `PianoUsbHost.c/.h` 的 `PianoUsbHostStartForWindows`（acpi187/190） |
@@ -52,7 +54,7 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 阶段固件与源码快照（acpi216）
+## WOA 阶段固件与源码快照（acpi217）
 
 Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上，**不会**
 改 `mojitoProbePkg` 骨架。当前 `repro/uefi/mojitoProductPkg/` 是产品 overlay
@@ -73,6 +75,11 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
 - `Applications/ProductCore/MojitoAdspInit.c/.h`（acpi216：从 ESP
   `\fw\adsp\` 读取本机原厂 `adsp.mdt`/`adsp_dtb.mdt` + bNN 段，PAS ID 1/0x24
   全量加载并 TZ 认证，写 `MojitoAdspDiag`；`woa-adsp-battery.patch` 接入）；
+- `Applications/ProductCore/MojitoDisplayTiming.c/.h`（acpi217：`MojitoDisplayTimingInit()`
+  重写 DSI0/1、DPU INTF1/2 与 PHY0 PLL0 到 3840×2560@144；`woa-display-144.patch`
+  接入 `ProductCore.inf`/`PianoProductCore.c` 并在 `MemoryMapLib.c` 加
+  `MDSS 0xAE00000/0xA0000` 映射；详见
+  [`stages/woa-acpi217-display-144.md`](stages/woa-acpi217-display-144.md)）；
 - `Drivers/EbsMarkerDxe/`（EBS/SVAM 诊断驱动）。
 
 当前 `patches/` 全量补丁与顺序（均在生成产品包之后应用；`product-bringup`
@@ -88,9 +95,10 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
 | 6 | `woa-pcie-wcn.patch` | 接入 `MojitoPcieInit.c` + `gEfiAcpiTableProtocolGuid`，在 ProductCore 发布 ESP 后调用（acpi192–201） |
 | 7 | `woa-gpu-zap.patch` | 接入 `MojitoGpuInit.c` + `gQcomScmProtocolGuid`、`MojitoGpuInit()` 调用；`NativeProbe.c`/`PianoNativeImages.h` 增加原生模块结果记录与 `ScmDxeCompat` 门控（acpi208） |
 | 8 | `woa-adsp-battery.patch` | 接入 `MojitoAdspInit.c`、`PianoProductCore.c` 调用 ADSP 加载；`PianoDwc3Device.c` 控制台基址 `0xA8200000`；DSDT `BAT0` 由 overlay 快照带入（acpi216） |
-| 9 | `woa-diagnostics-outside.patch` | `PcdDebugPropertyMask=0x02` 关 ASSERT deadloop、DxeCore `GetMemoryMap` 排序 |
-| 10 | `mu-secureboot-multi-fs.patch` | `SecureBootHandlerLib` 支持多个 SimpleFileSystem handle |
-| 11 | `woa-partitiond-bit1-expose.patch` | `PartitionDxe` 放行 GPT BIT1 的 Windows 分区（acpi181；修复 Android SPSS panic） |
+| 9 | `woa-display-144.patch` | 接入 `MojitoDisplayTiming.c`（`ProductCore.inf`/`PianoProductCore.c` 在启动窗口前调用）并在 `MemoryMapLib.c` 映射 MDSS `0xAE00000/0xA0000`（acpi217） |
+| 10 | `woa-diagnostics-outside.patch` | `PcdDebugPropertyMask=0x02` 关 ASSERT deadloop、DxeCore `GetMemoryMap` 排序 |
+| 11 | `mu-secureboot-multi-fs.patch` | `SecureBootHandlerLib` 支持多个 SimpleFileSystem handle |
+| 12 | `woa-partitiond-bit1-expose.patch` | `PartitionDxe` 放行 GPT BIT1 的 Windows 分区（acpi181；修复 Android SPSS panic） |
 
 另外：
 - SunUEFI 根目录补丁（在重建 SimpleInit 之前）：`prepare_simpleinit-ui-hooks.patch`
@@ -104,7 +112,17 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   取代，当前不要应用。
 - 历史阶段文档中出现的旧 `Dsdt.asl` 覆盖步骤仅适用于当时快照；当前统一复制
   整个 `repro/uefi/mojitoProductPkg/.` overlay。各阶段指纹保留为当时作者机记录。
-- 当前 acpi216 指纹：FD（3,145,728 B）
+- 当前 acpi217 指纹：FD（3,145,728 B）
+  `ecd0dc9c363c135699281d14baa2822f7dfe4afc63de9bb35aa9452bed8b9fc6`；
+  合体 BOOT target=1（seq=217）
+  `dd9b3adc98307686d5e3691303eabe88e0155c01d70d4fac3c6ed535de93eabe`；
+  零请求页 `c46d3fae8a49bfa474a5d19931d3be0c48403452b406e455c2f78797b43a56a6`。
+  Windows 驱动侧：`qcom_gpu.sys` 144v8（Erhai 26.12.4.137 原文件 220,808 B
+  `72112edd…`，补丁脚本输出未签 220,808 B `668e787f…`，签名后 220,688 B
+  `f289fbf4…`）；详见
+  [`../woa/gpu/README.md`](../woa/gpu/README.md) 与
+  [`../woa/gpu/patch_qcom_gpu_144.py`](../woa/gpu/patch_qcom_gpu_144.py)。
+- acpi216 历史指纹：FD（3,145,728 B）
   `890f547fa629423f97d0f37ee0ca44bb0b4ab3e4dc40ecc0c9c5c0a02d3a7fca`；
   合体 BOOT target=1（seq=216）
   `a0cf4d894dce522ecf2ab0b33e63bba108656e2a15fb745bc2512970944aa7cc`；
@@ -327,3 +345,30 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
 - **验证边界**：本次未重新执行从零 clone 的完整 clean-room 构建；作者机
   验证树沿用 acpi208 审计后的生成树。ADSP 原厂固件（68 文件）、
   `mojito_batt` 测试证书/私钥、`gen80000_zap.mbn` 均不随仓库分发。
+
+
+## 2026-12-17 下午 acpi217 复现更新
+
+- **同步内容**：
+  1. overlay `repro/uefi/mojitoProductPkg/Applications/ProductCore/` 新增
+     `MojitoDisplayTiming.c/.h`（DSI0/1、DPU INTF1/2、PHY0 PLL0 144Hz 序列）；
+  2. 新增产品树补丁 `woa-display-144.patch`（`ProductCore.inf` /
+     `PianoProductCore.c` 在启动选项窗口之前调用 `MojitoDisplayTimingInit()`，
+     `MemoryMapLib.c` 增加 `MDSS 0xAE00000/0xA0000` 映射），按顺序在
+     `woa-adsp-battery.patch` 之后应用；
+  3. 新增阶段文档 [`stages/woa-acpi217-display-144.md`](stages/woa-acpi217-display-144.md)；
+  4. `repro/woa/gpu/` 新增 [`patch_qcom_gpu_144.py`](../woa/gpu/patch_qcom_gpu_144.py)
+     与 GPU README 第 3 节：对用户自备的原始 Erhai 26.12.4.137
+     `qcom_gpu.sys` 打 15 个指令字 + 模式表项 0=144，签名后就地替换
+     DriverStore 中的 `qcom_gpu.sys`（pending rename，重启两次）；
+  5. fingerprint 更新到 acpi217（FD 3,145,728 B / `ecd0dc9c…`，target1
+     `dd9b3adc…`），历史 acpi216/acpi208 指纹保留。
+- **已验证**：作者机 acpi217 实机：硬件 DSI/PLL/INTF 144.00Hz（2s 288 帧），
+  Windows `Win32_VideoController` Current/Min/MaxRefreshRate=144、活动会话
+  `EnumDisplaySettings` 唯一模式 `3840x2560@144`；正常重启保持；背光正常
+  （直接 IOCTL 设背光后滑块初始位置不同步为已知外观细节，手动滑一下即
+  同步）。`woa-display-144.patch` 在作者机最终树 `patch -R --dry-run -p1`
+  通过。
+- **验证边界**：未重新从零 clone 完整 clean-room；`qcom_gpu` 原厂二进制、
+  测试证书/私钥不生成本仓库；该解法为固定 144 模式，不提供多刷新率切换。
+  亮度滑块初始位置同步尚未做代码修复（属已知细节）。

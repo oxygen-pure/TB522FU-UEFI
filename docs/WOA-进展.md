@@ -9,7 +9,34 @@
 
 **已完成里程碑**
 
-- **acpi216（当前，已验证）：标准 UEFI PAS/PIL 启动 ADSP + Windows 真实电池**：
+- **acpi217（当前，已验证）：UEFI 144Hz 显示时序 + Windows 固定 3840×2560@144**：
+- UEFI 新增 `MojitoDisplayTiming.c/.h`（`woa-display-144.patch` 接入
+  ProductCore，并在 `MemoryMapLib.c` 映射 MDSS `0xAE00000/0xA0000`）：
+  先停 DPU INTF1/2 timing engine，写 DSI0/1 与 INTF1/2 的 144Hz
+  DSC 时序（htotal 4048/2=2024→compressed 616、vtotal 2640），再改
+  PHY0 PLL0 分数 `0x2ab07→0x2b8d5`（VCO 1,024,531,200Hz，状态 `0x51`
+  锁定），硬件实测 INTF1 288 帧/2s = 144.00Hz；Dsi/DPU 详细寄存器表见
+  [`repro/uefi/stages/woa-acpi217-display-144.md`](../repro/uefi/stages/woa-acpi217-display-144.md)；
+- Windows 侧对原厂 Erhai 26.12.4.137 `qcom_gpu.sys` 应用 144v8 补丁
+  （[`repro/woa/gpu/patch_qcom_gpu_144.py`](../repro/woa/gpu/patch_qcom_gpu_144.py)）：
+  刷新率表 `.rdata 0x140031858` 首项 120→144、StartDevice 内部
+  `ctx+0x924` 与 setter 白名单/兜底分支放行 144、像素时钟去掉 10kHz
+  取整（1,456,358,400 / 10,113,600 = 144.0000Hz）；就地替换旧
+  DriverStore 的 `qcom_gpu.sys`（pending rename，重启两次）后：
+  `Win32_VideoController` Current/Min/MaxRefreshRate=144，活动会话
+  `EnumDisplaySettings` 唯一模式 `3840x2560@144 bpp=32`，重启后保持；
+- 亮度同步：不要用 `\Device\ErhaiBacklight` IOCTL 直接写背光（会绕过
+  Windows 亮度缓存，滑块约 25% 而实际约 75%）；改用 WMI
+  `WmiMonitorBrightnessMethods.WmiSetBrightness(0, 75)`（实测
+  `WmiMonitorBrightness.CurrentBrightness=75`、`mojito_bl Status.Code=2567`），
+  或滑一下滑块同步；
+- 指纹：FD `ecd0dc9c363c135699281d14baa2822f7dfe4afc63de9bb35aa9452bed8b9fc6`；
+  合体 target=1 `dd9b3adc98307686d5e3691303eabe88e0155c01d70d4fac3c6ed535de93eabe`
+  （seq=217）/ zero `c46d3fae8a49bfa474a5d19931d3be0c48403452b406e455c2f78797b43a56a6`；
+  `qcom_gpu.sys` 144v8 签名后 220,688 B `f289fbf4…`；详见
+  [`repro/uefi/stages/woa-acpi217-display-144.md`](../repro/uefi/stages/woa-acpi217-display-144.md)
+  与 [`repro/woa/gpu/README.md`](../repro/woa/gpu/README.md)。
+- **acpi216（历史，已验证）：标准 UEFI PAS/PIL 启动 ADSP + Windows 真实电池**：
 - `MojitoAdspInit.c/.h` 从 ESP `\fw\adsp\` 读取本机原厂 Lenovo 076 ADSP
   固件（68 文件：`adsp.mdt` 8,604 B、`adsp_dtb.mdt` 4,044 B、58 个
   `adsp.b*` + 3 个 `adsp_dtb.b*` + 5 个 jsn），先加载 `adsp_dtb.mdt`

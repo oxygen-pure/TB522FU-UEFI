@@ -1,0 +1,41 @@
+diff -ruN a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c	2026-12-17 15:54:42.506940796 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c	2026-12-17 15:54:42.488661762 +0800
+@@ -22,6 +22,7 @@
+ #include "MojitoPcieInit.h"
+ #include "MojitoGpuInit.h"
+ #include "MojitoAdspInit.h"
++#include "MojitoDisplayTiming.h"
+ #include "PianoProductDisplayObserve.h"
+ #include "PianoDisplaySmmuObserve.h"
+ #include "PianoFrameBufferMappingObserve.h"
+@@ -801,6 +802,7 @@
+   Status=PianoLateHandoffInitialize(&mLateHandoff,&Late);if(Status!=EFI_SUCCESS)FailStop(Status);
+   Status=PianoDeviceTreeFixupInstall(BootLogAlive,PianoProductMemoryValidateDtb);if(Status!=EFI_SUCCESS)FailStop(Status);
+   DEBUG((DEBUG_WARN,"PIANO_PRODUCT_LATE_EXIT provider_bound=1 phase=unarmed standard_efi=1\n"));
++  (VOID)MojitoDisplayTimingInit();
+   CONST UINTN StartupKeysMs=1000;
+   (VOID)PianoProductBootLogMessage(L"正在准备启动",L"Esc：启动选项  F12：固件设置",EFI_SUCCESS,FALSE);
+   Status=PianoBootPolicyStartupWindow(StartupKeysMs);
+diff -ruN a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf	2026-12-17 15:54:42.506782718 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf	2026-12-17 15:54:42.486661745 +0800
+@@ -12,6 +12,7 @@
+   MojitoPcieInit.c
+   MojitoGpuInit.c
+   MojitoAdspInit.c
++  MojitoDisplayTiming.c
+   PianoGeniSpiGpi.c
+   PianoProductCore.c
+   PianoBootOptions.c
+diff -ruN a/Platforms/Xiaomi/mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c b/Platforms/Xiaomi/mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c
+--- a/Platforms/Xiaomi/mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c	2026-12-17 15:54:42.506981322 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c	2026-12-17 15:54:42.490661779 +0800
+@@ -43,6 +43,7 @@
+   {"PCIE_0_ECAM_MEM", 0x40000000, 0x04000000, AddDev, 1, 0x400, 11, NS_DEVICE},
+   {"PERIPH_SS", 0x8800000, 0x100000, AddDev, 1, 0x400, 11, NS_DEVICE},
+   {"USB", 0xA600000, 0x200000, AddDev, 1, 0x400, 11, NS_DEVICE},
++  {"MDSS", 0xAE00000, 0xA0000, AddDev, 1, 0x400, 11, NS_DEVICE},
+   {"AOSS", 0xB000000, 0x4000000, AddDev, 1, 0x400, 11, NS_DEVICE},
+   {"TLMM", 0xF000000, 0x1000000, AddDev, 1, 0x400, 11, NS_DEVICE},
+   {"SMMU", 0x15000000, 0x200000, AddDev, 1, 0x400, 11, NS_DEVICE},

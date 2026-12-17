@@ -1,0 +1,253 @@
+# Windows 电池（ADSP pmic_glink + `mojito_batt.sys`）
+
+**状态：2026-12-17 实机验证（acpi216 + `mojito_batt` 0.3.0.0）。** 本机
+`pmih0108` 充电/电量计由 ADSP 固件独占；UEFI 通过标准 Qualcomm PAS/PIL
+认证加载本机原厂 ADSP（`\fw\adsp\`），Windows 侧自写 Battery-class miniport
+经 SMEM GLINK 的 `PMIC_RTR_ADSP_APPS` / battmgr 读取真实电池数据：
+
+- UEFI `MojitoAdspDiag`：`Stage=5`、`Flags=0x1ffe`（DTB + 主 ADSP 全部
+  ELF/INIT/SETUP/SEGMENTS/AUTH 成功，`RawSmcUsed=1`）、所有 `ScmStatus/TzResult/RawA0=0`；
+- Windows：`ACPI\MJTB0001\0` `Status=OK`、`mojito_batt` Running；
+  `Win32_Battery` 与 root\wmi `BatteryStatus` 返回真实数据
+  （`Charging=True`、`PowerOnline=True`、`Voltage≈3713 mV`、
+  `RemainingCapacity≈17.8 Wh`、`EstimatedChargeRemaining=36/37%`）；
+- `GetSystemPowerStatus`: `ACLineStatus=1`、`BatteryFlag=8`（充电中）、
+  `BatteryLifePercent=37`；连续重启后保持，`qcom_gpu` 与 `mojito_bl`
+  同时正常运行。
+
+> 边界：已验证充电态与重启后的遥测/状态；未做拔掉 USB 线后的放电时长、
+> 充电截止行为、任务栏图标逐像素截图验证；电池计/充电策略仍由 ADSP
+> 固件决定，本驱动只提供 Windows 电池类接口与遥测。原厂 ADSP 固件二进制
+> 不随仓库分发，需从自己的设备/固件包提取。
+
+## 1. 硬件与软件栈
+
+- 电量计/充电 IC：`pmih0108`，由 ADSP 的 `pmic_glink` / battmgr 固件管理；
+- Linux 对应链路：`remoteproc_adsp` → `pmic_glink` → `qcom_battmgr`；
+- Windows 对应链路：UEFI PAS/PIL 启动 ADSP → `mojito_batt.sys` 打开
+  SMEM GLINK 通道 `PMIC_RTR_ADSP_APPS`，发送 battmgr property get 请求；
+- ACPI：`Dsdt.asl` 增加 `Device (BAT0)`：
+  `_HID="MJTB0001"`、`_UID=0`、`_CCA=0`、`_S0W=3`、`_STA=0x0F`；
+  INF 绑定 `ACPI\MJTB0001`，Class `Battery`，服务 `mojito_batt`。
+
+## 2. UEFI 侧（`MojitoAdspInit.c`）
+
+源码在 [`../../uefi/mojitoProductPkg/Applications/ProductCore/MojitoAdspInit.c`](../../uefi/mojitoProductPkg/Applications/ProductCore/MojitoAdspInit.c)
+（`MojitoAdspInit.h`），由 `woa-adsp-battery.patch` 接入 `ProductCore.inf`，
+在 `PianoProductCore.c` 的 `MojitoGpuInit()` 之后调用。acpi216 为最终
+生产默认：**始终完整加载 + 认证**，不读取任何 ESP 配置/跳过 marker。
+
+### 2.1 ESP 固件文件（来自本机原厂 modem 分区）
+
+把本机原厂 `/firmware/` 中的 ADSP 文件提取到 ESP 任意 FAT 卷的
+`\fw\adsp\`（作者机从 076 固件包 `modem_a.img` 的 `/image/` 提取）：
+
+- `adsp.mdt`（8,604 B，sha256
+  `0b23e79821f03e438a88eefb2b1a7dfe358f3cea47a08042944503c91b583a35`）；
+- `adsp.b00`..`adsp.b57`、`adsp.b59`（58 个段文件；ELF 中另有 BSS-only
+  段没有对应文件）；
+- `adsp_dtb.mdt`（4,044 B，sha256
+  `7c4b11959d610b5cb98d8a67f56fbc8e99685a15f14ca31ec3ce50cc2117dc19`）
+  与 `adsp_dtb.b00`..`b02`；
+- `adspr.jsn`、`adsps.jsn`、`adspua.jsn`、`adspuo.jsn`、`battmgr.jsn`；
+
+共 68 个文件。仓库不包含这些原厂签名二进制。
+
+### 2.2 PAS/PIL 调用
+
+| 镜像 | PAS ID | carveout 基址/大小 | ELF 布局 | PAS 序列 |
+|---|---:|---|---|---|
+| `adsp_dtb.mdt` | `0x24` | `0x9ED80000 / 0x80000` | 1 个可重定位 PT_LOAD，`MemSize=0x28000`，metadata 4,044 B | `PAS_INIT_IMAGE(0x82)` → `PAS_MEM_SETUP(0x03)` → `PAS_AUTH_AND_RESET(0x01)` |
+| `adsp.mdt` | `1` | `0x9EE00000 / 0x5600000` | 58 个可加载 PT_LOAD（56 个来自文件，2 个 BSS-only），`MemSize=0x5600000`，metadata 8,604 B | 同上 |
+
+- SMC ID：`0x02000201/0x202/0x205`；`a0 = SmcId | 0x40000000`、
+  `a1 = ParamId`、`a2..a5 = 参数`；
+- **正返回重试**：TZ 返回 `a0=1`（`QCOM_SCM_INTERRUPTED`）时把 `a0` 设为
+  返回值重试，并保留 `x6` token（`ARM_SMCCC_QUIRK_QCOM_A6`）。ADSP 镜像
+  约 29 MB，**重试上限必须足够大**（本实现 `100000`；最初 16 次会在 TZ
+  仍返回 `a0=1` 时提前放弃，导致 `PAS_INIT/SETUP/AUTH` 失败）；
+- **metadata 页**：`EfiReservedMemoryType` 分配且不释放，组装
+  `ELF 头/phdr + hash 段` 后 `WriteBackDataCacheRange`，再交给 TZ；
+  TZ 会对 metadata 做 XPU/内存保护，不能回收复用；
+- **基址固定**：TZ 要求主 ADSP 使用原厂 carveout 基址 `0x9EE00000`；
+  把主镜像换到 `0x89E00000` 时 `PAS_MEM_SETUP` 返回 `a0=0xffffffffffffffff,
+  a1=3`；
+- 加载段后对 carveout 做 `WriteBackDataCacheRange`，再 `AUTH_AND_RESET`；
+- `QCOM_SCM_PROTOCOL` 不存在时走直连 SIP SMC（与 GPU 的 ZAP 加载同一后备）。
+
+### 2.3 诊断变量 `MojitoAdspDiag`
+
+GUID `{7A6B2C41-9E1D-4B7A-8C3E-5D2AF164908B}`，312 B；acpi216 成功值：
+
+```
+Magic='MJAD' Version=1 Stage=5 Flags=0x1ffe RawSmcUsed=1 Status=0
+Dtb:  FileBytes=4044  MinAddr=0x9f280000 MaxAddr=0x9f2a8000 MemSize=0x28000
+      MetadataBytes=4044 Segments=1 LoadedFiles=1 Relocatable=1
+      ScmStatus/TzResult/RawA0 全 0 CarveoutBase=0x9ed80000
+Main: FileBytes=8604  MinAddr=0x9ee00000 MaxAddr=0xa4400000 MemSize=0x5600000
+      MetadataBytes=8604 Segments=58 LoadedFiles=56 Relocatable=1
+      ScmStatus/TzResult/RawA0 全 0 CarveoutBase=0x9ee00000
+```
+
+读取命令（需要 `SeSystemEnvironmentPrivilege`）见 acpi208 阶段文档的
+PowerShell 片段，变量名改为 `MojitoAdspDiag`、GUID 用上面的值。
+
+### 2.4 SimpleInit RamLog 与 ADSP carveout 的冲突
+
+`0x9EE00000..0xA4400000` 是 86 MiB ADSP carveout，其中也包含
+`Display_Demura`（`0xA3500000..`）区域。ADSP 认证完成后 TZ 对该 carveout
+开 XPU 保护，SimpleInit 的 `RamOnlySerialPortLib/RamLog.c` 若仍从
+`0xA3500000` 读 Ring 签名会数据中止：
+
+```
+EXC ESR 96000010 ELR D168CC78 FAR A3500000 INS B9400108
+```
+
+修复（`woa-adsp-ramlog.patch`，SunUEFI 根目录）：
+- `uefi/components/product-support/Library/RamOnlySerialPortLib/RamLog.c`
+  的 Ring 基址改为 ProductCore 的日志环 `0xA8200000`；
+- `PianoDwc3Device.c` 的 `PIANO_USB_CONSOLE_BASE` 后备值同步为
+  `0xA8200000`（DSC 构建选项此前已是该值）；
+- `prepare_simpleinit.py` 的 `prepare_defaults()` 增加已打补丁检测，使
+  SimpleInit 可重复构建（重复执行不再报 `Unexpected SimpleInit config
+  initialization`）。
+
+作者机重建指纹：SimpleInit 26,828,800 B /
+`594ca7f160bb097c313cb505edc431c6ba14afbad219172b256eeb61622627f5`；
+APP payload 26,828,864 B /
+`3cfb23b6c08206d10fe96cea9e70be8f4559ffd84191da489f6ababb42528a1f`。
+（干净树绝对路径不同会改变 CLANGDWARF 调试路径，尺寸一致、哈希可不同。）
+
+## 3. Windows 驱动（`mojito_batt.sys`）
+
+源码：[`src/mojito_batt.c`](src/mojito_batt.c)，INF：
+[`src/mojito_batt.inf`](src/mojito_batt.inf)，构建脚本：
+[`src/build.sh`](src/build.sh)。改编自 `nx789j-woa` 的 MIT 许可
+`adsp/nxbatt`，适配 mojito 的 SMEM 分区/通道与电池属性语义。
+
+### 3.1 协议常量
+
+| 项 | 值 |
+|---|---|
+| SMEM PA / size | `0x81D00000 / 0x200000` |
+| TCSR mutex | `0x01F43000`（lock 3，`$TOC` 位于 SMEM 末尾 `-0x1000`） |
+| IPCC | `0x00406000`，发送偏移 `0x0C`，signal `(3<<16)|0`（LPASS=3） |
+| GLINK remote pid | 2（lpass/ADSP） |
+| SMEM items | `478` descriptor、`479` fifo0(tx)、`480` fifo1(rx) |
+| Channel / LCID | `PMIC_RTR_ADSP_APPS` / 1 |
+| battmgr owner | `0x800A` |
+| opcodes | `0x30` BAT_PROP_GET、`0x32` USB_PROP_GET |
+| 电池属性索引 | 0 状态、1 健康、2 在位、3 充电类型、4 容量、5 SOH、7 电压、9 电流、12 温度、15 循环、16 设计容量、17 满容量、20 预计时间、22 功率等 |
+| USB 属性索引 | 0 在线、1 电压、3 电流、4 最大电流、5 输入限流、6 类型 |
+
+GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/OPEN`
+握手 → 每 0.5 s 轮询；每 10 轮（约 5 s）做一次完整属性 sweep 并 `Publish`；
+其余轮次只问 USB online/电压，USB 插拔变化时快速补问电量/状态/电流并发布。
+
+### 3.2 电池类接口与状态映射
+
+- `BATTERY_MINIPORT_INFO_V1_1`（含 `Fdo`）+ WMI 回调
+  （`IoWMIRegistrationControl`、`BatteryClassSystemControl`、`BatteryClassQueryWmiDataBlock`）；
+- 容量/满充使用 `NOMINAL_MV=3870` 做 `uAh→mWh` 换算；`FullChargedCapacity`
+  优先用属性 17，缺失用 16/默认 12.7 Ah；
+- ADSP 拔线后有时仍报 USB online=1，驱动用 USB 电压 `<3.5 V` 强制在线=0；
+  弱充电源（状态=充电但净电流 `< -30 mA`）报“外接但未充电”；
+- 首次注册电池类后做一次短暂“伪拔线→恢复”以触发任务栏重建图标
+  （Explorer 启动后才出现的电池，Windows 只在 AC 线变化时刷新图标）；
+- `BatteryClassStatusNotify` 在首次有效、电源状态变化、容量百分比变化、
+  阈值命中以及注册后 6 个 sweep 内触发；USB 状态变化时调用
+  `BatteryClassUpdateData`；
+- **关键修复（必须保留）**：`BatteryClassIoctl` 对不支持的 IOCTL
+  （`STATUS_NOT_SUPPORTED`，例如 `IOCTL_BATTERY_CHARGING_SOURCE_CHANGE =
+  0x294050`）不会完成 IRP，miniport 若把它转发给下层 ACPI PDO 会使设备栈
+  硬挂起（表现为 `Publish` 返回后整机冻结、无 bugcheck）。驱动必须本地
+  完成 IRP：
+
+  ```c
+  if (x->Class) st = BatteryClassIoctl(x->Class, I);
+  if (st == STATUS_NOT_SUPPORTED) {
+      I->IoStatus.Status = STATUS_NOT_SUPPORTED;
+      I->IoStatus.Information = 0;
+      IoCompleteRequest(I, IO_NO_INCREMENT);
+      return STATUS_NOT_SUPPORTED;
+  }
+  return st;
+  ```
+
+### 3.3 构建、catalog 与安装
+
+```bash
+# 1) 主机构建 + Authenticode 签名（需 WDK 10.0.26100.0 ARM64 库，含 battc.lib/wmilib.lib）
+SDK_PKG=/path/to/sdk/pkg \
+CLANG_BIN=/path/to/clang-19/bin CERT=/path/mjt.crt KEY=/path/mjt.key \
+  bash repro/woa/battery/src/build.sh /path/to/YARP /tmp/batt_out
+# -> mojito_batt.sys（23,576 B，0.3.0.0）、mojito_batt.inf
+
+# 2) Windows 上生成可被 pnputil 接受的 catalog（离线 make_cat.py 布局会被拒：
+#    "hash for INF not present in catalog"）
+#    staging 目录只放 mojito_batt.sys / mojito_batt.inf
+powershell -NoProfile -Command "New-FileCatalog -Path C:\Windows\Temp\batt `
+  -CatalogFilePath C:\Windows\Temp\batt_unsigned.cat -CatalogVersion 2.0"
+# 把 unsigned.cat 取回主机后重签成 mojito_batt.cat：
+UNSIGNED_CAT=/tmp/batt_unsigned.cat ... bash repro/woa/battery/src/build.sh ...
+#    （或直接调用 repro/woa/wcn/src/sign_windows_cat.py）
+
+# 3) 上传 staging 三个文件并用测试签名环境安装
+pnputil /add-driver C:\Windows\Temp\batt\mojito_batt.inf /install
+# 安装/更新后重启 Windows（让 ADSP GLINK 重新握手）
+```
+
+INF `DriverVer = 12/17/2026,0.3.0.0`（作者机最终安装为 `oem11.inf`）；
+catalog 需要用本地测试证书重签，测试证书/私钥不随仓库分发。
+
+## 4. 验证
+
+```powershell
+Get-CimInstance Win32_Battery | Format-List Name,BatteryStatus,EstimatedChargeRemaining,DesignVoltage,Status
+Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus |
+  Format-List RemainingCapacity,Charging,Discharging,PowerOnline,Voltage
+# GetSystemPowerStatus（C# P/Invoke）
+```
+
+acpi216 + 0.3.0.0 作者机实测（删除 ESP `base.txt` 后连续重启 3 次）：
+
+```
+Win32_Battery: Name=Mojito TB522FU Battery Status=2 Charge%=36 DesignV=3713
+BatteryStatus (root\wmi): ACPI\MJTB0001\0_0 RemainingCapacity=17778
+  Charging=True Discharging=False PowerOnline=True Voltage=3713
+GetSystemPowerStatus: AC=1 Flag=8 LifePct=37 SysStatus=0 LifeTime=-1 FullLife=-1
+```
+
+驱动/服务：
+
+```powershell
+sc query mojito_batt     # STATE 4 RUNNING
+```
+
+`MojitoAdspDiag` 为 `Stage=5 / Flags=0x1ffe / Status=0`、`qcom_gpu` 与
+`mojito_bl` 同时 Running；重启后电池节点和遥测保持。
+
+## 5. 排错
+
+- **Windows 无 `ACPI\MJTB0001` / 无电池**：先读 `MojitoAdspDiag`，确认
+  `Stage=5`、`Flags=0x1ffe`、`Status=0`；若不是，检查 ESP `\fw\adsp\` 的
+  68 个文件是否齐全、`adsp.mdt`/`adsp_dtb.mdt` 哈希是否与上表一致；
+  ADSP 未运行则 `mojito_batt` 的 SMEM 握手会超时退出，不会创建电池类。
+- **装/更新驱动后服务 Running 但无电池**：热替换时 ADSP 上仍保留旧 worker
+  打开的 GLINK 通道/FIFO 状态；重启 Windows 后重新握手即可。作者机实测
+  热装 oem10 后当次无电池，重启后正常。
+- **`Publish` 后整机冻结、无 bugcheck**：旧版把
+  `IOCTL_BATTERY_CHARGING_SOURCE_CHANGE (0x294050)` 等不支持的 IOCTL
+  转发给 ACPI PDO 导致死锁/挂起；按 3.2 在 `Ioctl` 本地完成
+  `STATUS_NOT_SUPPORTED`。
+- **`pnputil` 报 “hash for INF not present in catalog”**：不要在 Linux 用
+  `make_cat.py` 生成最终 catalog；在 Windows 用 `New-FileCatalog
+  -CatalogVersion 2.0` 生成未签名 catalog，再用本地证书重签。
+- **`GetSystemPowerStatus` 暂时显示 `Flag=128 / LifePct=255`**：电池类设备
+  注册晚于 Explorer/电源管理初始化时可能缓存旧状态；本驱动注册后做
+  6 个 sweep 的重复 `BatteryClassStatusNotify` + 伪拔插刷新，一般数秒内
+  恢复；若仍不更新，重新插拔一次外部 USB 电源或重启。
+- **ADSP 认证失败/超时**：确认 SMC 重试上限足够大（100000）且保留 x6
+  token；确认主 ADSP 固定使用 `0x9EE00000`（不能换成 `0x89E00000`）。
+- **SimpleInit 红屏 `FAR A3500000`**：ADSP 认证后 carveout 被 XPU 保护，
+  SimpleInit 日志环必须改用 `0xA8200000`（见 2.4）。

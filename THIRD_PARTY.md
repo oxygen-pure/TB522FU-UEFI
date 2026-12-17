@@ -27,10 +27,12 @@ BSD-2-Clause-Patent），这两份文件不复制进本仓库，构建时从 `SU
 |---|---|---|---|
 | `repro/woa/wcn/src/nxbt.c` | `ui/bt/nxbt/nxbt.c` | MIT | 仅 `BtPowerCycle()` 一处：允许 PMIC BT_EN 初始值 `0x00`（mojito 无 `nxkeys` 预拉高）并写 `0x00→0x80` |
 | `repro/woa/wcn/src/nxbt.inf` | `ui/bt/nxbt/nxbt.inf`（适配 mojito 设备描述） | MIT | 设备描述/版本字符串调整；保留 `ACPI\HMRB7861` 与 `MS_BTHX_BTHMINI` 结构 |
+| `repro/woa/battery/src/mojito_batt.c` | `ui/power/nxbatt/nxbatt.c`（另见 `adsp/nxbatt/`） | MIT | 适配 mojito ADSP pmic_glink SMEM/GLINK 常量、属性/容量换算、本地完成不支持的 battery IOCTL、容量变化通知与注册后通知脉冲；INF/build.sh 为本项目编写 |
 
-`repro/woa/wcn/src/build.sh` 及 `nxbt.inf` 的设备描述调整为本项目编写，
-按本仓库 GPL-2.0 分发；本项目不重新许可 nx789j-woa 的代码。nxbt 来源的
-MIT 许可全文如下：
+`repro/woa/wcn/src/build.sh`、`repro/woa/battery/src/build.sh`、
+`nxbt.inf` 的设备描述调整与 `mojito_batt.inf` 为本项目编写，
+按本仓库 GPL-2.0 分发；本项目不重新许可 nx789j-woa 的代码。nxbt/nxbatt
+来源的 MIT 许可全文如下：
 
 ```text
 MIT License

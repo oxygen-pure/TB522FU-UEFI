@@ -1,0 +1,45 @@
+; mojito_batt.inf - TB522FU (mojito) ADSP pmic_glink battery miniport
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Battery
+ClassGuid   = {72631e54-78a4-11d0-bcf7-00aa00b7b32a}
+Provider    = %Mfg%
+DriverVer   = 12/17/2026,0.3.0.0
+CatalogFile = mojito_batt.cat
+PnpLockdown = 1
+
+[Manufacturer]
+%Mfg% = Mjt, NTarm64
+
+[Mjt.NTarm64]
+%Desc% = MJTBatt, ACPI\MJTB0001
+
+[MJTBatt.NTarm64]
+CopyFiles = MJTBatt.Files
+
+[MJTBatt.NTarm64.Services]
+AddService = mojito_batt, 0x00000002, MJTBatt.Service
+
+[MJTBatt.Service]
+DisplayName   = %Desc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\mojito_batt.sys
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+mojito_batt.sys = 1
+
+[DestinationDirs]
+MJTBatt.Files = 13
+
+[MJTBatt.Files]
+mojito_batt.sys
+
+[Strings]
+Mfg  = "Mojito"
+Desc = "Mojito TB522FU Battery (ADSP pmic_glink)"
+Disk = "mojito_batt"

@@ -1,0 +1,889 @@
+/*
+ * mojito_batt.sys - TB522FU (SM8750 mojito) battery over ADSP pmic_glink.
+ *
+ * Adapted from nx789j-woa adsp/nxbatt (MIT, Copyright (c) 2026 nx789j-woa
+ * contributors) for mojito: SMEM GLINK edge lpass (remote pid 2), channel
+ * PMIC_RTR_ADSP_APPS, pmic_glink battmgr property queries (owner 0x800A).
+ * Polling only: RX from the SMEM FIFO, TX doorbell via IPCC (LPASS=3,
+ * signal 0). ADSP firmware is started by MojitoAdspInit in UEFI.
+ */
+#include <ntddk.h>
+#include <wmistr.h>
+#include <wmilib.h>
+#include <batclass.h>
+
+#define NOMINAL_MV      3870    /* 1S-equivalent: gauge reports uAh; 12.7 Ah pack */
+#define DEFAULT_UAH     12700000
+
+#define SMEM_PA         0x81D00000ULL
+#define SMEM_SIZE       0x200000
+#define MUTEX_PA        0x01F43000ULL   /* TCSR mutex block, lock 3 (SMEM) */
+#define IPCC_PA         0x00406000ULL
+#define IPCC_SEND_ID    0x0C
+#define IPCC_ADSP_GLINK ((3u << 16) | 0u)
+#define REMOTE_PID      2
+#define ITEM_DESC       478
+#define ITEM_FIFO0      479
+#define ITEM_FIFO1      480
+#define FIFO0_SIZE      0x4000
+#define CHAN_NAME       "PMIC_RTR_ADSP_APPS"
+#define LCID            1
+#define N_INTENTS       4
+#define INTENT_SIZE     1024
+
+#define G_VERSION       0
+#define G_VERSION_ACK   1
+#define G_OPEN          2
+#define G_CLOSE         3
+#define G_OPEN_ACK      4
+#define G_INTENT        5
+#define G_RX_DONE       6
+#define G_RX_INTENT_REQ 7
+#define G_RX_INTENT_REQ_ACK 8
+#define G_TX_DATA       9
+#define G_CLOSE_ACK     11
+#define G_TX_DATA_CONT  12
+#define G_READ_NOTIF    13
+#define G_RX_DONE_W_REUSE 14
+#define G_SIGNALS       15
+
+#define BM_OWNER        0x800A
+#define BM_REQ          1
+#define BM_BAT_PROP_GET 0x30
+#define BM_USB_PROP_GET 0x32
+
+typedef struct {
+    PDEVICE_OBJECT Self, Lower;
+    PETHREAD Thread;
+    KEVENT Stop;
+    volatile UCHAR *Smem, *Mutex, *Ipcc;
+    volatile ULONG *Desc;              /* [0] tx tail [1] tx head [2] rx tail [3] rx head */
+    volatile UCHAR *TxFifo, *RxFifo;
+    ULONG TxLen, RxLen;
+    ULONG Features, VersionOk, OpenAcked, RemoteOpen, Rcid;
+    ULONG RIntentId[8], RIntentSize[8], RIntentBusy[8], RIntents;
+    ULONG LIntentNext;
+    UCHAR Rx[INTENT_SIZE];
+    ULONG RxGot, RxLenTotal;
+    ULONG Prop[24], PropSeen, Usb[8], UsbSeen;
+    ULONG ReplySeq;
+    /* battery class */
+    PDEVICE_OBJECT Pdo;
+    PVOID Class;
+    WMILIB_CONTEXT Wmi;
+    KSPIN_LOCK Lock;
+    ULONG Valid, Tag;
+    ULONG SProp[24], SUsb[8];
+    ULONG Rounds;
+    ULONG LastPowerState, LastUsbOnline, LastPercent, NotifyPulse;
+    ULONG NotifyActive, NotifyPowerState, NotifyLow, NotifyHigh;
+    ULONG Flip;
+} MJB;
+
+static PDRIVER_OBJECT gDrv;
+static UNICODE_STRING gRegPath;
+static WCHAR gRegBuf[260];
+
+/* uncached copies (device-ish memory: aligned 32-bit accesses only) */
+static ULONG Rd32(volatile UCHAR *p) { return *(volatile ULONG *)p; }
+static void Wr32(volatile UCHAR *p, ULONG v) { *(volatile ULONG *)p = v; }
+
+/* ---------- SMEM ---------- */
+static BOOLEAN SmemLock(MJB *x)
+{
+    ULONG i;
+    for (i = 0; i < 1000; i++) {
+        Wr32(x->Mutex, 1);
+        KeMemoryBarrier();
+        if (Rd32(x->Mutex) == 1) return TRUE;
+        KeStallExecutionProcessor(10);
+    }
+    return FALSE;
+}
+static void SmemUnlock(MJB *x) { KeMemoryBarrier(); Wr32(x->Mutex, 0); }
+
+typedef struct { volatile UCHAR *Hdr; ULONG Size, Cacheline; } PART;
+
+static BOOLEAN SmemPart(MJB *x, PART *P)
+{
+    volatile UCHAR *t = x->Smem + SMEM_SIZE - 0x1000;
+    ULONG n, i;
+    if (Rd32(t) != 0x434F5424 || Rd32(t + 4) != 1) return FALSE;      /* "$TOC" v1 */
+    n = Rd32(t + 8);
+    if (n > 64) return FALSE;
+    for (i = 0; i < n; i++) {
+        volatile UCHAR *e = t + 32 + i * 48;
+        ULONG off = Rd32(e), size = Rd32(e + 4), hosts = Rd32(e + 12);
+        USHORT h0 = (USHORT)(hosts & 0xFFFF), h1 = (USHORT)(hosts >> 16);
+        if (!((h0 == 0 && h1 == REMOTE_PID) || (h0 == REMOTE_PID && h1 == 0))) continue;
+        if (off == 0 || size == 0 || off + size > SMEM_SIZE) return FALSE;
+        P->Hdr = x->Smem + off; P->Size = size; P->Cacheline = Rd32(e + 16);
+        return Rd32(P->Hdr) == 0x54525024;                              /* "$PRT" */
+    }
+    return FALSE;
+}
+
+static volatile UCHAR *SmemGet(PART *P, ULONG Item, ULONG *Size)
+{
+    ULONG fu = Rd32(P->Hdr + 12), fc = Rd32(P->Hdr + 16), off, guard;
+    off = 32;
+    for (guard = 0; off + 16 <= fu && off < P->Size && guard < 512; guard++) {
+        volatile UCHAR *e = P->Hdr + off;
+        ULONG w0 = Rd32(e), sz = Rd32(e + 4), w2 = Rd32(e + 8);
+        ULONG padd = w2 & 0xFFFF, padh = w2 >> 16;
+        if ((w0 & 0xFFFF) != 0xA5A5) return NULL;
+        if ((w0 >> 16) == Item) { *Size = sz - padd; return e + 16 + padh; }
+        off += 16 + padh + sz;
+    }
+    if (P->Cacheline && P->Cacheline <= 4096 && fc <= P->Size && Rd32(P->Hdr + 8) <= P->Size) {
+        ULONG hl = (16 + P->Cacheline - 1) & ~(P->Cacheline - 1);
+        LONG o = (LONG)Rd32(P->Hdr + 8) - (LONG)hl;
+        for (guard = 0; o > (LONG)fc && o >= 32 && guard < 512; guard++) {
+            volatile UCHAR *e = P->Hdr + o;
+            ULONG w0 = Rd32(e), sz = Rd32(e + 4), w2 = Rd32(e + 8);
+            if ((w0 & 0xFFFF) != 0xA5A5) return NULL;
+            if ((w0 >> 16) == Item) { *Size = sz - (w2 & 0xFFFF); return e - sz; }
+            o -= (LONG)(sz + hl);
+        }
+    }
+    return NULL;
+}
+
+static volatile UCHAR *SmemAlloc(MJB *x, PART *P, ULONG Item, ULONG Size, ULONG *Got)
+{
+    volatile UCHAR *p;
+    ULONG fu, fc, need;
+    if (!SmemLock(x)) return NULL;
+    p = SmemGet(P, Item, Got);
+    if (p == NULL) {
+        fu = Rd32(P->Hdr + 12); fc = Rd32(P->Hdr + 16);
+        need = 16 + ((Size + 7) & ~7u);
+        if (fu + need <= fc && fu + need <= P->Size) {
+            volatile UCHAR *e = P->Hdr + fu;
+            ULONG i;
+            Wr32(e, 0xA5A5 | (Item << 16));
+            Wr32(e + 4, (Size + 7) & ~7u);
+            Wr32(e + 8, ((Size + 7) & ~7u) - Size);
+            Wr32(e + 12, 0);
+            for (i = 0; i < ((Size + 7) & ~7u); i += 4) Wr32(e + 16 + i, 0);
+            KeMemoryBarrier();
+            Wr32(P->Hdr + 12, fu + need);
+            p = e + 16; *Got = Size;
+        }
+    }
+    SmemUnlock(x);
+    return p;
+}
+
+/* ---------- GLINK pipes ---------- */
+static ULONG RxAvail(MJB *x)
+{
+    ULONG h, t;
+    if (x->RxFifo == NULL) return 0;
+    h = x->Desc[3]; t = x->Desc[2];
+    if (h >= x->RxLen || t >= x->RxLen) return 0;
+    return h >= t ? h - t : x->RxLen - t + h;
+}
+static void RxPeek(MJB *x, void *Out, ULONG Off, ULONG Len)
+{
+    ULONG t = x->Desc[2] + Off, i;
+    for (i = 0; i < Len; i += 4) {
+        if (t >= x->RxLen) t -= x->RxLen;
+        *(ULONG UNALIGNED *)((UCHAR *)Out + i) = Rd32(x->RxFifo + t);
+        t += 4;
+    }
+}
+static void RxAdvance(MJB *x, ULONG Len)
+{
+    ULONG t = x->Desc[2] + ((Len + 7) & ~7u);
+    if (t >= x->RxLen) t -= x->RxLen;
+    KeMemoryBarrier();
+    x->Desc[2] = t;
+}
+static ULONG TxFree(MJB *x)
+{
+    ULONG h = x->Desc[1], t = x->Desc[0], a;
+    a = (t <= h) ? x->TxLen - h + t : t - h;
+    return a < 16 ? 0 : a - 16;
+}
+static void Kick(MJB *x) { KeMemoryBarrier(); Wr32(x->Ipcc + IPCC_SEND_ID, IPCC_ADSP_GLINK); }
+static BOOLEAN Tx(MJB *x, const void *Hdr, ULONG HLen, const void *Data, ULONG DLen)
+{
+    ULONG total = ((HLen + DLen) + 7) & ~7u, h, i, w;
+    UCHAR buf[INTENT_SIZE + 32];
+    if (total > sizeof(buf) || TxFree(x) < total) return FALSE;
+    RtlZeroMemory(buf, total);
+    RtlCopyMemory(buf, Hdr, HLen);
+    if (DLen) RtlCopyMemory(buf + HLen, Data, DLen);
+    h = x->Desc[1];
+    for (i = 0; i < total; i += 4) {
+        if (h >= x->TxLen) h -= x->TxLen;
+        w = *(ULONG UNALIGNED *)(buf + i);
+        Wr32(x->TxFifo + h, w);
+        h += 4;
+    }
+    if (h >= x->TxLen) h -= x->TxLen;
+    KeMemoryBarrier();
+    x->Desc[1] = h;
+    Kick(x);
+    return TRUE;
+}
+static BOOLEAN TxCmd(MJB *x, USHORT Cmd, USHORT P1, ULONG P2)
+{
+    ULONG m[2];
+    m[0] = Cmd | ((ULONG)P1 << 16); m[1] = P2;
+    return Tx(x, m, 8, NULL, 0);
+}
+static void AdvertiseIntents(MJB *x, ULONG Count)
+{
+    ULONG m[2 + 2 * N_INTENTS], i;
+    if (Count > N_INTENTS) Count = N_INTENTS;
+    m[0] = G_INTENT | ((ULONG)LCID << 16); m[1] = Count;
+    for (i = 0; i < Count; i++) { m[2 + 2 * i] = INTENT_SIZE; m[3 + 2 * i] = ++x->LIntentNext; }
+    Tx(x, m, 8 + 8 * Count, NULL, 0);
+}
+static BOOLEAN SendOpen(MJB *x)
+{
+    ULONG m[2];
+    CHAR name[32] = CHAN_NAME;
+    ULONG nl = (ULONG)strlen(CHAN_NAME) + 1;
+    m[0] = G_OPEN | ((ULONG)LCID << 16); m[1] = nl;
+    return Tx(x, m, 8, name, nl);
+}
+
+static void OnData(MJB *x, const UCHAR *D, ULONG Len)
+{
+    ULONG owner, op, prop, val, res;
+    if (Len < 24) return;
+    owner = *(ULONG UNALIGNED *)D; op = *(ULONG UNALIGNED *)(D + 8);
+    prop = *(ULONG UNALIGNED *)(D + 12); val = *(ULONG UNALIGNED *)(D + 16);
+    res = *(ULONG UNALIGNED *)(D + 20);
+    x->ReplySeq++;
+    if (owner != BM_OWNER) return;
+    if (op == BM_BAT_PROP_GET && prop < 24 && res == 0) { x->Prop[prop] = val; x->PropSeen |= 1u << prop; }
+    else if (op == BM_USB_PROP_GET && prop < 8 && res == 0) { x->Usb[prop] = val; x->UsbSeen |= 1u << prop; }
+}
+
+/* process everything in the RX FIFO; returns FALSE on a protocol error */
+static BOOLEAN Pump(MJB *x)
+{
+    ULONG guard;
+    for (guard = 0; guard < 256; guard++) {
+        ULONG avail = RxAvail(x), m[4], cmd, p1, p2;
+        if (avail < 8) return TRUE;
+        RxPeek(x, m, 0, 8);
+        cmd = m[0] & 0xFFFF; p1 = m[0] >> 16; p2 = m[1];
+        switch (cmd) {
+        case G_VERSION:
+            x->Features &= p2;
+            RxAdvance(x, 8);
+            TxCmd(x, G_VERSION_ACK, 1, x->Features);
+            x->VersionOk = 1;
+            break;
+        case G_VERSION_ACK:
+            RxAdvance(x, 8);
+            if (p1 == 1 && p2 != x->Features) { x->Features &= p2; TxCmd(x, G_VERSION, 1, x->Features); }
+            else if (p1 == 1) x->VersionOk = 1;
+            break;
+        case G_OPEN: {
+            ULONG nl = p2 & 0xFFFF, k;
+            CHAR name[40];
+            if (nl > 32 || avail < 8 + ((nl + 3) & ~3u)) return TRUE;
+            RtlZeroMemory(name, sizeof(name));
+            RxPeek(x, name, 8, (nl + 3) & ~3u);
+            RxAdvance(x, 8 + nl);
+            for (k = 0; k < sizeof(CHAN_NAME); k++) if (name[k] != CHAN_NAME[k]) break;
+            if (k == sizeof(CHAN_NAME)) { x->Rcid = p1; x->RemoteOpen = 1; TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0); AdvertiseIntents(x, N_INTENTS); }
+            else TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0);
+            break; }
+        case G_OPEN_ACK:
+            RxAdvance(x, 8);
+            if (p1 == LCID) x->OpenAcked = 1;
+            break;
+        case G_CLOSE:
+            RxAdvance(x, 8);
+            TxCmd(x, G_CLOSE_ACK, (USHORT)p1, 0);
+            if (p1 == x->Rcid) { x->RemoteOpen = 0; x->OpenAcked = 0; x->RIntents = 0; }
+            break;
+        case G_CLOSE_ACK:
+        case G_SIGNALS:
+        case G_RX_INTENT_REQ_ACK:
+            RxAdvance(x, 8);
+            break;
+        case G_READ_NOTIF:
+            RxAdvance(x, 8);
+            Kick(x);
+            break;
+        case G_INTENT: {
+            ULONG n = p2, k, pair[2];
+            if (n > 32 || avail < 8 + 8 * n) return TRUE;
+            for (k = 0; k < n; k++) {
+                RxPeek(x, pair, 8 + 8 * k, 8);
+                if (p1 == x->Rcid && x->RIntents < 8) {
+                    x->RIntentSize[x->RIntents] = pair[0]; x->RIntentId[x->RIntents] = pair[1];
+                    x->RIntentBusy[x->RIntents] = 0; x->RIntents++;
+                }
+            }
+            RxAdvance(x, 8 + 8 * n);
+            break; }
+        case G_RX_DONE:
+        case G_RX_DONE_W_REUSE: {
+            ULONG k;
+            RxAdvance(x, 8);
+            for (k = 0; k < x->RIntents; k++) if (x->RIntentId[k] == p2) {
+                if (cmd == G_RX_DONE_W_REUSE) x->RIntentBusy[k] = 0;
+                else { x->RIntents--; x->RIntentId[k] = x->RIntentId[x->RIntents]; x->RIntentSize[k] = x->RIntentSize[x->RIntents]; x->RIntentBusy[k] = x->RIntentBusy[x->RIntents]; }
+                break;
+            }
+            break; }
+        case G_RX_INTENT_REQ: {
+            ULONG m2[4];
+            RxAdvance(x, 8);
+            TxCmd(x, G_RX_INTENT_REQ_ACK, LCID, 1);
+            m2[0] = G_INTENT | ((ULONG)LCID << 16); m2[1] = 1; m2[2] = p2 > INTENT_SIZE ? p2 : INTENT_SIZE; m2[3] = ++x->LIntentNext;
+            Tx(x, m2, 16, NULL, 0);
+            break; }
+        case G_TX_DATA:
+        case G_TX_DATA_CONT: {
+            ULONG hd[4], chunk, left;
+            if (avail < 16) return TRUE;
+            RxPeek(x, hd, 0, 16);
+            chunk = hd[2]; left = hd[3];
+            if (chunk > x->RxLen || avail < 16 + chunk) return TRUE;
+            if (cmd == G_TX_DATA) { x->RxGot = 0; x->RxLenTotal = chunk + left; }
+            if (x->RxGot + chunk <= sizeof(x->Rx)) {
+                ULONG cpy = (chunk + 3) & ~3u;
+                UCHAR tmp[INTENT_SIZE + 4];
+                if (cpy <= sizeof(tmp)) { RxPeek(x, tmp, 16, cpy); RtlCopyMemory(x->Rx + x->RxGot, tmp, chunk); }
+                x->RxGot += chunk;
+            }
+            RxAdvance(x, 16 + chunk);
+            if (left == 0) {
+                if (p1 == x->Rcid) OnData(x, x->Rx, x->RxGot);
+                if (x->Features & 1) TxCmd(x, G_RX_DONE_W_REUSE, LCID, p2);
+                else { TxCmd(x, G_RX_DONE, LCID, p2); AdvertiseIntents(x, 1); }
+            }
+            break; }
+        default:
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static BOOLEAN Query(MJB *x, ULONG Op, ULONG Prop)
+{
+    ULONG msg[6], hd[4], k;
+    for (k = 0; k < x->RIntents; k++) if (!x->RIntentBusy[k] && x->RIntentSize[k] >= sizeof(msg)) break;
+    if (k == x->RIntents) return FALSE;
+    msg[0] = BM_OWNER; msg[1] = BM_REQ; msg[2] = Op; msg[3] = 0; msg[4] = Prop; msg[5] = 0;
+    hd[0] = G_TX_DATA | ((ULONG)LCID << 16); hd[1] = x->RIntentId[k]; hd[2] = sizeof(msg); hd[3] = 0;
+    if (!Tx(x, hd, 16, msg, sizeof(msg))) return FALSE;
+    x->RIntentBusy[k] = 1;
+    return TRUE;
+}
+
+static void ClassInit(MJB *x);
+
+static void Publish(MJB *x)
+{
+    if ((x->PropSeen & 0x1095) == 0x1095 && ((x->PropSeen & 0x30000) || x->Rounds > 2)) {
+        KIRQL q;
+        ULONG full, cap, pct, ps = 0, notify = 0, usbChange = 0;
+        if (!(x->PropSeen & 0x10000) && !x->Prop[16]) x->Prop[16] = DEFAULT_UAH;
+        if (!(x->PropSeen & 0x20000) && !x->Prop[17]) x->Prop[17] = x->Prop[16];
+        ULONG st0 = x->Prop[0], usb0 = x->Usb[0];
+        /* ADSP may keep USB online=1 after cable pull; require real VBUS */
+        if ((x->UsbSeen & 2) && x->Usb[1] < 3500000) usb0 = 0;
+        if (!usb0 && st0 == 1) st0 = 2;
+        /* weak USB source: charging status while pack net-discharging */
+        if (st0 == 1 && (x->PropSeen & 0x200) && (LONG)x->Prop[9] < -30000) st0 = 2;
+        /* one fake unplug after class registration refreshes the taskbar icon */
+        if (x->Flip) { x->Flip--; usb0 = 0; st0 = 2; }
+        if (usb0) ps |= BATTERY_POWER_ON_LINE;
+        if (st0 == 1) ps |= BATTERY_CHARGING;
+        else if (!usb0) ps |= BATTERY_DISCHARGING;
+        full = (ULONG)(((ULONGLONG)(x->Prop[17] ? x->Prop[17] : x->Prop[16]) * NOMINAL_MV) / 1000000ULL);
+        cap = (ULONG)(((ULONGLONG)full * (x->Prop[4] > 10000 ? 10000 : x->Prop[4])) / 10000);
+        pct = (x->Prop[4] > 10000 ? 10000U : x->Prop[4]) + 50U;
+        pct /= 100U;
+        KeAcquireSpinLock(&x->Lock, &q);
+        RtlCopyMemory(x->SProp, x->Prop, sizeof(x->SProp));
+        RtlCopyMemory(x->SUsb, x->Usb, sizeof(x->SUsb));
+        x->SProp[0] = st0; x->SUsb[0] = usb0;
+        if (!x->Valid) { x->Valid = 1; x->Tag = 1; notify = 1; }
+        if (ps != x->LastPowerState || pct != x->LastPercent ||
+            (x->NotifyActive && (ps != x->NotifyPowerState || cap < x->NotifyLow || cap > x->NotifyHigh)))
+            notify = 1;
+        if (usb0 != x->LastUsbOnline) usbChange = 1;
+        x->LastPowerState = ps;
+        x->LastUsbOnline = usb0;
+        x->LastPercent = pct;
+        KeReleaseSpinLock(&x->Lock, q);
+        if (!x->Class && x->Valid && x->Prop[2]) {
+            ClassInit(x);
+            notify = 1;
+            if (x->Class) x->NotifyPulse = 6;
+            if (x->Class && x->Usb[0]) x->Flip = 1;
+        }
+        if (x->Class && x->NotifyPulse) { x->NotifyPulse--; notify = 1; }
+        if (notify && x->Class) BatteryClassStatusNotify(x->Class);
+        if (usbChange && x->Class) {
+            BATTERY_MINIPORT_UPDATE_DATA upd;
+            RtlZeroMemory(&upd, sizeof(upd));
+            upd.Version = BATTERY_MINIPORT_UPDATE_DATA_VER_1;
+            upd.NotifyEvent.BatteryChargingState = usb0 ? BatteryAdequatePowerSupply : BatteryNoPowerSupply;
+            (void)BatteryClassUpdateData(x->Class, &upd);
+        }
+    }
+}
+
+static void Snap(MJB *x, ULONG *P, ULONG *U, ULONG *Valid)
+{
+    KIRQL q;
+    KeAcquireSpinLock(&x->Lock, &q);
+    RtlCopyMemory(P, x->SProp, sizeof(x->SProp));
+    RtlCopyMemory(U, x->SUsb, sizeof(x->SUsb));
+    *Valid = x->Valid;
+    KeReleaseSpinLock(&x->Lock, q);
+}
+static ULONG MwhFromUah(ULONG Uah) { return (ULONG)(((ULONGLONG)Uah * NOMINAL_MV) / 1000000ULL); }
+
+static NTSTATUS BQueryTag0(PVOID C, PULONG Tag)
+{
+    MJB *x = (MJB *)C;
+    ULONG P[24], U[8], v;
+    Snap(x, P, U, &v);
+    if (!v || !P[2]) return STATUS_NO_SUCH_DEVICE;
+    *Tag = x->Tag;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS Out(PVOID Buf, ULONG Len, PULONG Ret, const void *Src, ULONG SLen)
+{
+    *Ret = SLen;
+    if (Len < SLen) return STATUS_BUFFER_TOO_SMALL;
+    RtlCopyMemory(Buf, Src, SLen);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS BQueryInfo0(PVOID C, ULONG Tag, BATTERY_QUERY_INFORMATION_LEVEL Level, LONG AtRate, PVOID Buf, ULONG Len, PULONG Ret)
+{
+    MJB *x = (MJB *)C;
+    ULONG P[24], U[8], v;
+    *Ret = 0;
+    Snap(x, P, U, &v);
+    if (!v || Tag != x->Tag) return STATUS_NO_SUCH_DEVICE;
+    switch (Level) {
+    case BatteryInformation: {
+        BATTERY_INFORMATION bi;
+        ULONG full_uah = P[17] ? P[17] : (P[16] ? P[16] : DEFAULT_UAH);
+        RtlZeroMemory(&bi, sizeof(bi));
+        bi.Capabilities = BATTERY_SYSTEM_BATTERY;
+        bi.Technology = 1;
+        RtlCopyMemory(bi.Chemistry, "LiP ", 4);
+        bi.DesignedCapacity = MwhFromUah(full_uah);
+        bi.FullChargedCapacity = MwhFromUah(full_uah);
+        bi.DefaultAlert1 = bi.FullChargedCapacity * 10 / 100;
+        bi.DefaultAlert2 = bi.FullChargedCapacity * 5 / 100;
+        bi.CriticalBias = 0;
+        bi.CycleCount = P[15];
+        return Out(Buf, Len, Ret, &bi, sizeof(bi)); }
+    case BatteryGranularityInformation: {
+        BATTERY_REPORTING_SCALE scale[1];
+        ULONG full_uah = P[17] ? P[17] : (P[16] ? P[16] : DEFAULT_UAH);
+        scale[0].Granularity = 1;
+        scale[0].Capacity = MwhFromUah(full_uah);
+        return Out(Buf, Len, Ret, scale, sizeof(scale)); }
+    case BatteryTemperature: {
+        ULONG t = P[12] / 10 + 2731;
+        return Out(Buf, Len, Ret, &t, sizeof(t)); }
+    case BatteryEstimatedTime: {
+        ULONG t = BATTERY_UNKNOWN_TIME, full = MwhFromUah(P[17] ? P[17] : (P[16] ? P[16] : DEFAULT_UAH));
+        ULONGLONG cap = ((ULONGLONG)full * (P[4] > 10000 ? 10000 : P[4])) / 10000;
+        LONGLONG mw = AtRate ? AtRate : ((LONGLONG)(LONG)P[7] / 1000) * ((LONGLONG)(LONG)P[9] / 1000) / 1000;
+        if (P[0] == 1 || U[0]) mw = 0;
+        else if (mw > 0) mw = -mw;
+        if (mw < -50) t = (ULONG)((cap * 3600ULL) / (ULONGLONG)(-mw));
+        else if (!AtRate && P[0] == 2 && !U[0] && P[20] > 0 && P[20] < 864000) t = P[20];
+        return Out(Buf, Len, Ret, &t, sizeof(t)); }
+    case BatteryDeviceName: {
+        static const WCHAR n[] = L"Mojito TB522FU Battery";
+        return Out(Buf, Len, Ret, n, sizeof(n)); }
+    case BatteryManufactureName: {
+        static const WCHAR n[] = L"Lenovo";
+        return Out(Buf, Len, Ret, n, sizeof(n)); }
+    case BatteryManufactureDate: {
+        BATTERY_MANUFACTURE_DATE md;
+        RtlZeroMemory(&md, sizeof(md));
+        md.Day = 1; md.Month = 1; md.Year = 2026;
+        return Out(Buf, Len, Ret, &md, sizeof(md)); }
+    case BatterySerialNumber: {
+        static const WCHAR n[] = L"MJTB0001-0";
+        return Out(Buf, Len, Ret, n, sizeof(n)); }
+    case BatteryUniqueID: {
+        static const WCHAR n[] = L"Mojito-TB522FU-ADSP";
+        return Out(Buf, Len, Ret, n, sizeof(n)); }
+    default:
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+}
+
+static NTSTATUS BQueryStatus0(PVOID C, ULONG Tag, PBATTERY_STATUS St)
+{
+    MJB *x = (MJB *)C;
+    ULONG P[24], U[8], v, full;
+    LONGLONG mw;
+    Snap(x, P, U, &v);
+    if (!v || Tag != x->Tag) return STATUS_NO_SUCH_DEVICE;
+    RtlZeroMemory(St, sizeof(*St));
+    if (U[0]) St->PowerState |= BATTERY_POWER_ON_LINE;
+    if (P[0] == 1 && !((LONG)P[9] < -30000)) St->PowerState |= BATTERY_CHARGING;
+    else if (!U[0]) St->PowerState |= BATTERY_DISCHARGING;
+    full = MwhFromUah(P[17] ? P[17] : (P[16] ? P[16] : DEFAULT_UAH));
+    St->Capacity = (ULONG)(((ULONGLONG)full * (P[4] > 10000 ? 10000 : P[4])) / 10000);
+    St->Voltage = P[7] / 1000;
+    mw = ((LONGLONG)(LONG)P[7] / 1000) * ((LONGLONG)(LONG)P[9] / 1000) / 1000;
+    if ((St->PowerState & BATTERY_DISCHARGING) && mw > 0) mw = -mw;
+    if ((St->PowerState & BATTERY_CHARGING) && mw < 0) mw = -mw;
+    if (!(St->PowerState & (BATTERY_CHARGING | BATTERY_DISCHARGING))) mw = 0;
+    St->Rate = (LONG)mw;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS BSetNotify0(PVOID C, ULONG Tag, PBATTERY_NOTIFY N)
+{
+    MJB *x = (MJB *)C;
+    KIRQL q;
+    if (!x->Valid || Tag != x->Tag) return STATUS_NO_SUCH_DEVICE;
+    KeAcquireSpinLock(&x->Lock, &q);
+    x->NotifyActive = 1;
+    x->NotifyPowerState = N->PowerState;
+    x->NotifyLow = N->LowCapacity;
+    x->NotifyHigh = N->HighCapacity;
+    KeReleaseSpinLock(&x->Lock, q);
+    return STATUS_SUCCESS;
+}
+static NTSTATUS BDisableNotify0(PVOID C)
+{
+    MJB *x = (MJB *)C;
+    KIRQL q;
+    KeAcquireSpinLock(&x->Lock, &q);
+    x->NotifyActive = 0;
+    KeReleaseSpinLock(&x->Lock, q);
+    return STATUS_SUCCESS;
+}
+
+static BCLASS_QUERY_TAG_CALLBACK BQueryTag;
+static NTSTATUS BQueryTag(PVOID C, PULONG Tag) { return BQueryTag0(C, Tag); }
+static BCLASS_QUERY_INFORMATION_CALLBACK BQueryInfo;
+static NTSTATUS BQueryInfo(PVOID C, ULONG Tag, BATTERY_QUERY_INFORMATION_LEVEL Level, LONG AtRate, PVOID Buf, ULONG Len, PULONG Ret)
+{ return BQueryInfo0(C, Tag, Level, AtRate, Buf, Len, Ret); }
+static BCLASS_QUERY_STATUS_CALLBACK BQueryStatus;
+static NTSTATUS BQueryStatus(PVOID C, ULONG Tag, PBATTERY_STATUS St)
+{ return BQueryStatus0(C, Tag, St); }
+static BCLASS_SET_STATUS_NOTIFY_CALLBACK BSetNotify;
+static NTSTATUS BSetNotify(PVOID C, ULONG Tag, PBATTERY_NOTIFY N) { return BSetNotify0(C, Tag, N); }
+static BCLASS_DISABLE_STATUS_NOTIFY_CALLBACK BDisableNotify;
+static NTSTATUS BDisableNotify(PVOID C) { return BDisableNotify0(C); }
+
+static BCLASS_SET_INFORMATION_CALLBACK BSetInfo;
+static NTSTATUS BSetInfo(PVOID C, ULONG Tag, BATTERY_SET_INFORMATION_LEVEL L, PVOID B)
+{ UNREFERENCED_PARAMETER(C); UNREFERENCED_PARAMETER(Tag); UNREFERENCED_PARAMETER(L); UNREFERENCED_PARAMETER(B); return STATUS_NOT_SUPPORTED; }
+
+static NTSTATUS Wait(MJB *x, ULONG Ms)
+{
+    LARGE_INTEGER T;
+    T.QuadPart = -(LONGLONG)Ms * 10000;
+    return KeWaitForSingleObject(&x->Stop, Executive, KernelMode, FALSE, &T);
+}
+
+static BOOLEAN Ask(MJB *x, ULONG Op, ULONG Prop)
+{
+    ULONG i, before;
+    for (i = 0; i < 100 && !Query(x, Op, Prop); i++) { Pump(x); if (Wait(x, 5) == STATUS_SUCCESS) return FALSE; }
+    before = x->ReplySeq;
+    for (i = 0; i < 200 && x->ReplySeq == before; i++) { Pump(x); if (x->ReplySeq != before) break; if (Wait(x, 1) == STATUS_SUCCESS) return FALSE; }
+    return TRUE;
+}
+
+static void Session(MJB *x)
+{
+    PART P;
+    ULONG got = 0, i, n;
+    if (!SmemPart(x, &P)) return;
+    x->Desc = (volatile ULONG *)SmemAlloc(x, &P, ITEM_DESC, 32, &got);
+    if (x->Desc == NULL || got != 32) return;
+    x->TxFifo = SmemAlloc(x, &P, ITEM_FIFO0, FIFO0_SIZE, &x->TxLen);
+    if (x->TxFifo == NULL) return;
+    x->Features = 1;
+    x->Desc[2] = 0;
+    x->Desc[1] = 0;
+    KeMemoryBarrier();
+    for (i = 0; i < 600 && x->RxFifo == NULL; i++) {
+        if (SmemLock(x)) { x->RxFifo = SmemGet(&P, ITEM_FIFO1, &x->RxLen); SmemUnlock(x); }
+        if (x->RxFifo == NULL && Wait(x, 100) == STATUS_SUCCESS) return;
+    }
+    if (x->RxFifo == NULL) return;
+    TxCmd(x, G_VERSION, 1, x->Features);
+    for (i = 0; i < 500 && !x->VersionOk; i++) { if (!Pump(x)) break; if (Wait(x, 10) == STATUS_SUCCESS) return; }
+    if (!x->VersionOk) { Publish(x); return; }
+    SendOpen(x);
+    for (i = 0; i < 1000 && !(x->OpenAcked && x->RemoteOpen && x->RIntents); i++) { if (!Pump(x)) break; if (Wait(x, 10) == STATUS_SUCCESS) return; }
+    if (!(x->OpenAcked && x->RemoteOpen)) { Publish(x); return; }
+    for (n = 0;; n++) {
+        static const UCHAR Props[] = { 0, 1, 2, 3, 4, 5, 7, 9, 12, 15, 16, 17, 20, 22 };
+        static const UCHAR UProps[] = { 0, 1, 3, 4, 5, 6 };
+        static const UCHAR Quick[] = { 0, 4, 9 };
+        ULONG k, on;
+        if ((n % 10) == 0) {
+            x->Rounds++;
+            for (k = 0; k < sizeof(Props); k++) if (!Ask(x, BM_BAT_PROP_GET, Props[k])) return;
+            for (k = 0; k < sizeof(UProps); k++) if (!Ask(x, BM_USB_PROP_GET, UProps[k])) return;
+            Publish(x);
+        } else {
+            if (!Ask(x, BM_USB_PROP_GET, 0) || !Ask(x, BM_USB_PROP_GET, 1)) return;
+            on = x->Usb[0] && (!(x->UsbSeen & 2) || x->Usb[1] >= 3500000);
+            if (on != x->LastUsbOnline) {
+                for (k = 0; k < sizeof(Quick); k++) if (!Ask(x, BM_BAT_PROP_GET, Quick[k])) return;
+                Publish(x);
+            }
+        }
+        for (i = 0; i < 10; i++) { Pump(x); if (Wait(x, 50) == STATUS_SUCCESS) return; }
+    }
+}
+
+static VOID Worker(PVOID Ctx)
+{
+    MJB *x = (MJB *)Ctx;
+    PHYSICAL_ADDRESS pa;
+    pa.QuadPart = SMEM_PA;  x->Smem = (volatile UCHAR *)MmMapIoSpaceEx(pa, SMEM_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = MUTEX_PA; x->Mutex = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = IPCC_PA;  x->Ipcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
+    if (x->Smem && x->Mutex && x->Ipcc) Session(x);
+    if (x->Smem) MmUnmapIoSpace((PVOID)x->Smem, SMEM_SIZE);
+    if (x->Mutex) MmUnmapIoSpace((PVOID)x->Mutex, 0x1000);
+    if (x->Ipcc) MmUnmapIoSpace((PVOID)x->Ipcc, 0x1000);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+/* ---------- WDM plumbing (ACPI-enumerated FDO) ---------- */
+static WMI_QUERY_REGINFO_CALLBACK BQueryWmiRegInfo;
+static WMI_QUERY_DATABLOCK_CALLBACK BQueryWmiDataBlock;
+static void ClassInit(MJB *x)
+{
+    BATTERY_MINIPORT_INFO_V1_1 mi;
+    NTSTATUS bSt;
+    RtlZeroMemory(&mi, sizeof(mi));
+    mi.MajorVersion = BATTERY_CLASS_MAJOR_VERSION;
+    mi.MinorVersion = BATTERY_CLASS_MINOR_VERSION_1;
+    mi.Context = x;
+    mi.QueryTag = BQueryTag;
+    mi.QueryInformation = BQueryInfo;
+    mi.SetInformation = BSetInfo;
+    mi.QueryStatus = BQueryStatus;
+    mi.SetStatusNotify = BSetNotify;
+    mi.DisableStatusNotify = BDisableNotify;
+    mi.Pdo = x->Pdo;
+    mi.DeviceName = NULL;
+    mi.Fdo = x->Self;
+    PVOID cls = NULL;
+    x->Wmi.GuidCount = 0;
+    x->Wmi.GuidList = NULL;
+    x->Wmi.QueryWmiRegInfo = BQueryWmiRegInfo;
+    x->Wmi.QueryWmiDataBlock = BQueryWmiDataBlock;
+    bSt = BatteryClassInitializeDevice((PBATTERY_MINIPORT_INFO)&mi, &cls);
+    if (NT_SUCCESS(bSt)) {
+        InterlockedExchangePointer(&x->Class, cls);
+        (void)IoWMIRegistrationControl(x->Self, WMIREG_ACTION_REGISTER);
+    }
+}
+
+static NTSTATUS Pass(PDEVICE_OBJECT D, PIRP I)
+{
+    MJB *x = (MJB *)D->DeviceExtension;
+    IoSkipCurrentIrpStackLocation(I);
+    return IoCallDriver(x->Lower, I);
+}
+
+static IO_COMPLETION_ROUTINE OnDone;
+static NTSTATUS OnDone(PDEVICE_OBJECT D, PIRP I, PVOID C) { UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(I); KeSetEvent((PKEVENT)C, 0, FALSE); return STATUS_MORE_PROCESSING_REQUIRED; }
+
+static void StopWorker(MJB *x)
+{
+    if (x->Thread) {
+        KeSetEvent(&x->Stop, 0, FALSE);
+        KeWaitForSingleObject(x->Thread, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(x->Thread);
+        x->Thread = NULL;
+    }
+}
+
+static NTSTATUS BQueryWmiRegInfo(PDEVICE_OBJECT D, PULONG RegFlags, PUNICODE_STRING InstanceName, PUNICODE_STRING *RegistryPath, PUNICODE_STRING MofResourceName, PDEVICE_OBJECT *Pdo)
+{
+    MJB *x = (MJB *)D->DeviceExtension;
+    UNREFERENCED_PARAMETER(InstanceName);
+    UNREFERENCED_PARAMETER(MofResourceName);
+    *RegFlags = WMIREG_FLAG_INSTANCE_PDO;
+    *RegistryPath = &gRegPath;
+    *Pdo = x->Pdo;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS BQueryWmiDataBlock(PDEVICE_OBJECT D, PIRP I, ULONG GuidIndex, ULONG InstanceIndex, ULONG InstanceCount, PULONG InstanceLengthArray, ULONG OutBufferSize, PUCHAR Buffer)
+{
+    MJB *x = (MJB *)D->DeviceExtension;
+    NTSTATUS st = STATUS_WMI_GUID_NOT_FOUND;
+    UNREFERENCED_PARAMETER(InstanceIndex);
+    UNREFERENCED_PARAMETER(InstanceCount);
+    if (x->Class)
+        st = BatteryClassQueryWmiDataBlock(x->Class, D, I, GuidIndex, InstanceLengthArray, OutBufferSize, Buffer);
+    if (st == STATUS_WMI_GUID_NOT_FOUND)
+        return WmiCompleteRequest(D, I, STATUS_WMI_GUID_NOT_FOUND, 0, IO_NO_INCREMENT);
+    return st;
+}
+
+static NTSTATUS SysCtrl(PDEVICE_OBJECT D, PIRP I)
+{
+    MJB *x = (MJB *)D->DeviceExtension;
+    SYSCTL_IRP_DISPOSITION disp = IrpForward;
+    NTSTATUS st;
+    if (x->Class) {
+        st = BatteryClassSystemControl(x->Class, &x->Wmi, D, I, &disp);
+        if (disp != IrpForward) {
+            if (disp == IrpNotWmi) return Pass(D, I);
+            return st;
+        }
+    }
+    return Pass(D, I);
+}
+
+static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
+{
+    MJB *x = (MJB *)D->DeviceExtension;
+    PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(I);
+    NTSTATUS st;
+    switch (s->MinorFunction) {
+    case IRP_MN_START_DEVICE: {
+        KEVENT e;
+        HANDLE h;
+        KeInitializeEvent(&e, NotificationEvent, FALSE);
+        IoCopyCurrentIrpStackLocationToNext(I);
+        IoSetCompletionRoutine(I, OnDone, &e, TRUE, TRUE, TRUE);
+        st = IoCallDriver(x->Lower, I);
+        if (st == STATUS_PENDING) KeWaitForSingleObject(&e, Executive, KernelMode, FALSE, NULL);
+        st = I->IoStatus.Status;
+        if (NT_SUCCESS(st) && x->Thread == NULL) {
+            KeClearEvent(&x->Stop);
+            if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Worker, x))) {
+                ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, (PVOID *)&x->Thread, NULL);
+                ZwClose(h);
+            }
+        }
+        I->IoStatus.Status = st;
+        IoCompleteRequest(I, IO_NO_INCREMENT);
+        return st; }
+    case IRP_MN_REMOVE_DEVICE: {
+        PDEVICE_OBJECT lower = x->Lower;
+        StopWorker(x);
+        if (x->Class) {
+            (void)IoWMIRegistrationControl(D, WMIREG_ACTION_DEREGISTER);
+            BatteryClassUnload(x->Class);
+            x->Class = NULL;
+        }
+        I->IoStatus.Status = STATUS_SUCCESS;
+        IoSkipCurrentIrpStackLocation(I);
+        st = IoCallDriver(lower, I);
+        IoDetachDevice(lower);
+        IoDeleteDevice(D);
+        return st; }
+    case IRP_MN_STOP_DEVICE:
+    case IRP_MN_SURPRISE_REMOVAL:
+        StopWorker(x);
+        I->IoStatus.Status = STATUS_SUCCESS;
+        break;
+    case IRP_MN_QUERY_STOP_DEVICE:
+    case IRP_MN_QUERY_REMOVE_DEVICE:
+    case IRP_MN_CANCEL_STOP_DEVICE:
+    case IRP_MN_CANCEL_REMOVE_DEVICE:
+        I->IoStatus.Status = STATUS_SUCCESS;
+        break;
+    default:
+        break;
+    }
+    return Pass(D, I);
+}
+
+static NTSTATUS Ioctl(PDEVICE_OBJECT D, PIRP I)
+{
+    MJB *x = (MJB *)D->DeviceExtension;
+    NTSTATUS st = STATUS_NOT_SUPPORTED;
+    if (x->Class) st = BatteryClassIoctl(x->Class, I);
+    /* BatteryClassIoctl leaves unsupported IOCTLs (e.g. charging-source
+       change) for the miniport to complete; forwarding them to the ACPI
+       PDO hangs the device stack. Complete them locally. */
+    if (st == STATUS_NOT_SUPPORTED) {
+        I->IoStatus.Status = STATUS_NOT_SUPPORTED;
+        I->IoStatus.Information = 0;
+        IoCompleteRequest(I, IO_NO_INCREMENT);
+        return STATUS_NOT_SUPPORTED;
+    }
+    return st;
+}
+
+static NTSTATUS Power(PDEVICE_OBJECT D, PIRP I)
+{
+    MJB *x = (MJB *)D->DeviceExtension;
+    PoStartNextPowerIrp(I);
+    IoSkipCurrentIrpStackLocation(I);
+    return PoCallDriver(x->Lower, I);
+}
+static NTSTATUS CreateClose(PDEVICE_OBJECT D, PIRP I)
+{
+    UNREFERENCED_PARAMETER(D);
+    I->IoStatus.Status = STATUS_SUCCESS;
+    I->IoStatus.Information = 0;
+    IoCompleteRequest(I, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS AddDevice(PDRIVER_OBJECT Drv, PDEVICE_OBJECT Pdo)
+{
+    PDEVICE_OBJECT d;
+    MJB *x;
+    NTSTATUS st = IoCreateDevice(Drv, sizeof(MJB), NULL, FILE_DEVICE_BATTERY, FILE_DEVICE_SECURE_OPEN, FALSE, &d);
+    if (!NT_SUCCESS(st)) return st;
+    x = (MJB *)d->DeviceExtension;
+    RtlZeroMemory(x, sizeof(*x));
+    x->Self = d;
+    KeInitializeEvent(&x->Stop, NotificationEvent, FALSE);
+    x->Pdo = Pdo;
+    x->LastPercent = 0xFFFFFFFFU;
+    KeInitializeSpinLock(&x->Lock);
+    x->Lower = IoAttachDeviceToDeviceStack(d, Pdo);
+    if (x->Lower == NULL) { IoDeleteDevice(d); return STATUS_NO_SUCH_DEVICE; }
+    d->Flags |= DO_POWER_PAGABLE;
+    d->Flags &= ~DO_DEVICE_INITIALIZING;
+    return STATUS_SUCCESS;
+}
+
+static VOID Unload(PDRIVER_OBJECT Drv) { UNREFERENCED_PARAMETER(Drv); }
+
+NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Reg)
+{
+    ULONG i;
+    gDrv = Drv;
+    gRegPath.Buffer = gRegBuf;
+    gRegPath.MaximumLength = sizeof(gRegBuf);
+    RtlCopyUnicodeString(&gRegPath, Reg);
+    for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++) Drv->MajorFunction[i] = Pass;
+    Drv->MajorFunction[IRP_MJ_PNP] = Pnp;
+    Drv->MajorFunction[IRP_MJ_POWER] = Power;
+    Drv->MajorFunction[IRP_MJ_DEVICE_CONTROL] = Ioctl;
+    Drv->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = SysCtrl;
+    Drv->MajorFunction[IRP_MJ_CREATE] = CreateClose;
+    Drv->MajorFunction[IRP_MJ_CLOSE] = CreateClose;
+    Drv->DriverExtension->AddDevice = AddDevice;
+    Drv->DriverUnload = Unload;
+    return STATUS_SUCCESS;
+}

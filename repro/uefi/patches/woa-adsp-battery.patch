@@ -1,0 +1,44 @@
+diff --git a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf
+@@ -11,6 +11,7 @@
+   PianoTouchNvt.c
+   MojitoPcieInit.c
+   MojitoGpuInit.c
++  MojitoAdspInit.c
+   PianoGeniSpiGpi.c
+   PianoProductCore.c
+   PianoBootOptions.c
+diff --git a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c
+@@ -21,6 +21,7 @@
+ #include "PianoProductBootLog.h"
+ #include "MojitoPcieInit.h"
+ #include "MojitoGpuInit.h"
++#include "MojitoAdspInit.h"
+ #include "PianoProductDisplayObserve.h"
+ #include "PianoDisplaySmmuObserve.h"
+ #include "PianoFrameBufferMappingObserve.h"
+@@ -739,6 +740,9 @@
+   // Authenticate/load the Adreno 830 ZAP shader through PAS/PIL; GPU0 is only
+   // exposed to the OS when AUTH_AND_RESET succeeds (\EFI\Mojito\gpudiag.txt).
+   (VOID)MojitoGpuInit();
++  // Load the stock Lenovo ADSP firmware through PAS/PIL from ESP \fw\adsp\.
++  // ADSP runs the pmic_glink charger/battery service for the Windows driver.
++  (VOID)MojitoAdspInit();
+   mBootLogStage="UFS";
+   Status=PianoNvFileStart();
+   DEBUG((DEBUG_WARN,"PIANO_NV_FILE_BACKEND status=%r\n",Status));
+diff --git a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoDwc3Device.c b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoDwc3Device.c
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoDwc3Device.c
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoDwc3Device.c
+@@ -137,7 +137,7 @@
+ #define USB_DIAG_PAGE_BYTES 512U
+ #define USB_DIAG_PAGE_HEADER 24U
+ #ifndef PIANO_USB_CONSOLE_BASE
+-#define PIANO_USB_CONSOLE_BASE 0xA3500000U
++#define PIANO_USB_CONSOLE_BASE 0xA8200000U
+ #endif
+ STATIC UINT8 *mLogSnapshot;
+ STATIC UINT32 mLogBytes,mLogCrc,mLogGeneration;

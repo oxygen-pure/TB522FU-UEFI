@@ -309,9 +309,10 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
   3. `tools/mojito_product_prepare.py` 改为输出 `PianoProductExitLibNull` 与
      与最终树一致的 `UFS_HCI`/`PCIE_0_WRAPPER`/`PCIE_0_ECAM_MEM` 行（旧版
      输出 `PianoProductExitLib` 与重复 USB PHY 行，和 acpi201 作者树不一致）。
-- **已验证**：在干净生成的产品树上复制本目录 overlay 并依序应用上表 10 个
-  补丁（另加 SunUEFI 与 SimpleInit 侧补丁）后，`patch -p1` 全部无 fuzz，
-  `DeviceBuild.py build` 成功，FD 3,145,728 B。
+- **已验证**：在干净生成的产品树上复制本目录 overlay 并依序应用补丁
+  （acpi201 当时为上表前 10 个；当前 acpi217 表为 12 个，新增
+  `woa-display-144.patch`；另加 SunUEFI 与 SimpleInit 侧补丁）后，
+  `patch -p1` 全部无 fuzz，`DeviceBuild.py build` 成功，FD 3,145,728 B。
 - **验证边界**：作者机 acpi201 产品树早于 2026-12-11 的 `mojito` 品牌
   字符串提交（`PianoFastboot.c`/`PianoUsbControl.c` 仍是旧的 `piano-sunuefi`
   字符串），且含构建路径/时间；因此干净重建的 FD 哈希与作者

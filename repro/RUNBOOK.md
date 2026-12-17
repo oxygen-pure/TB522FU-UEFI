@@ -29,10 +29,14 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   管理员修复为 acpi187–acpi190（`repro/uefi/stages/woa-acpi187-190-usb-link.md`、
   `repro/woa/link/README.md`），WCN7861 Wi‑Fi/蓝牙为 acpi201
   （`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`、`repro/woa/wcn/README.md`），
-  **当前固件为 acpi208（UEFI PAS/PIL ZAP + 动态 GPU0 SSDT + Adreno 830 GPU /
-  KTZ8869 背光）**（`repro/uefi/stages/woa-acpi208-gpu-zap.md`、
-  `repro/uefi/stages/woa-acpi202-gpu-display.md`、`repro/woa/gpu/README.md`、
-  `repro/woa/backlight/README.md`）。
+  ADSP PAS/PIL + Windows 真实电池为 acpi216
+  （`repro/uefi/stages/woa-acpi216-adsp-battery.md`、`repro/woa/battery/README.md`），
+  **当前固件为 acpi217（在 acpi216 基础上加 UEFI 144Hz 时序；
+  `qcom_gpu.sys` 144v8 补丁使 Windows 固定 3840×2560@144）**
+  （`repro/uefi/stages/woa-acpi217-display-144.md`、
+  `repro/woa/gpu/README.md`、`repro/woa/gpu/patch_qcom_gpu_144.py`；
+  早期 GPU/背光见 `repro/uefi/stages/woa-acpi208-gpu-zap.md`、
+  `repro/uefi/stages/woa-acpi202-gpu-display.md`、`repro/woa/backlight/README.md`）。
 - boot_a 在 UFS boot LUN（EDL LUN4 / Linux `/dev/sde12`）；已有 stock
   `boot_a` 备份（基线 `5cc96eae…`）；9008 EDL 救砖通道可用。
 - bootloader 已解锁；私有数据（WiFi 密码、蓝牙地址、序列号）不进仓。

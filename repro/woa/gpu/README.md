@@ -1,14 +1,18 @@
-# Windows Adreno 830 GPU（acpi208 + qcom_gpu.sys）
+# Windows Adreno 830 GPU（acpi208/acpi217 + qcom_gpu.sys）
 
-**状态：2026-12-17 上午实机验证。** acpi208 固件在 UEFI 侧按标准 PAS/PIL
+**状态：2026-12-17 实机验证。** acpi217 固件 + 下方 144v8 `qcom_gpu.sys`
+补丁已把 Windows 固定到 **3840×2560@144**（`Win32_VideoController`
+Current/Min/MaxRefreshRate=144，用户会话 `EnumDisplaySettings` 唯一模式
+`3840x2560@144`，硬件 DSI/PLL/INTF 144.00 Hz）；未打补丁的原始驱动基线为
+119/120 Hz。acpi208 固件在 UEFI 侧按标准 PAS/PIL
 流程认证加载本机原厂 `gen80000_zap.mbn`，成功后才动态安装 `GPU0`
 （`_HID="HMRG0830"`）SSDT；Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包
 `qcom_gpu.sys`（26.12.4.137）为显示/3D KMD：
 
 - `ACPI\HMRG0830\0` Class=Display、Status=OK、Problem=None；
-- `qcom_gpu` 服务 Running；`Win32_VideoController` 报告
+- `qcom_gpu` 服务 Running；未打 144v8 补丁时 `Win32_VideoController` 报告
   `Qualcomm Adreno 830 / 26.12.4.137 / Status OK /
-  3840x2560 @ 119 Hz`；
+  3840x2560 @ 119 Hz`，打补丁后为 144；
 - `dxdiag`：WDDM 3.1、DDI 11、Feature Levels `11_0,10_1,10_0,9_3,9_2,9_1`、
   Display Memory 7586 MB / Dedicated 64 MB；
 - PowerShell 调用 `D3D11CreateDevice(DriverType=HARDWARE)` 返回
@@ -17,10 +21,10 @@
   PAS/PIL：必须把**本机原厂** `gen80000_zap.mbn` 放到 ESP 的
   `\fw\gen80000_zap.mbn`，`GPU0` 只在 `AUTH_AND_RESET` 成功后出现。
 
-> 未验证/边界：未运行游戏/3DMark 性能基准，未专项测 144 Hz、HDR/WCG、
-> 视频硬解（Iris）与续航/温度；本目录不包含 `qcom_gpu.sys`、D3D/Vulkan
-> UMD 或 GPU 固件二进制（来自 Erhai/OnePlus Pad 2 Pro WOA 参考包，需
-> 自行取得合法副本）。
+> 未验证/边界：未运行游戏/3DMark 性能基准，144 是固定模式（未做 30/60/
+> 90/120/144 可切换模式列表），未专项复测 HDR/WCG、视频硬解（Iris）与
+> 续航/温度；本目录不包含 `qcom_gpu.sys`、D3D/Vulkan UMD 或 GPU 固件
+> 二进制（来自 Erhai/OnePlus Pad 2 Pro WOA 参考包，需自行取得合法副本）。
 
 ## 1. 前置：acpi208 固件 + 本机原厂 ZAP
 
@@ -96,7 +100,86 @@ sha256 `04d94d67a39e55bc5bbed82e2ca61cd8422fd57b6aed69d34f4e2b32a442b9a2`
 4. 亮度需要 `repro/woa/backlight/` 的 `mojito_bl.sys`（`\Device\ErhaiBacklight`），
    见其 README；把服务设为 `start= system` 可开机自动加载。
 
-## 3. 验证
+## 3. 固定 144 Hz（acpi217 + qcom_gpu 144v8）
+
+### 3.1 原理
+
+- `qcom_gpu.sys` 不写 DSI/DPU 时序；Windows 继承 UEFI（acpi217）留下的
+  144 Hz 寄存器状态。但驱动自身有三处固定/取整 120 的逻辑，必须一起改：
+  1. `DxgkDdiDescribeAllocation` / 模式枚举用 `ctx+0x924`（StartDevice
+     初始化为 120）计算像素时钟；
+  2. `0x140031858` 的 `.rdata` 刷新率表 `{120,90,72,60}`，在 mojito 上
+     `0x140012434` 返回 false 只暴露表项 0（首选模式），所以表项 0 必须
+     是 144；
+  3. 刷新率 setter `0x140011dbc` 白名单只允许 60/72/90/120，且显示状态
+     未就绪时的兜底分支仅对 120 返回成功；**必须把该兜底分支的
+     `csel w24,wzr,w8,eq` 改为 `mov w24,wzr`**，否则表项 0 改成 144 后
+     Windows 会在开机提交模式时失败并卡在 Lenovo 徽标转圈。
+- 像素时钟按 10kHz 取整时 144Hz 实际为 143.999Hz（Win32 报 143）；同时
+  NOP 掉两处 `/10000*10000` 取整后，像素时钟为精确
+  `1,456,358,400 / 10,113,600 = 144.0000 Hz`，Win32/会话均报 144。
+- 补丁脚本 [`patch_qcom_gpu_144.py`](patch_qcom_gpu_144.py) 只含偏移与
+  指令字，不含任何厂商二进制；对作者机 Erhai 26.12.4.137 原始
+  `qcom_gpu.sys`（220,808 B，sha256
+  `72112edd644c54b598708288a9593ac6775c8dbe1e71bf83c292569aa20f4892`）
+  输出 220,808 B 未签名文件，sha256
+  `668e787f71f7af3376d2679d086a97f230bb1f5ac366ce60c8084b193ad2495d`；
+  作者机签名后 220,688 B，sha256
+  `f289fbf417156072bee1a703c064864cc548d42ad9d0ee3e3a420a5bd4442514`。
+
+```bash
+python3 repro/woa/gpu/patch_qcom_gpu_144.py qcom_gpu.sys -o qcom_gpu_144_unsigned.sys
+# 用你自己的测试证书签名（作者机用 osslsigncode sign -certs ... -key ... -h sha256）
+```
+
+### 3.2 安装（就地替换原有 DriverStore 文件）
+
+`pnputil /add-driver` 新建包在作者机报 `CM_PROB_FAILED_ADD /
+0xC0000182`（即使未改 sys 只 bump 版本），所以沿用已验证的**就地替换**：
+把签好名的 `qcom_gpu_144.sys` 上传到
+`C:\Windows\Temp\qcom_gpu144.sys`，写入注册表
+`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\PendingFileRenameOperations`
+（REG_MULTI_SZ，两行**完整路径**，不要用 PowerShell 拼接路径）：
+
+```
+\??\C:\Windows\Temp\qcom_gpu144.sys
+!\??\C:\Windows\System32\DriverStore\FileRepository\qcom_gpu.inf_arm64_908dc0619f860d86\qcom_gpu.sys
+```
+
+刷新 `SYSTEM` hive 后**正常重启两次**：第一次开机由 Session Manager 完成
+文件替换（此时加载的仍是旧镜像），第二次开机才加载新 `qcom_gpu.sys`
+（`oem8.inf` 版本号仍显示 26.12.4.137）。第一次重启用
+`PendingFileRenameOperations` 写入后必须确认替换前该值不存在，且路径是
+字面量完整路径。
+
+### 3.3 验证与注意
+
+- 在活动会话（session 1）里跑 `EnumDisplaySettings`（SYSTEM token+
+  `SetTokenInformation(TokenSessionId=1)` 启动的 PowerShell）；session 0
+  只会看到 1024×768 默认显示。期望唯一模式
+  `3840x2560@144 bpp=32`、当前模式 144。`Win32_VideoController` 在
+  session 0 也应报 `CurrentRefreshRate=144`。
+- `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Configuration\BOE...`
+  可能仍保留旧的 1213630000/10113600（120）值，即使会话/硬件已是 144；
+  不要拿它当验证依据，也不要直接改注册表强行改模式（会话会覆盖）。
+- 亮度细节：不要用 `\Device\ErhaiBacklight` IOCTL `0x222004` 直接设置
+  背光来“调亮”——它会绕过 `qcom_gpu`/Windows 的亮度缓存，导致滑块位置
+  与实际亮度不同步（作者机看到滑块约 25% 而实际约 75%）。应通过 Windows
+  亮度接口设置（已实测）：
+  ```powershell
+  $m=Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods
+  Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{Timeout=0; Brightness=75}
+  Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness  # CurrentBrightness=75
+  ```
+  `mojito_bl` 的 `Status\Code` 会同步变化（75 → 2567）；如果已经用原始
+  IOCTL 设过背光，调用一次上面的 `WmiSetBrightness` 即可让滑块与硬件同步。
+- 回退：把原始 220,808 B `qcom_gpu.sys`（sha256 `72112edd…`）按同样
+  pending-rename 流程换回，重启两次；驱动测试不要改 UEFI/BOOT 分区。
+- 若想尝试多刷新率模式列表：不要在未验证时 NOP `0x140012434` 的三处
+  分支（作者机实测会让 Windows 枚举到 0 个模式）；固定 144 只需把表项 0
+  设为 144 并保留 120/90/72 其余项不参与当前单模式枚举。
+
+## 4. 验证
 
 ```powershell
 Get-PnpDevice | Where-Object { $_.InstanceId -match 'HMRG0830' } |
@@ -113,7 +196,7 @@ D3D11 硬件设备自检（PowerShell P/Invoke `d3d11.dll` 的
 telemetry 写入 `HKLM\SYSTEM\CurrentControlSet\Services\qcom_gpu`
 （`ErhaiDpuDiag`/`ErhaiDpuRuntime`/`ErhaiGpuPerfStats`/`ErhaiGpuIrqDiag`）。
 
-## 4. 排错
+## 5. 排错
 
 - `CM_PROB_FAILED_INSTALL`（Problem 28）或 Windows 无 `ACPI\HMRG0830\0`：
   先确认 acpi208+ 固件下 UEFI 变量 `MojitoGpuDiag` 为 `Stage=10`、

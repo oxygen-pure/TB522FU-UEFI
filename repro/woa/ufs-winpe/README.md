@@ -5,7 +5,7 @@ Windows 11 桌面，HID 多点触控、音量按键、USB 设备模式 PC 直连
 管理员修复、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）与蓝牙（`nxbt`）可用**
 （2026-12-17 凌晨，当前 **acpi201 + 维护型 helper**；ufs28 + acpi182 完成
 桌面/触屏，acpi183 完成按键，acpi187–190 USB 直连，acpi191–201 打通
-WCN7861 Wi‑Fi/蓝牙，acpi202 打通 Adreno 830 GPU 与 KTZ8869 背光）。WinPE 下
+WCN7861 Wi‑Fi/蓝牙，acpi208 完成 UEFI PAS/PIL ZAP 收口并动态暴露 GPU0 + Adreno 830 GPU 与 KTZ8869 背光）。WinPE 下
 `mojito_ufs`（Storport miniport，ufs19 驱动不变）使
 `\\.\PhysicalDrive0` 在线可读写；**ufs28** helper 在 ufs27 流程上预注入
 KMDF/VHF 触摸驱动（`mojito_touch`，`ACPI\MJT3653`）、证书、修正的
@@ -431,8 +431,9 @@ hash 为当时刷入 `sunuefi_esp` 的镜像值。当前驱动源码快照对应
    蓝牙（acpi191/201 `nxbt`）已打通，见
    [`repro/woa/wcn/README.md`](../wcn/README.md)；蓝牙键鼠配对与高速波特率
    待验证。
-5. ~~显示/GPU + 亮度/背光~~：已完成（acpi202 + `qcom_gpu` + `mojito_bl`，
-   见 [`repro/uefi/stages/woa-acpi202-gpu-display.md`](../../uefi/stages/woa-acpi202-gpu-display.md)）。
+5. ~~显示/GPU + 亮度/背光~~：已完成（acpi208 + `qcom_gpu` + `mojito_bl`，
+   见 [`repro/uefi/stages/woa-acpi208-gpu-zap.md`](../../uefi/stages/woa-acpi208-gpu-zap.md)、
+   [`woa-acpi202-gpu-display.md`](../../uefi/stages/woa-acpi202-gpu-display.md)）。
 6. 正式 Windows 驱动：音频（WCD9390 + 6× AW88461 + ADSP，有端点后音量
    滑块才会动）、电池/充电、传感器/相机；USB host 鼠标（用户暂不需要，
    后续接扩展坞时再做）。

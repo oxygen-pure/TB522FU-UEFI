@@ -1,5 +1,13 @@
 # WOA acpi202：Adreno 830 GPU 与 KTZ8869 背光/显示打通
 
+> **历史阶段说明（2026-12-17 ZAP 收口审计）**：本文件记录 acpi202（DSDT 静态
+> `GPU0`，无 UEFI ZAP 预加载）的作者机里程碑与指纹；仓库当前 `repro/uefi/`
+> 快照、补丁与指纹已更新到 **acpi208（UEFI PAS/PIL ZAP + 动态 GPU0 SSDT）**，
+> 见 [`woa-acpi208-gpu-zap.md`](woa-acpi208-gpu-zap.md)。复现当前固件请用
+> [`../README.md`](../README.md) 的完整顺序；如需逐字节复现本阶段，请从本仓库
+> git 历史（commit `9464a55`）取出当时的 `Dsdt.asl` 与补丁。
+
+
 **状态：2026-12-17 上午实机验证。** 在 acpi201 基础上，acpi202 只在 DSDT
 增加 `GPU0` 节点（`_HID="HMRG0830"`），Windows 11 Pro 26200 ARM64 即可
 加载 Erhai 参考包 `qcom_gpu.sys`（26.12.4.137）：

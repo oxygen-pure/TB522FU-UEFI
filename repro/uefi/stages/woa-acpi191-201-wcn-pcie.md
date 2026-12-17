@@ -468,9 +468,10 @@ target1（seq 请求页见上表；`target=1` 默认进 UEFI/Windows）。
 
 ## 9. 后续
 
-> **后续进展（2026-12-17 上午）**：acpi202 在本阶段基础上增加 `GPU0`
-> （`HMRG0830`）并打通 Adreno 830 GPU / 显示与 KTZ8869 背光，见
-> [`woa-acpi202-gpu-display.md`](woa-acpi202-gpu-display.md)。
+> **后续进展（2026-12-17 上午）**：acpi202 增加静态 `GPU0` 并打通
+> Adreno 830 GPU / 显示与 KTZ8869 背光（[`woa-acpi202-gpu-display.md`](woa-acpi202-gpu-display.md)）；
+> acpi208 进一步完成 UEFI 标准 PAS/PIL ZAP 认证加载 + 动态 `GPU0` SSDT
+> （[`woa-acpi208-gpu-zap.md`](woa-acpi208-gpu-zap.md)）。
 
 - 蓝牙：调通 3 Mbps 高速波特率切换（当前 115200 workaround）、实测
   键鼠配对/输入；音频（WCD9390 + 6× AW88461 + ADSP）、GPU/显示与亮度、

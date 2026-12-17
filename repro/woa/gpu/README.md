@@ -1,7 +1,8 @@
-# Windows Adreno 830 GPU（acpi202 + qcom_gpu.sys）
+# Windows Adreno 830 GPU（acpi208 + qcom_gpu.sys）
 
-**状态：2026-12-17 上午实机验证。** acpi202 固件在 DSDT 增加 `GPU0`
-（`_HID="HMRG0830"`）后，Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包
+**状态：2026-12-17 上午实机验证。** acpi208 固件在 UEFI 侧按标准 PAS/PIL
+流程认证加载本机原厂 `gen80000_zap.mbn`，成功后才动态安装 `GPU0`
+（`_HID="HMRG0830"`）SSDT；Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包
 `qcom_gpu.sys`（26.12.4.137）为显示/3D KMD：
 
 - `ACPI\HMRG0830\0` Class=Display、Status=OK、Problem=None；
@@ -12,26 +13,36 @@
   Display Memory 7586 MB / Dedicated 64 MB；
 - PowerShell 调用 `D3D11CreateDevice(DriverType=HARDWARE)` 返回
   `S_OK`、FeatureLevel `0xB000`（11_0），创建硬件 3D 设备/上下文成功；
-- 作者机实测**无需** UEFI 预加载 `gen80000_zap.mbn`/PIL，仅静态 `_STA`
-  暴露 GPU0 即可启动（但不同驱动/固件版本可能不同，保留 ZAP 作为后续
-  排查方向）。
+- acpi202 曾用静态 `GPU0` + 不预加载 ZAP；acpi208 已收口为标准 UEFI
+  PAS/PIL：必须把**本机原厂** `gen80000_zap.mbn` 放到 ESP 的
+  `\fw\gen80000_zap.mbn`，`GPU0` 只在 `AUTH_AND_RESET` 成功后出现。
 
 > 未验证/边界：未运行游戏/3DMark 性能基准，未专项测 144 Hz、HDR/WCG、
 > 视频硬解（Iris）与续航/温度；本目录不包含 `qcom_gpu.sys`、D3D/Vulkan
 > UMD 或 GPU 固件二进制（来自 Erhai/OnePlus Pad 2 Pro WOA 参考包，需
 > 自行取得合法副本）。
 
-## 1. 前置：acpi202 固件
+## 1. 前置：acpi208 固件 + 本机原厂 ZAP
 
-`repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl` 的 `GPU0` 节点已包含在
-acpi202 快照中：`HMRG0830`、`_UID=0`、`_CCA=1`、`_S0W=3`、`_STA` 返回
-`0x0F`；`_CRS` 为 `0x03D00000/0x000E0000`（GPU+GPUCC+GPU SMMU）与 7 个
-GPU/GMU 中断（GSI `0x14C`/`0x150`/`0x151`/`0x2C2`/`0x2C6`/`0x2C7`/`0x73`）。
-构建/刷写见 [`../../uefi/README.md`](../../uefi/README.md) 与
-[`../../uefi/stages/woa-acpi202-gpu-display.md`](../../uefi/stages/woa-acpi202-gpu-display.md)。
-acpi202 指纹：FD `25b248d53c3d9aa86581c3c88b6bd0bcf086bad2332379fa0031744cc905bfba`，
-合体 BOOT target=1 `e6ad880c7c536c1efd002819aa25aaa8d6bbf4a3d54ad1ef3744a9c32a3ae420`，
-零请求页 `52dae6710f35d7fb8b088c2c0eefcf4acc0ac03aa7329915f69f68eeeb179f12`。
+`repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl` 不再包含 `GPU0`；UEFI
+`MojitoGpuInit.c` 在 PAS/PIL ZAP 认证成功后动态安装
+`MojitoGpuSsdt.asl`（`GPU0`：`HMRG0830`、`_UID=0`、`_CCA=1`、`_S0W=3`、
+`_STA=0x0F`；`_CRS` 为 `0x03D00000/0x000E0000` 与 7 个 GPU/GMU 中断 GSI
+`0x14C`/`0x150`/`0x151`/`0x2C2`/`0x2C6`/`0x2C7`/`0x73`）。
+
+ZAP 文件必须从**本机原厂 vendor 分区**取得（`/firmware/gen80000_zap.mbn`；
+作者机从 076 固件包 `super_7.img` 提取），放到 ESP 任意 FAT 卷的
+`\fw\gen80000_zap.mbn`。作者机原厂 ZAP 12,088 B / sha256
+`80eeed4d09cb1e22b6b1532da161e3b50079338ca2f28ee7fb01a6bf6a7bf8f0`；
+Erhai 包内的 `gen80000_zap.mbn`（`c67fa4d6…`）签名不属于本机，UEFI
+`PAS_INIT_IMAGE` 会返回认证失败，不能使用。仓库不包含 ZAP 二进制。
+
+构建/刷写与完整 ZAP 流程见 [`../../uefi/README.md`](../../uefi/README.md) 与
+[`../../uefi/stages/woa-acpi208-gpu-zap.md`](../../uefi/stages/woa-acpi208-gpu-zap.md)；
+acpi202 静态 `GPU0` 历史见 [`../../uefi/stages/woa-acpi202-gpu-display.md`](../../uefi/stages/woa-acpi202-gpu-display.md)。
+acpi208 指纹：FD `f5f4623978754a3eb9e9e02ebadddfca81057c68460070e103a96fb695bb50ee`，
+合体 BOOT target=1 `f955c0c5566eb87b733d9bf5dd7d24b4b50dff723eeef36bd8349170ea0bb1a9`，
+零请求页 `2134971fd97fd71b811149e26897147f420a262973f89eb85387b11d293a5ab6`。
 
 ## 2. 驱动包（自备 23 文件 + 3 固件）
 
@@ -40,7 +51,9 @@ acpi202 指纹：FD `25b248d53c3d9aa86581c3c88b6bd0bcf086bad2332379fa0031744cc90
 （220,808 B，`72112edd644c54b598708288a9593ac6775c8dbe1e71bf83c292569aa20f4892`）、
 `qcom_gpu.cat`、`a830_umd*.dll`/`a830_encoder*/a830_decoder*/a830_gl*`、
 `vulkan_freedreno*.dll`、`freedreno_icd*.json`、`msvcp140.dll`、
-`vcruntime140.dll`、`gen80000_zap.mbn`、`vpu35_4v.mbn`；固件目录
+`vcruntime140.dll`、`gen80000_zap.mbn`、`vpu35_4v.mbn`（驱动包内的
+`gen80000_zap.mbn` 仅随包/签名使用；UEFI 实际读取 ESP 上的本机原厂 ZAP，
+见第 1 节）；固件目录
 `firmware/qcom-gpu/`：
 `gen80000_gmu.bin`（`1ad8175e…`）、`gen80000_sqe.fw`（`9c8f009b…`）、
 `gen80000_aqe.fw`（`f04cb97e…`）。这些二进制不随仓库分发。
@@ -102,8 +115,10 @@ telemetry 写入 `HKLM\SYSTEM\CurrentControlSet\Services\qcom_gpu`
 
 ## 4. 排错
 
-- `CM_PROB_FAILED_INSTALL`（Problem 28）：先确认 acpi202+ 固件下存在
-  `ACPI\HMRG0830\0`；INF 没有匹配或目录缺文件时会出现。
+- `CM_PROB_FAILED_INSTALL`（Problem 28）或 Windows 无 `ACPI\HMRG0830\0`：
+  先确认 acpi208+ 固件下 UEFI 变量 `MojitoGpuDiag` 为 `Stage=10`、
+  `AcpiInstalled=1`（ZAP 必须在 ESP `\fw\gen80000_zap.mbn` 且为本机原厂
+  签名版）；INF 没有匹配或目录缺文件时也会出现。
 - `pnputil` 报 `E000024B`/`-536870325`：按 2.1 重新生成并签名 catalog；
   确认 `Set-Date` 已到当前 2026 年（Windows RTC 每次开机可能回到 2024）。
 - 设备启动失败/黑屏：确认 `qcom_gpu.sys` 是 220,808 B 稳定版 137；

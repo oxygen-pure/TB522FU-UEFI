@@ -25,6 +25,7 @@ STATIC EFI_CONFIGURATION_ENTRY_DESCRIPTOR gConfigurationDescriptor[] = {
   {"EnableUfsIOC", 0x1},
   {"UfsSmmuConfigForOtherBootDev", 0x1},
   {"SecurityFlag", 0xC4},
+  {"SmcInvokeConfig", 0x20040100},
   {"EnableLogFsSyncInRetail", 0x0},
   {"DetectRetailUserAttentionHotkey", 0x0},
   {"DetectRetailUserAttentionHotkeyCode", 0x17},

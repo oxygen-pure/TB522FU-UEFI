@@ -93,6 +93,16 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
             Method (_STA, 0, NotSerialized) { Return (0x0F) }
         }
 
+        // Battery device for the Windows ADSP pmic_glink battery miniport.
+        Device (BAT0)
+        {
+            Name (_HID, "MJTB0001")
+            Name (_UID, 0)
+            Name (_CCA, 0)
+            Name (_S0W, 3)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+        }
+
         // Adreno 830 GPU0 (HMRG0830) is installed as a dynamic SSDT by
         // MojitoGpuInit only after the standard UEFI PAS/PIL ZAP path succeeds.
 

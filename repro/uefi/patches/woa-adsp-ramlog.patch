@@ -1,0 +1,52 @@
+diff --git a/tools/prepare_simpleinit.py b/tools/prepare_simpleinit.py
+index ca193b6..5a279e3 100644
+--- a/tools/prepare_simpleinit.py
++++ b/tools/prepare_simpleinit.py
+@@ -99,16 +99,17 @@ def prepare_defaults(root, si):
+     anchor = '\tdef_fp=NULL,def_path=NULL;\n\tload_default();'
+     replacement = '\tdef_fp=NULL,def_path=NULL;\n' + defaults + '\tload_default();'
+     if replacement not in text:
+-        if text.count(anchor) != 1:
+-            raise ValueError('Unexpected SimpleInit config initialization')
+-        config_c.write_text(text.replace(anchor, replacement, 1))
++        if '\t// The product\'s real static config is embedded' not in text:
++            if text.count(anchor) != 1:
++                raise ValueError('Unexpected SimpleInit config initialization')
++            config_c.write_text(text.replace(anchor, replacement, 1))
+     text = config_c.read_text()
+     # Product settings belong only to our directory on persist. Do not scan
+     # factory partitions or pick an arbitrary writable filesystem for saving.
+-    begin = text.index('\tload_default();', text.index('int confd_init()'))
+-    end = text.index('\tif(!def_fp||!def_path)', begin)
+-    existing = text[begin:end]
+-    if '#if defined(PIANO_PRODUCT_GUI_PUMP)' not in existing:
++    if 'fsvol_lookup_by_part_label("persist")' not in text:
++        begin = text.index('\tload_default();', text.index('int confd_init()'))
++        end = text.index('\tif(!def_fp||!def_path)', begin)
++        existing = text[begin:end]
+         product = '''#if defined(PIANO_PRODUCT_GUI_PUMP) && PIANO_PRODUCT_GUI_PUMP
+ 	fsvol_info *persist=fsvol_lookup_by_part_label("persist");
+ 	if(persist&&fsvol_open_volume(persist,&f)==0){
+diff --git a/uefi/components/product-support/Library/RamOnlySerialPortLib/RamLog.c b/uefi/components/product-support/Library/RamOnlySerialPortLib/RamLog.c
+index 232ad3f..a68617a 100644
+--- a/uefi/components/product-support/Library/RamOnlySerialPortLib/RamLog.c
++++ b/uefi/components/product-support/Library/RamOnlySerialPortLib/RamLog.c
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: BSD-2-Clause-Patent
+-// Append to the existing no-ECC Linux ramoops console ring in reserved RAM.
+-// piano DT: reg 0xA3500000/4 MiB, console-size 2 MiB, pmsg-size 2 MiB.
++// Append to the existing no-ECC RAM console ring in reserved RAM.
++// mojito: use the ProductCore log ring at 0xA8200000; 0xA3500000 lies inside
++// the 86 MiB ADSP PAS carveout and faults once TZ authenticates ADSP.
+ #include <Uefi.h>
+ #include <Library/ArmLib.h>
+ #include <Library/CacheMaintenanceLib.h>
+@@ -15,7 +16,7 @@ typedef struct {
+ 
+ VOID RamLogWrite (IN CONST UINT8 *Buffer, IN UINTN Length)
+ {
+-  RAM_CONSOLE *Ring = (RAM_CONSOLE *)(UINTN)0xA3500000;
++  RAM_CONSOLE *Ring = (RAM_CONSOLE *)(UINTN)0xA8200000;
+   CONST UINT32 Capacity = 0x200000 - 12;
+   UINT32 Start, Size;
+   UINTN First;

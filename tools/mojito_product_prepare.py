@@ -43,7 +43,7 @@ TEXT_SUFFIXES = (".c", ".h", ".inf", ".dsc", ".dec", ".fdf", ".py", ".inc", ".md
 ORDER = ("SmemDxe", "DALSys", "ChipInfo", "PlatformInfoDxeDriver",
          "HWIODxeDriver", "ULogDxe", "CmdDbDxe", "PwrUtilsDxe",
          "RpmhDxe", "NpaDxe", "VcsDxe", "MailboxDxe", "QcomScmiDxe", "ClockDxe",
-         "HALIOMMU", "DALTLMM", "Qup", "I2C")
+         "HALIOMMU", "DALTLMM", "Qup", "I2C", "ShmBridgeDxeLA", "ScmDxeCompat")
 POGO_SOURCES = {"PianoPogoReport.c", "PianoPogoInput.c", "PianoPogoI2c.c",
                 "PianoGeniI2cPio.c", "PianoPogoDxe.c", "PianoPogoBoard.c",
                 "PianoPogoMcu.c", "PianoPogoService.c"}

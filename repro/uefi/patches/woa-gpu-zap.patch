@@ -1,0 +1,96 @@
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf	2026-12-17 09:21:46.326887194 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/ProductCore.inf	2026-12-17 09:21:46.326919685 +0800
+@@ -10,6 +10,7 @@
+   MojitoTouchFirmware.c
+   PianoTouchNvt.c
+   MojitoPcieInit.c
++  MojitoGpuInit.c
+   PianoGeniSpiGpi.c
+   PianoProductCore.c
+   PianoBootOptions.c
+@@ -157,3 +158,4 @@
+   gEfiVariableArchProtocolGuid
+   gEfiVariableWriteArchProtocolGuid
+   gEfiAcpiTableProtocolGuid
++  gQcomScmProtocolGuid
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c	2026-12-17 09:21:46.327086820 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c	2026-12-17 09:21:46.327176499 +0800
+@@ -20,6 +20,7 @@
+ #include "PianoProductMemory.h"
+ #include "PianoProductBootLog.h"
+ #include "MojitoPcieInit.h"
++#include "MojitoGpuInit.h"
+ #include "PianoProductDisplayObserve.h"
+ #include "PianoDisplaySmmuObserve.h"
+ #include "PianoFrameBufferMappingObserve.h"
+@@ -735,6 +736,9 @@
+   // Wire PCIe0 + WCN7861 PMU/PDC power after foundation + ESP are ready;
+   // failure is non-fatal (diagnostics persisted to ESP \EFI\Mojito\pciediag.txt).
+   (VOID)MojitoPcieInit();
++  // Authenticate/load the Adreno 830 ZAP shader through PAS/PIL; GPU0 is only
++  // exposed to the OS when AUTH_AND_RESET succeeds (\EFI\Mojito\gpudiag.txt).
++  (VOID)MojitoGpuInit();
+   mBootLogStage="UFS";
+   Status=PianoNvFileStart();
+   DEBUG((DEBUG_WARN,"PIANO_NV_FILE_BACKEND status=%r\n",Status));
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/NativeProbe.c	2026-12-17 09:21:46.328685960 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/NativeProbe.c	2026-12-17 09:21:46.328726276 +0800
+@@ -85,6 +85,8 @@
+ }
+ #endif
+ STATIC EFI_HANDLE mNativeLoaded[ARRAY_SIZE(mNativeImages)];
++STATIC EFI_STATUS mNativeStatus[ARRAY_SIZE(mNativeImages)];
++STATIC BOOLEAN mNativeWasAttempted[ARRAY_SIZE(mNativeImages)];
+ STATIC BOOLEAN mFoundationAttempted,mFoundationRunning;
+ STATIC VOID (*mNativeObserver)(CONST CHAR8 *,BOOLEAN);
+ VOID PianoNativeSetObserver(VOID (*Observer)(CONST CHAR8 *,BOOLEAN)) {
+@@ -102,6 +104,17 @@
+   }
+   return EFI_NOT_FOUND;
+ }
++EFI_STATUS PianoNativeGetResult(CONST EFI_GUID *FileGuid,EFI_STATUS *Status,BOOLEAN *Attempted) {
++  if(FileGuid==NULL||Status==NULL||Attempted==NULL)return EFI_INVALID_PARAMETER;
++  *Status=EFI_NOT_STARTED;*Attempted=FALSE;
++  if(!mFoundationAttempted||mFoundationRunning)return EFI_NOT_READY;
++  for(UINTN I=0;I<ARRAY_SIZE(mNativeImages);++I) {
++    if(CompareGuid(FileGuid,&mNativeImages[I].Guid)) {
++      *Status=mNativeStatus[I];*Attempted=mNativeWasAttempted[I];return EFI_SUCCESS;
++    }
++  }
++  return EFI_NOT_FOUND;
++}
+ 
+ STATIC BOOLEAN Ready(CONST UINT8 *Expression,UINTN Length) {
+   BOOLEAN Stack[64];UINTN Count=0,Offset=0;
+@@ -166,7 +179,16 @@
+         VOID *Interface=NULL;
+         if(EFI_ERROR(gBS->LocateProtocol(&Chip,NULL,&Interface)))continue;
+       }
++      // Stock ScmDxeCompat initializes its TZ log buffers through the
++      // ShmBridge protocol at [0x9C1EB71F]. It has no DEPEX of its own in
++      // uefi_a and NativeProbe starts drivers manually, so gate it here.
++      if(AsciiStrCmp(Image->Name,"ScmDxeCompat")==0) {
++        EFI_GUID ShmBridge={0x9C1EB71F,0xDD6C,0x4ED5,{0x9F,0x6A,0x5C,0xC0,0xCA,0x78,0x9F,0x16}};
++        VOID *Interface=NULL;
++        if(EFI_ERROR(gBS->LocateProtocol(&ShmBridge,NULL,&Interface)))continue;
++      }
+       Attempted[I]=TRUE;Progress=TRUE;
++      mNativeWasAttempted[I]=TRUE;mNativeStatus[I]=EFI_NOT_READY;
+       VOID *Source=NULL;UINTN Bytes=0;EFI_HANDLE Handle=NULL;
+       EFI_STATUS Status=GetSectionFromAnyFv((EFI_GUID *)&Image->Guid,EFI_SECTION_PE32,0,&Source,&Bytes);
+       if(!EFI_ERROR(Status)) {
+@@ -193,6 +215,7 @@
+           else mNativeLoaded[I]=Handle;
+         }
+       }
++      mNativeStatus[I]=Status;
+       DEBUG((DEBUG_WARN,"SUNUEFI_NATIVE_RESULT %a %r\n",Image->Name,Status));
+     }
+     if(!Progress)break;
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoNativeImages.h	2026-12-17 09:21:46.328753387 +0800
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoNativeImages.h	2026-12-17 09:21:46.328773405 +0800
+@@ -4,3 +4,4 @@
+ // Handles come from this product's actual successful native LoadImage/StartImage
+ // calls. Consumers still verify LoadedImage and pinned code before using them.
+ EFI_STATUS PianoNativeGetLoadedImage(CONST EFI_GUID *FileGuid,EFI_HANDLE *Handle);
++EFI_STATUS PianoNativeGetResult(CONST EFI_GUID *FileGuid,EFI_STATUS *Status,BOOLEAN *Attempted);

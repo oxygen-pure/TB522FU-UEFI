@@ -1,7 +1,7 @@
 # Mojito 背光驱动（KTZ8869A/B → `\Device\ErhaiBacklight`）
 
 **状态：2026-12-17 上午实机验证。** Windows 11 Pro 26200 ARM64 在
-acpi202 + `qcom_gpu.sys` 下，亮度滑块/WMI 可控制本机双 KTZ8869 背光：
+acpi208（UEFI PAS/PIL ZAP + 动态 `GPU0`）+ `qcom_gpu.sys` 下，亮度滑块/WMI 可控制本机双 KTZ8869 背光：
 
 - 驱动服务 `mojito_bl`（System 启动）加载成功，`PrimaryOk=1`、
   `SecondaryOk=1`、错误计数 0；
@@ -107,7 +107,7 @@ Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{ Time
 ## 5. 排错
 
 - **`PrimaryOk=0` / `SecondaryOk=0` 或错误计数增长**：
-  - 确认运行的是 acpi202+ 固件且机型为 mojito（非 Erhai）；
+  - 确认运行的是 acpi208+ 固件（ZAP 认证成功、`GPU0` 已出现）且机型为 mojito（非 Erhai）；
   - 检查 TLMM 页映射 `0xF100000/0x10000` 是否可访问（Windows 内核应允许）；
   - GPIO8/9（i2c10）与 GPIO12/13（i2c11）是否被其他驱动占用；
   - I2C 从机 ACK 失败时检查初始化序列/电源；`LastReg/LastVal` 指示最后访问。
@@ -116,7 +116,7 @@ Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{ Time
 - **亮度不动/屏幕黑**：先用 `WmiSetBrightness` 设 75% 恢复；若仍无反应，
   `sc stop mojito_bl` 卸载会恢复原 GPIO 配置，不会改 PMIC/显示供电。
 - 本驱动不写 `0x08` 以外的面板供电/DPU 寄存器；屏幕显示问题请看 GPU/UEFI
-  阶段（`repro/uefi/stages/woa-acpi202-gpu-display.md`）。
+  阶段（`repro/uefi/stages/woa-acpi208-gpu-zap.md`、`woa-acpi202-gpu-display.md`）。
 
 ## 6. 许可与来源
 

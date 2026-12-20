@@ -15,6 +15,14 @@
 > ADSP PAS/PIL、DSDT `BAT0`、`woa-adsp-battery.patch` 与
 > `woa-adsp-ramlog.patch` 保留。
 
+> **2026-12-21 Windows 侧更新（UEFI 快照不变，仍为 acpi217）**：
+> 新增 `qcom_gpu` 144v14 五模式补丁
+> [`../woa/gpu/patch_qcom_gpu_multimode.py`](../woa/gpu/patch_qcom_gpu_multimode.py)
+> 与独立刷新率工具 [`../woa/refresh/README.md`](../woa/refresh/README.md)
+> （`mojito_refresh.sys` + `Mojito Refresh.exe`），实测 30/60/90/120/144
+> 硬件时序切换（Windows 保持 144）；Windows 原生设置刷新率切换仍黑屏
+> 回滚，未修复。UEFI FD/APP 不需要重建。
+
 ## 命名约定（2026-12-11）
 
 产品/用户可见标识统一用 `mojito`：fastboot 的 `product` 返回
@@ -117,11 +125,13 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   合体 BOOT target=1（seq=217）
   `dd9b3adc98307686d5e3691303eabe88e0155c01d70d4fac3c6ed535de93eabe`；
   零请求页 `c46d3fae8a49bfa474a5d19931d3be0c48403452b406e455c2f78797b43a56a6`。
-  Windows 驱动侧：`qcom_gpu.sys` 144v8（Erhai 26.12.4.137 原文件 220,808 B
-  `72112edd…`，补丁脚本输出未签 220,808 B `668e787f…`，签名后 220,688 B
-  `f289fbf4…`）；详见
-  [`../woa/gpu/README.md`](../woa/gpu/README.md) 与
-  [`../woa/gpu/patch_qcom_gpu_144.py`](../woa/gpu/patch_qcom_gpu_144.py)。
+  Windows 驱动侧：`qcom_gpu.sys` 144v8/144v14（Erhai 26.12.4.137 原文件
+  220,808 B `72112edd…`；v8 输出未签 220,808 B `668e787f…`、签名后
+  220,688 B `f289fbf4…`；v14 五模式输出未签 220,808 B `7e43a24b…`、
+  签名后 220,696 B `ce0a6c08…`）；详见
+  [`../woa/gpu/README.md`](../woa/gpu/README.md)、
+  [`../woa/gpu/patch_qcom_gpu_144.py`](../woa/gpu/patch_qcom_gpu_144.py)
+  与多模式工具 [`../woa/refresh/README.md`](../woa/refresh/README.md)。
 - acpi216 历史指纹：FD（3,145,728 B）
   `890f547fa629423f97d0f37ee0ca44bb0b4ab3e4dc40ecc0c9c5c0a02d3a7fca`；
   合体 BOOT target=1（seq=216）
@@ -371,5 +381,9 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
   同步）。`woa-display-144.patch` 在作者机最终树 `patch -R --dry-run -p1`
   通过。
 - **验证边界**：未重新从零 clone 完整 clean-room；`qcom_gpu` 原厂二进制、
-  测试证书/私钥不生成本仓库；该解法为固定 144 模式，不提供多刷新率切换。
-  亮度滑块初始位置同步尚未做代码修复（属已知细节）。
+  测试证书/私钥不生成本仓库；本 UEFI 快照的 144Hz 解法本身是固定 144
+  模式；Windows 侧多刷新率切换由 2026-12-21 的 144v14 补丁 +
+  `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具提供（30/60/90/
+  120/144 硬件时序已实测，Windows 保持 144），但 **Windows 原生设置里的
+  刷新率切换仍黑屏回滚，未修复**。亮度滑块初始位置同步尚未做代码修复
+  （属已知细节）。

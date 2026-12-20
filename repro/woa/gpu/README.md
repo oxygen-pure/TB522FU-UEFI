@@ -1,13 +1,19 @@
 # Windows Adreno 830 GPU（acpi208/acpi217 + qcom_gpu.sys）
 
-**状态：2026-12-17 实机验证。** acpi217 固件 + 下方 144v8 `qcom_gpu.sys`
-补丁已把 Windows 固定到 **3840×2560@144**（`Win32_VideoController`
-Current/Min/MaxRefreshRate=144，用户会话 `EnumDisplaySettings` 唯一模式
-`3840x2560@144`，硬件 DSI/PLL/INTF 144.00 Hz）；未打补丁的原始驱动基线为
-119/120 Hz。acpi208 固件在 UEFI 侧按标准 PAS/PIL
-流程认证加载本机原厂 `gen80000_zap.mbn`，成功后才动态安装 `GPU0`
-（`_HID="HMRG0830"`）SSDT；Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包
-`qcom_gpu.sys`（26.12.4.137）为显示/3D KMD：
+**状态：2026-12-21 更新（实机验证）。** acpi217 固件 + 下方 144v8
+`qcom_gpu.sys` 补丁可把 Windows 固定到 **3840×2560@144**
+（`Win32_VideoController` Current/Min/MaxRefreshRate=144，用户会话
+`EnumDisplaySettings` 唯一模式 `3840x2560@144`，硬件 DSI/PLL/INTF
+144.00 Hz）；未打补丁的原始驱动基线为 119/120 Hz。作者机当前使用
+3.4 节的 **144v14 五模式补丁**：Windows 枚举出 30/60/90/120/144 五个
+3840×2560 模式，但真正可用的切换方式是独立工具
+[`../refresh/README.md`](../refresh/README.md)（`mojito_refresh.sys` +
+`Mojito Refresh.exe`，Windows 保持 144，仅切换 MDSS 硬件时序）；
+**Windows 原生设置里的刷新率下拉框仍会黑屏回滚，未修复**。acpi208
+固件在 UEFI 侧按标准 PAS/PIL 流程认证加载本机原厂
+`gen80000_zap.mbn`，成功后才动态安装 `GPU0`（`_HID="HMRG0830"`）SSDT；
+Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包 `qcom_gpu.sys`
+（26.12.4.137）为显示/3D KMD：
 
 - `ACPI\HMRG0830\0` Class=Display、Status=OK、Problem=None；
 - `qcom_gpu` 服务 Running；未打 144v8 补丁时 `Win32_VideoController` 报告
@@ -21,10 +27,12 @@ Current/Min/MaxRefreshRate=144，用户会话 `EnumDisplaySettings` 唯一模式
   PAS/PIL：必须把**本机原厂** `gen80000_zap.mbn` 放到 ESP 的
   `\fw\gen80000_zap.mbn`，`GPU0` 只在 `AUTH_AND_RESET` 成功后出现。
 
-> 未验证/边界：未运行游戏/3DMark 性能基准，144 是固定模式（未做 30/60/
-> 90/120/144 可切换模式列表），未专项复测 HDR/WCG、视频硬解（Iris）与
-> 续航/温度；本目录不包含 `qcom_gpu.sys`、D3D/Vulkan UMD 或 GPU 固件
-> 二进制（来自 Erhai/OnePlus Pad 2 Pro WOA 参考包，需自行取得合法副本）。
+> 未验证/边界：未运行游戏/3DMark 性能基准；30/60/90/120/144 已由
+> 144v14 + `Mojito Refresh` 独立工具验证硬件切换，但 **Windows 原生
+> 设置切换不可用（黑屏约 15 秒后回滚，见 `../refresh/README.md` 第 6 节）**；
+> 未专项复测 HDR/WCG、视频硬解（Iris）与续航/温度；本目录不包含
+> `qcom_gpu.sys`、D3D/Vulkan UMD 或 GPU 固件二进制（来自
+> Erhai/OnePlus Pad 2 Pro WOA 参考包，需自行取得合法副本）。
 
 ## 1. 前置：acpi208 固件 + 本机原厂 ZAP
 
@@ -175,9 +183,40 @@ python3 repro/woa/gpu/patch_qcom_gpu_144.py qcom_gpu.sys -o qcom_gpu_144_unsigne
   IOCTL 设过背光，调用一次上面的 `WmiSetBrightness` 即可让滑块与硬件同步。
 - 回退：把原始 220,808 B `qcom_gpu.sys`（sha256 `72112edd…`）按同样
   pending-rename 流程换回，重启两次；驱动测试不要改 UEFI/BOOT 分区。
-- 若想尝试多刷新率模式列表：不要在未验证时 NOP `0x140012434` 的三处
-  分支（作者机实测会让 Windows 枚举到 0 个模式）；固定 144 只需把表项 0
-  设为 144 并保留 120/90/72 其余项不参与当前单模式枚举。
+- 固定 144 只需把表项 0 设为 144 并保留 120/90/72 其余项不参与当前
+  单模式枚举；不要只 NOP `0x140012434` 的三处分支（作者机实测会让
+  Windows 枚举到 0 个模式）。需要多模式时使用 3.4 节的完整 v14 脚本。
+
+### 3.4 五模式（144v14：30/60/90/120/144）与独立刷新率工具
+
+[`patch_qcom_gpu_multimode.py`](patch_qcom_gpu_multimode.py) 在 144v8
+基础上增加：
+
+- 模式表改为 `[144, 120, 90, 60, 30]`（`.rdata 0x31858` 四项 +
+  `.text` 尾部 cave 里的 30 Hz 表项），模式计数 4→5；
+- setter 允许范围 30..156 Hz，并补齐 30 Hz 的校验/提交 helper
+  （`.text` 尾部 cave RVA `0x300c4`，`.text` VirtualSize 扩到 `0x2f200`）；
+- 模式枚举保护函数 `0x12434` 改为 `mov w0,#1; ret`，让五个模式都暴露；
+- 保留 v8 的精确 144.0000 Hz 像素时钟与 setter 兜底放行修补。
+
+```bash
+python3 repro/woa/gpu/patch_qcom_gpu_multimode.py qcom_gpu.sys \
+  -o qcom_gpu_144v14_unsigned.sys
+# 输入 220,808 B sha256 72112edd…；输出 220,808 B sha256
+# 7e43a24b94bb4b3b7c8bd6dbb070ea6eff4615475fee0a7c5b778a30d263c8bd
+# 作者机签名后 220,696 B sha256
+# ce0a6c087472efa42717cbf111947e10efb04dcb8e44df5f594626efca32e19e
+```
+
+签名与就地替换流程同 3.2 节。验证：用户会话
+`EnumDisplaySettings` 应列出 `3840x2560@30/60/90/120/144`，当前模式
+144；`Win32_VideoController` 当前 144。**原生 Windows 设置切换不使用**：
+它走 legacy Blt Present/内部帧缓冲路径会黑屏约 15 秒后回滚。
+配套的驱动程序与 UI 见 [`../refresh/README.md`](../refresh/README.md)：
+`mojito_refresh.sys` 的 qcom_gpu 版本特征校验按 v14 写死（`0x11dc4`
+`0x51007828`、`0x11dcc` `0x7101f91f`），必须使用本节的 v14 补丁才能
+安装 timing setter 钩子；UI 通过驱动直接切换 MDSS 时序，Windows 保持
+144。
 
 ## 4. 验证
 

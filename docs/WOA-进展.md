@@ -5,6 +5,46 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
+## 2026-12-21：Windows 刷新率切换（独立工具可用；原生设置未修复）
+
+**交付状态**：在 acpi217（UEFI/MDSS 144Hz 时序）之上新增 Windows 侧
+多刷新率方案：
+
+- `qcom_gpu.sys` 144v14 五模式补丁
+  （[`repro/woa/gpu/patch_qcom_gpu_multimode.py`](../repro/woa/gpu/patch_qcom_gpu_multimode.py)）
+  让 Windows 枚举 3840×2560@30/60/90/120/144；原厂驱动需自备，仓库只含
+  补丁脚本与哈希；
+- `mojito_refresh.sys`（[`repro/woa/refresh/`](../repro/woa/refresh/README.md)）
+  直接重写 MDSS DSI0/1、INTF1/2 与 PHY PLL 寄存器，完成 30/60/90/120/144
+  五档硬件时序切换；同时以运行时钩子接管 qcom_gpu 的 rate setter 调用点
+  并跳过旧 legacy surface 更新；
+- `Mojito Refresh.exe` 独立 Win32 小工具（桌面 + 用户启动目录）提供五个
+  刷新率按钮和当前硬件刷新率显示；切换时 Windows 自身保持
+  3840×2560@144 模式不变，触控与显示正常；作者机人工验证
+  30/60/90/120/144 全部可用。
+
+**未解决 / 不要使用**：Windows“设置 → 显示 → 高级显示”的原生刷新率切换
+仍会黑屏。选 120 Hz 后约 5–6 秒 qcom_gpu 走 legacy Blt Present
+（Flags=0x1，源 segment 2 VA `0x280000000`、目标 segment 1 VA
+`0x70000000`）并把 SSPP 切到内部帧缓冲（PA 随启动变化）；即使修正
+Present 的 allocation-list 解析（私有字段已正确、resolver 成功、CPU copy
+`0x1b78c` 实际执行 11 次），源 surface 的 CPU 映射采样仍全 0、目标帧缓冲
+全黑，约 15 秒后 Windows 自动回滚到 144。尝试强制 GPU blit 会在内部
+submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
+`dwm.exe` 崩溃，故已放弃该方向。原生设置切换属于未解决缺陷；工作区
+`repro/woa/refresh/README.md` 第 6 节记录了现象、已排除项与恢复注意。
+
+**复现素材与构建指纹**：
+- 驱动：`mojito_refresh.c`（`a0b91979…`）、`build.sh`；签名后
+  `mojito_refresh.sys` 18,456 B `c1353038…`；
+- UI：`mojito_rate_ui.c`（`72c87d17…`）、`build_ui.sh`；
+  `Mojito Refresh.exe` 9,728 B `e85134ff…`；
+- qcom_gpu 144v14：输入原厂 220,808 B `72112edd…` → 未签名输出
+  220,808 B `7e43a24b…`；作者机签名后 220,696 B `ce0a6c08…`；
+- 作者机当前安装验证：`mojito_refresh` 服务 Running、`qcom_gpu` 磁盘为
+  已签名的 144v14 驱动、Windows 144 Hz、DWM 正常；所有诊断用内存钩子
+  已清理，不留在系统。
+
 ## 当前状态（2026-12-17 下午）
 
 **已完成里程碑**
@@ -260,9 +300,12 @@
   1,456,358,400/10,113,600=144.0000）使 Windows 固定 3840×2560@144：
   `Win32_VideoController` Current/Min/MaxRefreshRate=144、活动会话
   `EnumDisplaySettings` 唯一模式 144、重启保持；
+- **刷新率切换（2026-12-21 更新）**：`qcom_gpu` 144v14 五模式补丁 +
+  `mojito_refresh` + `Mojito Refresh.exe` 独立工具完成 30/60/90/120/144
+  硬件时序切换（Windows 保持 144）；**Windows 原生设置切换仍黑屏回滚，
+  未修复**；详见上方 2026-12-21 小节与 `repro/woa/refresh/README.md`。
 - 音频/USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）等正式驱动
-  尚未适配；其他刷新率切换（30/60/90/120/144 可切换）、HDR/游戏基准、
-  拔线放电/充满截止/任务栏图标视觉确认未测。
+  尚未适配；HDR/游戏基准、拔线放电/充满截止/任务栏图标视觉确认未测。
 
 **总体进度（WOA 线）**
 
@@ -279,7 +322,7 @@
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
 | 基本驱动（显示/触屏/按键/USB/电源/电池） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测可用；音频端点/键盘/USB host/电源键待做 |
-| Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，Win32/会话枚举/硬件均 144；D3D11 硬件 FL 11_0；其他刷新率切换/HDR/基准未测） |
+| Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，D3D11 硬件 FL 11_0；144v14 + `mojito_refresh` + `Mojito Refresh.exe` 独立工具硬件切换 30/60/90/120/144 已实测；**Windows 原生设置切换黑屏回滚未修复**；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
 | Windows 电池 / 充电遥测 | ✅ 已通（acpi216：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.3.0.0 SMEM GLINK battmgr；真实电量/电压/充电状态；`Win32_Battery`/`BatteryStatus`/`GetSystemPowerStatus` 实测，重启保持；未测拔线续航/充满截止/图标视觉） |
 | Windows Wi‑Fi（WCN7861/PCIe0） | ✅ 已通（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；主适配器 `Up/Connected`；6 GHz/Wi‑Fi 7 未专项测） |
@@ -458,9 +501,11 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真�
    当前无音频端点，音量滑块不随动（HID 音量键已通）。
 3. ~~显示/GPU 与亮度~~：已完成（acpi202 `qcom_gpu` + `mojito_bl`，acpi208
    完成 UEFI PAS/PIL ZAP 标准收口与 GPU0 动态 SSDT，acpi217 完成 UEFI
-   144Hz 时序 + Windows 固定 144Hz 补丁）；后续可做 30/60/90/120/144
-   多刷新率切换（需同时考虑硬件时序切换路径）、HDR/视频硬解与游戏性能，
-   并考虑把驱动安装纳入维护 helper/离线包。
+   144Hz 时序 + Windows 固定 144Hz 补丁）；2026-12-21 已交付
+   144v14 + `mojito_refresh` + `Mojito Refresh.exe` 独立工具实现
+   30/60/90/120/144 硬件刷新率切换；**原生 Windows 设置切换仍黑屏回滚，
+   待后续单独研究（见 2026-12-21 小节）**；HDR/视频硬解与游戏性能、
+   驱动安装纳入维护 helper/离线包待做。
 4. ~~电池/充电~~：已完成（acpi216 标准 UEFI PAS/PIL 启动 ADSP + 自写
    `mojito_batt` 真实电池遥测/充电状态）；仍待做电源键上报/睡眠策略验证，
    以及拔线放电/充满截止/任务栏视觉确认。
@@ -501,8 +546,12 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真�
 - `repro/woa/wcn/`：Windows `nxbt.c/.inf/build.sh` 与 catalog 重签脚本，
   Wi‑Fi/蓝牙驱动安装、固件映射与验证（参考驱动二进制/固件不入仓）。
 - `repro/woa/gpu/`：Windows Adreno 830 `qcom_gpu` 安装/重签 catalog/
-  D3D11 验证，`patch_qcom_gpu_144.py`（对自备原厂 sys 打 144v8 补丁）及
-  固定 144Hz 说明；`repro/woa/backlight/`：`mojito_bl.c` + `build.sh`
+  D3D11 验证，`patch_qcom_gpu_144.py`（144v8 固定 144 补丁）、
+  `patch_qcom_gpu_multimode.py`（144v14 五模式 30/60/90/120/144 补丁）；
+  `repro/woa/refresh/`：`mojito_refresh.c` + `mojito_rate_ui.c` +
+  `build.sh`/`build_ui.sh`（MDSS 硬件刷新率切换驱动与独立 UI，含原生
+  Windows 设置黑屏问题记录）。
+  `repro/woa/backlight/`：`mojito_bl.c` + `build.sh`
   （KTZ8869 A/B 双芯 → `\Device\ErhaiBacklight`）；`repro/woa/battery/`：
   `mojito_batt.c/.inf/build.sh`（ADSP GLINK 电池 miniport、catalog、
   安装与验证）。
@@ -541,12 +590,15 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真�
   无 fuzz，`DeviceBuild.py build` 成功（FD 3,145,728 B）；acpi201 实机
   Wi‑Fi 适配器 `Up/Connected`、蓝牙 `Phase=transport`、`Bluetooth Radio`
   与协议栈枚举；`MojitoPcieDiag` 变量读到 Stage 10/`AcpiInstalled=1`；
-  acpi217 实机硬件 144.00Hz、Windows 固定 144Hz 重启保持。
+  acpi217 实机硬件 144.00Hz、Windows 固定 144Hz 重启保持；2026-12-21
+  Windows 侧独立刷新率工具（144v14 + `mojito_refresh` + UI）30/60/90/
+  120/144 硬件切换人工验证，Windows 原生设置切换仍黑屏回滚。
 - 历史阶段指纹保留在各自 `stages/` 文档；acpi175 FD 曾逐字节重建复验。
 - 不声称 bit-reproducible：构建绝对路径/时间戳、作者 acpi201 树早于
   branding 提交的字符串差异会影响 FD 哈希；功能行为一致。
 - 未验证：蓝牙键鼠配对、高速波特率、Wi‑Fi 6 GHz/Wi‑Fi 7 速率、音频/
-  USB host、电池拔线放电时长/充满截止/任务栏图标视觉确认、多刷新率切换；
+  USB host、电池拔线放电时长/充满截止/任务栏图标视觉确认、Windows
+  原生刷新率设置切换（仅独立工具可用）；
   acpi216/acpi217 补丁顺序在临时树 dry-run 与实际构建树验证，未重跑从零
   clean-room 全链路。
 

@@ -31,10 +31,13 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；Windows 11 Pro 26200
 蓝牙（`nxbt`，HCI transport + Bluetooth Radio/协议栈）、Adreno 830 GPU
 （acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8 补丁，
 `qcom_gpu` 26.12.4.137，WDDM 3.1，D3D11 硬件 FL 11_0，固定
-3840×2560@144，硬件/Win32/会话枚举均 144）、亮度（`mojito_bl` KTZ8869A/B，
+3840×2560@144，硬件/Win32/会话枚举均 144；2026-12-21 起可用
+144v14 五模式补丁 + `mojito_refresh.sys` + `Mojito Refresh.exe`
+独立工具切换 30/60/90/120/144 硬件时序，Windows 保持 144；**Windows
+原生设置切换仍黑屏回滚，未修复**）、亮度（`mojito_bl` KTZ8869A/B，
 通过 Windows WMI 亮度接口调节以保持滑块同步）与真实电池/充电状态
 （acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）可用（音频端点/USB host、
-蓝牙键鼠配对与高速波特率、其他刷新率切换/HDR/游戏基准等仍待做）。
+蓝牙键鼠配对与高速波特率、HDR/游戏基准等仍待做）。
 2026-12-07 的 clean-room 进展：
 
 - 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
@@ -654,16 +657,23 @@ LE/BTHBRB/RFCOMM/PAN 枚举、`bthserv`/`BTAGService`/`BthAvctpSvc` 运行）
 与**真实电池/充电状态**（acpi216：UEFI PAS/PIL ADSP + `BAT0`/`MJTB0001` +
 `mojito_batt` 0.3.0.0）均已实机验证。当前 Windows 仍无音频驱动/端点
 （音量滑块不随动、系统静音），电源键默认不上报；USB host 鼠标等正式驱动
-待做；蓝牙键鼠配对与高速波特率、其他刷新率切换/HDR/游戏基准未验证。
+待做；蓝牙键鼠配对与高速波特率、HDR/游戏基准未验证。
 显示/GPU 与亮度由 acpi217 + `qcom_gpu` 144v8 打通：UEFI `MojitoDisplayTiming`
 把 MDSS 切到 3840×2560@144（硬件 144.00Hz），`qcom_gpu` 144v8 补丁
 （26.12.4.137，WDDM 3.1，D3D11 硬件 FL 11_0）使 `Win32_VideoController`
-与活动会话枚举固定 3840×2560@144；`mojito_bl`（KTZ8869A/B 双芯）通过
+与活动会话枚举固定 3840×2560@144；2026-12-21 起增加 `qcom_gpu` 144v14
+五模式补丁 + `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具，已实测
+30/60/90/120/144 硬件切换（Windows 保持 144；**原生 Windows 设置切换
+仍黑屏约 15 秒后回滚，未修复**）；`mojito_bl`（KTZ8869A/B 双芯）通过
 Windows WMI 亮度接口调节（30%/75% 实测、重启保持）。acpi181 修复了 19/21 号
 Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致的
 **Android 早期 panic**（GPT BIT1 + `PartitionDxe` 放行；Android
 `sys.boot_completed=1`）。
 
+- **Windows 刷新率独立工具（2026-12-21，acpi217 + qcom_gpu 144v14）**：
+  [`repro/woa/refresh/README.md`](woa/refresh/README.md)、
+  [`repro/woa/gpu/patch_qcom_gpu_multimode.py`](woa/gpu/patch_qcom_gpu_multimode.py)
+  （30/60/90/120/144 硬件切换；原生 Windows 设置切换仍黑屏回滚）
 - **UEFI 144Hz + Windows 固定 144Hz（2026-12-17 下午，acpi217）**：
   [`repro/uefi/stages/woa-acpi217-display-144.md`](uefi/stages/woa-acpi217-display-144.md)、
   [`repro/woa/gpu/README.md`](woa/gpu/README.md)、
@@ -714,7 +724,9 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
   `MojitoGpu*`、`MojitoAdspInit*`、`MojitoDisplayTiming*`、
   `Drivers/EbsMarkerDxe/`）；WOA 补丁：`repro/uefi/patches/woa-*.patch`
   （含 acpi217 `woa-display-144.patch`）、`mu-secureboot-multi-fs.patch`；
-  Windows `qcom_gpu` 144v8 补丁脚本 `repro/woa/gpu/patch_qcom_gpu_144.py`；
-  完整干净构建顺序与 2026-12-17 审计结论见
+  Windows `qcom_gpu` 144v8/144v14 补丁脚本
+  `repro/woa/gpu/patch_qcom_gpu_144.py`、
+  `repro/woa/gpu/patch_qcom_gpu_multimode.py`、刷新率驱动与 UI
+  `repro/woa/refresh/`；完整干净构建顺序与审计结论见
   [`repro/uefi/README.md`](uefi/README.md)
 - 过程与调试结论：`docs/WOA-进展.md`

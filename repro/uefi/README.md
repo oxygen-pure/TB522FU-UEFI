@@ -15,7 +15,14 @@
 > ADSP PAS/PIL、DSDT `BAT0`、`woa-adsp-battery.patch` 与
 > `woa-adsp-ramlog.patch` 保留。
 
-> **2026-12-21 Windows 侧更新（UEFI 快照不变，仍为 acpi217）**：
+> **2026-12-21 下午同步（acpi218）**：修复 Fedora 启动回归。新增产品树补丁
+> `woa-win-firmware-prepareboot.patch`（GPU ZAP/ADSP PAS 初始化从 ProductCore
+> 早期移到 `PrepareBoot` 的 Windows 路径），Fedora 恢复到 KDE 桌面；产品
+> overlay 无新增文件。指纹更新到 acpi218（FD `c90216f9…`，target1
+> `cf5fb615…`，seq=218），详见文末“2026-12-21 下午 acpi218 复现更新”与
+> [`stages/woa-acpi218-firmware-prepareboot.md`](stages/woa-acpi218-firmware-prepareboot.md)。
+>
+> **2026-12-21 Windows 侧更新（UEFI 快照 acpi217/acpi218）**：
 > 新增 `qcom_gpu` 144v14 五模式补丁
 > [`../woa/gpu/patch_qcom_gpu_multimode.py`](../woa/gpu/patch_qcom_gpu_multimode.py)
 > 与独立刷新率工具 [`../woa/refresh/README.md`](../woa/refresh/README.md)
@@ -55,6 +62,7 @@
 | `prepare_simpleinit-ui-hooks.patch` | SunUEFI `tools/prepare_simpleinit.py` 的 1 行修复：写 manifest 时 `ui_hooks` 改用最终状态重算，否则 seal 报 `SimpleInit product UI/reboot hooks changed` |
 | `woa-simpleinit-prepare-boot.patch` | SunUEFI 根目录应用（`git apply`）：运行时协议 rev5 `PrepareBoot`、`PianoBootPolicy.c`/pump lib 包装、`PianoUsbService.h` 诊断标记、`tools/prepare_product_ui.py` 在 SimpleInit `boot/efi.c` 的 `LoadImage` 前调用 `PianoProductPrepareBoot(dp)`、`simpleinit_build_identity.py` 纳入 `efi.c`（acpi187） |
 | `woa-usb-ufn-handoff.patch` | `Mu-Silicium` 根目录 `patch -p1`（在 `mojito_product_prepare.py` 之后）：产品 `PianoUsbController.c` 的 Windows/UEFN 交接（保留 DWC3 状态到 EBS、先 fence 再切 USB0 SMMU identity、诊断标记）与 `PianoUsbHost.c/.h` 的 `PianoUsbHostStartForWindows`（acpi187/190） |
+| `woa-win-firmware-prepareboot.patch` | `Mu-Silicium` 根目录 `patch -p1`（在 `woa-display-144.patch` 之后）：把 `MojitoGpuInit()`/`MojitoAdspInit()` 从 ProductCore 早期移到 `PrepareBoot` 的 Windows 路径，Fedora/Linux 路径自行加载 ADSP/GPU（acpi218） |
 | `product-bringup.patch` | 出货 FD（`075ee657…`）里有、但 `uefi/core` 里没有的 3 处上机修复：`MemoryMapLib.c` 的 DRAM_01..11 真实 16 GB 映射（否则 UEFI 下 Linux 只有约 424 MB）、`PianoProductMemory.c` 的 cold-HOB 回退（`NoColdHob`）、`PianoProductCore.c` 的 direct-entry 诊断。`mojito_product_prepare.py` 之后、`DeviceBuild.py` 之前 `patch -p1` |
 
 生成物不在内：`FoundationProbeTable.h`、`FoundationProbe.fdf.inc` 由
@@ -65,7 +73,7 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 阶段固件与源码快照（acpi217）
+## WOA 阶段固件与源码快照（acpi218）
 
 Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上，**不会**
 改 `mojitoProbePkg` 骨架。当前 `repro/uefi/mojitoProductPkg/` 是产品 overlay
@@ -107,9 +115,10 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
 | 7 | `woa-gpu-zap.patch` | 接入 `MojitoGpuInit.c` + `gQcomScmProtocolGuid`、`MojitoGpuInit()` 调用；`NativeProbe.c`/`PianoNativeImages.h` 增加原生模块结果记录与 `ScmDxeCompat` 门控（acpi208） |
 | 8 | `woa-adsp-battery.patch` | 接入 `MojitoAdspInit.c`、`PianoProductCore.c` 调用 ADSP 加载；`PianoDwc3Device.c` 控制台基址 `0xA8200000`；DSDT `BAT0` 由 overlay 快照带入（acpi216） |
 | 9 | `woa-display-144.patch` | 接入 `MojitoDisplayTiming.c`（`ProductCore.inf`/`PianoProductCore.c` 在启动窗口前调用）并在 `MemoryMapLib.c` 映射 MDSS `0xAE00000/0xA0000`（acpi217） |
-| 10 | `woa-diagnostics-outside.patch` | `PcdDebugPropertyMask=0x02` 关 ASSERT deadloop、DxeCore `GetMemoryMap` 排序 |
-| 11 | `mu-secureboot-multi-fs.patch` | `SecureBootHandlerLib` 支持多个 SimpleFileSystem handle |
-| 12 | `woa-partitiond-bit1-expose.patch` | `PartitionDxe` 放行 GPT BIT1 的 Windows 分区（acpi181；修复 Android SPSS panic） |
+| 10 | `woa-win-firmware-prepareboot.patch` | 把 `MojitoGpuInit()`/`MojitoAdspInit()` 从早期 ProductCore 调用移到 `PianoUsbControllerServicePrepareBoot()` 的 Windows 路径；Fedora 路径不提前认证 ADSP/GPU carveout（acpi218） |
+| 11 | `woa-diagnostics-outside.patch` | `PcdDebugPropertyMask=0x02` 关 ASSERT deadloop、DxeCore `GetMemoryMap` 排序 |
+| 12 | `mu-secureboot-multi-fs.patch` | `SecureBootHandlerLib` 支持多个 SimpleFileSystem handle |
+| 13 | `woa-partitiond-bit1-expose.patch` | `PartitionDxe` 放行 GPT BIT1 的 Windows 分区（acpi181；修复 Android SPSS panic） |
 
 另外：
 - SunUEFI 根目录补丁（在重建 SimpleInit 之前）：`prepare_simpleinit-ui-hooks.patch`
@@ -123,7 +132,12 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   取代，当前不要应用。
 - 历史阶段文档中出现的旧 `Dsdt.asl` 覆盖步骤仅适用于当时快照；当前统一复制
   整个 `repro/uefi/mojitoProductPkg/.` overlay。各阶段指纹保留为当时作者机记录。
-- 当前 acpi217 指纹：FD（3,145,728 B）
+- 当前 acpi218 指纹：FD（3,145,728 B）
+  `c90216f9ba64eb95474b88711c56f305c3eb8a38f4faa025dac8a898083fb647`；
+  合体 BOOT target=1（seq=218）
+  `cf5fb6155e2cd7f32d2c789af68317e4182c14cc84191d8cd355ccf3a83ad91d`；
+  零请求页 `e647177558cc45356c507a4269c1110b5a722e2200fecbabc4f4ce18b90489ea`。
+  acpi217 历史指纹：FD
   `ecd0dc9c363c135699281d14baa2822f7dfe4afc63de9bb35aa9452bed8b9fc6`；
   合体 BOOT target=1（seq=217）
   `dd9b3adc98307686d5e3691303eabe88e0155c01d70d4fac3c6ed535de93eabe`；
@@ -246,6 +260,7 @@ cp -a "$KIT/repro/uefi/mojitoProductPkg/." "$P/"
 cd "$MU"
 for p in woa-diagnostics-product woa-ufs-smmu-identity woa-touch-ebs-release \
          woa-usb-ufn-handoff woa-pcie-wcn woa-gpu-zap woa-adsp-battery \
+         woa-display-144 woa-win-firmware-prepareboot \
          woa-diagnostics-outside mu-secureboot-multi-fs \
          woa-partitiond-bit1-expose; do
   patch -p1 < "$KIT/repro/uefi/patches/$p.patch"
@@ -323,8 +338,9 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
      与最终树一致的 `UFS_HCI`/`PCIE_0_WRAPPER`/`PCIE_0_ECAM_MEM` 行（旧版
      输出 `PianoProductExitLib` 与重复 USB PHY 行，和 acpi201 作者树不一致）。
 - **已验证**：在干净生成的产品树上复制本目录 overlay 并依序应用补丁
-  （acpi201 当时为上表前 10 个；当前 acpi217 表为 12 个，新增
-  `woa-display-144.patch`；另加 SunUEFI 与 SimpleInit 侧补丁）后，
+  （acpi201 当时为上表前 10 个；当前 acpi218 表为 13 个：acpi217 新增
+  `woa-display-144.patch`，acpi218 新增 `woa-win-firmware-prepareboot.patch`；
+  另加 SunUEFI 与 SimpleInit 侧补丁）后，
   `patch -p1` 全部无 fuzz，`DeviceBuild.py build` 成功，FD 3,145,728 B。
 - **验证边界**：作者机 acpi201 产品树早于 2026-12-11 的 `mojito` 品牌
   字符串提交（`PianoFastboot.c`/`PianoUsbControl.c` 仍是旧的 `piano-sunuefi`
@@ -390,3 +406,26 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
   120/144 硬件时序已实测，Windows 保持 144），但 **Windows 原生设置里的
   刷新率切换仍黑屏回滚，未修复**。亮度滑块初始位置同步尚未做代码修复
   （属已知细节）。
+
+
+## 2026-12-21 下午 acpi218 复现更新
+
+- **同步内容**：
+  1. 新增产品树补丁 `woa-win-firmware-prepareboot.patch`（`PianoProductCore.c`
+     移除早期 `MojitoGpuInit()`/`MojitoAdspInit()` 调用；
+     `PianoUsbController.c` 在 `PianoUsbControllerServicePrepareBoot()` 的
+     Windows 路径首次调用两者），按顺序在 `woa-display-144.patch` 之后应用；
+  2. 新增阶段文档
+     [`stages/woa-acpi218-firmware-prepareboot.md`](stages/woa-acpi218-firmware-prepareboot.md)；
+  3. 补丁表/构建循环补上此前漏列的 `woa-display-144.patch` 并加入
+     `woa-win-firmware-prepareboot.patch`；
+  4. fingerprint 更新到 acpi218（FD 3,145,728 B / `c90216f9…`，target1
+     `cf5fb615…` seq=218），acpi217/acpi216/acpi208 历史指纹保留。
+- **已验证**：作者机在 acpi217 产品树上应用并重建 FD，实机 EDL 写入
+  `boot_a` 后回读校验一致；Windows 侧 `ACPI\HMRG0830\0`、`qcom_gpu`、
+  `ACPI\MJTB0001\0`、`mojito_batt`、`mojito_touch`、`mojito_refresh`、
+  `mojito_bl` 与 144Hz 均正常；原版 Fedora UKI 启动进入 KDE 桌面，
+  `remoteproc0 adsp running`、GMU v5.1.25、msm 原生显示初始化、无 failed
+  unit。`woa-win-firmware-prepareboot.patch` 在作者机最终树
+  `patch -R --dry-run -p1` 通过。
+- **验证边界**：未重跑从零 clone 构建；Android 原生路径本次未重测。

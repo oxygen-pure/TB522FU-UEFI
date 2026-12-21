@@ -1,6 +1,6 @@
 # TB522FU（mojito）标准复现流程 — 起点：缩分区之后（合体 BOOT + Fedora）
 
-_2026-12-17 更新。**默认起点**：GPT 已缩分（userdata 318G /
+_2026-12-21 更新。**默认起点**：GPT 已缩分（userdata 318G /
 sunuefi_root 48G〔2026-12-16 为 WOA 从 128G 缩至 48G〕/ sunuefi_esp 1G，
 并在 80 GiB 空区新增 `#19 win_install` 3G / `#20 MSR` 16M /
 `#21 Windows` 76.98G；旧 128G 起点为历史），设备能进 UEFI，手上有一份可运行的
@@ -31,13 +31,15 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   （`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`、`repro/woa/wcn/README.md`），
   ADSP PAS/PIL + Windows 真实电池为 acpi216
   （`repro/uefi/stages/woa-acpi216-adsp-battery.md`、`repro/woa/battery/README.md`），
-  **当前固件为 acpi217（在 acpi216 基础上加 UEFI 144Hz 时序；
-  `qcom_gpu.sys` 144v8 补丁使 Windows 固定 3840×2560@144；2026-12-21 起
-  用 144v14 + `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具切换
+  **当前固件为 acpi218（在 acpi217 UEFI 144Hz 基础上，把 GPU ZAP/ADSP
+  PAS 初始化移到 `PrepareBoot` 的 Windows 路径，修复 Fedora 启动回归；
+  `qcom_gpu.sys` 144v8/144v14 补丁使 Windows 固定 3840×2560@144；2026-12-21
+  可用 `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具切换
   30/60/90/120/144 硬件时序，Windows 保持 144；原生 Windows 设置切换
   仍黑屏回滚、未修复；同日修复 NT36536 触摸空闲 WDT 卡顿，
   `mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 + 110 字节报告）**
-  （`repro/uefi/stages/woa-acpi217-display-144.md`、
+  （`repro/uefi/stages/woa-acpi218-firmware-prepareboot.md`、
+  `repro/uefi/stages/woa-acpi217-display-144.md`、
   `repro/woa/gpu/README.md`、`repro/woa/gpu/patch_qcom_gpu_144.py`、
   `repro/woa/gpu/patch_qcom_gpu_multimode.py`、`repro/woa/refresh/README.md`、
   `repro/woa/touch-hid/README.md`；

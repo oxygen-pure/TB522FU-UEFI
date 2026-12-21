@@ -192,7 +192,8 @@ AudioReach + Secondary TDM + 6× AW88461 的播放链路（麦克风/相机另�
   `mojito_batt.c` `afcdc75e…`；PE 时间戳与签名时间随构建时刻变化，
   代码节内容一致，详见 audio README。
 
-**边界**：仅扬声器输出；Windows 麦克风（WCD9390 SoundWire）与相机未做；
+**边界（当时状态）**：仅扬声器输出；Windows 麦克风（WCD9390 SoundWire）与
+相机未做（后续已补齐，见上方 1.1.0.5 音频与相机章节）；
 驱动首次流初始化同步完成 DSP 启动（约 1 s）；功放无硬件音量控制。
 
 ## 2026-12-21（下午）：Windows 电源模式切换 SCMI CPU 驱动（`mojito_pwr`）

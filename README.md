@@ -42,7 +42,7 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 | Linux 启动 | ✅ | ESP UKI direct entry，Fedora 45 + KDE；16 GB 标称 / 约 13 GiB 可用；冷启动约 10.6 s |
 | 根文件系统 | ✅ | btrfs 单分区（`/dev/sda17`，`subvol=root`，2026-12-16 为 WOA 缩至 48 GiB）；80 GiB 空区已建 19 `win_install` / 20 MSR / 21 `Windows` 分区；旧 128G 与 32G+96G 两设备方案已取代；扩容 [WIP 风险](docs/警告-128G-userdata-风险.md) |
 | 双启动 | ✅ | kit 请求页 target=1（默认 UEFI）；清零则默认 Android；`boot_a` 写入只走 EDL |
-| Windows/WinPE（WOA） | ✅ 基本可用 | 独立实验线：WinPE 到 Setup 语言界面（acpi175）且 Setup 触屏可点；UFS 磁盘识别与 `mojito_ufs` 驱动打通（ufs18–ufs21）；**Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号分区并进入桌面**（ufs28，2026-12-16；DISM apply + UFS/触摸驱动/证书注入 + 修正 unattend/SetupComplete + BCD `TreatAsSystem=1`）；**acpi182 触摸 HID + acpi183 音量键 + acpi187–190 USB 设备模式 PC 直连（`MojitoLink`）**；**acpi201 打通 WCN7861 Wi‑Fi（`qcom_wlan`/`qcom_smmu` 适配器 Connected）与蓝牙（`nxbt` HCI transport + Bluetooth Radio/协议栈）；acpi208 完成 UEFI 标准 PAS/PIL ZAP 认证（本机原厂 `\fw\gen80000_zap.mbn`，GPU PAS ID 13）并动态安装 `GPU0` SSDT，打通 Adreno 830 GPU（qcom_gpu 26.12.4.137，D3D11 硬件 FL 11_0）与 KTZ8869 双芯背光亮度（`mojito_bl`，WMI 可调）；acpi216 完成标准 UEFI PAS/PIL 启动/认证本机 ADSP，自写 `mojito_batt` Battery-class miniport 经 SMEM GLINK 读取真实电量/充电状态（`MJTB0001`）；acpi217 完成 UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8 补丁，Windows 固定 3840×2560@144（硬件/Win32/会话枚举均为 144）；2026-12-21 增加 `qcom_gpu` 144v14 五模式补丁 + `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具实现 30/60/90/120/144 硬件时序切换（Windows 保持 144；Windows 原生设置切换仍黑屏回滚，未修复），并修复 Windows NT36536 触摸空闲 WDT 卡顿（GPIO162 IRQ 触发读取 + 110 字节变体报告）；acpi218 将 GPU ZAP/ADSP PAS 初始化移到 `PrepareBoot` 的 Windows 路径，修复 Fedora 启动回归（Fedora 恢复进入 KDE 桌面）**；acpi181 修复 Windows 分区导致的 Android SPSS 崩溃，Android/Windows/Fedora 共存；音频/USB host 等正式驱动待做，蓝牙键鼠配对与高速波特率待验证，HDR/游戏基准未测；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/woa/refresh/README.md](repro/woa/refresh/README.md)、[repro/woa/gpu/patch_qcom_gpu_multimode.py](repro/woa/gpu/patch_qcom_gpu_multimode.py)、[repro/uefi/stages/woa-acpi218-firmware-prepareboot.md](repro/uefi/stages/woa-acpi218-firmware-prepareboot.md)、[repro/uefi/stages/woa-acpi217-display-144.md](repro/uefi/stages/woa-acpi217-display-144.md)、[repro/uefi/stages/woa-acpi216-adsp-battery.md](repro/uefi/stages/woa-acpi216-adsp-battery.md)、[repro/uefi/stages/woa-acpi208-gpu-zap.md](repro/uefi/stages/woa-acpi208-gpu-zap.md)、[repro/woa/gpu/README.md](repro/woa/gpu/README.md)、[repro/woa/battery/README.md](repro/woa/battery/README.md) |
+| Windows/WinPE（WOA） | ✅ 基本可用 | 独立实验线：WinPE 到 Setup 语言界面（acpi175）且 Setup 触屏可点；UFS 磁盘识别与 `mojito_ufs` 驱动打通（ufs18–ufs21）；**Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号分区并进入桌面**（ufs28，2026-12-16；DISM apply + UFS/触摸驱动/证书注入 + 修正 unattend/SetupComplete + BCD `TreatAsSystem=1`）；**acpi182 触摸 HID + acpi183 音量键 + acpi187–190 USB 设备模式 PC 直连（`MojitoLink`）**；**acpi201 打通 WCN7861 Wi‑Fi（`qcom_wlan`/`qcom_smmu` 适配器 Connected）与蓝牙（`nxbt` HCI transport + Bluetooth Radio/协议栈）；acpi208 完成 UEFI 标准 PAS/PIL ZAP 认证（本机原厂 `\fw\gen80000_zap.mbn`，GPU PAS ID 13）并动态安装 `GPU0` SSDT，打通 Adreno 830 GPU（qcom_gpu 26.12.4.137，D3D11 硬件 FL 11_0）与 KTZ8869 双芯背光亮度（`mojito_bl`，WMI 可调）；acpi216 完成标准 UEFI PAS/PIL 启动/认证本机 ADSP，自写 `mojito_batt` Battery-class miniport 经 SMEM GLINK 读取真实电量/充电状态（`MJTB0001`）；acpi217 完成 UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8 补丁，Windows 固定 3840×2560@144（硬件/Win32/会话枚举均为 144）；2026-12-21 增加 `qcom_gpu` 144v14 五模式补丁 + `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具实现 30/60/90/120/144 硬件时序切换（Windows 保持 144；Windows 原生设置切换仍黑屏回滚，未修复），并修复 Windows NT36536 触摸空闲 WDT 卡顿（GPIO162 IRQ 触发读取 + 110 字节变体报告）；acpi218 将 GPU ZAP/ADSP PAS 初始化移到 `PrepareBoot` 的 Windows 路径，修复 Fedora 启动回归（Fedora 恢复进入 KDE 桌面）；acpi219 增加 ACPI UCSI 设备，`mojito_ucsi` + `mojito_batt` 0.4.0.0 让 Windows 原生 `UcmUcsiCx` 栈接管 USB-C/PD（识别 PD、读取 Source PDO 并处理插拔）**；acpi181 修复 Windows 分区导致的 Android SPSS 崩溃，Android/Windows/Fedora 共存；音频/USB host 等正式驱动待做，蓝牙键鼠配对与高速波特率待验证，HDR/游戏基准未测；见 [docs/WOA-进展.md](docs/WOA-进展.md)、[repro/woa/refresh/README.md](repro/woa/refresh/README.md)、[repro/woa/gpu/patch_qcom_gpu_multimode.py](repro/woa/gpu/patch_qcom_gpu_multimode.py)、[repro/uefi/stages/woa-acpi219-ucsi.md](repro/uefi/stages/woa-acpi219-ucsi.md)、[repro/woa/usbc/README.md](repro/woa/usbc/README.md)、[repro/uefi/stages/woa-acpi218-firmware-prepareboot.md](repro/uefi/stages/woa-acpi218-firmware-prepareboot.md)、[repro/uefi/stages/woa-acpi217-display-144.md](repro/uefi/stages/woa-acpi217-display-144.md)、[repro/uefi/stages/woa-acpi216-adsp-battery.md](repro/uefi/stages/woa-acpi216-adsp-battery.md)、[repro/uefi/stages/woa-acpi208-gpu-zap.md](repro/uefi/stages/woa-acpi208-gpu-zap.md)、[repro/woa/gpu/README.md](repro/woa/gpu/README.md)、[repro/woa/battery/README.md](repro/woa/battery/README.md) |
 | GPU | ✅ | Adreno 830，freedreno/KWin |
 | Wi-Fi / 蓝牙 | ✅ | ath12k + WCN7861；6 GHz/峰值速率未专项测 |
 | 音频 | ✅ | 六扬声器 + 麦克风；DSP speaker protection 未启用 |
@@ -174,7 +174,7 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 2026-12-14 起在同一条合体 BOOT 固件上推进 Windows/WinPE，与 Linux 线并行、
 互不改动（两线在远程仓库中同等对待：固件侧源码、补丁、复现步骤与指纹均入仓）。
 
-**当前状态（2026-12-21 更新：acpi218 + 固定 144Hz/独立刷新率工具 + WCN7861 + Adreno 830/背光 + 真实电池；Fedora 启动已恢复）**：
+**当前状态（2026-12-21 更新：acpi219 + 固定 144Hz/独立刷新率工具 + WCN7861 + Adreno 830/背光 + 真实电池 + 原生 UCSI/PD；Fedora 启动已恢复）**：
 Windows 11 Pro（build 26200.6584，ARM64）已离线安装到内部 UFS LUN0 的
 21 号分区，经同一合体 BOOT 固件启动到 **Windows 11 桌面**，**NT36536
 多点触控、音量键、Adreno 830 GPU/显示、亮度、Wi‑Fi 与蓝牙实机可用**。acpi187 为 SimpleInit 补上
@@ -195,7 +195,7 @@ KTZ8869A/B 双 I2C bit-bang 暴露 `\Device\ErhaiBacklight`，亮度可调
 （30%/75% 实测）且重启后保持**。**acpi216 新增标准 UEFI PAS/PIL ADSP
 加载/认证（本机原厂 `\fw\adsp\` 68 文件，PAS 0x24 DTB + PAS 1 主镜像，
 `MojitoAdspDiag` Stage=5/Flags=0x1ffe），DSDT 增加 `BAT0`（`MJTB0001`），
-自写 `mojito_batt.sys`（0.3.0.0）经 SMEM GLINK `PMIC_RTR_ADSP_APPS`/
+自写 `mojito_batt.sys`（0.3.0.0 起，现 0.4.0.0）经 SMEM GLINK `PMIC_RTR_ADSP_APPS`/
 battmgr 读取真实电池数据：`Win32_Battery` 正常、root\wmi `BatteryStatus`
 `Charging=True/PowerOnline=True/Voltage≈3713mV`、`GetSystemPowerStatus`
 `AC=1 Flag=8 LifePct=37`，与 GPU/背光同时运行、连续重启保持**。**acpi217
@@ -215,10 +215,18 @@ battmgr 读取真实电池数据：`Win32_Battery` 正常、root\wmi `BatterySta
 蓝牙键鼠配对/高速波特率未验证；HDR/游戏基准未测。**acpi218 将 GPU ZAP
 认证与 ADSP PAS/PIL 加载从 ProductCore 早期移到 `PrepareBoot` 的 Windows
 路径：Windows 侧 GPU/电池/144Hz 保持正常，Fedora/Linux 路径不再提前认证
-ADSP/GPU carveout，Fedora 恢复进入 KDE 桌面**。同日修复了 Windows
+ADSP/GPU carveout，Fedora 恢复进入 KDE 桌面**。**acpi219 增加 ACPI
+`\_SB.UCSI`（`MJTUC001`）+ `CON0`，Windows `mojito_ucsi` 0.1.2.0
+（UcmUcsiCx PPM client）与 `mojito_batt` 0.4.0.0 UCSI bridge 将 ADSP
+pmic_glink UCSI 接入 Windows 原生 UCM 栈：UPF/PC 连接识别 DefaultUsb/
+Consumer/DFP，PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS
+Source PDO，热插拔事件与电池充电状态正常；旧 `MojitoLink` 设备模式并存**。
+同日修复了 Windows
 分区导致的
 **Android SPSS 早期崩溃**（GPT 19/21 BIT1 + acpi181 `PartitionDxe` 放行，
 Android `sys.boot_completed=1`）。完整复现见
+[repro/uefi/stages/woa-acpi219-ucsi.md](repro/uefi/stages/woa-acpi219-ucsi.md)、
+[repro/woa/usbc/README.md](repro/woa/usbc/README.md)、
 [repro/uefi/stages/woa-acpi218-firmware-prepareboot.md](repro/uefi/stages/woa-acpi218-firmware-prepareboot.md)、
 [repro/uefi/stages/woa-acpi217-display-144.md](repro/uefi/stages/woa-acpi217-display-144.md)、
 [repro/woa/gpu/patch_qcom_gpu_144.py](repro/woa/gpu/patch_qcom_gpu_144.py)、
@@ -251,10 +259,11 @@ Android `sys.boot_completed=1`）。完整复现见
 | Windows 远程管理与管理员 | ✅ | `MojitoLink` 提供 SYSTEM shell 与分段文件读写（`ping`/`exec`/`read`/`write`）；维护 helper 离线修 SAM 使 `mojito` 属于 Administrators（用户确认），无需人工管理员命令 |
 | Windows Wi‑Fi | ✅ | acpi201：WCN7861（Peach v2，PCIe `17cb:110e`）+ 动态 SSDT `WCN0` 四窗口 + DBI MSI target；`qcom_smmu`/`qcom_wlan` Running，主 `Wi‑Fi` 适配器 `Up/Connected`（6 GHz/Wi‑Fi 7 速率未专项测；不含 SSID/MAC） |
 | Windows 蓝牙 | ✅ 基础可用 | acpi191 `BTHU`/`HMRB7861` + acpi201 `nxbt`：完成 rampatch/NVM（`Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`），`Bluetooth Radio` 与 LE/BTHBRB/RFCOMM 等 OK；`Baud=0`（115200）workaround，键鼠配对/高速切换未验证 |
-| Windows 电池 | ✅ | acpi216：UEFI PAS/PIL 启动/认证 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.3.0.0（SMEM GLINK battmgr）：真实电量/电压/电流/温度/循环/充电状态；`Win32_Battery`、root\wmi `BatteryStatus`、`GetSystemPowerStatus` 实测；重启保持 |
+| Windows 电池 | ✅ | acpi216/acpi219：UEFI PAS/PIL 启动/认证 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.4.0.0（SMEM GLINK battmgr + UCSI 0x800B bridge）：真实电量/电压/电流/温度/循环/充电状态；`Win32_Battery`、root\wmi `BatteryStatus`、`GetSystemPowerStatus` 实测；重启保持 |
+| Windows USB-C / PD | ✅ | acpi219 + `mojito_ucsi` 0.1.2.0（`UcmUcsiCx` PPM client）+ `mojito_batt` 0.4.0.0 UCSI bridge：`ACPI\MJTUC001\0` UCM 设备 OK；`UcmUcsiCx` 完成 PPM_RESET/SET_NOTIFICATION_ENABLE/GET_CAPABILITY/GET_CONNECTOR_CAPABILITY/GET_CONNECTOR_STATUS；PC 识别 DefaultUsb/Consumer/DFP，PD 充电器识别 `PowerOperationMode=PD`，`GET_PDOS` 读到 5/9/12/15V 3A、20V 5A+PPS，热插拔/充电正常；未测 host 角色/xHCI、DP alt-mode、PPS 电压请求 |
 | Windows 音频 / 电源键 | ⬜ | 正式音频驱动待做；当前无音频端点（音量滑块不动/静音图标），电源键默认不上报 |
 | 双启动与共存 | ✅ | Android `userdata` 未动；Fedora root 48 GiB 可用，2026-12-21 acpi218 下 Fedora 已恢复进入 KDE 桌面（ADSP remoteproc 运行、GPU GMU/msm 显示正常）；**2026-12-16 晚修复 Android SPSS 崩溃**（GPT 19/21 BIT1 + acpi181 `PartitionDxe` 放行），Android `sys.boot_completed=1` 与 Windows 桌面/触摸均已实机验证；Windows/Fedora 菜单整理待做 |
-| 固件与复现归档 | ✅ | acpi218（acpi217 UEFI 144Hz + Windows GPU 多刷新率，叠加 acpi218 PrepareBoot 路径分流，含 acpi216 ADSP/电池与 acpi208 GPU ZAP）：FD `c90216f9…`，合体 BOOT target=1 `cf5fb615…`（seq=218），零请求页 `e6471775…`；acpi217 备份/历史 FD `ecd0dc9c…`、target1 `dd9b3adc…`（seq=217）；本机原厂 ZAP `80eeed4d…` 与 ADSP 68 文件放 ESP 不入库；`repro/uefi` 快照/补丁（含 `woa-win-firmware-prepareboot.patch`）、阶段文档 `woa-acpi218-firmware-prepareboot.md`、`repro/woa/gpu/patch_qcom_gpu_144.py`、`patch_qcom_gpu_multimode.py`、`repro/woa/refresh/`（驱动 + UI 源码）、`repro/woa/touch-hid/`（1.2.0.0 IRQ 触摸驱动）、`repro/woa/battery/`、`gpu/`、`backlight/` 已更新；acpi217/216/208/202/201/190/187/183/182/181 与 ufs22–ufs28 历史归档保留 |
+| 固件与复现归档 | ✅ | acpi219（acpi218 PrepareBoot 路径分流 + acpi219 ACPI UCSI 设备；保留 acpi217 144Hz、acpi216 ADSP/电池、acpi208 GPU ZAP）：FD `16cce94e…`，合体 BOOT target=1 `2bfaa87a…`（seq=219），零请求页 `ba239060…`；acpi218 历史 FD `c90216f9…`/target1 `cf5fb615…`（seq=218）；acpi217 FD `ecd0dc9c…`/target1 `dd9b3adc…`；本机原厂 ZAP `80eeed4d…` 与 ADSP 68 文件放 ESP 不入库；`repro/uefi` 快照/补丁（含 `woa-win-firmware-prepareboot.patch`）、阶段文档 `woa-acpi219-ucsi.md` / `woa-acpi218-firmware-prepareboot.md`、`repro/woa/usbc/`（`mojito_ucsi` 驱动源码/README）、`repro/woa/gpu/patch_qcom_gpu_144.py`、`patch_qcom_gpu_multimode.py`、`repro/woa/refresh/`（驱动 + UI 源码）、`repro/woa/touch-hid/`（1.2.0.0 IRQ 触摸驱动）、`repro/woa/battery/`（0.4.0.0 UCSI bridge）、`gpu/`、`backlight/` 已更新；acpi218/217/216/208/202/201/190/187/183/182/181 与 ufs22–ufs28 历史归档保留 |
 
 - 阶段记录与全部调试结论：[docs/WOA-进展.md](docs/WOA-进展.md)
 - **Windows 刷新率独立工具（2026-12-21，acpi217 + qcom_gpu 144v14）**：
@@ -265,6 +274,10 @@ Android `sys.boot_completed=1`）。完整复现见
   [repro/woa/touch-hid/README.md](repro/woa/touch-hid/README.md)、
   [repro/woa/touch-hid/src/mojito_touch.c](repro/woa/touch-hid/src/mojito_touch.c)
   （GPIO162 IRQ 触发读取；空闲 WDT `FD/FE` 卡顿修复；重启后仍生效）
+- **Windows 原生 USB-C/PD（2026-12-21，acpi219 + UcmUcsiCx）**：
+  [repro/woa/usbc/README.md](repro/woa/usbc/README.md)、
+  [repro/uefi/stages/woa-acpi219-ucsi.md](repro/uefi/stages/woa-acpi219-ucsi.md)
+  （`mojito_ucsi` 0.1.2.0 + `mojito_batt` 0.4.0.0；PD 模式/PDO/热插拔实机验证）
 - **Fedora 启动修复（2026-12-21 下午，acpi218）**：
   [repro/uefi/stages/woa-acpi218-firmware-prepareboot.md](repro/uefi/stages/woa-acpi218-firmware-prepareboot.md)、
   [repro/uefi/patches/woa-win-firmware-prepareboot.patch](repro/uefi/patches/woa-win-firmware-prepareboot.patch)

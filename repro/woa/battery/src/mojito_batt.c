@@ -11,6 +11,7 @@
 #include <wmistr.h>
 #include <wmilib.h>
 #include <batclass.h>
+#include "mojito_ucsi_if.h"
 
 #define NOMINAL_MV      3870    /* 1S-equivalent: gauge reports uAh; 12.7 Ah pack */
 #define DEFAULT_UAH     12700000
@@ -52,6 +53,13 @@
 #define BM_BAT_PROP_GET 0x30
 #define BM_USB_PROP_GET 0x32
 
+/* UCSI over pmic_glink (same owner/opcodes as Linux ucsi_glink) */
+#define UC_OWNER        0x800B
+#define UC_REQ          1
+#define UC_READ_BUF     0x11
+#define UC_WRITE_BUF    0x12
+#define UC_NOTIFY       0x13
+
 typedef struct {
     PDEVICE_OBJECT Self, Lower;
     PETHREAD Thread;
@@ -78,7 +86,20 @@ typedef struct {
     ULONG LastPowerState, LastUsbOnline, LastPercent, NotifyPulse;
     ULONG NotifyActive, NotifyPowerState, NotifyLow, NotifyHigh;
     ULONG Flip;
+    /* UCSI PPM bridge for mojito_ucsi (owner 0x800B) */
+    UCHAR Ucsi[300]; ULONG UcsiLen, UcsiResp, UcsiWResp, UcsiWRet;
+    ULONG UcsiNotify, UcsiLastNotify, UcsiOther;
+    PCALLBACK_OBJECT UcsiObj; PVOID UcsiReg;
+    MOJITO_UCSI_REQ *volatile UcsiReq;
+    volatile LONG UcsiUp;
+    ULONG UcsiNotifySent, UcsiOps, UcsiFails;
+    KEVENT Kick;
 } MJB;
+
+static void RegDword(PCWSTR Name, ULONG V)
+{
+    RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"mojito_batt\\Parameters", Name, REG_DWORD, &V, sizeof(V));
+}
 
 static PDRIVER_OBJECT gDrv;
 static UNICODE_STRING gRegPath;
@@ -253,13 +274,31 @@ static BOOLEAN SendOpen(MJB *x)
 
 static void OnData(MJB *x, const UCHAR *D, ULONG Len)
 {
-    ULONG owner, op, prop, val, res;
+    ULONG owner, type, op, prop, val, res;
+    if (Len < 12) return;
+    owner = *(ULONG UNALIGNED *)D; type = *(ULONG UNALIGNED *)(D + 4); op = *(ULONG UNALIGNED *)(D + 8);
+    UNREFERENCED_PARAMETER(type);
+    if (owner == UC_OWNER) {
+        if (op == UC_READ_BUF && Len > 12) {
+            ULONG n = Len - 12;
+            if (n > sizeof(x->Ucsi)) n = sizeof(x->Ucsi);
+            RtlCopyMemory(x->Ucsi, D + 12, n);
+            x->UcsiLen = Len;
+            x->UcsiResp++;
+        } else if (op == UC_WRITE_BUF) {
+            x->UcsiWRet = Len >= 16 ? *(ULONG UNALIGNED *)(D + 12) : 0xFFFFFFFF;
+            x->UcsiWResp++;
+        } else if (op == UC_NOTIFY) {
+            x->UcsiNotify++;
+            x->UcsiLastNotify = Len >= 16 ? *(ULONG UNALIGNED *)(D + 12) : 0;
+        } else x->UcsiOther++;
+        return;
+    }
     if (Len < 24) return;
-    owner = *(ULONG UNALIGNED *)D; op = *(ULONG UNALIGNED *)(D + 8);
     prop = *(ULONG UNALIGNED *)(D + 12); val = *(ULONG UNALIGNED *)(D + 16);
     res = *(ULONG UNALIGNED *)(D + 20);
-    x->ReplySeq++;
     if (owner != BM_OWNER) return;
+    x->ReplySeq++;
     if (op == BM_BAT_PROP_GET && prop < 24 && res == 0) { x->Prop[prop] = val; x->PropSeen |= 1u << prop; }
     else if (op == BM_USB_PROP_GET && prop < 8 && res == 0) { x->Usb[prop] = val; x->UsbSeen |= 1u << prop; }
 }
@@ -591,11 +630,114 @@ static BCLASS_SET_INFORMATION_CALLBACK BSetInfo;
 static NTSTATUS BSetInfo(PVOID C, ULONG Tag, BATTERY_SET_INFORMATION_LEVEL L, PVOID B)
 { UNREFERENCED_PARAMETER(C); UNREFERENCED_PARAMETER(Tag); UNREFERENCED_PARAMETER(L); UNREFERENCED_PARAMETER(B); return STATUS_NOT_SUPPORTED; }
 
+/* STATUS_SUCCESS (= STATUS_WAIT_0) only when Stop is set; a UCSI kick just ends
+   the wait early (STATUS_WAIT_1). */
 static NTSTATUS Wait(MJB *x, ULONG Ms)
 {
     LARGE_INTEGER T;
+    PVOID o[2];
+    o[0] = &x->Stop; o[1] = &x->Kick;
     T.QuadPart = -(LONGLONG)Ms * 10000;
-    return KeWaitForSingleObject(&x->Stop, Executive, KernelMode, FALSE, &T);
+    return KeWaitForMultipleObjects(2, o, WaitAny, Executive, KernelMode, FALSE, &T, NULL);
+}
+
+/* UCSI header-only read-buffer request: hdr {owner 0x800B, type 1, opcode 0x11} */
+static BOOLEAN UcsiReadReq(MJB *x)
+{
+    ULONG msg[3], hd[4], k;
+    for (k = 0; k < x->RIntents; k++) if (!x->RIntentBusy[k] && x->RIntentSize[k] >= sizeof(msg)) break;
+    if (k == x->RIntents) return FALSE;
+    msg[0] = UC_OWNER; msg[1] = UC_REQ; msg[2] = UC_READ_BUF;
+    hd[0] = G_TX_DATA | ((ULONG)LCID << 16); hd[1] = x->RIntentId[k]; hd[2] = sizeof(msg); hd[3] = 0;
+    if (!Tx(x, hd, 16, msg, sizeof(msg))) return FALSE;
+    x->RIntentBusy[k] = 1;
+    return TRUE;
+}
+
+/* UCSI write-buffer request: hdr + 48-byte data block + reserved u32 */
+static BOOLEAN UcsiWriteReq(MJB *x, const UCHAR *Block)
+{
+    ULONG msg[3 + MOJITO_UCSI_BLOCK / 4 + 1], hd[4], k;
+    for (k = 0; k < x->RIntents; k++) if (!x->RIntentBusy[k] && x->RIntentSize[k] >= sizeof(msg)) break;
+    if (k == x->RIntents) return FALSE;
+    RtlZeroMemory(msg, sizeof(msg));
+    msg[0] = UC_OWNER; msg[1] = UC_REQ; msg[2] = UC_WRITE_BUF;
+    RtlCopyMemory(&msg[3], Block, MOJITO_UCSI_BLOCK);
+    hd[0] = G_TX_DATA | ((ULONG)LCID << 16); hd[1] = x->RIntentId[k]; hd[2] = sizeof(msg); hd[3] = 0;
+    if (!Tx(x, hd, 16, msg, sizeof(msg))) return FALSE;
+    x->RIntentBusy[k] = 1;
+    return TRUE;
+}
+
+static VOID UcsiCbFn(PVOID Ctx, PVOID A1, PVOID A2)
+{
+    MJB *x = (MJB *)Ctx;
+    MOJITO_UCSI_REQ *r = (MOJITO_UCSI_REQ *)A2;
+    if (A1 != MOJITO_UCSI_SUBMIT || r == NULL || !x->UcsiUp) return;
+    if (InterlockedCompareExchangePointer((PVOID volatile *)&x->UcsiReq, r, NULL) != NULL) return;
+    InterlockedExchange(&r->Accepted, 1);
+    KeSetEvent(&x->Kick, 0, FALSE);
+}
+
+/* Run on the GLINK worker thread: forward ASC notifications and complete one pending request. */
+static BOOLEAN UcsiService(MJB *x)
+{
+    MOJITO_UCSI_REQ *r;
+    ULONG i, before;
+    if (x->UcsiObj && x->UcsiNotifySent != x->UcsiNotify) {
+        x->UcsiNotifySent = x->UcsiNotify;
+        ExNotifyCallback(x->UcsiObj, MOJITO_UCSI_NOTIFY, (PVOID)(ULONG_PTR)x->UcsiLastNotify);
+    }
+    r = x->UcsiReq;
+    if (r == NULL) return TRUE;
+    x->UcsiOps++;
+    r->Status = STATUS_IO_TIMEOUT;
+    if (r->Op == MOJITO_UCSI_OP_WRITE) {
+        before = x->UcsiWResp;
+        for (i = 0; i < 100 && !UcsiWriteReq(x, r->Block); i++) { Pump(x); if (Wait(x, 2) == STATUS_SUCCESS) return FALSE; }
+        for (i = 0; i < 500 && x->UcsiWResp == before; i++) { Pump(x); if (x->UcsiWResp != before) break; if (Wait(x, 1) == STATUS_SUCCESS) return FALSE; }
+        if (x->UcsiWResp != before) {
+            r->RetCode = x->UcsiWRet;
+            r->Status = x->UcsiWRet == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+        }
+    } else if (r->Op == MOJITO_UCSI_OP_READ) {
+        before = x->UcsiResp;
+        for (i = 0; i < 100 && !UcsiReadReq(x); i++) { Pump(x); if (Wait(x, 2) == STATUS_SUCCESS) return FALSE; }
+        for (i = 0; i < 500 && x->UcsiResp == before; i++) { Pump(x); if (x->UcsiResp != before) break; if (Wait(x, 1) == STATUS_SUCCESS) return FALSE; }
+        if (x->UcsiResp != before) {
+            RtlCopyMemory(r->Block, x->Ucsi, MOJITO_UCSI_BLOCK);
+            r->RetCode = x->UcsiLen >= 12 + MOJITO_UCSI_BLOCK + 4 ?
+                         *(ULONG UNALIGNED *)(x->Ucsi + MOJITO_UCSI_BLOCK) : 0;
+            r->Status = r->RetCode == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+        }
+    } else r->Status = STATUS_INVALID_PARAMETER;
+    if (!NT_SUCCESS(r->Status)) x->UcsiFails++;
+    RegDword(L"UcsiOps", x->UcsiOps);
+    RegDword(L"UcsiFails", x->UcsiFails);
+    InterlockedExchangePointer((PVOID volatile *)&x->UcsiReq, NULL);
+    KeSetEvent(&r->Done, 0, FALSE);
+    return TRUE;
+}
+
+static void UcsiOpen(MJB *x)
+{
+    UNICODE_STRING n;
+    OBJECT_ATTRIBUTES oa;
+    RtlInitUnicodeString(&n, MOJITO_UCSI_CALLBACK_NAME);
+    InitializeObjectAttributes(&oa, &n, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (NT_SUCCESS(ExCreateCallback(&x->UcsiObj, &oa, TRUE, TRUE)))
+        x->UcsiReg = ExRegisterCallback(x->UcsiObj, UcsiCbFn, x);
+    RegDword(L"UcsiBridge", x->UcsiReg != NULL);
+}
+
+static void UcsiClose(MJB *x)
+{
+    MOJITO_UCSI_REQ *r;
+    InterlockedExchange(&x->UcsiUp, 0);
+    if (x->UcsiReg) { ExUnregisterCallback(x->UcsiReg); x->UcsiReg = NULL; }
+    r = (MOJITO_UCSI_REQ *)InterlockedExchangePointer((PVOID volatile *)&x->UcsiReq, NULL);
+    if (r) { r->Status = STATUS_DEVICE_REMOVED; KeSetEvent(&r->Done, 0, FALSE); }
+    if (x->UcsiObj) { ObDereferenceObject(x->UcsiObj); x->UcsiObj = NULL; }
 }
 
 static BOOLEAN Ask(MJB *x, ULONG Op, ULONG Prop)
@@ -631,6 +773,8 @@ static void Session(MJB *x)
     SendOpen(x);
     for (i = 0; i < 1000 && !(x->OpenAcked && x->RemoteOpen && x->RIntents); i++) { if (!Pump(x)) break; if (Wait(x, 10) == STATUS_SUCCESS) return; }
     if (!(x->OpenAcked && x->RemoteOpen)) { Publish(x); return; }
+    UcsiOpen(x);
+    InterlockedExchange(&x->UcsiUp, 1);
     for (n = 0;; n++) {
         static const UCHAR Props[] = { 0, 1, 2, 3, 4, 5, 7, 9, 12, 15, 16, 17, 20, 22 };
         static const UCHAR UProps[] = { 0, 1, 3, 4, 5, 6 };
@@ -649,7 +793,7 @@ static void Session(MJB *x)
                 Publish(x);
             }
         }
-        for (i = 0; i < 10; i++) { Pump(x); if (Wait(x, 50) == STATUS_SUCCESS) return; }
+        for (i = 0; i < 10; i++) { Pump(x); if (!UcsiService(x)) return; if (Wait(x, 50) == STATUS_SUCCESS) return; }
     }
 }
 
@@ -660,7 +804,7 @@ static VOID Worker(PVOID Ctx)
     pa.QuadPart = SMEM_PA;  x->Smem = (volatile UCHAR *)MmMapIoSpaceEx(pa, SMEM_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
     pa.QuadPart = MUTEX_PA; x->Mutex = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
     pa.QuadPart = IPCC_PA;  x->Ipcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
-    if (x->Smem && x->Mutex && x->Ipcc) Session(x);
+    if (x->Smem && x->Mutex && x->Ipcc) { Session(x); UcsiClose(x); }
     if (x->Smem) MmUnmapIoSpace((PVOID)x->Smem, SMEM_SIZE);
     if (x->Mutex) MmUnmapIoSpace((PVOID)x->Mutex, 0x1000);
     if (x->Ipcc) MmUnmapIoSpace((PVOID)x->Ipcc, 0x1000);
@@ -857,6 +1001,7 @@ static NTSTATUS AddDevice(PDRIVER_OBJECT Drv, PDEVICE_OBJECT Pdo)
     RtlZeroMemory(x, sizeof(*x));
     x->Self = d;
     KeInitializeEvent(&x->Stop, NotificationEvent, FALSE);
+    KeInitializeEvent(&x->Kick, SynchronizationEvent, FALSE);
     x->Pdo = Pdo;
     x->LastPercent = 0xFFFFFFFFU;
     KeInitializeSpinLock(&x->Lock);

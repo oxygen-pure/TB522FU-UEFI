@@ -1,6 +1,9 @@
 # Windows 电池（ADSP pmic_glink + `mojito_batt.sys`）
 
-**状态：2026-12-17 实机验证（acpi216 + `mojito_batt` 0.3.0.0）。** 本机
+**状态：2026-12-21 实机验证（acpi219 + `mojito_batt` 0.4.0.0 + `mojito_ucsi` 0.1.2.0）。**
+0.4.0.0 在 0.3.0.0 电池类 miniport 基础上增加 UCSI bridge，供
+[`../usbc/`](../usbc/README.md) 的 `UcmUcsiCx` 标准 USB-C/PD 驱动使用；电池
+遥测链路不变。本机
 `pmih0108` 充电/电量计由 ADSP 固件独占；UEFI 通过标准 Qualcomm PAS/PIL
 认证加载本机原厂 ADSP（`\fw\adsp\`），Windows 侧自写 Battery-class miniport
 经 SMEM GLINK 的 `PMIC_RTR_ADSP_APPS` / battmgr 读取真实电池数据：
@@ -34,8 +37,10 @@
 
 源码在 [`../../uefi/mojitoProductPkg/Applications/ProductCore/MojitoAdspInit.c`](../../uefi/mojitoProductPkg/Applications/ProductCore/MojitoAdspInit.c)
 （`MojitoAdspInit.h`），由 `woa-adsp-battery.patch` 接入 `ProductCore.inf`，
-在 `PianoProductCore.c` 的 `MojitoGpuInit()` 之后调用。acpi216 为最终
-生产默认：**始终完整加载 + 认证**，不读取任何 ESP 配置/跳过 marker。
+在 `PianoProductCore.c` 的 `MojitoGpuInit()` 之后调用；acpi218 起这两个
+Windows 专用初始化都延迟到 `PrepareBoot` 的 Windows 路径执行（Fedora 路径
+不提前认证 ADSP/GPU carveout）。acpi216 为最终生产默认：**始终完整加载 +
+认证**，不读取任何 ESP 配置/跳过 marker。
 
 ### 2.1 ESP 固件文件（来自本机原厂 modem 分区）
 
@@ -118,12 +123,33 @@ APP payload 26,828,864 B /
 `3cfb23b6c08206d10fe96cea9e70be8f4559ffd84191da489f6ababb42528a1f`。
 （干净树绝对路径不同会改变 CLANGDWARF 调试路径，尺寸一致、哈希可不同。）
 
-## 3. Windows 驱动（`mojito_batt.sys`）
+### 2.5 UCSI bridge（0.4.0.0）
+
+`mojito_batt` 继续作为 `PMIC_RTR_ADSP_APPS` 通道的唯一 owner，并在同一
+GLINK 线程中增加 pmic_glink UCSI client（owner `0x800B`，与 Linux
+`ucsi_glink` 相同）：
+
+- `0x11 READ_BUF`：请求 ADSP UCSI data block（48 字节 UCSI v1 结构 +
+  `ret_code`）；
+- `0x12 WRITE_BUF`：写入 48 字节 data block（CONTROL 等）并返回
+  `ret_code`；
+- `0x13 NOTIFY`：ADSP 主动通知（插拔/状态变化）。
+
+桥接接口在 [`../usbc/src/mojito_ucsi_if.h`](../usbc/src/mojito_ucsi_if.h)：
+`mojito_batt` 注册内核 callback `\Callback\MojitoUcsi`，`mojito_ucsi.sys`
+以 `ExNotifyCallback(MOJITO_UCSI_SUBMIT, &req)` 提交同步 READ/WRITE 请求，
+`mojito_batt` 在 GLINK 工作线程中完成并通过 `MOJITO_UCSI_NOTIFY` 转发
+ADSP 通知。诊断在 `Services\mojito_batt\Parameters`：
+`UcsiBridge`、`UcsiOps`、`UcsiFails`。完整的 Windows UCSI/PD 验证见
+[`../usbc/README.md`](../usbc/README.md)。
+
+## 3. Windows 驱动（`mojito_batt.sys` 0.4.0.0）
 
 源码：[`src/mojito_batt.c`](src/mojito_batt.c)，INF：
 [`src/mojito_batt.inf`](src/mojito_batt.inf)，构建脚本：
 [`src/build.sh`](src/build.sh)。改编自 `nx789j-woa` 的 MIT 许可
-`adsp/nxbatt`，适配 mojito 的 SMEM 分区/通道与电池属性语义。
+`adsp/nxbatt`（含 0.4.x UCSI bridge），适配 mojito 的 SMEM 分区/通道与
+电池属性语义。
 
 ### 3.1 协议常量
 
@@ -136,7 +162,9 @@ APP payload 26,828,864 B /
 | SMEM items | `478` descriptor、`479` fifo0(tx)、`480` fifo1(rx) |
 | Channel / LCID | `PMIC_RTR_ADSP_APPS` / 1 |
 | battmgr owner | `0x800A` |
-| opcodes | `0x30` BAT_PROP_GET、`0x32` USB_PROP_GET |
+| battmgr opcodes | `0x30` BAT_PROP_GET、`0x32` USB_PROP_GET |
+| UCSI owner / opcodes | `0x800B`；`0x11` READ_BUF、`0x12` WRITE_BUF、`0x13` NOTIFY |
+| UCSI bridge | `\Callback\MojitoUcsi`（`MOJITO_UCSI_SUBMIT` / `MOJITO_UCSI_NOTIFY`） |
 | 电池属性索引 | 0 状态、1 健康、2 在位、3 充电类型、4 容量、5 SOH、7 电压、9 电流、12 温度、15 循环、16 设计容量、17 满容量、20 预计时间、22 功率等 |
 | USB 属性索引 | 0 在线、1 电压、3 电流、4 最大电流、5 输入限流、6 类型 |
 
@@ -181,7 +209,7 @@ GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/O
 SDK_PKG=/path/to/sdk/pkg \
 CLANG_BIN=/path/to/clang-19/bin CERT=/path/mjt.crt KEY=/path/mjt.key \
   bash repro/woa/battery/src/build.sh /path/to/YARP /tmp/batt_out
-# -> mojito_batt.sys（23,576 B，0.3.0.0）、mojito_batt.inf
+# -> mojito_batt.sys（25,624 B，0.4.0.0）、mojito_batt.inf
 
 # 2) Windows 上生成可被 pnputil 接受的 catalog（离线 make_cat.py 布局会被拒：
 #    "hash for INF not present in catalog"）
@@ -197,8 +225,14 @@ pnputil /add-driver C:\Windows\Temp\batt\mojito_batt.inf /install
 # 安装/更新后重启 Windows（让 ADSP GLINK 重新握手）
 ```
 
-INF `DriverVer = 12/17/2026,0.3.0.0`（作者机最终安装为 `oem11.inf`）；
-catalog 需要用本地测试证书重签，测试证书/私钥不随仓库分发。
+INF `DriverVer = 12/21/2026,0.4.0.0`；catalog 需要用本地测试证书重签，
+测试证书/私钥不随仓库分发。
+
+**源码/产物指纹（0.4.0.0，2026-12-21）**：`mojito_batt.c`
+`90065992bc4928ce8cffa013d0aa7986be1242af400e19a1b8dd7dabf42f773e`；
+`mojito_batt.inf` `7334623e50779e8460f00b59b4b7d46d2a4309af77c4ee075b8e512033b5c5fb`；
+作者机签名后 `mojito_batt.sys` 25,624 B
+`5c42ef82718845bebd4fd244367808f8eaef3d2c9fd26016a56be9bc0df1f6df`。
 
 ## 4. 验证
 
@@ -225,7 +259,10 @@ sc query mojito_batt     # STATE 4 RUNNING
 ```
 
 `MojitoAdspDiag` 为 `Stage=5 / Flags=0x1ffe / Status=0`、`qcom_gpu` 与
-`mojito_bl` 同时 Running；重启后电池节点和遥测保持。
+`mojito_bl` 同时 Running；重启后电池节点和遥测保持。0.4.0.0 实测电池类
+遥测仍正常（PD 充电阶段电量 63%→64%，`Win32_Battery` OK），并同时向
+`mojito_ucsi` 提供 UCSI bridge（`UcsiBridge=1`、`UcsiFails=0`）；完整
+UCSI/PD 交换记录见 [`../usbc/README.md`](../usbc/README.md)。
 
 ## 5. 排错
 

@@ -35,7 +35,8 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   144Hz 基础上，DSDT 增加 `\_SB.UCSI`/`CON0`；Windows `mojito_ucsi` 0.1.3.0
   （D0Entry 预热 `PPM_RESET`，规避 ADSP 约 1.2 s reset > UcmUcsiCx 约 500 ms
   超时）+ `mojito_batt` 0.4.0.0 接入 `UcmUcsiCx`，原生 UCSI/PD 栈接管
-  USB-C；`mojito_pwr` SCMI CPU 驱动接通 Windows 电源模式；
+  USB-C；`mojito_pwr` SCMI CPU 驱动接通 Windows 电源模式，并自动补齐
+  overlay EPP 设置使原生设置页出现 Power Mode 卡片（可实点切换、重启保持）；
   `qcom_gpu.sys` 144v8/144v14 补丁使 Windows 固定 3840×2560@144；2026-12-21
   可用 `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具切换
   30/60/90/120/144 硬件时序，Windows 保持 144；原生 Windows 设置切换

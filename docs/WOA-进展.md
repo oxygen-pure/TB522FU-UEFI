@@ -31,6 +31,13 @@ Windows `Kernel-Processor-Power` 性能状态为 None。Windows 11 设置里的
     `minL0=8`、`minL1=6`、全范围、`headroom=160`。
 - `FollowPowerMode=1` 为默认；设为 0 可手动用 `Mode`/`MinLevel*`/
   `MaxLevel*` 等注册表项控制。**不需要改 UEFI/DSDT**（acpi219 保持不变）。
+- 原生设置页入口：本机无 `_CPC`/PEP 时，Windows 安装的三个标准 overlay
+  方案（`961cc777…`、`3af9b8d9…`、`ded574b5…`）下没有任何处理器设置键，
+  `PowerGetOverlaySchemes` 返回 0，设置页隐藏 Power Mode。驱动在
+  `DriverEntry` 幂等补齐
+  `PowerSchemes\<overlay>\54533251-82be-4824-96c1-47b60b740d00\36687f9e-e3a5-4dbf-b1dc-15eb381c6863`
+  （EPP 设置；缺失时才写，能效 100/100，高性能 0/0；不覆盖已有值、不改
+  Balanced 方案），使 `PowerGetOverlaySchemes` 返回 3。
 
 **实机验证（2026-12-21，acpi219）**：
 - 服务 `mojito_pwr` 自动启动 Running；SCMI 查询：
@@ -44,20 +51,32 @@ Windows `Kernel-Processor-Power` 性能状态为 None。Windows 11 设置里的
   - 最佳性能：`PowerMode=2`、`Cur0=15/3532 MHz`、`Cur1=6/2438 MHz`；
   - 恢复平衡后空闲回落 `Cur0=0/384 MHz`、`Cur1=0/1017 MHz`；
     全程 `SetErrors=0`。
-- 重启验证（2026-12-21 下午）：`shutdown /r /f` 后服务自动 `Running` /
-  `Automatic`，SCMI 仍返回 `ScmiVersion=0x00040000`、`ScmiDomains=2`、
-  `Dom0SustKHz=3532800`、`Dom1SustKHz=4089600`、`Dom0InitLevel=8`、
-  `Dom1InitLevel=0`、`LastStatus=0`；平衡模式启动负载下 `PowerMode=1`、
-  `OverlayClass=1`、`Cur0=15/3532 MHz`、`Cur1=15/4473 MHz`、`Sets` 增长、
-  `SetErrors=0`；同启动 UCSI/battery/touch 均正常。
+- 原生设置页实测（2026-12-21，更新驱动后）：`System → Power & battery →
+  Power Mode` 出现 Plugged in / On battery 两行，选项为 Recommended /
+  Better Performance / Best Performance；实点 Better Performance →
+  `ActiveOverlayAc=3af9b8d9…`、`PowerMode=2`，Best Performance →
+  `ded574b5…`、`PowerMode=2`，Recommended → 零 GUID、`PowerMode=1`；
+  On battery 选择 Best Performance 写入 `ActiveOverlayDc=ded574b5…`；
+  两行随后恢复 Recommended（`ActiveOverlayAc/Dc=0`、`PowerMode=1`）。
+- 重启验证（2026-12-21 下午）：先删除三个 overlay 的 EPP 设置键使
+  `PowerGetOverlaySchemes` 回到 0，再 `shutdown /r /f` 重启；服务自动
+  `Running`/`Automatic`，驱动 `DriverEntry` 自动补回三个 overlay 设置，
+  `PowerGetOverlaySchemes` 返回 `r=0 n=3`；SCMI 仍返回
+  `ScmiVersion=0x00040000`、`ScmiDomains=2`、`Dom0SustKHz=3532800`、
+  `Dom1SustKHz=4089600`、`Dom0InitLevel=8`、`Dom1InitLevel=0`、
+  `LastStatus=0`、`SetErrors=0`；默认 `PowerMode=1`、`OverlayClass=1`、
+  `ActiveOverlayAc/Dc=0`；重启后设置页仍显示 Power Mode 卡片；同启动
+  UCSI/battery/touch 均正常。
 
 **指纹**：`mojito_pwr.c`
-`3aa9e438318580600706ff593aa507a2f9af5c7c2a2fb0b06bc48137e8fc9675`；
-`loadcfg.c` `93f96d3b…`；作者机签名后 `mojito_pwr.sys` 21,528 B
-`9a84c4f7ed555b19de2e1681c1072261a6f8a9b22ac7f1aed88e37cd91e8a269`。
+`90416d2cda7494957e6013ebe1ab3c79d87d6e24f0534ebdb13623a71a974203`；
+`loadcfg.c` `93f96d3b…`；作者机签名后 `mojito_pwr.sys` 23,576 B
+`6079ab212570431f2f5d5032cd7e7fde78dff56f5553f1938afdf293539781ba`。
 完整参数/诊断见 [`repro/woa/power/README.md`](../repro/woa/power/README.md)。
-边界：未在电池（DC）下单独验证电源模式；未测深度休眠/CPU hotplug；
-Windows 电源模式 UI 本身由系统提供。
+边界：未做电池供电拔线续航测试（仅验证 AC/DC overlay 写入）；未测深度
+休眠/CPU hotplug；Windows 电源模式 UI 由系统提供（当前平台该版本显示
+Recommended / Better Performance / Best Performance），驱动补齐其 overlay
+校验数据并响应。
 
 ## 2026-12-21（下午）：acpi219 + Windows 原生 UCSI/PD 接管
 
@@ -267,9 +286,12 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 
 - **Windows 电源模式切换（2026-12-21 下午，已验证）：`mojito_pwr` SCMI CPU 驱动**：
   监听 Windows 11 Power mode overlay，经 CPUCP SCMI protocol 0x13 控制
-  cpu0–5/cpu6–7 两个 cluster；最佳能效/平衡/最佳性能三档实测生效（平衡
-  3532 MHz，能效上限 2400 MHz，性能至少 2438 MHz，空闲回落 384/1017 MHz），
-  `SetErrors=0`；不改 UEFI。详见 [`repro/woa/power/README.md`](../repro/woa/power/README.md)。
+  cpu0–5/cpu6–7 两个 cluster；平衡 3532 MHz、能效上限 2400 MHz、性能至少
+  2438 MHz、空闲回落 384/1017 MHz，`SetErrors=0`；驱动启动时自动补齐三个
+  overlay 的 EPP 设置，Windows 原生 `System → Power & battery → Power Mode`
+  卡片可见并可实点切换（Recommended / Better Performance / Best Performance，
+  AC/DC 两行），重启保持；不改 UEFI。详见
+  [`repro/woa/power/README.md`](../repro/woa/power/README.md)。
 - **acpi219（当前，已验证）：ACPI UCSI 设备 + Windows 原生 UCSI/PD 栈接管**：
   DSDT 新增 `\_SB.UCSI`（`_HID MJTUC001`）+ `CON0`；Windows `mojito_batt`
   0.4.0.0（UCSI owner 0x800B bridge）与 `mojito_ucsi` 0.1.3.0（`UcmUcsiCx`
@@ -541,9 +563,11 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO；电池 63%→64%；
   旧 `MojitoLink` 设备模式并存正常；
 - **Windows 电源模式（2026-12-21 更新）**：`mojito_pwr` SCMI CPU 驱动把
-  Windows 电源模式（最佳能效/平衡/最佳性能）映射到 CPUCP SCMI 频率等级；
-  实测平衡 3532 MHz、能效上限 2400 MHz、性能≥2438 MHz、空闲 384/1017 MHz，
-  所有 SCMI 写 `SetErrors=0`；不改 UEFI/DSDT；
+  Windows 电源模式映射到 CPUCP SCMI 频率等级；实测平衡 3532 MHz、能效上限
+  2400 MHz、性能≥2438 MHz、空闲 384/1017 MHz，所有 SCMI 写 `SetErrors=0`；
+  启动时自动补齐三个 overlay 的 EPP 设置，原生设置页 Power Mode 卡片可见
+  （Recommended / Better Performance / Best Performance，AC/DC 两行）并
+  实点生效、重启保持；不改 UEFI/DSDT；
 - **刷新率切换（2026-12-21 更新）**：`qcom_gpu` 144v14 五模式补丁 +
   `mojito_refresh` + `Mojito Refresh.exe` 独立工具完成 30/60/90/120/144
   硬件时序切换（Windows 保持 144）；**Windows 原生设置切换仍黑屏回滚，
@@ -570,7 +594,7 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
 | Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.4.0.0 SMEM GLINK battmgr + UCSI 0x800B bridge；真实电量/电压/充电状态；`Win32_Battery`/`BatteryStatus`/`GetSystemPowerStatus` 实测，重启保持；未测拔线续航/充满截止/图标视觉） |
 | Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.4.0.0；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
-| Windows 电源模式（CPU DVFS） | ✅ 已通（`mojito_pwr` SCMI CPU 驱动；最佳能效/平衡/最佳性能三档实际改变 CPU 频率并空闲回落；不改 UEFI/DSDT） |
+| Windows 电源模式（CPU DVFS） | ✅ 已通（`mojito_pwr` SCMI CPU 驱动；最佳能效/平衡/最佳性能实际改变 CPU 频率并空闲回落；驱动补 overlay EPP 设置使原生设置页 Power Mode 可见并可实点切换，重启保持；不改 UEFI/DSDT） |
 | Windows Wi‑Fi（WCN7861/PCIe0） | ✅ 已通（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；主适配器 `Up/Connected`；6 GHz/Wi‑Fi 7 未专项测） |
 | Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`，`Phase=transport`、`Bluetooth Radio`/LE/BTHBRB 等 OK；`Baud=0` 115200 workaround；键鼠配对未验证） |
 | 完整日用手感（音频/电池/休眠等） | ⬜ 长期工作 |

@@ -17,13 +17,15 @@ Abstract:
 
 #include "definitions.h"
 #include "basetopo.h"
+#include "mojito_dsp.h"
 
 //=============================================================================
 #pragma code_seg("PAGE")
 CMiniportTopologySimpleAudioSample::CMiniportTopologySimpleAudioSample
 (
     _In_        PCFILTER_DESCRIPTOR    *FilterDesc,
-    _In_        USHORT                  DeviceMaxChannels
+    _In_        USHORT                  DeviceMaxChannels,
+    _In_        BOOLEAN                 IsSpeaker
 )
 /*++
 
@@ -55,6 +57,7 @@ Return Value:
     
     ASSERT(DeviceMaxChannels > 0);
     m_DeviceMaxChannels = DeviceMaxChannels;
+    m_IsSpeaker = IsSpeaker;
 } // CMiniportTopologySimpleAudioSample
 
 CMiniportTopologySimpleAudioSample::~CMiniportTopologySimpleAudioSample
@@ -279,6 +282,12 @@ Return Value:
                                 m_AdapterCommon,
                                 PropertyRequest,
                                 m_DeviceMaxChannels);
+            if (NT_SUCCESS(ntStatus) && m_IsSpeaker &&
+                (PropertyRequest->Verb & KSPROPERTY_TYPE_SET))
+            {
+                MojitoDspSetSpeakerVolume(
+                    m_AdapterCommon->MixerVolumeRead(PropertyRequest->Node, 0));
+            }
             break;
         
         case KSPROPERTY_AUDIO_MUTE:
@@ -286,6 +295,12 @@ Return Value:
                                 m_AdapterCommon,
                                 PropertyRequest,
                                 m_DeviceMaxChannels);
+            if (NT_SUCCESS(ntStatus) && m_IsSpeaker &&
+                (PropertyRequest->Verb & KSPROPERTY_TYPE_SET))
+            {
+                MojitoDspSetSpeakerMute(
+                    m_AdapterCommon->MixerMuteRead(PropertyRequest->Node, 0));
+            }
             break;
 
         case KSPROPERTY_AUDIO_PEAKMETER2:

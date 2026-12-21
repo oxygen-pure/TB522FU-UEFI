@@ -48,7 +48,7 @@ public:
         _In_opt_    PVOID                   DeviceContext
     )
     : CUnknown(UnknownOuter),
-      CMiniportTopologySimpleAudioSample(FilterDesc, DeviceMaxChannels),
+      CMiniportTopologySimpleAudioSample(FilterDesc, DeviceMaxChannels, (BOOLEAN)(DeviceType == eSpeakerDevice)),
       m_DeviceType(DeviceType),
       m_DeviceContext(DeviceContext)
     {

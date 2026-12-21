@@ -1176,6 +1176,12 @@ static VOID Worker(PVOID Ctx)
         if (NT_SUCCESS(ZwOpenKey(&rh, KEY_ALL_ACCESS, &oa))) x->RegKey = rh;
     }
     if (x->RegKey) {
+        /* Do not replay stale host test packets left from a previous boot. */
+        x->RegSeqLast = RegGetD(x->RegKey, L"GprTxSeq", 0);
+        x->RegTxDone = x->RegSeqLast;
+        x->PcmLoadedSeq = RegGetD(x->RegKey, L"PcmLoadSeq", 0);
+    }
+    if (x->RegKey) {
         PHYSICAL_ADDRESS lo, hi, bnd;
         lo.QuadPart = 0; hi.QuadPart = 0x00000000FFFFF000ULL; bnd.QuadPart = 0;
         x->PcmTmp = ExAllocatePoolWithTag(NonPagedPool, sizeof(KEY_VALUE_PARTIAL_INFORMATION) + PCM_BYTES, 'mjtP');

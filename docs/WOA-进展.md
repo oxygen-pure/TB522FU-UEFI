@@ -5,6 +5,41 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
+## 2026-12-22（凌晨二）：Windows 音频静音/音量与重启无声修复（`mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0）
+
+**现象**：Windows 下把扬声器调成静音后仍有声音；重启一次后，音量滑块/
+系统提示音完全无声。
+
+**根因与修复**：
+- **静音/音量无效**：`mojito_audio` 1.1.0.5 的端点拓扑 volume/mute 节点只
+  保存属性，Windows 把音量/静音当作硬件已处理，驱动未缩放 PCM。1.1.0.6 在
+  扬声器拓扑收到 SET 属性后调用 `MojitoDspSetSpeakerVolume/Mute`；驱动把
+  Windows 下发的 `-96..0 dB`（0.5 dB 步进）查表换算为 Q15 增益，在
+  `MojitoDspSubmit` 提交共享内存前对 16-bit PCM 做软件缩放，静音时输出全 0。
+  `kshelper.cpp` 同时把 `ALL_CHANNELS_ID` 音量/静音循环上界修正为
+  `MaxChannels`，并在拓扑层区分扬声器/麦克风（仅扬声器驱动 PCM 缩放）。
+- **重启后无声**：`mojito_batt 0.7.1.0` 的注册表调试桥（`GprTxSeq/GprTxData`）
+  开机时 `RegSeqLast=0`，会把上次调试残留的 408 B `kGraph40` 包先于
+  `kGraph0` 重放；DSP 已创建图 `0x4010`，随后 `mojito_batt` 自己再发
+  `kGraph40` 返回 status 24（`AR_EDUPLICATE`），播放初始化失败（并伴随
+  `audiodg` 挂起）。0.7.2.0 启动时把 `RegSeqLast`/`RegTxDone` 初始化为
+  `GprTxSeq` 现值、`PcmLoadedSeq` 初始化为 `PcmLoadSeq` 现值，只接受此后
+  新的 host GPR 写入；残留注册表值已清理。
+
+**实机验证（2026-12-22，重启后）**：
+- `Graph0Status=0`、`Graph40Status=0`、`GraphRsp=2`、`AudStage=11`、
+  `AudAmpMask=63`；
+- Windows 50% 端点音量下发 `AudVolRaw=4294279168`（-10.5 dB）、
+  `AudVolSteps=21`、`AudGainQ15=9783`；440 Hz 测试音 + WCD9390 麦克风回采
+  在 50% 未静音时 440 Hz 幅值约 `2.05e-3`；
+- 端点 `mute=1` 后同法回采降到 `4.6e-5`（底噪），确认静音生效；测试后已恢复
+  未静音 50%；
+- 产物指纹：`mojito_audio.sys` 110,032 B `7126120b…`、INF `d9f9dabd…`、
+  cat `0c6927d6…`；`mojito_batt.sys` 37,328 B `63b723ca…`、INF `9e6a6a46…`、
+  cat `fe732851…`。源码与复现细节见
+  [`repro/woa/audio/README.md`](../repro/woa/audio/README.md) 与
+  [`repro/woa/battery/README.md`](../repro/woa/battery/README.md)。
+
 ## 2026-12-22（凌晨）：Windows 充电基线测试（挂起项记录）
 
 **目的**：在 Windows 下实测原厂 PD 充电器充电曲线，为后续“充电阈值/停止充电”
@@ -29,8 +64,9 @@
   `BATTMGR_CHG_CTRL_LIMIT_EN`，字段 `enable/target_soc/delta_soc`；
   停止阈值 55–100%、恢复阈值 50–95%），可用于后续充电阈值/停止充电实现。
 - **挂起项**：遥测字段修复（`mojito_batt` 去除负电流误判、规范化功率符号）
-  和充电阈值/停充功能均尚未部署/验证；当前仓库仍保持已验证的
-  `mojito_batt 0.7.1.0` 状态。
+  和充电阈值/停充功能均尚未部署/验证；当前 `mojito_batt` 为 0.7.2.0，但
+  只加入上方音频桥 GPR 开机重放修复，不含遥测修改，充电遥测/阈值仍保持
+  0.7.1.0 行为并挂起。
 
 ## 2026-12-21（深夜二）：Windows 麦克风（`mojito_audio` 1.1.0.5，WCD9390 SoundWire 采集）
 
@@ -471,18 +507,21 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   与 `repro/woa/touch-hid/src/mojito_touch.c`（`792b473e…`）、
   `mojito_touch.inf`（`fdbcb595…`）。
 
-## 当前状态（2026-12-21 深夜，acpi219 + 电源模式 + Windows 扬声器/麦克风音频 + 相机预览/拍照；充电基线见 2026-12-22）
+## 当前状态（2026-12-22 凌晨，acpi219 + 电源模式 + Windows 音频 1.1.0.6/0.7.2.0 + 相机预览/拍照；充电基线见 2026-12-22）
 
 **已完成里程碑**
 
-- **Windows 音频（扬声器 + 麦克风，2026-12-21，已验证）：`mojito_audio` 1.1.0.5 + `mojito_batt` 0.7.1.0**：
+- **Windows 音频（扬声器 + 麦克风，2026-12-22，已验证）：`mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0**：
   纯 WDM PortCls WaveRT 扬声器端点经 ADSP AudioReach + Secondary TDM +
   6× AW88461 播放 48 kHz/16-bit stereo；`SetWritePacket` 包边界队列修复
   电流声；默认端点 `Speakers (Mojito TB522FU Speakers (AW88461))` 可用，
   音量键/滑块可调，最大音量可接受。WCD9390 SoundWire 麦克风采集端点
   `Microphone Array (Mojito TB522FU Speakers (AW88461))` 已打通：WASAPI
   共享捕获与 WinRT AAC 录音正常，扬声器 440 Hz + 采集并行正常；初始化
-  偶发静音由驱动活性检查+重试规避。详见
+  偶发静音由驱动活性检查+重试规避。1.1.0.6 修复音量/静音实际作用于 PCM
+  （按拓扑 dB 软件缩放），0.7.2.0 修复开机重放残留 `GprTxData` 导致图 0x4010
+  duplicate/重启无声；重启后 50% 音量与 mute 均经 440 Hz+麦克风回采验证。
+  详见
   [`repro/woa/audio/README.md`](../repro/woa/audio/README.md)、
   [`repro/woa/battery/README.md`](../repro/woa/battery/README.md)。
 - **Windows 相机（2026-12-21 深夜，预览/拍照已验证）：`mojito_cam` 1.0.0.3**：
@@ -807,9 +846,9 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 | 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 相机预览/拍照可用；键盘/USB host/电源键待做；相机视频录制受 MF D3D 管线限制 |
 | Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，D3D11 硬件 FL 11_0；144v14 + `mojito_refresh` + `Mojito Refresh.exe` 独立工具硬件切换 30/60/90/120/144 已实测；**Windows 原生设置切换黑屏回滚未修复**；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
-| Windows 电池 / 充电遥测 | ✅ 基线已测（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.7.1.0 SMEM GLINK battmgr + UCSI/GPR 桥；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；已知限制：PD 快充下 `Charging/ChargeRate` 字段因 SM8750 负电流符号上报异常，修复与充电阈值功能挂起未部署；未测拔线续航/图标视觉） |
-| Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.7.1.0（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
-| Windows 音频（扬声器 + 麦克风） | ✅ 已通（2026-12-21：`mojito_batt` 0.7.1.0 AudioReach GPR 桥 + `mojito_audio` 1.1.0.5 纯 WDM PortCls WaveRT；扬声器经图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；WCD9390 SoundWire 采集经图 0x4009/0x4003 + SWR2/TX macro 输入 WASAPI，AAC 录音/并行播放实测；初始化偶发静音由重试规避） |
+| Windows 电池 / 充电遥测 | ✅ 基线已测（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.7.2.0 SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；已知限制：PD 快充下 `Charging/ChargeRate` 字段因 SM8750 负电流符号上报异常，修复与充电阈值功能挂起未部署；未测拔线续航/图标视觉） |
+| Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.7.2.0（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
+| Windows 音频（扬声器 + 麦克风） | ✅ 已通（2026-12-22：`mojito_batt` 0.7.2.0（0.7.1.0 AudioReach GPR 桥 + 0.7.2.0 开机重放修复）+ `mojito_audio` 1.1.0.6 纯 WDM PortCls WaveRT；扬声器经图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；WCD9390 SoundWire 采集经图 0x4009/0x4003 + SWR2/TX macro 输入 WASAPI，AAC 录音/并行播放实测；初始化偶发静音由重试规避；音量/静音由拓扑属性触发 16-bit PCM 软件缩放，440 Hz 回采验证 50% 与 mute 生效） |
 | Windows 相机（OV02B10） | ✅ 预览/拍照已通（2026-12-21：`mojito_cam` 1.0.0.3 AVStream，NV12 1600×1200，驱动内 180° 旋转；Windows Camera 应用预览与拍照正常，用户确认方向；视频录制仍失败，受 MF 视频编码/D3D 类型管线限制，非麦克风问题；无图像标定） |
 | Windows 电源模式（CPU DVFS） | ✅ 已通（`mojito_pwr` SCMI CPU 驱动；最佳能效/平衡/最佳性能实际改变 CPU 频率并空闲回落；驱动补 overlay EPP 设置使原生设置页 Power Mode 可见并可实点切换，重启保持；不改 UEFI/DSDT） |
 | Windows Wi‑Fi（WCN7861/PCIe0） | ✅ 已通（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；主适配器 `Up/Connected`；6 GHz/Wi‑Fi 7 未专项测） |

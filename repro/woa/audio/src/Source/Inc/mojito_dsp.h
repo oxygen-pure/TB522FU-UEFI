@@ -17,6 +17,8 @@ VOID     MojitoDspInit(VOID);
 VOID     MojitoDspShutdown(VOID);
 NTSTATUS MojitoDspReady(PULONG PhysLo, PULONG MapHandle);
 NTSTATUS MojitoDspSubmit(ULONG Slot, const UCHAR *Data, ULONG Len);
+VOID     MojitoDspSetSpeakerVolume(LONG VolumeDbQ16);
+VOID     MojitoDspSetSpeakerMute(BOOLEAN Mute);
 NTSTATUS MojitoDspRecvCtrl(VOID *Buf, ULONG Cap, ULONG *Len, ULONG TimeoutMs);
 NTSTATUS MojitoDspRecvWriteDone(VOID *Buf, ULONG Cap, ULONG *Len, ULONG TimeoutMs);
 NTSTATUS MojitoDspRecvReadDone(VOID *Buf, ULONG Cap, ULONG *Len, ULONG TimeoutMs);

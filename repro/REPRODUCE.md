@@ -39,16 +39,17 @@ WDT 卡顿：`mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 +
 TB522FU 110 字节报告，实机与重启后空闲/触摸验证；acpi218 将 GPU ZAP/ADSP
 PAS 初始化移到 `PrepareBoot` 的 Windows 路径，修复 Fedora 启动回归；
 acpi219 增加 ACPI UCSI 设备，`mojito_ucsi` 0.1.3.0（D0Entry 预热
-`PPM_RESET`，修复启动超时）+ `mojito_batt` 0.7.1.0（0.4.0.0 起包含 UCSI bridge）让 Windows 原生
+`PPM_RESET`，修复启动超时）+ `mojito_batt` 0.7.2.0（0.4.0.0 起包含 UCSI bridge，0.7.2.0 修复开机 GPR 重放）让 Windows 原生
 UcmUcsiCx 栈接管 USB-C/PD/PDO/热插拔；`mojito_pwr` SCMI CPU 驱动接通
 Windows 电源模式（最佳能效/平衡/最佳性能三档实测；驱动启动补齐 overlay
 EPP 设置，原生设置页 Power Mode 可见并可实点切换，重启保持）、
 亮度（`mojito_bl` KTZ8869A/B，
 通过 Windows WMI 亮度接口调节以保持滑块同步）与真实电池/充电状态
 （acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）、Windows 扬声器 +
-WCD9390 麦克风音频（`mojito_audio` 1.1.0.5 + `mojito_batt` 0.7.1.0，AudioReach
-+ TDM + 6× AW88461 播放与 SWR2/TX macro 采集，WASAPI/AAC 录音与并行播放
-实测，见 `woa/audio/README.md`）以及 Windows 相机预览/拍照（`mojito_cam`
+WCD9390 麦克风音频（`mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0，AudioReach
++ TDM + 6× AW88461 播放与 SWR2/TX macro 采集；1.1.0.6 修复静音/音量软件
+缩放，0.7.2.0 修复开机重放旧 GprTxData 导致图 0x4010 duplicate/无声；
+WASAPI/AAC 录音与并行播放实测，见 `woa/audio/README.md`）以及 Windows 相机预览/拍照（`mojito_cam`
 1.0.0.3，Camera 应用可用，视频录制仍受 MF 视频编码/D3D 类型管线限制，见
 `woa/camera-win/README.md`）可用（USB host、蓝牙键鼠配对与高速波特率、
 HDR/游戏基准等仍待做）。
@@ -675,7 +676,11 @@ Windows 扬声器音频**：`mojito_batt` 0.7.1.0 提供 `adsp_apps` AudioReach 
 + TDM + 6× AW88461 播放 48k/16-bit stereo，音量键/滑块可调，最大音量可接受。
 **2026-12-21 深夜 `mojito_audio` 1.1.0.5 加入 WCD9390 SoundWire 麦克风采集
 端点**（WASAPI 共享捕获、WinRT 纯音频 AAC 录音、440 Hz 扬声器+采集并行均
-实测；初始化偶发静音由活性检查+重试规避）；同日 `mojito_cam` 1.0.0.3 打通
+实测；初始化偶发静音由活性检查+重试规避）；**2026-12-22 `mojito_audio`
+1.1.0.6 修复音量/静音未实际作用于 PCM（按端点 dB 软件缩放），`mojito_batt`
+0.7.2.0 修复开机重放残留 `GprTxData`（旧 `kGraph40`）导致图 0x4010
+duplicate/重启无声；重启后 `Graph0Status=0`、`Graph40Status=0`，50% 音量
+与 mute 均经 440 Hz+麦克风回采验证**；同日 `mojito_cam` 1.0.0.3 打通
 Camera 预览/拍照，但 Camera 视频录制仍因 MF 视频编码/D3D 类型管线失败（非
 麦克风问题）。电源键默认不上报；USB host 鼠标等正式驱动待做；蓝牙键鼠配对
 与高速波特率、HDR/游戏基准未验证。
@@ -708,19 +713,20 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
 **Android 早期 panic**（GPT BIT1 + `PartitionDxe` 放行；Android
 `sys.boot_completed=1`）。
 
-- **Windows 音频（扬声器 + 麦克风，2026-12-21，`mojito_audio` 1.1.0.5 + `mojito_batt` 0.7.1.0）**：
+- **Windows 音频（扬声器 + 麦克风，2026-12-22，`mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0）**：
   [`repro/woa/audio/README.md`](woa/audio/README.md)、
   [`repro/woa/battery/README.md`](woa/battery/README.md)
   （`mojito_batt` 增加 `\Device\MojitoAdsp` AudioReach GPR 桥；WaveRT 扬声器
   端点经 ADSP 图 0x4001/0x4010 + PRM/TDM + SMMU + 6× AW88461 播放；WaveRT
   包边界队列修复电流声；1.1.0.5 新增 WCD9390 SoundWire 麦克风采集端点
   WaveMicArray1/TopologyMicArray1，采集图 0x4009/0x4003、共享内存映射/
-  读取与初始化活性重试，WASAPI/AAC 录音与并行播放已实测）
+  读取与初始化活性重试，WASAPI/AAC 录音与并行播放已实测；1.1.0.6 修复
+  音量/静音软件缩放，0.7.2.0 修复开机重放旧 `GprTxData`/图 0x4010 duplicate）
 - **Windows 相机（2026-12-21，`mojito_cam` 1.0.0.3）**：
   [`repro/woa/camera-win/README.md`](woa/camera-win/README.md)
   （OV02B10 → NV12 AVStream；Windows Camera 应用预览/拍照可用；YUY2 导致
   DXGI_ERROR_DEVICE_REMOVED 的根因与修复、驱动内 180° 旋转、`cam2_tables.h`
-  GPL-2.0 归属；麦克风已由 `mojito_audio` 1.1.0.5 打通，视频录制仍失败，
+  GPL-2.0 归属；麦克风已由 `mojito_audio` 1.1.0.6 打通（含音量/静音软件缩放），视频录制仍失败，
   受 MF 视频编码/D3D 类型管线限制，非麦克风问题）
 - **Windows 刷新率独立工具（2026-12-21，acpi217 + qcom_gpu 144v14）**：
   [`repro/woa/refresh/README.md`](woa/refresh/README.md)、
@@ -741,7 +747,7 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
 - **Windows 原生 USB-C/PD（2026-12-21，acpi219 + UcmUcsiCx）**：
   [`repro/woa/usbc/README.md`](woa/usbc/README.md)、
   [`repro/uefi/stages/woa-acpi219-ucsi.md`](uefi/stages/woa-acpi219-ucsi.md)
-  （`mojito_ucsi` 0.1.3.0 + `mojito_batt` 0.7.1.0（0.4.0.0 起 UCSI bridge）；PD 模式/PDO/热插拔验证；
+  （`mojito_ucsi` 0.1.3.0 + `mojito_batt` 0.7.2.0（0.4.0.0 起 UCSI bridge）；PD 模式/PDO/热插拔验证；
   0.1.3.0 D0Entry 预热 `PPM_RESET` 修复启动超时）
 - **UEFI 144Hz + Windows 固定 144Hz（2026-12-17 下午，acpi217）**：
   [`repro/uefi/stages/woa-acpi217-display-144.md`](uefi/stages/woa-acpi217-display-144.md)、

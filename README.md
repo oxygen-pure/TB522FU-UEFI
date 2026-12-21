@@ -54,6 +54,31 @@ HDR/WCG（默认关闭，KDE/播放器按需开启）。相机、传感器、快
 | 视频编解码 | ⚠️ | Iris 解 H.264/HEVC/VP9/AV1、编 H.264/HEVC；需 overlay + 自有固件，VA-API 未接 |
 | USB host / DP alt | ❓ | 端口和驱动在位，未接外设/显示器验证 |
 
+### 内存容量口径（16 GB 标称 / 约 14.7 GiB 可用）
+
+设备标称 16 GB 物理内存，Windows 任务管理器的“总内存”显示约 **14.7 GiB**。
+少掉的 1.3 GiB 不是被某个进程占用，而是**硬件/固件保留内存**不进入系统
+可用物理内存：
+
+- 实机 Windows `TotalVisibleMemorySize = 15,406,320 KB = 14.69 GiB`
+  （`Win32_ComputerSystem.TotalPhysicalMemory` 相同）；与标称 16 GiB 相比
+  少约 **1.31 GiB**，即任务管理器/资源监视器口径里的“硬件保留”。
+- 16 GB 并非全部交给 HLOS：ABL `/memory` 节点范围合计约 **15.37 GiB**，
+  其余约 0.63 GiB 是 XBL/TZ/Gunyah 等固件保留区。
+- 在 `/memory` 内，UEFI 与固件又划走一批 carveout（`MemoryMapLib` 保留项）：
+  `PIL_Reserved` 约 **407 MiB**（`0x89E00000..0xA3500000`，含 GPU/CDSP/
+  modem 等 PIL 固件区）；ADSP 主 carveout 为 `0x9EE00000` 起 **86 MiB**；
+  `Display_Demura` 约 **44.5 MiB**（`0xA3500000`）、`Display_Reserved`
+  约 **43 MiB**（`0xFC800000`，显示/帧缓冲），以及 UEFI 运行时、ACPI、
+  SMEM、AOP、Global_SYNC 等零散保留区。
+- 对照：同一台设备在 UEFI 链下的 Fedora 45 `MemTotal` 约 **13.8 GiB**
+  （14,473,636 kB，内核自身还会保留一部分）；Android 原生系统可用量也是
+  同一量级。
+
+这些 carveout 在启动时由固件/硬件划分，用于 ADSP、GPU、显示等子系统，
+无法也不应从 Windows 回收；任务管理器显示的是系统可用物理内存，而非内存
+颗粒的标称容量。
+
 ### 尚未完成 / 挂起
 
 - **suspend**：s2idle 走不完挂起、RTC 闹钟和电源键都唤不醒，deep 不可行

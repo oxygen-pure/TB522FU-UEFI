@@ -21,7 +21,10 @@
 > 与独立刷新率工具 [`../woa/refresh/README.md`](../woa/refresh/README.md)
 > （`mojito_refresh.sys` + `Mojito Refresh.exe`），实测 30/60/90/120/144
 > 硬件时序切换（Windows 保持 144）；Windows 原生设置刷新率切换仍黑屏
-> 回滚，未修复。UEFI FD/APP 不需要重建。
+> 回滚，未修复。同日修复 Windows NT36536 触摸空闲 WDT 卡顿
+> （[`../woa/touch-hid/README.md`](../woa/touch-hid/README.md)，
+> `mojito_touch` 1.2.0.0：GPIO162 IRQ 触发读取 + TB522FU 110 字节报告）。
+> UEFI FD/APP 不需要重建。
 
 ## 命名约定（2026-12-11）
 

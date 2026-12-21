@@ -179,10 +179,12 @@ LICENSE        本项目许可（GPL-2.0）
 [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) 与
 [simple-init](https://github.com/BigfootACA/simple-init)；Linux 主线与
 Y900 板级起点为 [arkylin/y900-linux](https://github.com/arkylin/y900-linux)，
-音频拓扑模板来自 `yeyebbc/tb522fu-debian` 与
-`linux-msm/audioreach-topology`，Windows 蓝牙/电源/UCSI 驱动参考
-`devnotcc/nx789j-woa`。完整上游、提交与许可见
-[THIRD_PARTY.md](THIRD_PARTY.md)。
+音频拓扑模板来自
+[yeyebbc/tb522fu-debian](https://github.com/yeyebbc/tb522fu-debian) 与
+[linux-msm/audioreach-topology](https://github.com/linux-msm/audioreach-topology)，
+Windows 蓝牙/电源/UCSI 驱动参考
+[devnotcc/nx789j-woa](https://github.com/devnotcc/nx789j-woa)。完整上游、
+提交与许可见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
 ## 许可
 

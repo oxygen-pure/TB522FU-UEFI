@@ -5,6 +5,62 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
+## 2026-12-21（下午）：acpi219 + Windows 原生 UCSI/PD 接管
+
+**目标**：不再用自定义状态/工具拼 USB-C 电源管理，改由 Windows 自带
+`UcmUcsiCx` / USB Connector Manager 栈通过标准 UCSI 处理 Type-C 连接状态、
+PD 合约、PDO 和电源角色。
+
+**实现**：
+- UEFI DSDT 增加 `\_SB.UCSI`（`_HID "MJTUC001"`、`_UID 0`、`_STA 0x0F`）
+  与子节点 `CON0`（`_ADR 0`、`_UPC` 指向 `UUPC`、`_PLD` 与 URS0/USB0/UFN0
+  同 GroupToken `1`/GroupPosition `1`）；无新增产品补丁，仅更新
+  `repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl` 并重建 FD。
+- `mojito_batt.sys` 升级 `0.4.0.0`：仍为 ADSP `pmic_glink` 通道唯一 owner，
+  在同一 GLINK 线程中增加 UCSI owner `0x800B`（`0x11 READ_BUF`、
+  `0x12 WRITE_BUF`、`0x13 NOTIFY`）的桥接，通过内核 callback
+  `\Callback\MojitoUcsi` 向 `mojito_ucsi` 提供请求/响应/通知。
+- 新驱动 `mojito_ucsi.sys` `0.1.2.0`：KMDF `UcmUcsiCx` PPM client，绑定
+  `ACPI\MJTUC001`，Class=UCM，依赖 `UcmUcsiCx`；在每次 SEND 后轮询 CCI
+  完成（PPM_RESET→ResetCompleted、ACK_CC_CI→AckComplete、其余→
+  CommandComplete）并调用 `UcmUcsiPpmNotification`，ADSP 主动插拔通知走
+  callback；诊断写入 `Services\mojito_ucsi\Parameters`（含 `CmdLog`）。
+
+**实机验证（acpi219 + `mojito_batt` 0.4.0.0 + `mojito_ucsi` 0.1.2.0）**：
+- `ACPI\MJTUC001\0` 为 UCM 类 `Mojito TB522FU USB-C (UCSI over ADSP)`、
+  Status OK；`mojito_ucsi` Running、`Bridge=1`、`PpmStart=0`、`Fails=0`；
+  `ACPI\MJTB0001\0` 电池 0.4.0.0 仍 OK、`Win32_Battery` 正常。
+- `UcmUcsiCx` 完成标准初始化：`PPM_RESET` → `SET_NOTIFICATION_ENABLE` →
+  `GET_CAPABILITY`（UCSI 1.3）→ `GET_CONNECTOR_CAPABILITY` →
+  `GET_CONNECTOR_STATUS` → `ACK_CC_CI` → `SET_NOTIFICATION_ENABLE(0xDA05)`
+  → `ACK_CC_CI`，全程无失败。
+- 连接 PC（`MojitoLink` 设备模式）：`GET_CONNECTOR_STATUS` =
+  `PowerOperationMode=1 (DefaultUsb)`、`ConnectStatus=1`、
+  `PowerDirection=0 (Consumer)`、`PartnerType=1 (DFP)`。
+- 插拔 PD 充电器（设备侧 CmdLog 实抓）：拔 PC 后 UCM 收到 ConnectorChange
+  并重新查询；插 PD 后状态为 `PowerOperationMode=3 (PD)`、`ConnectStatus=1`、
+  `PowerDirection=0 (Consumer)`、`PartnerType=1 (DFP)`；Windows 发出两条
+  `GET_PDOS (0x10)`，读到 Source PDO `5V/3A、9V/3A、12V/3A、15V/3A` 及
+  `20V/5A + PPS APDO`；随后 `SET_UOR (0x09)` 等角色命令正常 ACK，期间电量
+  63%→64%；拔 PD、插回 PC 后恢复 DefaultUsb/DFP/Consumer，`MojitoLink`
+  链路正常恢复。
+
+**指纹**：FD（3,145,728 B）
+`16cce94e2f30c25004d7d2118140d64910f439cad863ff20a39e7d05004d1357`；
+合体 BOOT target=1（seq=219）
+`2bfaa87af2854a0d63354a8c7bfab7af1ba3ba8ce044f2443508b65e32c80cfd`；
+零请求页 `ba2390604f68c9e65357e3a54df293c009d8fc0e38ef20fe1154de1332db2d19`；
+`Dsdt.asl` `f4f72903f7dcb5e5c01b455fe1f1ee305bcbf012fc25925e4f66b63ffc717069`；
+写入前备份 acpi218 target=1/seq=218
+`cf5fb6155e2cd7f32d2c789af68317e4182c14cc84191d8cd355ccf3a83ad91d`。
+驱动源码/产物指纹见
+[`repro/woa/usbc/README.md`](../repro/woa/usbc/README.md) 与
+[`repro/woa/battery/README.md`](../repro/woa/battery/README.md)；
+阶段文档
+[`repro/uefi/stages/woa-acpi219-ucsi.md`](../repro/uefi/stages/woa-acpi219-ucsi.md)。
+边界：USB-C host 角色切换（xHCI）、DP alt-mode、PPS 电压请求、Windows
+UI 逐项视觉未测；`MojitoLink` 角色服务（`RoleSwitchMode=2`）继续保留。
+
 ## 2026-12-21（下午）：acpi218 —— GPU/ADSP 初始化移到 Windows PrepareBoot，修复 Fedora 启动
 
 **现象**：从 SimpleInit 启动 Fedora 后，内核 log 滚动一段时间即黑屏，随后
@@ -139,11 +195,17 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   与 `repro/woa/touch-hid/src/mojito_touch.c`（`792b473e…`）、
   `mojito_touch.inf`（`fdbcb595…`）。
 
-## 当前状态（2026-12-21 下午）
+## 当前状态（2026-12-21 下午，acpi219）
 
 **已完成里程碑**
 
-- **acpi218（当前，已验证）：GPU/ADSP 初始化改为 Windows PrepareBoot，修复 Fedora 启动**：
+- **acpi219（当前，已验证）：ACPI UCSI 设备 + Windows 原生 UCSI/PD 栈接管**：
+  DSDT 新增 `\_SB.UCSI`（`_HID MJTUC001`）+ `CON0`；Windows `mojito_batt`
+  0.4.0.0（UCSI owner 0x800B bridge）与 `mojito_ucsi` 0.1.2.0（`UcmUcsiCx`
+  PPM client）让原生栈识别 DefaultUsb/PD、读取 Source PDO 并处理插拔；
+  指纹见上方 acpi219 小节与
+  [`repro/uefi/stages/woa-acpi219-ucsi.md`](../repro/uefi/stages/woa-acpi219-ucsi.md)。
+- **acpi218（在 acpi219 中沿用，已验证）：GPU/ADSP 初始化改为 Windows PrepareBoot，修复 Fedora 启动**：
   `MojitoGpuInit()`/`MojitoAdspInit()` 从早期 ProductCore 移到
   `PianoUsbControllerServicePrepareBoot()` 的 Windows 路径；Fedora/Linux
   路径不再提前认证 ADSP/GPU carveout。Windows GPU/电池/144Hz 保持，Fedora
@@ -358,10 +420,10 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   （`Other user`），UFS 驱动与显示工作。详见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
-**当前状态（2026-12-21 下午，acpi218 + 固定 144Hz + WCN7861 + Adreno 830/背光 + 真实电池）：桌面、触屏、音量键、GPU/显示 144Hz、亮度、PC 直连、Wi‑Fi、蓝牙、电池/充电状态可用；Fedora 启动恢复正常**
+**当前状态（2026-12-21 下午，acpi219 + 固定 144Hz + WCN7861 + Adreno 830/背光 + 真实电池 + 原生 UCSI/PD）：桌面、触屏、音量键、GPU/显示 144Hz、亮度、PC 直连、Wi‑Fi、蓝牙、电池/充电状态与 Windows 原生 USB-C/PD 栈可用；Fedora 启动恢复正常**
 
-- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=218,
-  target=1）→ UEFI acpi218 → SimpleInit → Windows Boot Manager` 启动，
+- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=219,
+  target=1）→ UEFI acpi219 → SimpleInit → Windows Boot Manager` 启动，
   本地账户 `mojito`（密码 `mojito`），已离线修复为 Administrators 组成员；
 - acpi182 DSDT `TCH0`（`MJT3653`）+ ufs28 注入 KMDF/VHF `mojito_touch`：
   多点触控 HID 可用；acpi183 `KEY0`（`MJT4B59`）+ `mojito_keys`：
@@ -400,6 +462,11 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   1,456,358,400/10,113,600=144.0000）使 Windows 固定 3840×2560@144：
   `Win32_VideoController` Current/Min/MaxRefreshRate=144、活动会话
   `EnumDisplaySettings` 唯一模式 144、重启保持；
+- **Windows 原生 USB-C/PD（acpi219，2026-12-21 更新）**：`mojito_ucsi`
+  0.1.2.0（UcmUcsiCx PPM client）+ `mojito_batt` 0.4.0.0 UCSI bridge；
+  `UcmUcsiCx` 完成标准初始化，PC 连接识别 DefaultUsb/Consumer/DFP，PD
+  充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO；电池 63%→64%；
+  旧 `MojitoLink` 设备模式并存正常；
 - **刷新率切换（2026-12-21 更新）**：`qcom_gpu` 144v14 五模式补丁 +
   `mojito_refresh` + `Mojito Refresh.exe` 独立工具完成 30/60/90/120/144
   硬件时序切换（Windows 保持 144）；**Windows 原生设置切换仍黑屏回滚，
@@ -424,7 +491,8 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 | 基本驱动（显示/触屏/按键/USB/电源/电池） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测可用；音频端点/键盘/USB host/电源键待做 |
 | Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，D3D11 硬件 FL 11_0；144v14 + `mojito_refresh` + `Mojito Refresh.exe` 独立工具硬件切换 30/60/90/120/144 已实测；**Windows 原生设置切换黑屏回滚未修复**；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
-| Windows 电池 / 充电遥测 | ✅ 已通（acpi216：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.3.0.0 SMEM GLINK battmgr；真实电量/电压/充电状态；`Win32_Battery`/`BatteryStatus`/`GetSystemPowerStatus` 实测，重启保持；未测拔线续航/充满截止/图标视觉） |
+| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.4.0.0 SMEM GLINK battmgr + UCSI 0x800B bridge；真实电量/电压/充电状态；`Win32_Battery`/`BatteryStatus`/`GetSystemPowerStatus` 实测，重启保持；未测拔线续航/充满截止/图标视觉） |
+| Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.2.0 `UcmUcsiCx` PPM client + `mojito_batt` 0.4.0.0；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
 | Windows Wi‑Fi（WCN7861/PCIe0） | ✅ 已通（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；主适配器 `Up/Connected`；6 GHz/Wi‑Fi 7 未专项测） |
 | Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`，`Phase=transport`、`Bluetooth Radio`/LE/BTHBRB 等 OK；`Baud=0` 115200 workaround；键鼠配对未验证） |
 | 完整日用手感（音频/电池/休眠等） | ⬜ 长期工作 |
@@ -593,7 +661,8 @@ acpi173–175 解决。历史细节见下方按时间排序章节与 `repro/uefi
 当前已通：WinPE、Windows 安装与桌面、触摸 HID、音量按键、USB 设备模式
 PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真实电池
 （acpi216 ADSP + `mojito_batt`）、固定 144Hz（acpi217 UEFI MDSS +
-`qcom_gpu` 144v8）；2026-12-21 acpi218 修复 Fedora 启动回归。下一步：
+`qcom_gpu` 144v8）；2026-12-21 acpi218 修复 Fedora 启动回归，acpi219 接入
+Windows 原生 UCSI/PD 栈。下一步：
 
 1. **蓝牙实测与外设**：实测蓝牙键鼠配对/输入；调通 `Baud=0x11`
    高速波特率切换（当前 `Baud=0` 115200 workaround）；继续减少启动延迟。
@@ -635,6 +704,8 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真�
   `adsp.mdt` PAS `1`，`MojitoAdspDiag`）。
 - `repro/uefi/mojitoProductPkg/Applications/ProductCore/MojitoDisplayTiming*`：
   acpi217 UEFI MDSS 144Hz 时序（`MojitoDisplayTiming.c/.h`）。
+- `repro/woa/usbc/`：Windows `mojito_ucsi`（`UcmUcsiCx` PPM client）+ interface
+  + build.sh/README；配套 `mojito_batt` 0.4.0.0 的 UCSI bridge。
 - `repro/uefi/patches/`：`woa-pcie-wcn.patch`（acpi192–201）、
   `woa-gpu-zap.patch`（acpi208）、`woa-adsp-battery.patch`（acpi216）、
   `woa-adsp-ramlog.patch`（SunUEFI 根目录，acpi216）、
@@ -659,19 +730,19 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真�
 - `repro/woa/link/`：`MojitoLink` 服务/客户端源码；`repro/woa/touch-winpe/`、
   `repro/woa/touch-hid/`、`repro/woa/keys-hid/`、`repro/woa/ufs-winpe/`。
 - `repro/uefi/stages/`：各阶段文档（当前最新
-  `woa-acpi218-firmware-prepareboot.md`；历史 acpi175/177/178/179/180/181/182/183/
-  187-190/191-201/202/208/216/217 保留）。
+  `woa-acpi219-ucsi.md`；历史 acpi175/177/178/179/180/181/182/183/
+  187-190/191-201/202/208/216/217/218 保留）。
 - `tools/mojito_boot_combined.py`：合体镜像装配（原厂 BOOT + 选择器 +
   BootShim + FD + APP），母本在 `private/`，不进仓库。
 
-产品侧改动（当前 acpi218，acpi217/216/208 为基底；均由
+产品侧改动（当前 acpi219，acpi218/217/216/208 为基底；均由
 `mojito_product_prepare.py` 生成后叠加）：
 
 | 路径 | 改动 |
 |---|---|
 | `mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c` | `UFS_HCI`、`PCIE_0_WRAPPER 0x01C00000/0x100000`、`PCIE_0_ECAM_MEM 0x40000000/0x04000000`、`MDSS 0xAE00000/0xA0000`（acpi217）；`LLCC_LPI 0xFF800000/0x800000`；完整 DRAM 行 |
 | `mojitoProductPkg/Library/ConfigurationMapLib/ConfigurationMapLib.c` | `EnableACPIFallback=1`、`SmcInvokeConfig=0x20040100` |
-| `mojitoProductPkg/AcpiTables/` | 当前 acpi216+（acpi217 沿用）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
+| `mojitoProductPkg/AcpiTables/` | 当前 acpi219（acpi216 DSDT 基底 + acpi219 `UCSI`/`CON0`）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、`UCSI`=`MJTUC001`+`CON0`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
 | `mojitoProductPkg/Applications/AcpiProbe/` | ACPI 探测应用（DSC/FDF 引用） |
 | `mojitoProductPkg/Applications/ProductCore/` | `MojitoPcie*`、`MojitoGpu*`、`MojitoAdsp*`、`MojitoDisplayTiming*` + `ProductCore.inf`（`gEfiAcpiTableProtocolGuid`/`gQcomScmProtocolGuid`）+ `PianoProductCore.c`/`PianoUsbController.c` 调用（acpi218：GPU/ADSP 移至 PrepareBoot 的 Windows 路径）；`NativeProbe.c`/`PianoNativeImages.h` 原生模块结果追踪；`woa-ufs-smmu-identity`、`woa-touch-ebs-release`、`woa-usb-ufn-handoff`、`woa-gpu-zap`、`woa-adsp-battery`、`woa-display-144`、`woa-win-firmware-prepareboot`、`product-bringup` |
 | `mojitoProductPkg/mojitoProduct.dsc` + `.fdf` | `PianoProductExitLibNull`、`AcpiTables/AcpiProbe/EbsMarkerDxe` 与 `AcpiTableDxe`/`AcpiPlatformDxe`/`ACPITABLE` |

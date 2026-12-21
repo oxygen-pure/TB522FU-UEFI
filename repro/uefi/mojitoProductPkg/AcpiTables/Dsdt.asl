@@ -156,6 +156,35 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
             })
         }
 
+        // USB Type-C connector manager device. The Windows UcmUcsiCx client
+        // driver (mojito_ucsi.sys) binds to this HID and exposes the ADSP
+        // pmic_glink UCSI PPM to the inbox Windows UCSI/UCM stack.
+        Device (UCSI)
+        {
+            Name (_HID, "MJTUC001")
+            Name (_UID, Zero)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+
+            Device (CON0)
+            {
+                Name (_ADR, Zero)
+                Method (_UPC, 0, NotSerialized) { Return (\_SB.UUPC.UPCC) }
+                Name (_PLD, Package (0x01)
+                {
+                    ToPLD (
+                        PLD_Revision           = 0x2,
+                        PLD_IgnoreColor        = 0x1,
+                        PLD_UserVisible        = 0x1,
+                        PLD_Panel              = "LEFT",
+                        PLD_VerticalPosition   = "CENTER",
+                        PLD_HorizontalPosition = "CENTER",
+                        PLD_Shape              = "OVAL",
+                        PLD_GroupToken         = 0x1,
+                        PLD_GroupPosition      = 0x1)
+                })
+            }
+        }
+
         // Dual-role Synopsys DWC3 controller: urssynopsys + ufxsynopsys.
         // Child USB0 is the xHCI host role (PNP0D10 via ufxsynopsys host?),
         // child UFN0 is the USB function role (GenericUsbFn).

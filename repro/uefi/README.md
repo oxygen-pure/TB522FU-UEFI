@@ -22,7 +22,15 @@
 > `cf5fb615…`，seq=218），详见文末“2026-12-21 下午 acpi218 复现更新”与
 > [`stages/woa-acpi218-firmware-prepareboot.md`](stages/woa-acpi218-firmware-prepareboot.md)。
 >
-> **2026-12-21 Windows 侧更新（UEFI 快照 acpi217/acpi218）**：
+> **2026-12-21 UCSI 更新（acpi219）**：`repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`
+> 增加 `\_SB.UCSI`（`_HID "MJTUC001"`）+ `CON0`（`_ADR 0`、`_UPC`、`_PLD`
+> 与 URS 同 GroupToken/Position），配合 Windows 侧
+> [`../woa/usbc/`](../woa/usbc/README.md) 的 `mojito_ucsi` + `mojito_batt`
+> 0.4.0.0 让 Windows 原生 `UcmUcsiCx` 栈接管 USB-C/PD；指纹更新为 FD
+> `16cce94e…`、合体 target=1 `2bfaa87a…`（seq=219），详见
+> [`stages/woa-acpi219-ucsi.md`](stages/woa-acpi219-ucsi.md)。
+>
+> **2026-12-21 Windows 侧更新（UEFI 快照 acpi217/acpi218/acpi219）**：
 > 新增 `qcom_gpu` 144v14 五模式补丁
 > [`../woa/gpu/patch_qcom_gpu_multimode.py`](../woa/gpu/patch_qcom_gpu_multimode.py)
 > 与独立刷新率工具 [`../woa/refresh/README.md`](../woa/refresh/README.md)
@@ -73,15 +81,16 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 阶段固件与源码快照（acpi218）
+## WOA 阶段固件与源码快照（acpi219）
 
 Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上，**不会**
 改 `mojitoProbePkg` 骨架。当前 `repro/uefi/mojitoProductPkg/` 是产品 overlay
 （只含需要覆盖/新增的文件）：
 
-- `AcpiTables/`：acpi216 的 `Dsdt.asl`（`UFS0`=`MJT8750`、`TCH0`=`MJT3653`、
+- `AcpiTables/`：acpi219 的 `Dsdt.asl`（acpi216 的 `UFS0`=`MJT8750`、`TCH0`=`MJT3653`、
   `KEY0`=`MJT4B59`、`BTHU`=`HMRB7861`、`MMU0`=`HMRI8750`、`BAT0`=`MJTB0001`、
-  `UUPC`/`URS0`/`USB0`/`UFN0` 双角色；`GPU0` 不在 DSDT，由动态 SSDT 在 ZAP
+  `UUPC`/`URS0`/`USB0`/`UFN0` 双角色、`UCSI`=`MJTUC001`/`CON0`（acpi219，
+  Windows UcmUcsiCx client 绑定节点）；`GPU0` 不在 DSDT，由动态 SSDT 在 ZAP
   认证成功后安装）、`Fadt.aslc`、`Gtdt.aslc`、`Madt.aslc`、`Pptt.aslc`、
   `PianoAcpi.h`、`AcpiTables.inf`；
 - `Applications/AcpiProbe/`（ACPI 表探测应用，DSC/FDF 引用）；
@@ -132,7 +141,13 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   取代，当前不要应用。
 - 历史阶段文档中出现的旧 `Dsdt.asl` 覆盖步骤仅适用于当时快照；当前统一复制
   整个 `repro/uefi/mojitoProductPkg/.` overlay。各阶段指纹保留为当时作者机记录。
-- 当前 acpi218 指纹：FD（3,145,728 B）
+- 当前 acpi219 指纹：FD（3,145,728 B）
+  `16cce94e2f30c25004d7d2118140d64910f439cad863ff20a39e7d05004d1357`；
+  合体 BOOT target=1（seq=219）
+  `2bfaa87af2854a0d63354a8c7bfab7af1ba3ba8ce044f2443508b65e32c80cfd`；
+  零请求页 `ba2390604f68c9e65357e3a54df293c009d8fc0e38ef20fe1154de1332db2d19`；
+  `Dsdt.asl` `f4f72903f7dcb5e5c01b455fe1f1ee305bcbf012fc25925e4f66b63ffc717069`。
+  acpi218 历史指纹：FD
   `c90216f9ba64eb95474b88711c56f305c3eb8a38f4faa025dac8a898083fb647`；
   合体 BOOT target=1（seq=218）
   `cf5fb6155e2cd7f32d2c789af68317e4182c14cc84191d8cd355ccf3a83ad91d`；
@@ -338,9 +353,10 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
      与最终树一致的 `UFS_HCI`/`PCIE_0_WRAPPER`/`PCIE_0_ECAM_MEM` 行（旧版
      输出 `PianoProductExitLib` 与重复 USB PHY 行，和 acpi201 作者树不一致）。
 - **已验证**：在干净生成的产品树上复制本目录 overlay 并依序应用补丁
-  （acpi201 当时为上表前 10 个；当前 acpi218 表为 13 个：acpi217 新增
-  `woa-display-144.patch`，acpi218 新增 `woa-win-firmware-prepareboot.patch`；
-  另加 SunUEFI 与 SimpleInit 侧补丁）后，
+  （acpi201 当时为上表前 10 个；当前 acpi219 仍为 13 个补丁：acpi217 新增
+  `woa-display-144.patch`，acpi218 新增 `woa-win-firmware-prepareboot.patch`，
+  acpi219 仅更新 Dsdt overlay 的 UCSI 节点；另加 SunUEFI 与 SimpleInit 侧
+  补丁）后，
   `patch -p1` 全部无 fuzz，`DeviceBuild.py build` 成功，FD 3,145,728 B。
 - **验证边界**：作者机 acpi201 产品树早于 2026-12-11 的 `mojito` 品牌
   字符串提交（`PianoFastboot.c`/`PianoUsbControl.c` 仍是旧的 `piano-sunuefi`
@@ -429,3 +445,25 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
   unit。`woa-win-firmware-prepareboot.patch` 在作者机最终树
   `patch -R --dry-run -p1` 通过。
 - **验证边界**：未重跑从零 clone 构建；Android 原生路径本次未重测。
+
+
+## 2026-12-21 acpi219 复现更新（UCSI / Windows 原生 USB-C 电源栈）
+
+- **同步内容**：
+  1. `repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl` 增加 `\_SB.UCSI`
+     （`_HID "MJTUC001"`）+ `CON0`（`_ADR 0`、`_UPC`、`_PLD` 与 URS0 同
+     GroupToken/Position）；无新增产品树补丁，仍为 13 个补丁；
+  2. 新增阶段文档
+     [`stages/woa-acpi219-ucsi.md`](stages/woa-acpi219-ucsi.md) 与 Windows
+     UCSI 驱动目录 [`../woa/usbc/`](../woa/usbc/README.md)
+     （`mojito_ucsi` 0.1.2.0 + `mojito_batt` 0.4.0.0 UCSI bridge）；
+  3. fingerprint 更新到 acpi219（FD `16cce94e…`、target1 `2bfaa87a…`
+     seq=219、zero `ba239060…`），历史 acpi218/217/216/208 指纹保留。
+- **已验证**：作者机在现有 acpi218 产品树上更新 DSDT 并重建 FD，EDL 写入
+  `boot_a` 后回读校验一致；Windows `ACPI\MJTUC001\0` UCM 设备 OK，
+  `UcmUcsiCx` 完成标准初始化；PC 连接识别 DefaultUsb/Consumer/DFP，PD
+  充电器插拔识别 `PowerOperationMode=PD` 并发送 `GET_PDOS` 读取 Source
+  PDO（5/9/12/15V 3A、20V/5A+PPS），电池由 63%→64%；`MojitoLink` 正常恢复。
+- **验证边界**：未测 USB-C host 角色切换/xHCI、DP alt-mode、PPS 电压
+  请求、Windows UI 逐项视觉；Android 原生路径本次未重测；未重跑从零
+  clean-room。

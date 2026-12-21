@@ -27,12 +27,15 @@ BSD-2-Clause-Patent），这两份文件不复制进本仓库，构建时从 `SU
 |---|---|---|---|
 | `repro/woa/wcn/src/nxbt.c` | `ui/bt/nxbt/nxbt.c` | MIT | 仅 `BtPowerCycle()` 一处：允许 PMIC BT_EN 初始值 `0x00`（mojito 无 `nxkeys` 预拉高）并写 `0x00→0x80` |
 | `repro/woa/wcn/src/nxbt.inf` | `ui/bt/nxbt/nxbt.inf`（适配 mojito 设备描述） | MIT | 设备描述/版本字符串调整；保留 `ACPI\HMRB7861` 与 `MS_BTHX_BTHMINI` 结构 |
-| `repro/woa/battery/src/mojito_batt.c` | `ui/power/nxbatt/nxbatt.c`（另见 `adsp/nxbatt/`） | MIT | 适配 mojito ADSP pmic_glink SMEM/GLINK 常量、属性/容量换算、本地完成不支持的 battery IOCTL、容量变化通知与注册后通知脉冲；INF/build.sh 为本项目编写 |
+| `repro/woa/battery/src/mojito_batt.c` | `ui/power/nxbatt/nxbatt.c`（另见 `adsp/nxbatt/`） | MIT | 适配 mojito ADSP pmic_glink SMEM/GLINK 常量、属性/容量换算、本地完成不支持的 battery IOCTL、容量变化通知与注册后通知脉冲；0.4.0.0 增加 UCSI bridge（owner 0x800B，参考同一文件 0.4.x 的 `\Callback\NxUcsi` 设计，改名为 `\Callback\MojitoUcsi`）；INF/build.sh 为本项目编写 |
+| `repro/woa/usbc/src/mojito_ucsi.c` | `ui/usbc/nxucsi.c` | MIT | 适配 mojito：ACPI `MJTUC001`、`mojito_ucsi` 服务/注册表、`\Callback\MojitoUcsi`；增加 ADSP PPM 命令完成 CCI 轮询（PPM_RESET/ACK_CC_CI/CommandComplete）后调用 `UcmUcsiPpmNotification`、命令日志 `CmdLog`、power-managed UCSI 请求队列等改动 |
+| `repro/woa/usbc/src/mojito_ucsi_if.h` | `ui/usbc/nxucsi_if.h` | MIT | 重命名为 `MOJITO_UCSI_*` 接口/`\Callback\MojitoUcsi`；结构布局沿用 48 字节 UCSI block 与单槽请求 |
 
 `repro/woa/wcn/src/build.sh`、`repro/woa/battery/src/build.sh`、
-`nxbt.inf` 的设备描述调整与 `mojito_batt.inf` 为本项目编写，
-按本仓库 GPL-2.0 分发；本项目不重新许可 nx789j-woa 的代码。nxbt/nxbatt
-来源的 MIT 许可全文如下：
+`repro/woa/usbc/src/build.sh`、`nxbt.inf` 的设备描述调整、
+`mojito_batt.inf` 与 `mojito_ucsi.inf` 为本项目编写，
+按本仓库 GPL-2.0 分发；本项目不重新许可 nx789j-woa 的代码。nxbt/nxbatt/
+nxucsi 来源的 MIT 许可全文如下：
 
 ```text
 MIT License

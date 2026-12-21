@@ -1,38 +1,51 @@
-# Windows 音频（`mojito_audio.sys` WaveRT 扬声器端点）
+# Windows 音频（`mojito_audio.sys` WaveRT 扬声器 + 麦克风端点）
 
-**状态：2026-12-21 实机验证（acpi219；Windows 11 ARM64）。**
-Windows 默认输出端点 `Speakers (Mojito TB522FU Speakers (AW88461))`
+**状态：2026-12-21 实机验证（acpi219；Windows 11 ARM64，`mojito_audio` 1.1.0.5）。**
+Windows 默认扬声器端点 `Speakers (Mojito TB522FU Speakers (AW88461))`
 通过 ADSP AudioReach 与 6 颗 AW88461 功放正常播放 PCM；音量键/滑块可调
-音量，用户确认音量与最大音量可接受。当前只完成**扬声器播放**；WCD9390
-麦克风采集与摄像头不在本里程碑内。
+音量，用户确认音量与最大音量可接受。**2026-12-21 深夜新增 WCD9390
+SoundWire 麦克风采集端点** `Microphone Array (Mojito TB522FU Speakers (AW88461))`：
+WASAPI 共享捕获、WinRT `MediaCapture` 纯音频 AAC 录音，以及扬声器 440 Hz
+播放与麦克风同时采集（录到 440 Hz 能量）均已实机验证。Windows Camera
+应用的视频录制仍未打通，根因是 Media Foundation 视频编码/D3D 类型管线
+（不是麦克风缺失，见 [`../camera-win/README.md`](../camera-win/README.md)）。
 
 本驱动是 [Microsoft Simple Audio Sample](https://github.com/microsoft/Windows-driver-samples/tree/main/audio/simpleaudiosample)
 （MIT，许可全文见 [`LICENSE-MS-SAMPLE.txt`](LICENSE-MS-SAMPLE.txt)，
 原 README 见 [`README-MS-SAMPLE.md`](README-MS-SAMPLE.md)）的本地改编：
 移除全部 WDF/KMDF 依赖（纯 WDM PortCls），接上 `mojito_batt.sys` 提供的
-ADSP GPR 传输，驱动 AudioReach 拓扑、TDM、SMMU 与功放。
+ADSP GPR 传输，驱动 AudioReach 拓扑、TDM、SMMU 与功放，并新增 WCD9390 →
+SoundWire → LPASS 的 PCM 采集路径。
 
 ## 1. 文件
 
 | 路径 | 说明 |
 |---|---|
-| `src/Source/` | 驱动源码（14 个 `.cpp` + 头文件）；`Main/mojito_audio.inf` 为设备 INF |
+| `src/Source/` | 驱动源码（14 个 `.cpp` + 头文件）；`Main/mojito_audio.inf` 为设备 INF（DriverVer 1.1.0.5） |
 | `src/build.sh` | 主机构建/签名脚本（clang-19 + WDK 10.0.26100.0 ARM64 库） |
 | `tools/gen_acf.py` | 从**使用者自己的**原厂 `aw882xx_acf.bin` 生成 `acf_regs.h`（不入库） |
 | `tools/gen_cmds.py` | 生成 `audio_cmd_blobs.h`（PRM 时钟 + 10 个 SET_CFG + prepare/start，共 15 包） |
 | `tools/gen_graph.py` | 生成 `graph_pkts.h`（`kGraph0` / `kGraph40`，供 `mojito_batt` 打开图） |
+| `tools/gen_a5_capture.py` | 生成 `a5_capture_pkts.h`（WCD9390 采集图 0x4009/0x4003 的 18 个包） |
+| `tools/miccap.cpp`、`tools/mcarec_test.ps1` | WASAPI 共享捕获自测（写 `C:\Windows\Temp\miccap.log/.raw`）与 WinRT `MediaCapture` 纯音频 AAC 录制示例 |
 | `../battery/src/mojito_batt.c`、`.inf`、`graph_pkts.h` | 0.7.1.0：新增 `adsp_apps` GPR 通道、图打开与 `\Device\MojitoAdsp` 桥 |
 
-`acf_regs.h` 与 `audio_cmd_blobs.h` 不随仓库保存，构建时在输出目录生成；
-`repro/woa/battery/src/graph_pkts.h` 是生成结果（与 `tools/gen_graph.py`
-输出逐字节一致），被 `mojito_batt.c` 直接 `#include`。
+`acf_regs.h`、`audio_cmd_blobs.h`、`a5_capture_pkts.h` 不随仓库保存，构建时在
+输出目录 `gen/` 生成；`repro/woa/battery/src/graph_pkts.h` 是生成结果
+（与 `tools/gen_graph.py` 输出逐字节一致），被 `mojito_batt.c` 直接
+`#include`。`gen_a5_capture.py` 生成的包与作者机验证版本除首行注释外
+逐字节一致。
 
 ## 2. 硬件与软件链路
+
+### 2.1 扬声器播放
 
 - **SoC / 声音后端**：SM8750P（mojito）。AudioReach 前端图 `0x4001`
   （`WR_SH 0x6001 → PCM_DEC 0x6002 → PCM_CNV 0x6003 → LOG 0x6004`），
   后端图 `0x4010`（`LOG 0x6100 → MFC 0x6101 → TDM_RX 0x6102`），两图
-  通过 `0x6004 → 0x6100` 连接。
+  通过 `0x6004 → 0x6100` 连接。两张图由 `mojito_batt` 在 ADSP 通道就绪后
+  打开一次，音频驱动直接发配置/提交数据，**不要关闭或重开这两张图**；
+  驱动重载后若图已被启动，再发 `SET_CFG` 会被 DSP 以非零状态拒绝。
 - **TDM / 功放**：SECONDARY TDM（LPAIF idx 1），8 slot × 32 bit，48 kHz，
   BCLK 12.288 MHz（PRM clock ID `0x202`），slot mask `0xff`，lane mask `2`
   （GPIO121 SCK / GPIO123 WS / GPIO124 DATA1），sync_src=1、
@@ -56,7 +69,7 @@ ADSP GPR 传输，驱动 AudioReach 拓扑、TDM、SMMU 与功放。
   Windows 自身的音频引擎在用户态完成音量/静音缩放，端点拓扑中的
   volume/mute 节点（`CSimpleAudioHW`）只保存状态。
 
-### 2.1 `mojito_batt.sys` 0.7.1.0 音频桥
+### 2.2 `mojito_batt.sys` 0.7.1.0 音频桥
 
 在原有 ADSP `PMIC_RTR_ADSP_APPS` 通道旁，同一 GLINK 线程打开第二个逻辑
 通道 `adsp_apps`（ALCID=2），20 个 512 B intent，向 AudioReach 发
@@ -74,28 +87,100 @@ ADSP GPR 传输，驱动 AudioReach 拓扑、TDM、SMMU 与功放。
 `OnGpr` 把所有收到的 GPR 包副本入环（`GprLock` 保护、`GprRxEvt` 唤醒）；
 跳过 `0x05001004`（写完成）的调试日志以免每条完成包都写注册表。
 
-### 2.2 驱动启动流程（`MojitoDspReady`）
+### 2.3 WCD9390 麦克风采集（A5）
 
-`Init`（首个渲染流创建时）同步执行一次，之后 `gReady` 缓存成功状态：
+- **硬件链路**：WCD9390（SoundWire 从设备 dev 1，挂在 SWR2 主控
+  `0x07630000`）→ LPASS TX macro `0x06AE0000` / VA macro `0x07660000`
+  → AudioReach 采集图。
+- **电源/时钟**：RPMh `apps_rsc`（`0x16520000`，TCS base `0xd00`，stride
+  672）写 S3G `0x40500` 1904 mV、L15B `0x40b00` 1800 mV、BOB1 `0x40000`
+  3032 mV（S3G 是 L15B 输入，必须先开）；Q6PRM（GPR 端口 2 / iid 2）投票
+  `LPASS_HW_MACRO` = 1、`LPASS_HW_DCODEC` = 2（param `0x08001032`），请求
+  `TX_CORE_MCLK` `0x30c` 与 `VA_CORE_MCLK` `0x307` 19.2 MHz、attr=1、
+  root=0（param `0x0800102C`）。
+- **引脚/宏单元**：LPASS TLMM `0x07760000` pin0=`0x804`、pin1/2/14=`0x806`
+  （function 1 = `swr_tx_clk`/`swr_tx_data`，slew 位）；VA macro
+  `0=1, 4=3→1, 0x80=2, 8=3→1, 0xD0/0xD4/0xD8=0xCC`；TX macro
+  `0x8=2→3→1` 复位后写入 8 个 decimator 的路径配置，含
+  `0x00D0=0, 0x00D4=0`（`SWR_AMIC0/1_CTL`，Linux `lpass-tx-macro.c`
+  要求）与 `0x042C=0x0A` 等。
+- **SWR2 主控**：`0x008=1` 软复位（150 µs），`0x101c/0x105c=0x0f`（两
+  bank frame ctrl），`0x500=1` 自动枚举，`0x1048` no-pings 0x1f，
+  `0x18=1`，`0x5060=1` 启动帧发生器并等待 `0x5064 & 1`；`0x314=0x80000007`、
+  `0x04=1,2 / 0x5008=0xffffffff / 0x5004=0x1ffff / 0x04=3 / 0x5060=1`；
+  主控 port2 配置 `0x1224=0x0f000001, 0x1228=2, 0x1264=1, 0x1268=2`。
+- **WCD9390 初始化**：主 TLMM GPIO101 低有效复位（拉低 50 µs → 释放）；
+  轮询 SWR2 `0x1090` 的 slave status 等待 dev1 上线；通过 SWR 命令 FIFO
+  写 40 个 probe 寄存器 + 37 个 capture 寄存器（`0x5020` 写；读用
+  `0x5024` 且不能 `WrSync` 轮询该地址——它读后自减；读状态在 `0x5050`、
+  数据在 `0x5040`，cmd id = `(data>>8)&0xf`）。写表包含 Linux regmap
+  默认值 `0x3029=0x55, 0x3136=0x00, 0x346d=0x0e`；等待点：`0x3001=0xc0`
+  预充 10 ms、micbias 使能（`0x3025=0x64`）后 2 ms、采集表结束 2 ms、
+  attach 后 5 ms。从设备 DP1 配置 `0x120=0x0f, 0x122=1, 0x128=2,
+  0x130=0, 0x132=1, 0x138=2`。
+- **AudioReach 采集图/模块**：
+  - 设备子图 `0x4009`：`CODEC_DMA_TX1 0x6090`（module
+    `0x07001024`，lpaif_type=1、intf_idx=4、data_format=1、48 kHz/16-bit/
+    stereo）→ `LOG 0x6091`（`0x0700101a`，code 0x19ab）；
+  - 流子图 `0x4003`：`LOG 0x6020`（code 0x19af）→ `MFC 0x6021`
+    （`0x07001015`）→ `PCM_CNV 0x6022`（`0x07001003`）→ `PCM_ENC 0x6023`
+    （`0x07001004`）→ `RD_SH 0x6024`（`0x07001001`）；
+  - 交叉连接 `0x6091 端口1 → 0x6020 端口2`；图栈 8192、pos 4、dom 2、
+    cap `0x0b001001`。
+  - `SET_CFG` 顺序：BE `codec_dma_cfg`（EP 格式 `0x08001017`、frame size
+    `0x08001018`、codec DMA intf `0x08001063`、power mode `0x08001176`）、
+    BE log enable `0x08001026`/config `0x08001031`、FE 同样、FE MFC fmt
+    `0x08001024`、FE PCM fmt `0x08001008`（cnv/enc，interleave 1）。
+  - 准备/启动/停止/关闭图 `0x01001001/2/3/4`，响应为
+    `GPR_BASIC_RSP_RESULT 0x02001005`（orig 在 rsp+24、status 在 rsp+28）。
+- **共享内存与 PCM 读取**：在 `OpenDev/OpenStream` + 8 个配置之后发送
+  `APM_CMD_SHARED_MEM_MAP_REGIONS 0x0100100C`（pool 3、1 region、flag 0、
+  物理地址低/高（高=1 为 LPASS stream tag/SID）、size 65536；响应
+  `0x02001001` 的 handle 在 rsp+24）；关闭时在 Stop 后、Close 前发
+  `APM_CMD_SHARED_MEM_UNMAP_REGIONS 0x0100100D`（handle 在 +24，**必须把
+  APM cmd header 的 payload_size=4 放在 +36**，与 Linux q6apm 布局一致；
+  否则会失败并影响后续 APM 状态）。64 KiB 非缓存连续缓冲（<4 GiB），
+  8 个 1920 字节周期槽，槽步长 8192 字节（8×8 KiB）；读取命令
+  `DATA_CMD_RD_SH_MEM_EP_DATA_BUFFER_V2 0x0400100B`（src_port
+  `0x10000000`、dst_port `0x6024`、token=slot、buf_addr_lsw=phys+slot×8192、
+  msw=1、map handle、size=1920），响应 `0x05001005`（token +16、status
+  +24、size +40 等）。每收到一个完成响应立即重发该槽读取；响应 size 可能
+  是 0x240/0x780 等短包，按实际字节入 64 KiB 环形缓冲，供 WaveRT 捕获
+  线程读取（`MojitoDspCaptureRead`，欠载补零）。
+- **采集端点**：INF 增加 `WaveMicArray1` / `TopologyMicArray1` 接口
+  （`KSCATEGORY_CAPTURE` 等），`KSNODETYPE_MICROPHONE_ARRAY`
+  `{DFF21BE5-F70F-11D0-B917-00A0C9223196}`、FormFactor=4、事件驱动 1；
+  采集格式表改为 16-bit 48 kHz stereo（`nAvgBytesPerSec=192000`,
+  `nBlockAlign=4`），Windows 引擎 mix format 为 32-bit float stereo。
+  端点友好名当前仍带父设备名（`Microphone Array (Mojito TB522FU Speakers
+  (AW88461))`），属 INF 显示名细节。
+- **初始化稳定性与自动重试**：实机发现硬件初始化偶尔把模拟/采集路径留在
+  “全 0 或全 0xFFFF” 静音状态（寄存器快照与正常态一致，SWR/WCD 写入无
+  错误；单独 `CapHwInit` 重跑可随机恢复）。驱动在 `MojitoDspCaptureOpen`
+  中启动采集线程后先做活性检查：扫描前几个 chunk，若 16-bit 样本出现
+  `|s| > 6` 则判定有效；若只看到 0/±1（最多等约 200 ms/3 个 chunk），
+  关闭图、unmap、重新 `CapHwInit` 后重试，最多 12 次；失败次数写入
+  `AudCapRetry`/`AudCapAttempts`。该机制在多次驱动重载/多次打开中实现
+  100% 有效采集（个别轮次需要 2–4 次尝试）。
+- **驱动 GPR 路由/关闭**：单接收线程把 GPR 包按 opcode 分流到 `gCtrlQ`、
+  `gWrDoneQ`（0x05001004）、`gRdDoneQ`（0x05001005）三个 32 槽队列；
+  `MojitoDspShutdown()` 在 `DriverUnload` 中停止采集/接收线程并关闭句柄，
+  避免 PnP 重载后悬挂。播放/采集共享 `gCmdMutex` 与 SMMU 注册。
 
-1. 打开 `\Device\MojitoAdsp`，清空接收环；
-2. 在 `0x80000000..0xFFFFFFFF` 分配 64 KiB 连续内存（`MmNonCached`），
-   通过 `\Device\QcomSmmu` IOCTL `0x22A600` 注册音频 SID
-   `0x1001/mask 0x80`、`0x1041/mask 0x20`；
-3. 映射 TLMM `0x0F100000`（0x102000），复位脉冲 GPIO120，位模拟 I2C
-   给 6 颗 AW88461 写 ACF profile，配置 GPIO121/123/124 为 `i2s1_*`；
-4. 发 PRM 时钟请求（`0x0100100F`，clock `0x202`=12288000 Hz）；
-5. `APM_CMD_SHARED_MEM_MAP_REGIONS`（`0x0100100C`，lo=物理地址，
-   msw=1 即 LPASS stream tag/SID，size=65536）取 map handle；
-6. 依次发 10 个 `SET_CFG`：FE/BE LOG 使能与配置、PCM_DEC/CNV 输出格式、
-   WR_SH 媒体格式、MFC 输出格式与系数 blob、TDM 配置；
-7. Prepare/Start 两个图，等待 20 ms 后启动 6 颗功放（PLL/boost/fault
-   检查、TXEN、从 1023 淡入到目标衰减）；
-8. 清理阶段恢复 I2C 总线引脚与 TLMM 映射（成功时保留 TDM 引脚路由），
-   失败时同时恢复 TDM 引脚原始 CTL 并返回错误。
+### 2.4 扬声器 & 麦克风启动/验证要点
 
-DSP 线程每 1 ms 收完成包（`0x05001004`，按 `buf_addr_lsw` 匹配 8 个槽），
-空闲时 100 ms 等待；`SetState` 通过 `KeSetEvent` 唤醒。
+- `MojitoDspReady`（首个渲染流创建时）同步执行一次：打开
+  `\Device\MojitoAdsp`、清空接收环、分配 64 KiB 非缓存连续内存、注册
+  SMMU 音频 SID `0x1001/mask 0x80`、`0x1041/mask 0x20`、映射 TLMM、
+  复位 GPIO120、I2C 写 6 颗 AW88461 ACF、配置 TDM 引脚、发 PRM 时钟、
+  映射共享内存、10 个 SET_CFG、Prepare/Start 两图、启动 6 颗功放
+  （`AudAmpMask=63`）、恢复 I2C/TLMM（保留 TDM 引脚路由）。
+- 播放 DSP 线程每 1 ms 收完成包（`0x05001004`，按 `buf_addr_lsw` 匹配
+  8 个槽），空闲 100 ms 等待；`SetState` 用 `KeSetEvent` 唤醒。
+- 复现/排错时注意：**不要在音频流活跃时反复 Disable/Enable PnP 设备或
+  在线替换 DriverStore 文件**；正常安装/更新后重启 Windows。一次 Windows
+  启动内 `mojito_batt` 只打开一次播放图，若测试中手动关闭了图 0x4001/
+  0x4010 或音频驱动重载后 DSP 图已启动，重新初始化播放需重启。
 
 ## 3. 依赖的自备文件（不随仓库分发）
 
@@ -115,7 +200,7 @@ DSP 线程每 1 ms 收完成包（`0x05001004`，按 `buf_addr_lsw` 匹配 8 个
   bufferoverflowfastfailk.lib`）；
 - AOSP clang-19 / lld-link（作者机使用 `clang-r530567`）；
 - `osslsigncode`（或 `SignTool`）与本地测试证书/私钥（不入库）；
-- Python 3（生成 `acf_regs.h`、`audio_cmd_blobs.h`）。
+- Python 3（生成 `acf_regs.h`、`audio_cmd_blobs.h`、`a5_capture_pkts.h`）。
 
 ## 4. 构建与签名
 
@@ -126,7 +211,8 @@ ACF_BIN=/path/to/aw882xx_acf.bin \
   OSSLSIGNCODE=/path/to/osslsigncode \
   bash repro/woa/audio/src/build.sh /path/to/YARP /tmp/audio_out
 # 输出：/tmp/audio_out/mojito_audio.sys（已签名）、mojito_audio.inf、
-#       gen/acf_regs.h、gen/audio_cmd_blobs.h、build/*.obj
+#       gen/acf_regs.h、gen/audio_cmd_blobs.h、gen/a5_capture_pkts.h、
+#       build/*.obj
 # 若提供 UNSIGNED_CAT=/tmp/audio_unsigned.cat，还会生成 mojito_audio.cat
 ```
 
@@ -143,27 +229,29 @@ UNSIGNED_CAT=/tmp/mjt_audio_unsigned.cat \
 # 上传 mojito_audio.cat 到 staging 目录
 ```
 
-**作者机产物指纹（Windows 11 26200 ARM64，2026-12-21）**：
+**作者机产物指纹（Windows 11 26200 ARM64，2026-12-21，扬声器+麦克风 1.1.0.5）**：
 
 | 产物 | 大小 | sha256 |
 |---|---:|---|
-| `mojito_audio.inf`（DriverVer `12/21/2026,1.0.2.0`） | 3,887 B | `3030596acc7ae7a51f4abacaf364940c1c5ddc19b020e59ae98dd86adb59bfb4` |
-| `mojito_audio.sys`（已签名；DriverStore `mojito_audio.inf_arm64_87d64b4c81eac49c`，发布名 `oem39.inf`） | 89,624 B | `5d46c4e3550a0b8baec0b066319978b813c7d8a6ec7f2f7019b33a8eaf629188` |
-| `mojito_audio.cat`（签名） | 2,173 B | `d1a60404e9cb24c09e78b4d8a3aeb66418757ece7c6a7b6acdf6634fcb88134f` |
+| `mojito_audio.inf`（DriverVer `12/21/2026,1.1.0.5`） | 5,235 B | `47aa8dfb4d97782617a727335545faf9ff1e08e0c2abd93437e4712567bc6ccc` |
+| `mojito_audio.sys`（已签名；本机经 DriverStore `mojito_audio.inf_arm64_9be0be534183dc6a` 替换加载） | 107,984 B | `19cd5d147ffef4f6f2fb38e7d6fcb1a3ce6ed1283f830ab526e7ee572087a353` |
+| `mojito_audio.cat`（签名） | 2,173 B | `079d5ee1e3bfd59112dd4e3240b8ad9be079d77c33fcddd9ccda0ed998ebdbe9` |
 | `mojito_batt.sys`（0.7.1.0，已签名） | 37,400 B | `d423fbc244e4168279aa9449ec375c25f0e2cc91965da936461f4b02fb629d64` |
 | `mojito_batt.inf`（0.7.1.0） | 866 B | `7352011082a359f002d57c68fb9cf9fbec074a3356f2c97a7f68c8de802effc2` |
 | `mojito_batt.c` | — | `afcdc75e9ef11d5b904be6a724653d924311fcc0b47ebc30462dfda2a4b875e9` |
 | `graph_pkts.h` | 5,431 B | `df250a8a4035546b0dac63887858618b081dd6718608557e7f3d218fcea0d834` |
-| `mojito_dsp.cpp` | — | `dde79e4785495cf625ed37db0d578c1568fe0b1d69c6abdf800de6307a2aaa88` |
-| `minwavertstream.cpp` | — | `7b9737b8d498aa096ca1abb7cebaa970298264c1deb4485fabce72792c2e3673` |
-| `adapter.cpp` | — | `f5a362bce28a355668ed39208c57bb481c07e46e31e434043b3865d362b52c8e` |
+| `mojito_dsp.cpp` | — | `02798faff1b04906ba3febe3def350158fa3b9f2bd4e2e51b1fdde40edce6d56` |
+| `minwavertstream.cpp` | — | `6afb667cf1fba4f9327883c99b60585141efd227bedccddde7a48b003caf6270` |
+| `adapter.cpp` | — | `5155edab96f8012bd94354a106cf886dd4ba30dc5856d389f6f095082a04c85a` |
+| `mojito_dsp.h` | — | `275032ff6e628ca2c491789a4b0eddcd7a68f494edcb4799c05a5b7edaf5b98b` |
 
 说明：PE 头的 `TimeDateStamp` 与 Authenticode 签名时间随构建时刻变化，
 因此重新链接/签名后的 `.sys` 文件级 sha256 会与上表不同；代码节
 （`.text`/`.rdata`/`.pdata`/`INIT`/`PAGE`）应与安装版一致（可先用
 `llvm-objdump -h` 或比较节哈希验证）。`build.sh` 生成
-`audio_cmd_blobs.h` 与私有构建逐字节一致；`gen_graph.py` 生成的
-`graph_pkts.h` 与 `repro/woa/battery/src/graph_pkts.h` 逐字节一致。
+`audio_cmd_blobs.h`/`a5_capture_pkts.h` 与验证构建逐字节一致；
+`gen_graph.py` 生成的 `graph_pkts.h` 与
+`repro/woa/battery/src/graph_pkts.h` 逐字节一致。
 
 ## 5. 安装与验证
 
@@ -184,23 +272,74 @@ pnputil /add-driver C:\Windows\Temp\mjt_audio\mojito_audio.inf /install
   音量键/滑块可调音量；开发期用 8 s 测试音确认
   `806 writes / 808 completions / 0 errors / 0 queue drops`，首包数据与 WAV
   波形一致；
+
+> 交叉编译 `miccap.exe`（与驱动同一 WDK/SDK；路径按实际目录替换）：
+>
+> ```bash
+> P=/path/to/sdk/pkg; B=/path/to/clang/bin
+> $B/clang++ --target=aarch64-pc-windows-msvc -fms-extensions \
+>   -fms-compatibility -nostdinc -O2 -c -ffreestanding -fno-stack-protector \
+>   -mstrict-align -D_ARM64_=1 -DARM64=1 -D_WIN64=1 \
+>   -DNTDDI_VERSION=0x0A000010 -D_WIN32_WINNT=0x0A00 \
+>   -isystem "$P/wdk/c/Include/10.0.26100.0/km/crt" \
+>   -isystem "$P/sdkbase/c/Include/10.0.26100.0/um" \
+>   -isystem "$P/sdkbase/c/Include/10.0.26100.0/shared" \
+>   -isystem "$P/sdkbase/c/Include/10.0.26100.0/ucrt" \
+>   -o /tmp/miccap.obj repro/woa/audio/tools/miccap.cpp
+> $B/lld-link /subsystem:console /machine:arm64 /entry:mainCRTStartup \
+>   /nodefaultlib /out:/tmp/miccap.exe \
+>   /libpath:"$P/sdk/c/um/arm64" /libpath:"$P/sdk/c/ucrt/arm64" \
+>   /tmp/miccap.obj kernel32.Lib Ole32.Lib ucrt.lib ntstc_libcmt.lib
+> ```
+- **麦克风**：
+  - `tools/miccap.cpp` 在主机交叉编译为 `miccap.exe`（clang++/lld-link，
+    `kernel32.Lib Ole32.Lib ucrt.lib ntstc_libcmt.lib`）后复制到设备运行；
+    独立 WASAPI 共享捕获测试，端点枚举应为 1 个采集设备，mix format
+    2ch/48k/32-bit float，3.5 s 约 350 个 10 ms 包、16-bit 样本大量非零
+    （作者机 `nz≈3.3e5 / 3.36e5`、`avgAbs≈50–400`、`peak≈1e3–9e3`），
+    `AudCapRx≈0x160`、`AudCapUnder≈7–8`（启动期）、`AudCapRetry/Attempts`
+    显示初始化尝试次数（正常 1–4）；
+  - WinRT `MediaCapture` 纯音频录制（`StreamingCaptureMode.Audio` +
+    `MediaEncodingProfile.CreateM4a(Auto)`）生成 3.05 s / 78 KB 左右、
+    48 kHz stereo AAC，`ffmpeg volumedetect` 非静音（作者机 mean≈−43 dB、
+    max≈−22 dB）；
+  - 扬声器播放 440 Hz 同时运行 `miccap`：0.5–2.0 s 内 440 Hz 幅度约
+    `5e-3`，停止音源后降到约 `2e-5`，确认采集的是真实声学信号且播放/
+    采集可并行；
 - 不播放时不应有持续音/明显噪声；服务依赖 `mojito_batt`（0.7.1.0+）。
 
-排错：如果换用旧的 `mojito_batt`（无 `adsp_apps` GPR 桥），
-`MojitoDspReady` 会在图配置阶段超时，端点设备存在但无声；先安装 0.7.1.0。
-如果装的是旧驱动包导致设备仍加载旧 `.sys`，检查
-`DEVPKEY_Device_DriverVersion` 和 `sc qc mojito_audio` 的
-`DriverStore` 目录；同一 DriverVer 重新 `devcon install` 不会替换已绑定
-驱动，需提升版本号后用 `pnputil /add-driver ... /install` 或重启。
+排错：
+- 如果换用旧的 `mojito_batt`（无 `adsp_apps` GPR 桥），
+  `MojitoDspReady` 会在图配置阶段超时，端点设备存在但无声；先安装 0.7.1.0。
+- 如果装的是旧驱动包导致设备仍加载旧 `.sys`，检查
+  `DEVPKEY_Device_DriverVersion` 和 `sc qc mojito_audio` 的
+  `DriverStore` 目录；同一 DriverVer 重新 `devcon install` 不会替换已绑定
+  驱动，需提升版本号后用 `pnputil /add-driver ... /install` 或重启。
+- 采集偶发静音（全 0/0xFF）：工作驱动已内置活性检查与最多 12 次
+  `CapHwInit`+图重开重试；若仍失败，检查 `mojito_audio\AudCapErr/
+  AudCapRetry/AudCapAttempts/AudCapF0/AudCapFSz`。播放初始化失败时检查
+  `AudStage/AudErr/AudRdStatus`，并确认未关闭/破坏 DSP 图 0x4001/0x4010
+  （它们由 `mojito_batt` 打开一次）；测试时避免在流活动期重载驱动。
 
 ## 6. 已知限制 / 后续
 
-- 仅扬声器播放（未做 WCD9390 麦克风采集）；
+- **Windows Camera 视频录制仍失败**（不是麦克风问题）：`MediaCapture`
+  `StartRecordToStorageFileAsync`/`StopRecordAsync` 在 H264/HEVC 下报
+  `0xC00D6D76 MF_E_UNSUPPORTED_D3D_TYPE` 或 `0x80070032`，产出 0 字节
+  mp4；纯音频 AAC 采集正常，合成 H264 `SinkWriter` 正常。详见
+  [`../camera-win/README.md`](../camera-win/README.md)。
+- 麦克风采集端点名为 `Microphone Array (Mojito TB522FU Speakers
+  (AW88461))`（使用设备显示名，`DeviceNameMic` 尚未改变端点侧名称）；
+  采集端点 UI/APO 未定制，Windows 引擎做 16-bit→float 转换。
+- 硬件初始化偶发静音由驱动内部重试规避，未定位到单一寄存器/时序根因
+  （正常/失败态 WCD9390/TX macro/SWR2 寄存器快照一致，重跑 `CapHwInit`
+  可随机恢复；`0x3001` 预充、micbias、attach 等已按 Linux 硬件要求加延时）。
 - 首次流初始化同步执行 `MojitoDspReady`（约 1 s），后续流复用 `gReady`；
+  麦克风首次打开含活性检查/重试，约几十 ms 到数百 ms。
 - 功放硬件增益固定在 −24 dB 安全余量，未做硬件音量控制；
 - 端点拓扑的 volume/mute 节点只存状态，PCM 缩放由 Windows 引擎完成；
-- 驱动中的 `AudStage`/`AudErr` 调试写注册表代码属于开发期残留（仅写
-  `mojito_audio\Parameters`，失败时静默），不影响播放；
+- 驱动中的 `Aud*`/`AudCap*` 调试写注册表代码属于开发期残留（仅写
+  `mojito_audio\...`，失败时静默），不影响播放/采集；
 - 该设备从 Windows 重启后会停在 UEFI SimpleInit 菜单，需要手动选择
   Windows；这是本机启动链行为，与音频驱动无关。
 
@@ -210,6 +349,9 @@ pnputil /add-driver C:\Windows\Temp\mjt_audio\mojito_audio.inf /install
   （MIT，见 `LICENSE-MS-SAMPLE.txt`）；`Source/` 中保留 Microsoft 版权头，
   本地修改（`mojito_dsp.*`、`minwavertstream.*`、`adapter.cpp`、INF、
   `build.sh` 等）按本仓库 GPL-2.0 分发；不重新许可 Microsoft 样本代码。
-- AudioReach 包格式、拓扑/MFC/TDM 参数与 AW88461 序列参考
-  `sources/uefi_ref/y900-linux`（GPL-2.0）与 `tb522fu-debian` 的 BSD-3-Clause
-  拓扑模板；原厂 ACF 二进制不包含在仓库中。
+- AudioReach 包格式、拓扑/MFC/TDM 参数与 AW88461 序列参考 Linux 主线
+  y900-linux（GPL-2.0）与 `tb522fu-debian` 的 BSD-3-Clause 拓扑模板；原厂 ACF 二进制不包含在仓库中。
+- WCD9390 采集侧寄存器序列/延时参考 Linux `sound/soc/codecs/
+  lpass-tx-macro.c`、`wcd939x.c`、`wcd939x-sdw.c`、`wcd939x.h` 与
+  `sound/soc/qcom/qdsp6/q6apm*.c`/`audioreach.h`（GPL-2.0）；采集图包由
+  `tools/gen_a5_capture.py` 生成，原厂固件/寄存器表不包含在仓库中。

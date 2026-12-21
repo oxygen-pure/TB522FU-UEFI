@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and sign mojito_audio.sys (TB522FU WaveRT speaker endpoint over ADSP/AW88461).
+# Build and sign mojito_audio.sys (TB522FU WaveRT speaker + WCD9390 mic capture endpoints).
 # Usage: build.sh <YARP_ROOT> <OUT_DIR>
 # Env: SDK_PKG, CLANG_BIN (clang-19/lld-link), CERT, KEY, OSSLSIGNCODE,
 #      ACF_BIN (required: your own aw882xx_acf.bin), UNSIGNED_CAT (optional:
@@ -30,6 +30,7 @@ WDKLIB=$WDK/Lib/10.0.26100.0/km/ARM64
 mkdir -p "$OUT/build" "$OUT/gen"
 python3 "$here/../tools/gen_acf.py" "$ACF_BIN" "$OUT/gen/acf_regs.h"
 python3 "$here/../tools/gen_cmds.py" "$OUT/gen/audio_cmd_blobs.h"
+python3 "$here/../tools/gen_a5_capture.py" "$OUT/gen/a5_capture_pkts.h"
 CFLAGS=(--target=aarch64-pc-windows-msvc -fms-extensions -fms-compatibility
         -std=c++17 -nostdinc -O2 -fno-exceptions -fno-rtti -fno-stack-protector
         -mstrict-align -D_ARM64_=1 -DARM64=1 -D_WIN64=1

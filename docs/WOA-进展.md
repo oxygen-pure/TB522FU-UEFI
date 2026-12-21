@@ -5,6 +5,140 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
+## 2026-12-22（凌晨）：Windows 充电基线测试（挂起项记录）
+
+**目的**：在 Windows 下实测原厂 PD 充电器充电曲线，为后续“充电阈值/停止充电”
+功能提供基线；同时用 Wi‑Fi 反向 TCP 遥测持续记录（Windows 主动出站连接主机监听端口，每 2 秒上报电量/电压/容量/充电状态，不依赖 USB 数据线）。
+
+**实测结果（设备与主机同一 Wi‑Fi 网段，USB 数据线可断开）**：
+- 快充开始：23:15:21，51%，电池电压 3.86 V；23:59:08 到 100%（4.529 V），
+  用时约 **43.8 分钟**；满容量 48,049 mWh；按容量增量折合平均约 **31.7 W**；
+- 90% 后进入恒压收尾（电压峰值约 4.557 V，随后回落至 4.54–4.55 V）；
+  100% 后约 5.7 分钟内保持 100%、电压 4.53–4.54 V，未过充；
+- 全程 50.6 分钟、1502 条采样无断连/丢包；当前 Windows 默认直接充到 100%，
+  尚无用户可设的充电阈值。
+
+**发现的问题（挂起，未部署修改）**：
+- PD 快充切换后 `root\wmi BatteryStatus` 的 `Charging` 变为 `False`、
+  `ChargeRate` 变为 `0`（普通 5 V 输入时正常显示 `Charging=True`、约 6 W），
+  但电量/电压/容量持续上升。根因与 Linux 主线 `qcom_battmgr.c` 注释一致：
+  SM8750 ADSP 固件在快充时把 `BATT_CURR_NOW` 上报为**负值**，而
+  `mojito_batt` 原有的“弱 USB 源负电流视为未充电”判断误把快充判成未充电。
+- 已确认 SM8750 battmgr 具备官方充电控制接口（属性 24/25/26：
+  `BATT_CHG_CTRL_EN/START_THR/END_THR`，请求 opcode `0x48`
+  `BATTMGR_CHG_CTRL_LIMIT_EN`，字段 `enable/target_soc/delta_soc`；
+  停止阈值 55–100%、恢复阈值 50–95%），可用于后续充电阈值/停止充电实现。
+- **挂起项**：遥测字段修复（`mojito_batt` 去除负电流误判、规范化功率符号）
+  和充电阈值/停充功能均尚未部署/验证；当前仓库仍保持已验证的
+  `mojito_batt 0.7.1.0` 状态。
+
+## 2026-12-21（深夜二）：Windows 麦克风（`mojito_audio` 1.1.0.5，WCD9390 SoundWire 采集）
+
+**目标**：在 Windows 上补齐 WCD9390 内部麦克风采集端点，使 WASAPI /
+WinRT 应用可录音，并复测 Camera 视频录制。
+
+**实现**（详见 [`repro/woa/audio/README.md`](../repro/woa/audio/README.md)）：
+- `mojito_audio` 1.1.0.5 在原有扬声器 WaveRT 端点旁新增
+  `WaveMicArray1`/`TopologyMicArray1` 采集接口端（`KSCATEGORY_CAPTURE`，
+  `KSNODETYPE_MICROPHONE_ARRAY`，FormFactor=4，事件驱动；格式 48 kHz /
+  16-bit / stereo，Windows 引擎 mix format 32-bit float stereo）。端点
+  当前显示为 `Microphone Array (Mojito TB522FU Speakers (AW88461))`。
+- **采集硬件链**：RPMh `apps_rsc` 供电 S3G 1904 mV / L15B 1800 mV /
+  BOB1 3032 mV；Q6PRM 投票 LPASS/DCODEC 并请求 `TX_CORE_MCLK 0x30c` 与
+  `VA_CORE_MCLK 0x307` 19.2 MHz；LPASS TLMM pin0/1/2/14 配成 SWR TX
+  引脚；VA/TX macro 初始化（含 Linux 要求的 `SWR_AMIC0/1_CTL=0`）；
+  SWR2 主控复位/枚举/帧发生器；GPIO101 复位 WCD9390（dev1 attach），经
+  SoundWire 写 40 个 probe + 37 个 capture 寄存器（含 `0x3029=0x55`、
+  `0x3136=0`、`0x346d=0x0e` 与 DP1/port2 通道配置），按 Linux 硬件要求
+  加入预充/ micbias / settle 延时。
+- **AudioReach 采集**：图 `0x4009`（`CODEC_DMA_TX1 0x6090 → LOG 0x6091`）
+  与 `0x4003`（`LOG 0x6020 → MFC 0x6021 → PCM_CNV 0x6022 → PCM_ENC
+  0x6023 → RD_SH 0x6024`），交叉 `0x6091→0x6020`；图开/配置完成后
+  `APM_CMD_SHARED_MEM_MAP_REGIONS` 映射 64 KiB 非缓存连续缓冲（8 槽 ×
+  8192 字节步长），以 `DATA_CMD_RD_SH_MEM_EP_DATA_BUFFER_V2`（1920 B/
+  周期）读取并持续重发；关闭时按 Linux q6apm 布局发送
+  `APM_CMD_SHARED_MEM_UNMAP_REGIONS`（`+36 payload_size=4`，修正了此前
+  的 APM 状态污染）。64 KiB 环形缓冲 + 活性检查：若开头 chunk 仅 0/±1
+  则关闭图、重新初始化硬件并重试（最多 12 次），规避偶发的初始化后
+  静音态（正常/失败态 WCD/TX/SWR 寄存器快照一致）。
+- GPR 单接收线程按 opcode 分发到 control / write-done / read-done 三个
+  队列；`MojitoDspShutdown()` 在 DriverUnload 停线程并关句柄。
+
+**实机验证（2026-12-21）**：
+- WASAPI `miccap`：采集端点 1 个，2ch/48k/32-bit float；3.5 s 约 350 个
+  10 ms 包，`nz≈3.3e5/3.36e5`、`avgAbs≈50–400`、`peak≈1e3–9e3`；
+  `AudCapUnder≈7–8`（启动期）、`AudCapUnmap=0`；多次驱动重载/多次打开
+  自动重试后均成功；
+- WinRT `MediaCapture` 纯音频 AAC：`mcarec_test.m4a` 3.03 s、48 kHz
+  stereo、约 78 KB，`ffmpeg volumedetect` mean≈−43 dB、max≈−22 dB；
+- 扬声器 440 Hz 播放 + `miccap` 同时运行：0.5–2.0 s 内 440 Hz 幅度
+  ≈`5e-3`，停音后≈`2e-5`；同时验证播放/采集共存；
+- Camera 应用视频录制复测仍失败：直接 WinRT `MediaCapture` 音视频/纯视频
+  H264/HEVC 报 `0xC00D6D76 MF_E_UNSUPPORTED_D3D_TYPE` 或 `0x80070032`，
+  0 字节 mp4；纯音频录音正常、合成 H264 `SinkWriter` 正常，确认是 MF
+  视频编码/D3D 类型管线问题，而非麦克风缺失（详见相机 README）。
+
+**边界**：麦克风采集端点名称仍带父设备显示名；初始化偶发静音仅由重试
+规避，未定位单一寄存器/时序根因；Camera 视频录制仍失败；HDR/游戏基准、
+拔线放电/充满截止未测。
+
+## 2026-12-21（深夜）：Windows 相机（`mojito_cam` 1.0.0.3，OV02B10 NV12 AVStream）
+
+**目标**：在 Windows 上打通 C1 OV02B10 相机，使 Camera 应用可以实时预览
+并拍照。
+
+**实现**（[`repro/woa/camera-win/README.md`](../repro/woa/camera-win/README.md)）：
+- `mojito_cam.sys` 是单输出针脚的 AVStream 相机驱动（`PINNAME_VIDEO_CAPTURE`，
+  同时注册 KSCATEGORY_VIDEO_CAMERA/VIDEO/CAPTURE），输出 **NV12 1600×1200**
+  （2,880,000 B，30 fps 媒体类型，4 帧分配器）。
+- 硬件链路：OV02B10（CCI1 0x3c，ID 0x002b，GPIO109 复位、GPIO92 MCLK3、
+  GPIO117/118 CCI）→ RPMh `ldob7`/`ldob10` + `smpg3` 等电源 →
+  CAMCC `cam_cc_titan_top_gdsc` + PLL/RCG/分支 → CSIPHY5（1 lane + clock，
+  103 项 DPHY 表）→ CSID0（raw10 BGGR 1600×1200，RDI0 VC0/DT 0x2b）→
+  VFE0/TFE0（WM 0x2400，3 槽环形缓冲）→ `\Device\QcomSmmu` SID `0x1c00`。
+- 采集线程每 5 ms 轮询 CSID BUF_DONE，推进 VFE 地址；raw10 解包、双线性
+  demosaic、固定 LUT（R 1.60 / G 1.00 / B 1.35，黑电平 64）转 BT.601
+  limited-range NV12，按平均 Y 做 AE（exp 0x20..0x4BF，gain 0x10..0xF8）。
+- 关键修复：
+  1. 必须先 `Csid0Reset` 再 `Vfe0Start`，并补齐 `cpas_vfe1`、`cpas_vfe2`、
+     `qdss_debug_xo` 分支及 `tfe1_src`/`tfe2_src`/`xo_src` RCG，否则 CSID
+     不产生 BUF_DONE。
+  2. raw 缓冲改用 `MmCached` + MDL + 转换前 `KeFlushIoBuffers`，转换从
+     377 ms/帧降到 3–11 ms/帧。
+  3. **Camera 应用黑屏根因是驱动只输出 YUY2**：Windows 11 Camera 应用在
+     Adreno GPU 上对 YUY2 走 D3D 转换时报
+     `PhotoCaptureStartFailed (0xA00F4250 / 0x887A0005 DXGI_ERROR_DEVICE_REMOVED)`，
+     FrameServer 只完成 Initialization/SetOutputType 而不发起 FSStream Start。
+     改为 NV12 后预览与拍照立即正常（FrameServer MediaType 变为 NV12
+     1600×1200，Stride 1600）。
+  4. 传感器相对设备安装旋转 180°。接口 `FSSensorOrientation=180` 会让
+     FrameServer 进入 FSStream Start→Stop→重试循环并黑屏；改为在驱动里对
+     NV12 平面原地 `RotateNv12_180()`，预览与保存照片方向均正确（用户确认）。
+- 安装：设备节点 `ROOT\CAMERA\0000`（`devcon install ... Root\MojitoCam`），
+  驱动经 `pnputil /add-driver ... /install` 从 1.0.0.1 升到 1.0.0.3；
+  WindowsCamera 包 `Microsoft.WindowsCamera_2025.2505.2.0_arm64_`。
+
+**实机验证（2026-12-21）**：
+- `mftest.exe`（MF SourceReader，请求 NV12）`SetCurrentMediaType hr=0`，
+  `fmt=1600x1200`，`buf len=2880000`，40 帧约 1.17 s（39 个 sample）；
+- Windows Camera 应用实时预览正常，`CamPinState=770`（RUN）、
+  `CamFramesDone` 持续增长、`CamFramesDropped=0`、`CamConvUs≈7–11 ms`；
+- Camera 应用拍照成功，JPEG 保存到
+  `C:\Users\<user>\Pictures\Camera Roll\WIN_YYYYMMDD_HH_MM_SS_Pro.jpg`
+  （1600×1200）；用户确认预览方向正确；
+- 复现包：`repro/woa/camera-win/`（驱动源码、`cam2_tables.h`、INF、
+  `build.sh`、`tools/mftest.cpp`、README）；`cam2_tables.h` 来自 Linux
+  `phy-qcom-mipi-csi2-sm8750.c` / `ov02b10.c`（GPL-2.0），已在
+  `THIRD_PARTY.md` 归属。
+
+**边界**：Camera 应用预览/拍照已通；视频模式与直接 WinRT `MediaCapture`
+音视频/纯视频录制仍失败（H264/HEVC 报 `0xC00D6D76
+MF_E_UNSUPPORTED_D3D_TYPE` 或 `0x80070032`，0 字节 mp4）；麦克风 WCD9390
+已由 `mojito_audio` 1.1.0.5 打通（纯音频 AAC 录音正常，问题不是麦克风
+缺失），后续需查 MF 视频编码/D3D 类型协商；图像仅固定 LUT + 平均亮度
+AE，未做 CCM/AWB/降噪标定；单 capture pin，无 preview/image pin、camera
+profile 或 DMFT；驱动仍保留 `Cam*` 诊断注册表写入。
+
 ## 2026-12-21（晚）：Windows 扬声器音频（`mojito_audio` 1.0.2.0 + `mojito_batt` 0.7.1.0）
 
 **目标**：为 Windows 增加原生默认扬声器输出端点，先打通本机 ADSP
@@ -336,16 +470,30 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   与 `repro/woa/touch-hid/src/mojito_touch.c`（`792b473e…`）、
   `mojito_touch.inf`（`fdbcb595…`）。
 
-## 当前状态（2026-12-21 晚，acpi219 + 电源模式 + Windows 扬声器音频）
+## 当前状态（2026-12-21 深夜，acpi219 + 电源模式 + Windows 扬声器/麦克风音频 + 相机预览/拍照；充电基线见 2026-12-22）
 
 **已完成里程碑**
 
-- **Windows 扬声器音频（2026-12-21 晚，已验证）：`mojito_audio` 1.0.2.0 + `mojito_batt` 0.7.1.0**：
+- **Windows 音频（扬声器 + 麦克风，2026-12-21，已验证）：`mojito_audio` 1.1.0.5 + `mojito_batt` 0.7.1.0**：
   纯 WDM PortCls WaveRT 扬声器端点经 ADSP AudioReach + Secondary TDM +
   6× AW88461 播放 48 kHz/16-bit stereo；`SetWritePacket` 包边界队列修复
   电流声；默认端点 `Speakers (Mojito TB522FU Speakers (AW88461))` 可用，
-  音量键/滑块可调，最大音量可接受；麦克风/相机未做。详见
+  音量键/滑块可调，最大音量可接受。WCD9390 SoundWire 麦克风采集端点
+  `Microphone Array (Mojito TB522FU Speakers (AW88461))` 已打通：WASAPI
+  共享捕获与 WinRT AAC 录音正常，扬声器 440 Hz + 采集并行正常；初始化
+  偶发静音由驱动活性检查+重试规避。详见
   [`repro/woa/audio/README.md`](../repro/woa/audio/README.md)、
+  [`repro/woa/battery/README.md`](../repro/woa/battery/README.md)。
+- **Windows 相机（2026-12-21 深夜，预览/拍照已验证）：`mojito_cam` 1.0.0.3**：
+  OV02B10 → CSIPHY5/CSID0/VFE0 单 capture pin AVStream，输出 NV12
+  1600×1200（驱动内 180° 旋转）；Windows Camera 应用实时预览与拍照正常，
+  用户确认方向；视频录制仍受 Media Foundation 视频编码/D3D 类型管线限制
+  （`MF_E_UNSUPPORTED_D3D_TYPE`/0 字节 mp4，非麦克风问题）。详见
+  [`repro/woa/camera-win/README.md`](../repro/woa/camera-win/README.md)。
+- **Windows 充电基线（2026-12-22，已验证）**：PD 快充 51%→100% 约
+  43.8 分钟、满充后稳定保持；未设充电阈值。已知 PD 快充下
+  `BatteryStatus.Charging/ChargeRate` 字段因 SM8750 负电流符号异常，
+  修复与充电阈值/停充功能挂起未部署；详见
   [`repro/woa/battery/README.md`](../repro/woa/battery/README.md)。
 - **Windows 电源模式切换（2026-12-21 下午，已验证）：`mojito_pwr` SCMI CPU 驱动**：
   监听 Windows 11 Power mode overlay，经 CPUCP SCMI protocol 0x13 控制
@@ -635,9 +783,11 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   `mojito_refresh` + `Mojito Refresh.exe` 独立工具完成 30/60/90/120/144
   硬件时序切换（Windows 保持 144）；**Windows 原生设置切换仍黑屏回滚，
   未修复**；详见上方 2026-12-21 小节与 `repro/woa/refresh/README.md`。
-- USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）、Windows 麦克风
-  （WCD9390 SoundWire）与相机尚未适配；HDR/游戏基准、拔线放电/充满截止/
-  任务栏图标视觉确认未测。
+- USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）尚未适配；Windows 麦克风
+  （WCD9390）已通（`mojito_audio` 1.1.0.5，WASAPI/AAC 录音与并行播放实测）；
+  Windows 相机已在 Camera 应用中预览/拍照可用（`mojito_cam` 1.0.0.3），
+  Camera 视频录制仍受 MF 视频编码/D3D 类型管线限制（非麦克风问题）；HDR/
+  游戏基准、拔线放电/充满截止/任务栏图标视觉确认未测。
 
 **总体进度（WOA 线）**
 
@@ -653,12 +803,13 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 | 把 Windows 装到 UFS 分区 | ✅ 已通（ufs27 离线 DISM，Windows 11 Pro 26200 ARM64，2026-12-16） |
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
-| 基本驱动（显示/触屏/按键/USB/电源/电池/音频） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器音频可用；麦克风/键盘/USB host/电源键/相机待做 |
+| 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 相机预览/拍照可用；键盘/USB host/电源键待做；相机视频录制受 MF D3D 管线限制 |
 | Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，D3D11 硬件 FL 11_0；144v14 + `mojito_refresh` + `Mojito Refresh.exe` 独立工具硬件切换 30/60/90/120/144 已实测；**Windows 原生设置切换黑屏回滚未修复**；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
-| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.7.1.0（0.4.0.0 起 UCSI 0x800B bridge；0.7.1.0 加 AudioReach GPR 桥）SMEM GLINK battmgr；真实电量/电压/充电状态；`Win32_Battery`/`BatteryStatus`/`GetSystemPowerStatus` 实测，重启保持；未测拔线续航/充满截止/图标视觉） |
+| Windows 电池 / 充电遥测 | ✅ 基线已测（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.7.1.0 SMEM GLINK battmgr + UCSI/GPR 桥；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；已知限制：PD 快充下 `Charging/ChargeRate` 字段因 SM8750 负电流符号上报异常，修复与充电阈值功能挂起未部署；未测拔线续航/图标视觉） |
 | Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.7.1.0（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
-| Windows 音频（扬声器） | ✅ 已通（2026-12-21：`mojito_batt` 0.7.1.0 AudioReach GPR 桥 + `mojito_audio` 1.0.2.0 纯 WDM PortCls WaveRT，经 ADSP 图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；音量键/滑块可调；麦克风 WCD9390 未做） |
+| Windows 音频（扬声器 + 麦克风） | ✅ 已通（2026-12-21：`mojito_batt` 0.7.1.0 AudioReach GPR 桥 + `mojito_audio` 1.1.0.5 纯 WDM PortCls WaveRT；扬声器经图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；WCD9390 SoundWire 采集经图 0x4009/0x4003 + SWR2/TX macro 输入 WASAPI，AAC 录音/并行播放实测；初始化偶发静音由重试规避） |
+| Windows 相机（OV02B10） | ✅ 预览/拍照已通（2026-12-21：`mojito_cam` 1.0.0.3 AVStream，NV12 1600×1200，驱动内 180° 旋转；Windows Camera 应用预览与拍照正常，用户确认方向；视频录制仍失败，受 MF 视频编码/D3D 类型管线限制，非麦克风问题；无图像标定） |
 | Windows 电源模式（CPU DVFS） | ✅ 已通（`mojito_pwr` SCMI CPU 驱动；最佳能效/平衡/最佳性能实际改变 CPU 频率并空闲回落；驱动补 overlay EPP 设置使原生设置页 Power Mode 可见并可实点切换，重启保持；不改 UEFI/DSDT） |
 | Windows Wi‑Fi（WCN7861/PCIe0） | ✅ 已通（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；主适配器 `Up/Connected`；6 GHz/Wi‑Fi 7 未专项测） |
 | Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`，`Phase=transport`、`Bluetooth Radio`/LE/BTHBRB 等 OK；`Baud=0` 115200 workaround；键鼠配对未验证） |

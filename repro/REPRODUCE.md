@@ -45,10 +45,13 @@ Windows 电源模式（最佳能效/平衡/最佳性能三档实测；驱动启�
 EPP 设置，原生设置页 Power Mode 可见并可实点切换，重启保持）、
 亮度（`mojito_bl` KTZ8869A/B，
 通过 Windows WMI 亮度接口调节以保持滑块同步）与真实电池/充电状态
-（acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）与 Windows 扬声器音频
-（`mojito_audio` 1.0.2.0 + `mojito_batt` 0.7.1.0，AudioReach + TDM + 6× AW88461，
-音量键/滑块可调，见 `woa/audio/README.md`）可用（麦克风/相机、USB host、
-蓝牙键鼠配对与高速波特率、HDR/游戏基准等仍待做）。
+（acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）、Windows 扬声器 +
+WCD9390 麦克风音频（`mojito_audio` 1.1.0.5 + `mojito_batt` 0.7.1.0，AudioReach
++ TDM + 6× AW88461 播放与 SWR2/TX macro 采集，WASAPI/AAC 录音与并行播放
+实测，见 `woa/audio/README.md`）以及 Windows 相机预览/拍照（`mojito_cam`
+1.0.0.3，Camera 应用可用，视频录制仍受 MF 视频编码/D3D 类型管线限制，见
+`woa/camera-win/README.md`）可用（USB host、蓝牙键鼠配对与高速波特率、
+HDR/游戏基准等仍待做）。
 2026-12-07 的 clean-room 进展：
 
 - 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
@@ -669,9 +672,13 @@ LE/BTHBRB/RFCOMM/PAN 枚举、`bthserv`/`BTAGService`/`BthAvctpSvc` 运行）
 `mojito_batt` 0.7.1.0 + UCSI bridge）均已实机验证。**2026-12-21 晚新增
 Windows 扬声器音频**：`mojito_batt` 0.7.1.0 提供 `adsp_apps` AudioReach GPR
 桥，`mojito_audio` 1.0.2.0（纯 WDM PortCls WaveRT）经 ADSP 图 0x4001/0x4010
-+ TDM + 6× AW88461 播放 48k/16-bit stereo，音量键/滑块可调，最大音量可接受；
-麦克风（WCD9390 SoundWire）未做。电源键默认不上报；USB host 鼠标等正式驱动
-待做；蓝牙键鼠配对与高速波特率、HDR/游戏基准未验证。
++ TDM + 6× AW88461 播放 48k/16-bit stereo，音量键/滑块可调，最大音量可接受。
+**2026-12-21 深夜 `mojito_audio` 1.1.0.5 加入 WCD9390 SoundWire 麦克风采集
+端点**（WASAPI 共享捕获、WinRT 纯音频 AAC 录音、440 Hz 扬声器+采集并行均
+实测；初始化偶发静音由活性检查+重试规避）；同日 `mojito_cam` 1.0.0.3 打通
+Camera 预览/拍照，但 Camera 视频录制仍因 MF 视频编码/D3D 类型管线失败（非
+麦克风问题）。电源键默认不上报；USB host 鼠标等正式驱动待做；蓝牙键鼠配对
+与高速波特率、HDR/游戏基准未验证。
 显示/GPU 与亮度由 acpi217 + `qcom_gpu` 144v8 打通：UEFI `MojitoDisplayTiming`
 把 MDSS 切到 3840×2560@144（硬件 144.00Hz），`qcom_gpu` 144v8 补丁
 （26.12.4.137，WDDM 3.1，D3D11 硬件 FL 11_0）使 `Win32_VideoController`
@@ -701,12 +708,20 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
 **Android 早期 panic**（GPT BIT1 + `PartitionDxe` 放行；Android
 `sys.boot_completed=1`）。
 
-- **Windows 扬声器音频（2026-12-21，`mojito_audio` 1.0.2.0 + `mojito_batt` 0.7.1.0）**：
+- **Windows 音频（扬声器 + 麦克风，2026-12-21，`mojito_audio` 1.1.0.5 + `mojito_batt` 0.7.1.0）**：
   [`repro/woa/audio/README.md`](woa/audio/README.md)、
   [`repro/woa/battery/README.md`](woa/battery/README.md)
   （`mojito_batt` 增加 `\Device\MojitoAdsp` AudioReach GPR 桥；WaveRT 扬声器
   端点经 ADSP 图 0x4001/0x4010 + PRM/TDM + SMMU + 6× AW88461 播放；WaveRT
-  包边界队列修复电流声；麦克风未做）
+  包边界队列修复电流声；1.1.0.5 新增 WCD9390 SoundWire 麦克风采集端点
+  WaveMicArray1/TopologyMicArray1，采集图 0x4009/0x4003、共享内存映射/
+  读取与初始化活性重试，WASAPI/AAC 录音与并行播放已实测）
+- **Windows 相机（2026-12-21，`mojito_cam` 1.0.0.3）**：
+  [`repro/woa/camera-win/README.md`](woa/camera-win/README.md)
+  （OV02B10 → NV12 AVStream；Windows Camera 应用预览/拍照可用；YUY2 导致
+  DXGI_ERROR_DEVICE_REMOVED 的根因与修复、驱动内 180° 旋转、`cam2_tables.h`
+  GPL-2.0 归属；麦克风已由 `mojito_audio` 1.1.0.5 打通，视频录制仍失败，
+  受 MF 视频编码/D3D 类型管线限制，非麦克风问题）
 - **Windows 刷新率独立工具（2026-12-21，acpi217 + qcom_gpu 144v14）**：
   [`repro/woa/refresh/README.md`](woa/refresh/README.md)、
   [`repro/woa/gpu/patch_qcom_gpu_multimode.py`](woa/gpu/patch_qcom_gpu_multimode.py)

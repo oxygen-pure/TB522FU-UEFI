@@ -39,13 +39,15 @@ WDT 卡顿：`mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 +
 TB522FU 110 字节报告，实机与重启后空闲/触摸验证；acpi218 将 GPU ZAP/ADSP
 PAS 初始化移到 `PrepareBoot` 的 Windows 路径，修复 Fedora 启动回归；
 acpi219 增加 ACPI UCSI 设备，`mojito_ucsi` 0.1.3.0（D0Entry 预热
-`PPM_RESET`，修复启动超时）+ `mojito_batt` 0.4.0.0 让 Windows 原生
+`PPM_RESET`，修复启动超时）+ `mojito_batt` 0.7.1.0（0.4.0.0 起包含 UCSI bridge）让 Windows 原生
 UcmUcsiCx 栈接管 USB-C/PD/PDO/热插拔；`mojito_pwr` SCMI CPU 驱动接通
 Windows 电源模式（最佳能效/平衡/最佳性能三档实测；驱动启动补齐 overlay
 EPP 设置，原生设置页 Power Mode 可见并可实点切换，重启保持）、
 亮度（`mojito_bl` KTZ8869A/B，
 通过 Windows WMI 亮度接口调节以保持滑块同步）与真实电池/充电状态
-（acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）可用（音频端点/USB host、
+（acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）与 Windows 扬声器音频
+（`mojito_audio` 1.0.2.0 + `mojito_batt` 0.7.1.0，AudioReach + TDM + 6× AW88461，
+音量键/滑块可调，见 `woa/audio/README.md`）可用（麦克风/相机、USB host、
 蓝牙键鼠配对与高速波特率、HDR/游戏基准等仍待做）。
 2026-12-07 的 clean-room 进展：
 
@@ -664,8 +666,11 @@ PCIe0 十阶段初始化 + 动态 SSDT `WCN0` 四窗口 + DBI MSI target +
 `PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`，`Bluetooth Radio` 与
 LE/BTHBRB/RFCOMM/PAN 枚举、`bthserv`/`BTAGService`/`BthAvctpSvc` 运行）
 与**真实电池/充电状态**（acpi216/acpi219：UEFI PAS/PIL ADSP + `BAT0`/`MJTB0001` +
-`mojito_batt` 0.4.0.0 + UCSI bridge）均已实机验证。当前 Windows 仍无音频驱动/端点
-（音量滑块不随动、系统静音），电源键默认不上报；USB host 鼠标等正式驱动
+`mojito_batt` 0.7.1.0 + UCSI bridge）均已实机验证。**2026-12-21 晚新增
+Windows 扬声器音频**：`mojito_batt` 0.7.1.0 提供 `adsp_apps` AudioReach GPR
+桥，`mojito_audio` 1.0.2.0（纯 WDM PortCls WaveRT）经 ADSP 图 0x4001/0x4010
++ TDM + 6× AW88461 播放 48k/16-bit stereo，音量键/滑块可调，最大音量可接受；
+麦克风（WCD9390 SoundWire）未做。电源键默认不上报；USB host 鼠标等正式驱动
 待做；蓝牙键鼠配对与高速波特率、HDR/游戏基准未验证。
 显示/GPU 与亮度由 acpi217 + `qcom_gpu` 144v8 打通：UEFI `MojitoDisplayTiming`
 把 MDSS 切到 3840×2560@144（硬件 144.00Hz），`qcom_gpu` 144v8 补丁
@@ -679,8 +684,9 @@ WDT 卡顿（`mojito_touch` 1.2.0.0，GPIO162 IRQ 触发读取 + 110 字节报�
 从早期 ProductCore 移到 `PrepareBoot` 的 Windows 路径，Fedora 恢复进入
 KDE 桌面；acpi219 增加 `\_SB.UCSI`（`MJTUC001`）+ `CON0`，`mojito_ucsi`
 0.1.3.0（D0Entry 预热 `PPM_RESET`，规避 ADSP 约 1.2 s reset > UcmUcsiCx
-约 500 ms 超时导致的 Code 43）+ `mojito_batt` 0.4.0.0 将 ADSP 的
-pmic_glink UCSI 接入 Windows 原生 `UcmUcsiCx` 栈；重启后 UCM 设备 OK，
+约 500 ms 超时导致的 Code 43）+ `mojito_batt`（0.4.0.0 起 UCSI bridge；
+0.7.1.0 增加 AudioReach GPR 音频桥）将 ADSP 的 pmic_glink UCSI 接入 Windows
+原生 `UcmUcsiCx` 栈；重启后 UCM 设备 OK，
 `WarmReset=1`/`SkipReset=1`/`Fails=0`；PC 连接识别 DefaultUsb/Consumer/DFP，
 PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO，热插拔与充电
 正常；`mojito_pwr` SCMI CPU 驱动监听 Windows 电源模式 overlay，实测
@@ -695,6 +701,12 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
 **Android 早期 panic**（GPT BIT1 + `PartitionDxe` 放行；Android
 `sys.boot_completed=1`）。
 
+- **Windows 扬声器音频（2026-12-21，`mojito_audio` 1.0.2.0 + `mojito_batt` 0.7.1.0）**：
+  [`repro/woa/audio/README.md`](woa/audio/README.md)、
+  [`repro/woa/battery/README.md`](woa/battery/README.md)
+  （`mojito_batt` 增加 `\Device\MojitoAdsp` AudioReach GPR 桥；WaveRT 扬声器
+  端点经 ADSP 图 0x4001/0x4010 + PRM/TDM + SMMU + 6× AW88461 播放；WaveRT
+  包边界队列修复电流声；麦克风未做）
 - **Windows 刷新率独立工具（2026-12-21，acpi217 + qcom_gpu 144v14）**：
   [`repro/woa/refresh/README.md`](woa/refresh/README.md)、
   [`repro/woa/gpu/patch_qcom_gpu_multimode.py`](woa/gpu/patch_qcom_gpu_multimode.py)
@@ -714,7 +726,7 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
 - **Windows 原生 USB-C/PD（2026-12-21，acpi219 + UcmUcsiCx）**：
   [`repro/woa/usbc/README.md`](woa/usbc/README.md)、
   [`repro/uefi/stages/woa-acpi219-ucsi.md`](uefi/stages/woa-acpi219-ucsi.md)
-  （`mojito_ucsi` 0.1.3.0 + `mojito_batt` 0.4.0.0；PD 模式/PDO/热插拔验证；
+  （`mojito_ucsi` 0.1.3.0 + `mojito_batt` 0.7.1.0（0.4.0.0 起 UCSI bridge）；PD 模式/PDO/热插拔验证；
   0.1.3.0 D0Entry 预热 `PPM_RESET` 修复启动超时）
 - **UEFI 144Hz + Windows 固定 144Hz（2026-12-17 下午，acpi217）**：
   [`repro/uefi/stages/woa-acpi217-display-144.md`](uefi/stages/woa-acpi217-display-144.md)、

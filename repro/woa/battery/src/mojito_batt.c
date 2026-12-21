@@ -12,6 +12,7 @@
 #include <wmilib.h>
 #include <batclass.h>
 #include "mojito_ucsi_if.h"
+#include "graph_pkts.h"
 
 #define NOMINAL_MV      3870    /* 1S-equivalent: gauge reports uAh; 12.7 Ah pack */
 #define DEFAULT_UAH     12700000
@@ -31,6 +32,22 @@
 #define LCID            1
 #define N_INTENTS       4
 #define INTENT_SIZE     1024
+
+/* ADSP GPR/AudioReach channel: second logical channel on the same GLINK edge */
+#define ACHAN_NAME      "adsp_apps"
+#define ALCID           2
+#define A_N_INTENTS     20
+#define A_INTENT_SIZE   512
+#define A_RX_SIZE       2048
+#define PCM_BYTES       (64 * 1024)
+
+#define GPR_DOMAIN_ADSP 2
+#define GPR_DOMAIN_APPS 3
+#define GPR_APM_SRC_PORT 1
+#define GPR_APM_DST_PORT 1
+#define APM_CMD_GET_SPF_STATE     0x01001021
+#define APM_CMD_RSP_GET_SPF_STATE 0x02001007
+#define GPR_BASIC_RSP_RESULT      0x02001005
 
 #define G_VERSION       0
 #define G_VERSION_ACK   1
@@ -73,8 +90,34 @@ typedef struct {
     ULONG LIntentNext;
     UCHAR Rx[INTENT_SIZE];
     ULONG RxGot, RxLenTotal;
+    /* second channel: ADSP AudioReach GPR (adsp_apps) */
+    ULONG AOpenReqSent, AOpenAcked, ARemoteOpen, ARcid;
+    ULONG ARIntentId[128], ARIntentSize[128], ARIntentBusy[128], ARIntents;
+    ULONG ALIntentNext;
+    ULONG AReqPending, AReqCount, AReqAck, AReqGranted, AIntMax, AIntBig;
+    UCHAR ARx[A_RX_SIZE];
+    ULONG ARxGot, ARxLenTotal;
+    ULONG AGprSent, AGprRsp, AGprOpcode, AGprLen, AGprSrcPort, AGprDestPort;
+    ULONG AGprW[6], AGprBad;
+    ULONG AGprRspCmd, AGprLastStatus, AGraphRsp, AGraphLastStatus;
+    ULONG AGraphSent, AGraph0Status, AGraph40Status;
+    /* host GPR bridge via registry */
+    HANDLE RegKey;
+    ULONG RegSeqLast, RegTxLen, RegTxPending, RegTxDone, RegRxSeq, RegRxOpcode;
+    UCHAR RegTxBuf[1024], RegRxBuf[1024];
+    ULONG RegRxLen;
+    PVOID PcmVa, PcmTmp;
+    ULONG PcmLoadSeq, PcmLoadedSeq;
     ULONG Prop[24], PropSeen, Usb[8], UsbSeen;
     ULONG ReplySeq;
+    /* audio GPR transport control device (audio driver <-> GLINK) */
+    PDEVICE_OBJECT AuxDev;
+    ULONG AuxRecvLog;
+    KSPIN_LOCK GprLock;
+    KEVENT GprRxEvt;
+    UCHAR GprRing[16][512];
+    ULONG GprRingLen[16];
+    ULONG GprRingHead, GprRingTail, GprRingDrops;
     /* battery class */
     PDEVICE_OBJECT Pdo;
     PVOID Class;
@@ -100,6 +143,22 @@ static void RegDword(PCWSTR Name, ULONG V)
 {
     RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"mojito_batt\\Parameters", Name, REG_DWORD, &V, sizeof(V));
 }
+
+static ULONG RegGetD(HANDLE h, PCWSTR Name, ULONG def)
+{
+    UNICODE_STRING n;
+    UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
+    PKEY_VALUE_PARTIAL_INFORMATION k = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
+    ULONG len;
+    if (!h) return def;
+    RtlInitUnicodeString(&n, Name);
+    if (!NT_SUCCESS(ZwQueryValueKey(h, &n, KeyValuePartialInformation, k, sizeof(buf), &len)) || k->Type != REG_DWORD)
+        return def;
+    return *(ULONG *)k->Data;
+}
+
+static void RegSetBin(HANDLE h, PCWSTR Name, const void *Data, ULONG Len);
+static BOOLEAN SendGprBuf(MJB *x, const UCHAR *Data, ULONG Len);
 
 static PDRIVER_OBJECT gDrv;
 static UNICODE_STRING gRegPath;
@@ -228,7 +287,7 @@ static ULONG TxFree(MJB *x)
     return a < 16 ? 0 : a - 16;
 }
 static void Kick(MJB *x) { KeMemoryBarrier(); Wr32(x->Ipcc + IPCC_SEND_ID, IPCC_ADSP_GLINK); }
-static BOOLEAN Tx(MJB *x, const void *Hdr, ULONG HLen, const void *Data, ULONG DLen)
+static BOOLEAN TxRaw(MJB *x, const void *Hdr, ULONG HLen, const void *Data, ULONG DLen)
 {
     ULONG total = ((HLen + DLen) + 7) & ~7u, h, i, w;
     UCHAR buf[INTENT_SIZE + 32];
@@ -249,6 +308,15 @@ static BOOLEAN Tx(MJB *x, const void *Hdr, ULONG HLen, const void *Data, ULONG D
     Kick(x);
     return TRUE;
 }
+static BOOLEAN Tx(MJB *x, const void *Hdr, ULONG HLen, const void *Data, ULONG DLen)
+{
+    KIRQL irql;
+    BOOLEAN r;
+    KeAcquireSpinLock(&x->GprLock, &irql);
+    r = TxRaw(x, Hdr, HLen, Data, DLen);
+    KeReleaseSpinLock(&x->GprLock, irql);
+    return r;
+}
 static BOOLEAN TxCmd(MJB *x, USHORT Cmd, USHORT P1, ULONG P2)
 {
     ULONG m[2];
@@ -263,13 +331,194 @@ static void AdvertiseIntents(MJB *x, ULONG Count)
     for (i = 0; i < Count; i++) { m[2 + 2 * i] = INTENT_SIZE; m[3 + 2 * i] = ++x->LIntentNext; }
     Tx(x, m, 8 + 8 * Count, NULL, 0);
 }
-static BOOLEAN SendOpen(MJB *x)
+static void AdvertiseAudioIntents(MJB *x, ULONG Count)
 {
-    ULONG m[2];
-    CHAR name[32] = CHAN_NAME;
-    ULONG nl = (ULONG)strlen(CHAN_NAME) + 1;
-    m[0] = G_OPEN | ((ULONG)LCID << 16); m[1] = nl;
+    ULONG m[2 + 2 * A_N_INTENTS], i;
+    if (Count > A_N_INTENTS) Count = A_N_INTENTS;
+    m[0] = G_INTENT | ((ULONG)ALCID << 16); m[1] = Count;
+    for (i = 0; i < Count; i++) { m[2 + 2 * i] = A_INTENT_SIZE; m[3 + 2 * i] = ++x->ALIntentNext; }
+    Tx(x, m, 8 + 8 * Count, NULL, 0);
+}
+static BOOLEAN SendOpenChan(MJB *x, USHORT Lcid, const CHAR *Name)
+{
+    ULONG m[2], nl = (ULONG)strlen(Name) + 1;
+    CHAR name[32];
+    if (nl > sizeof(name)) return FALSE;
+    RtlZeroMemory(name, sizeof(name));
+    RtlCopyMemory(name, Name, nl);
+    m[0] = G_OPEN | ((ULONG)Lcid << 16); m[1] = nl;
     return Tx(x, m, 8, name, nl);
+}
+static BOOLEAN SendOpen(MJB *x) { return SendOpenChan(x, LCID, CHAN_NAME); }
+
+static BOOLEAN NameIs(const CHAR *Name, const CHAR *Lit)
+{
+    while (*Lit) { if (*Name++ != *Lit++) return FALSE; }
+    return *Name == 0;
+}
+
+static void OnGpr(MJB *x, const UCHAR *D, ULONG Len)
+{
+    ULONG i;
+    if (Len < 24) { x->AGprBad++; return; }
+    x->AGprRsp++;
+    x->AGprLen = Len;
+    x->AGprSrcPort = *(ULONG UNALIGNED *)(D + 8);
+    x->AGprDestPort = *(ULONG UNALIGNED *)(D + 12);
+    x->AGprOpcode = *(ULONG UNALIGNED *)(D + 20);
+    if (Len >= 32 && x->AGprOpcode == GPR_BASIC_RSP_RESULT) {
+        x->AGprRspCmd = *(ULONG UNALIGNED *)(D + 24);
+        x->AGprLastStatus = Len >= 32 ? *(ULONG UNALIGNED *)(D + 28) : 0xFFFFFFFFU;
+        if (x->AGprRspCmd == 0x01001000) {   /* APM_CMD_GRAPH_OPEN */
+            x->AGraphRsp++;
+            x->AGraphLastStatus = x->AGprLastStatus;
+        }
+    }
+    for (i = 0; i < 6; i++) {
+        ULONG off = 24 + i * 4;
+        x->AGprW[i] = off + 4 <= Len ? *(ULONG UNALIGNED *)(D + off) : 0;
+    }
+    /* queue every audio GPR packet for the kernel audio client */
+    {
+        KIRQL q;
+        KeAcquireSpinLock(&x->GprLock, &q);
+        {
+            ULONG nxt = (x->GprRingHead + 1) % 16;
+            if (nxt != x->GprRingTail) {
+                ULONG cp = Len > 512 ? 512 : Len;
+                RtlCopyMemory(x->GprRing[x->GprRingHead], D, cp);
+                x->GprRingLen[x->GprRingHead] = cp;
+                x->GprRingHead = nxt;
+                KeSetEvent(&x->GprRxEvt, IO_NO_INCREMENT, FALSE);
+            } else {
+                x->GprRingDrops++;
+            }
+        }
+        KeReleaseSpinLock(&x->GprLock, q);
+    }
+    if (Len > sizeof(x->RegRxBuf)) Len = sizeof(x->RegRxBuf);
+    RtlCopyMemory(x->RegRxBuf, D, Len);
+    x->RegRxLen = Len;
+    x->RegRxSeq++;
+    x->RegRxOpcode = x->AGprOpcode;
+    if (x->RegKey && x->AGprOpcode != 0x05001004) {
+        RegDword(L"GprRxSeq", x->RegRxSeq);
+        RegDword(L"GprRxLen", x->RegRxLen);
+        RegDword(L"GprRxOpcode", x->RegRxOpcode);
+        RegSetBin(x->RegKey, L"GprRxData", x->RegRxBuf, x->RegRxLen);
+    }
+}
+
+static void RegSetBin(HANDLE h, PCWSTR Name, const void *Data, ULONG Len)
+{
+    UNICODE_STRING n;
+    if (!h) return;
+    RtlInitUnicodeString(&n, Name);
+    (VOID)ZwSetValueKey(h, &n, 0, REG_BINARY, (PVOID)Data, Len);
+}
+
+static BOOLEAN RegGetBin(HANDLE h, PCWSTR Name, void *Buf, ULONG Cap, ULONG *Len)
+{
+    UNICODE_STRING n;
+    UCHAR tmp[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 1024];
+    PKEY_VALUE_PARTIAL_INFORMATION k = (PKEY_VALUE_PARTIAL_INFORMATION)tmp;
+    ULONG l;
+    if (!h) return FALSE;
+    RtlInitUnicodeString(&n, Name);
+    if (!NT_SUCCESS(ZwQueryValueKey(h, &n, KeyValuePartialInformation, k, sizeof(tmp), &l))) return FALSE;
+    if (k->Type != REG_BINARY || k->DataLength > Cap) return FALSE;
+    RtlCopyMemory(Buf, k->Data, k->DataLength);
+    *Len = k->DataLength;
+    return TRUE;
+}
+
+static void PollGprReg(MJB *x)
+{
+    ULONG seq, len = 0;
+    if (!x->RegKey) return;
+    seq = RegGetD(x->RegKey, L"GprTxSeq", 0);
+    if (seq && seq != x->RegSeqLast) {
+        if (RegGetBin(x->RegKey, L"GprTxData", x->RegTxBuf, sizeof(x->RegTxBuf), &len)) {
+            x->RegSeqLast = seq;
+            x->RegTxLen = len;
+            x->RegTxPending = 1;
+        }
+    }
+    if (x->RegTxPending) {
+        if (SendGprBuf(x, x->RegTxBuf, x->RegTxLen)) {
+            x->RegTxPending = 0;
+            x->RegTxDone = x->RegSeqLast;
+            RegDword(L"GprTxDone", x->RegTxDone);
+        }
+    }
+}
+
+static void PollPcmReg(MJB *x)
+{
+    ULONG seq;
+    UNICODE_STRING n;
+    PKEY_VALUE_PARTIAL_INFORMATION k;
+    ULONG l;
+    if (!x->RegKey || !x->PcmVa || !x->PcmTmp) return;
+    seq = RegGetD(x->RegKey, L"PcmLoadSeq", 0);
+    if (!seq || seq == x->PcmLoadedSeq) return;
+    RtlInitUnicodeString(&n, L"PcmData");
+    k = (PKEY_VALUE_PARTIAL_INFORMATION)x->PcmTmp;
+    if (NT_SUCCESS(ZwQueryValueKey(x->RegKey, &n, KeyValuePartialInformation, k,
+                                   sizeof(KEY_VALUE_PARTIAL_INFORMATION) + PCM_BYTES, &l)) &&
+        k->Type == REG_BINARY && k->DataLength <= PCM_BYTES) {
+        RtlCopyMemory(x->PcmVa, k->Data, k->DataLength);
+        KeMemoryBarrier();
+        x->PcmLoadedSeq = seq;
+        RegDword(L"PcmLoadedSeq", seq);
+        RegDword(L"PcmLoadedLen", k->DataLength);
+    }
+}
+
+static BOOLEAN SendGprBuf(MJB *x, const UCHAR *Data, ULONG Len)
+{
+    ULONG hd[4], k, m[2];
+    KIRQL irql;
+    BOOLEAN ok = FALSE;
+    KeAcquireSpinLock(&x->GprLock, &irql);
+    for (k = 0; k < x->ARIntents; k++)
+        if (!x->ARIntentBusy[k] && x->ARIntentSize[k] >= Len) break;
+    if (k == x->ARIntents) {
+        if (!x->AReqPending && x->AReqCount < 8) {
+            m[0] = G_RX_INTENT_REQ | ((ULONG)ALCID << 16); m[1] = Len;
+            if (TxRaw(x, m, 8, NULL, 0)) {
+                x->AReqPending = 1;
+                x->AReqCount++;
+            }
+        }
+        KeReleaseSpinLock(&x->GprLock, irql);
+        return FALSE;
+    }
+    hd[0] = G_TX_DATA | ((ULONG)ALCID << 16);
+    hd[1] = x->ARIntentId[k];
+    hd[2] = Len;
+    hd[3] = 0;
+    if (TxRaw(x, hd, 16, Data, Len)) {
+        x->ARIntentBusy[k] = 1;
+        x->AGprSent++;
+        ok = TRUE;
+    }
+    KeReleaseSpinLock(&x->GprLock, irql);
+    return ok;
+}
+
+static BOOLEAN SendGprState(MJB *x)
+{
+    ULONG pkt[10];
+    RtlZeroMemory(pkt, sizeof(pkt));
+    pkt[0] = (6u << 4) | (sizeof(pkt) << 8);     /* ver 0, hdr 6 words, pkt_size 40 */
+    pkt[1] = GPR_DOMAIN_ADSP | (GPR_DOMAIN_APPS << 8);
+    pkt[2] = GPR_APM_SRC_PORT;
+    pkt[3] = GPR_APM_DST_PORT;
+    pkt[4] = 0;
+    pkt[5] = APM_CMD_GET_SPF_STATE;
+    /* pkt[6..9] = APM command header (payload_address/mem_map/payload_size = 0) */
+    return SendGprBuf(x, (const UCHAR *)pkt, sizeof(pkt));
 }
 
 static void OnData(MJB *x, const UCHAR *D, ULONG Len)
@@ -325,29 +574,42 @@ static BOOLEAN Pump(MJB *x)
             else if (p1 == 1) x->VersionOk = 1;
             break;
         case G_OPEN: {
-            ULONG nl = p2 & 0xFFFF, k;
+            ULONG nl = p2 & 0xFFFF;
             CHAR name[40];
             if (nl > 32 || avail < 8 + ((nl + 3) & ~3u)) return TRUE;
             RtlZeroMemory(name, sizeof(name));
             RxPeek(x, name, 8, (nl + 3) & ~3u);
             RxAdvance(x, 8 + nl);
-            for (k = 0; k < sizeof(CHAN_NAME); k++) if (name[k] != CHAN_NAME[k]) break;
-            if (k == sizeof(CHAN_NAME)) { x->Rcid = p1; x->RemoteOpen = 1; TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0); AdvertiseIntents(x, N_INTENTS); }
-            else TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0);
+            if (NameIs(name, CHAN_NAME)) {
+                x->Rcid = p1; x->RemoteOpen = 1;
+                TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0); AdvertiseIntents(x, N_INTENTS);
+            } else if (NameIs(name, ACHAN_NAME)) {
+                x->ARcid = p1; x->ARemoteOpen = 1;
+                TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0); AdvertiseAudioIntents(x, A_N_INTENTS);
+            } else TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0);
             break; }
         case G_OPEN_ACK:
             RxAdvance(x, 8);
             if (p1 == LCID) x->OpenAcked = 1;
+            else if (p1 == ALCID) x->AOpenAcked = 1;
             break;
         case G_CLOSE:
             RxAdvance(x, 8);
             TxCmd(x, G_CLOSE_ACK, (USHORT)p1, 0);
             if (p1 == x->Rcid) { x->RemoteOpen = 0; x->OpenAcked = 0; x->RIntents = 0; }
+            else if (p1 == x->ARcid) { KIRQL q; x->ARemoteOpen = 0; x->AOpenAcked = 0; KeAcquireSpinLock(&x->GprLock,&q); x->ARIntents = 0; KeReleaseSpinLock(&x->GprLock,q); }
             break;
         case G_CLOSE_ACK:
         case G_SIGNALS:
+            RxAdvance(x, 8);
+            break;
         case G_RX_INTENT_REQ_ACK:
             RxAdvance(x, 8);
+            if (p1 == x->ARcid) {
+                x->AReqPending = 0;
+                x->AReqAck++;
+                x->AReqGranted = p2;
+            }
             break;
         case G_READ_NOTIF:
             RxAdvance(x, 8);
@@ -361,6 +623,17 @@ static BOOLEAN Pump(MJB *x)
                 if (p1 == x->Rcid && x->RIntents < 8) {
                     x->RIntentSize[x->RIntents] = pair[0]; x->RIntentId[x->RIntents] = pair[1];
                     x->RIntentBusy[x->RIntents] = 0; x->RIntents++;
+                } else if (p1 == x->ARcid) {
+                    KIRQL q;
+                    KeAcquireSpinLock(&x->GprLock,&q);
+                    if (x->ARIntents < 128) {
+                        x->ARIntentSize[x->ARIntents] = pair[0]; x->ARIntentId[x->ARIntents] = pair[1];
+                        x->ARIntentBusy[x->ARIntents] = 0; x->ARIntents++;
+                    }
+                    x->AReqPending = 0;
+                    KeReleaseSpinLock(&x->GprLock,q);
+                    if (pair[0] > x->AIntMax) x->AIntMax = pair[0];
+                    if (pair[0] >= 440) x->AIntBig++;
                 }
             }
             RxAdvance(x, 8 + 8 * n);
@@ -369,28 +642,59 @@ static BOOLEAN Pump(MJB *x)
         case G_RX_DONE_W_REUSE: {
             ULONG k;
             RxAdvance(x, 8);
-            for (k = 0; k < x->RIntents; k++) if (x->RIntentId[k] == p2) {
-                if (cmd == G_RX_DONE_W_REUSE) x->RIntentBusy[k] = 0;
-                else { x->RIntents--; x->RIntentId[k] = x->RIntentId[x->RIntents]; x->RIntentSize[k] = x->RIntentSize[x->RIntents]; x->RIntentBusy[k] = x->RIntentBusy[x->RIntents]; }
-                break;
+            if (p1 == x->ARcid) {
+                KIRQL q;
+                KeAcquireSpinLock(&x->GprLock,&q);
+                for (k = 0; k < x->ARIntents; k++) if (x->ARIntentId[k] == p2) {
+                    if (cmd == G_RX_DONE_W_REUSE) x->ARIntentBusy[k] = 0;
+                    else { x->ARIntents--; x->ARIntentId[k] = x->ARIntentId[x->ARIntents]; x->ARIntentSize[k] = x->ARIntentSize[x->ARIntents]; x->ARIntentBusy[k] = x->ARIntentBusy[x->ARIntents]; }
+                    break;
+                }
+                KeReleaseSpinLock(&x->GprLock,q);
+            } else {
+                for (k = 0; k < x->RIntents; k++) if (x->RIntentId[k] == p2) {
+                    if (cmd == G_RX_DONE_W_REUSE) x->RIntentBusy[k] = 0;
+                    else { x->RIntents--; x->RIntentId[k] = x->RIntentId[x->RIntents]; x->RIntentSize[k] = x->RIntentSize[x->RIntents]; x->RIntentBusy[k] = x->RIntentBusy[x->RIntents]; }
+                    break;
+                }
             }
             break; }
         case G_RX_INTENT_REQ: {
             ULONG m2[4];
             RxAdvance(x, 8);
-            TxCmd(x, G_RX_INTENT_REQ_ACK, LCID, 1);
-            m2[0] = G_INTENT | ((ULONG)LCID << 16); m2[1] = 1; m2[2] = p2 > INTENT_SIZE ? p2 : INTENT_SIZE; m2[3] = ++x->LIntentNext;
-            Tx(x, m2, 16, NULL, 0);
+            if (p1 == x->ARcid) {
+                TxCmd(x, G_RX_INTENT_REQ_ACK, ALCID, 1);
+                m2[0] = G_INTENT | ((ULONG)ALCID << 16); m2[1] = 1;
+                m2[2] = p2 > A_INTENT_SIZE ? p2 : A_INTENT_SIZE;
+                m2[3] = ++x->ALIntentNext;
+                Tx(x, m2, 16, NULL, 0);
+            } else {
+                TxCmd(x, G_RX_INTENT_REQ_ACK, LCID, 1);
+                m2[0] = G_INTENT | ((ULONG)LCID << 16); m2[1] = 1; m2[2] = p2 > INTENT_SIZE ? p2 : INTENT_SIZE; m2[3] = ++x->LIntentNext;
+                Tx(x, m2, 16, NULL, 0);
+            }
             break; }
         case G_TX_DATA:
         case G_TX_DATA_CONT: {
             ULONG hd[4], chunk, left;
+            BOOLEAN audio;
             if (avail < 16) return TRUE;
             RxPeek(x, hd, 0, 16);
             chunk = hd[2]; left = hd[3];
             if (chunk > x->RxLen || avail < 16 + chunk) return TRUE;
-            if (cmd == G_TX_DATA) { x->RxGot = 0; x->RxLenTotal = chunk + left; }
-            if (x->RxGot + chunk <= sizeof(x->Rx)) {
+            audio = (p1 == x->ARcid);
+            if (cmd == G_TX_DATA) {
+                if (audio) { x->ARxGot = 0; x->ARxLenTotal = chunk + left; }
+                else { x->RxGot = 0; x->RxLenTotal = chunk + left; }
+            }
+            if (audio) {
+                if (x->ARxGot + chunk <= sizeof(x->ARx)) {
+                    ULONG cpy = (chunk + 3) & ~3u;
+                    UCHAR tmp[INTENT_SIZE + 4];
+                    if (cpy <= sizeof(tmp)) { RxPeek(x, tmp, 16, cpy); RtlCopyMemory(x->ARx + x->ARxGot, tmp, chunk); }
+                    x->ARxGot += chunk;
+                }
+            } else if (x->RxGot + chunk <= sizeof(x->Rx)) {
                 ULONG cpy = (chunk + 3) & ~3u;
                 UCHAR tmp[INTENT_SIZE + 4];
                 if (cpy <= sizeof(tmp)) { RxPeek(x, tmp, 16, cpy); RtlCopyMemory(x->Rx + x->RxGot, tmp, chunk); }
@@ -398,9 +702,15 @@ static BOOLEAN Pump(MJB *x)
             }
             RxAdvance(x, 16 + chunk);
             if (left == 0) {
-                if (p1 == x->Rcid) OnData(x, x->Rx, x->RxGot);
-                if (x->Features & 1) TxCmd(x, G_RX_DONE_W_REUSE, LCID, p2);
-                else { TxCmd(x, G_RX_DONE, LCID, p2); AdvertiseIntents(x, 1); }
+                if (audio) {
+                    if (p1 == x->ARcid) OnGpr(x, x->ARx, x->ARxGot);
+                    if (x->Features & 1) TxCmd(x, G_RX_DONE_W_REUSE, ALCID, p2);
+                    else { TxCmd(x, G_RX_DONE, ALCID, p2); AdvertiseAudioIntents(x, 1); }
+                } else {
+                    if (p1 == x->Rcid) OnData(x, x->Rx, x->RxGot);
+                    if (x->Features & 1) TxCmd(x, G_RX_DONE_W_REUSE, LCID, p2);
+                    else { TxCmd(x, G_RX_DONE, LCID, p2); AdvertiseIntents(x, 1); }
+                }
             }
             break; }
         default:
@@ -780,6 +1090,59 @@ static void Session(MJB *x)
         static const UCHAR UProps[] = { 0, 1, 3, 4, 5, 6 };
         static const UCHAR Quick[] = { 0, 4, 9 };
         ULONG k, on;
+        if (!x->AOpenReqSent) {
+            if (SendOpenChan(x, ALCID, ACHAN_NAME)) {
+                x->AOpenReqSent = 1;
+                RegDword(L"AudioOpenReq", 1);
+            }
+        }
+        PollGprReg(x);
+        PollPcmReg(x);
+        if (x->AOpenReqSent && x->AOpenAcked && x->ARemoteOpen && x->ARIntents > 0 &&
+            (x->AGprSent == 0 || (x->AGprRsp == 0 && x->AGprSent < 5 && (n % 100) == 0))) {
+            (void)SendGprState(x);
+        }
+        if (x->AGprRsp > 0 && x->AGraphSent == 0) {
+            if (SendGprBuf(x, kGraph0, GRAPH0_LEN)) x->AGraphSent = 1;
+        } else if (x->AGraphSent == 1 && x->AGraphRsp >= 1) {
+            x->AGraph0Status = x->AGraphLastStatus;
+            if (SendGprBuf(x, kGraph40, GRAPH40_LEN)) x->AGraphSent = 2;
+        } else if (x->AGraphSent == 2 && x->AGraphRsp >= 2) {
+            x->AGraph40Status = x->AGraphLastStatus;
+            x->AGraphSent = 3;
+        }
+        if ((n % 20) == 0) {
+            RegDword(L"AReqCount", x->AReqCount);
+            RegDword(L"AReqAck", x->AReqAck);
+            RegDword(L"AReqGranted", x->AReqGranted);
+            RegDword(L"AIntSz0", x->ARIntents > 0 ? x->ARIntentSize[0] : 0);
+            RegDword(L"AIntSz1", x->ARIntents > 1 ? x->ARIntentSize[1] : 0);
+            RegDword(L"AIntSz2", x->ARIntents > 2 ? x->ARIntentSize[2] : 0);
+            RegDword(L"AIntSz3", x->ARIntents > 3 ? x->ARIntentSize[3] : 0);
+            RegDword(L"AIntMax", x->AIntMax);
+            RegDword(L"AIntBig", x->AIntBig);
+            RegDword(L"GraphSent", x->AGraphSent);
+            RegDword(L"GraphRsp", x->AGraphRsp);
+            RegDword(L"Graph0Status", x->AGraph0Status);
+            RegDword(L"Graph40Status", x->AGraph40Status);
+            RegDword(L"GprRspCmd", x->AGprRspCmd);
+            RegDword(L"GprLastStatus", x->AGprLastStatus);
+            RegDword(L"AudioOpenAck", x->AOpenAcked);
+            RegDword(L"AudioRemoteOpen", x->ARemoteOpen);
+            RegDword(L"AudioRcid", x->ARcid);
+            RegDword(L"AudioRIntents", x->ARIntents);
+            RegDword(L"GprSent", x->AGprSent);
+            RegDword(L"GprRsp", x->AGprRsp);
+            RegDword(L"GprLen", x->AGprLen);
+            RegDword(L"GprOpcode", x->AGprOpcode);
+            RegDword(L"GprSrcPort", x->AGprSrcPort);
+            RegDword(L"GprDestPort", x->AGprDestPort);
+            RegDword(L"GprW0", x->AGprW[0]);
+            RegDword(L"GprW1", x->AGprW[1]);
+            RegDword(L"GprW2", x->AGprW[2]);
+            RegDword(L"GprW3", x->AGprW[3]);
+            RegDword(L"GprBad", x->AGprBad);
+        }
         if ((n % 10) == 0) {
             x->Rounds++;
             for (k = 0; k < sizeof(Props); k++) if (!Ask(x, BM_BAT_PROP_GET, Props[k])) return;
@@ -804,7 +1167,30 @@ static VOID Worker(PVOID Ctx)
     pa.QuadPart = SMEM_PA;  x->Smem = (volatile UCHAR *)MmMapIoSpaceEx(pa, SMEM_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
     pa.QuadPart = MUTEX_PA; x->Mutex = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
     pa.QuadPart = IPCC_PA;  x->Ipcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
+    {
+        UNICODE_STRING pk;
+        OBJECT_ATTRIBUTES oa;
+        HANDLE rh = NULL;
+        RtlInitUnicodeString(&pk, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\mojito_batt\\Parameters");
+        InitializeObjectAttributes(&oa, &pk, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+        if (NT_SUCCESS(ZwOpenKey(&rh, KEY_ALL_ACCESS, &oa))) x->RegKey = rh;
+    }
+    if (x->RegKey) {
+        PHYSICAL_ADDRESS lo, hi, bnd;
+        lo.QuadPart = 0; hi.QuadPart = 0x00000000FFFFF000ULL; bnd.QuadPart = 0;
+        x->PcmTmp = ExAllocatePoolWithTag(NonPagedPool, sizeof(KEY_VALUE_PARTIAL_INFORMATION) + PCM_BYTES, 'mjtP');
+        x->PcmVa = MmAllocateContiguousMemorySpecifyCache(PCM_BYTES, lo, hi, bnd, MmCached);
+        if (x->PcmVa) {
+            PHYSICAL_ADDRESS ph = MmGetPhysicalAddress(x->PcmVa);
+            RegDword(L"PcmPhysLo", ph.LowPart);
+            RegDword(L"PcmPhysHi", ph.HighPart);
+            RegDword(L"PcmSize", PCM_BYTES);
+        }
+    }
     if (x->Smem && x->Mutex && x->Ipcc) { Session(x); UcsiClose(x); }
+    if (x->PcmVa) { MmFreeContiguousMemory(x->PcmVa); x->PcmVa = NULL; }
+    if (x->PcmTmp) { ExFreePoolWithTag(x->PcmTmp, 'mjtP'); x->PcmTmp = NULL; }
+    if (x->RegKey) { ZwClose(x->RegKey); x->RegKey = NULL; }
     if (x->Smem) MmUnmapIoSpace((PVOID)x->Smem, SMEM_SIZE);
     if (x->Mutex) MmUnmapIoSpace((PVOID)x->Mutex, 0x1000);
     if (x->Ipcc) MmUnmapIoSpace((PVOID)x->Ipcc, 0x1000);
@@ -845,7 +1231,14 @@ static void ClassInit(MJB *x)
 
 static NTSTATUS Pass(PDEVICE_OBJECT D, PIRP I)
 {
-    MJB *x = (MJB *)D->DeviceExtension;
+    MJB *x;
+    if (D->DeviceType == FILE_DEVICE_UNKNOWN) {
+        I->IoStatus.Status = STATUS_SUCCESS;
+        I->IoStatus.Information = 0;
+        IoCompleteRequest(I, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    x = (MJB *)D->DeviceExtension;
     IoSkipCurrentIrpStackLocation(I);
     return IoCallDriver(x->Lower, I);
 }
@@ -889,9 +1282,16 @@ static NTSTATUS BQueryWmiDataBlock(PDEVICE_OBJECT D, PIRP I, ULONG GuidIndex, UL
 
 static NTSTATUS SysCtrl(PDEVICE_OBJECT D, PIRP I)
 {
-    MJB *x = (MJB *)D->DeviceExtension;
+    MJB *x;
     SYSCTL_IRP_DISPOSITION disp = IrpForward;
     NTSTATUS st;
+    if (D->DeviceType == FILE_DEVICE_UNKNOWN) {
+        I->IoStatus.Status = STATUS_SUCCESS;
+        I->IoStatus.Information = 0;
+        IoCompleteRequest(I, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    x = (MJB *)D->DeviceExtension;
     if (x->Class) {
         st = BatteryClassSystemControl(x->Class, &x->Wmi, D, I, &disp);
         if (disp != IrpForward) {
@@ -904,9 +1304,16 @@ static NTSTATUS SysCtrl(PDEVICE_OBJECT D, PIRP I)
 
 static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
 {
-    MJB *x = (MJB *)D->DeviceExtension;
+    MJB *x;
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(I);
     NTSTATUS st;
+    if (D->DeviceType == FILE_DEVICE_UNKNOWN) {
+        I->IoStatus.Status = STATUS_SUCCESS;
+        I->IoStatus.Information = 0;
+        IoCompleteRequest(I, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    x = (MJB *)D->DeviceExtension;
     switch (s->MinorFunction) {
     case IRP_MN_START_DEVICE: {
         KEVENT e;
@@ -958,8 +1365,119 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
     return Pass(D, I);
 }
 
+typedef struct { MJB *Owner; } AUXDEV;
+
+static NTSTATUS AuxRecvCommon(MJB *x, PUCHAR buf, ULONG outLen, ULONG timeoutMs, ULONG *outInfo)
+{
+    ULONG len = 0;
+    UCHAR tmp[512];
+    LARGE_INTEGER now, deadline, to;
+    *outInfo = 0;
+    if (outLen < 4) return STATUS_BUFFER_TOO_SMALL;
+    KeQuerySystemTimePrecise(&now);
+    deadline.QuadPart = now.QuadPart + (LONGLONG)timeoutMs * 10000;
+    for (;;) {
+        KIRQL q;
+        BOOLEAN got = FALSE;
+        KeClearEvent(&x->GprRxEvt);
+        KeAcquireSpinLock(&x->GprLock, &q);
+        if (x->GprRingHead != x->GprRingTail) {
+            len = x->GprRingLen[x->GprRingTail];
+            if (len > 512) len = 512;
+            RtlCopyMemory(tmp, x->GprRing[x->GprRingTail], len);
+            x->GprRingTail = (x->GprRingTail + 1) % 16;
+            got = TRUE;
+        }
+        KeReleaseSpinLock(&x->GprLock, q);
+        if (got) {
+            if (outLen < 4 + len) return STATUS_BUFFER_TOO_SMALL;
+            *(ULONG *)buf = len;
+            RtlCopyMemory(buf + 4, tmp, len);
+            *outInfo = 4 + len;
+            return STATUS_SUCCESS;
+        }
+        KeQuerySystemTimePrecise(&now);
+        if (now.QuadPart >= deadline.QuadPart) return STATUS_IO_TIMEOUT;
+        to.QuadPart = -(deadline.QuadPart - now.QuadPart);
+        if (to.QuadPart < -10000) to.QuadPart = -10000;
+        if (timeoutMs == 0) return STATUS_IO_TIMEOUT;
+        (VOID)KeWaitForSingleObject(&x->GprRxEvt, Executive, KernelMode, FALSE, &to);
+    }
+}
+
+static NTSTATUS AuxIoctl(PDEVICE_OBJECT D, PIRP I)
+{
+    AUXDEV *a = (AUXDEV *)D->DeviceExtension;
+    MJB *x = a ? a->Owner : NULL;
+    PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(I);
+    ULONG code = sp->Parameters.DeviceIoControl.IoControlCode;
+    ULONG inLen = sp->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG outLen = sp->Parameters.DeviceIoControl.OutputBufferLength;
+    PUCHAR buf = (PUCHAR)I->AssociatedIrp.SystemBuffer;
+    NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
+    ULONG outInfo = 0;
+    ULONG recvTimeout = 0;
+    BOOLEAN doRecv = FALSE;
+
+    if (code == CTL_CODE(0x8300, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)) {
+        if (!x || !buf) st = (!x) ? STATUS_DEVICE_NOT_READY : STATUS_INVALID_PARAMETER;
+        else if (inLen < 24 || inLen > 1024) st = STATUS_INVALID_PARAMETER;
+        else {
+            BOOLEAN ok = SendGprBuf(x, buf, inLen);
+            if (!ok) {
+                ULONG t;
+                for (t = 0; t < 100 && !ok; t++) { KeStallExecutionProcessor(100); ok = SendGprBuf(x, buf, inLen); }
+            }
+            st = ok ? STATUS_SUCCESS : STATUS_DEVICE_BUSY;
+        }
+    } else if (code == CTL_CODE(0x8300, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)) {
+        doRecv = TRUE; recvTimeout = 500;
+        if (inLen >= 4 && buf) RtlCopyMemory(&recvTimeout, buf, 4);
+        if (recvTimeout > 10000) recvTimeout = 10000;
+    } else if (code == CTL_CODE(0x8300, 0x803, METHOD_BUFFERED, FILE_ANY_ACCESS)) {
+        doRecv = TRUE; recvTimeout = 0;
+    } else if (code == CTL_CODE(0x8300, 0x804, METHOD_BUFFERED, FILE_ANY_ACCESS)) {
+        doRecv = TRUE; recvTimeout = 20;
+    } else if (code == CTL_CODE(0x8300, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)) {
+        KIRQL q;
+        if (!x) st = STATUS_DEVICE_NOT_READY;
+        else {
+            KeAcquireSpinLock(&x->GprLock, &q);
+            x->GprRingHead = x->GprRingTail = 0;
+            KeReleaseSpinLock(&x->GprLock, q);
+            st = STATUS_SUCCESS;
+        }
+    }
+
+    if (doRecv) {
+        if (!x) st = STATUS_DEVICE_NOT_READY;
+        else if (!buf) st = STATUS_INVALID_PARAMETER;
+        else {
+            if (x->AuxRecvLog < 12) {
+                RegDword(L"AuxRcTo", recvTimeout);
+                RegDword(L"AuxRcIn", inLen);
+                RegDword(L"AuxRcOut", outLen);
+                RegDword(L"AuxRcCode", code);
+                RegDword(L"AuxRcCount", x->AuxRecvLog);
+            }
+            st = AuxRecvCommon(x, buf, outLen, recvTimeout, &outInfo);
+            if (x->AuxRecvLog < 12) {
+                RegDword(L"AuxRcSt", (ULONG)st);
+                RegDword(L"AuxRcInfo", outInfo);
+            }
+            x->AuxRecvLog++;
+        }
+    }
+
+    I->IoStatus.Status = st;
+    I->IoStatus.Information = outInfo;
+    IoCompleteRequest(I, IO_NO_INCREMENT);
+    return st;
+}
+
 static NTSTATUS Ioctl(PDEVICE_OBJECT D, PIRP I)
 {
+    if (D->DeviceType == FILE_DEVICE_UNKNOWN) return AuxIoctl(D, I);
     MJB *x = (MJB *)D->DeviceExtension;
     NTSTATUS st = STATUS_NOT_SUPPORTED;
     if (x->Class) st = BatteryClassIoctl(x->Class, I);
@@ -977,7 +1495,14 @@ static NTSTATUS Ioctl(PDEVICE_OBJECT D, PIRP I)
 
 static NTSTATUS Power(PDEVICE_OBJECT D, PIRP I)
 {
-    MJB *x = (MJB *)D->DeviceExtension;
+    MJB *x;
+    if (D->DeviceType == FILE_DEVICE_UNKNOWN) {
+        PoStartNextPowerIrp(I);
+        I->IoStatus.Status = STATUS_SUCCESS;
+        IoCompleteRequest(I, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    x = (MJB *)D->DeviceExtension;
     PoStartNextPowerIrp(I);
     IoSkipCurrentIrpStackLocation(I);
     return PoCallDriver(x->Lower, I);
@@ -1002,6 +1527,8 @@ static NTSTATUS AddDevice(PDRIVER_OBJECT Drv, PDEVICE_OBJECT Pdo)
     x->Self = d;
     KeInitializeEvent(&x->Stop, NotificationEvent, FALSE);
     KeInitializeEvent(&x->Kick, SynchronizationEvent, FALSE);
+    KeInitializeSpinLock(&x->GprLock);
+    KeInitializeEvent(&x->GprRxEvt, NotificationEvent, FALSE);
     x->Pdo = Pdo;
     x->LastPercent = 0xFFFFFFFFU;
     KeInitializeSpinLock(&x->Lock);
@@ -1009,6 +1536,21 @@ static NTSTATUS AddDevice(PDRIVER_OBJECT Drv, PDEVICE_OBJECT Pdo)
     if (x->Lower == NULL) { IoDeleteDevice(d); return STATUS_NO_SUCH_DEVICE; }
     d->Flags |= DO_POWER_PAGABLE;
     d->Flags &= ~DO_DEVICE_INITIALIZING;
+    {
+        UNICODE_STRING dn, sn;
+        PDEVICE_OBJECT ad = NULL;
+        AUXDEV *a;
+        RtlInitUnicodeString(&dn, L"\\Device\\MojitoAdsp");
+        RtlInitUnicodeString(&sn, L"\\DosDevices\\MojitoAdsp");
+        if (NT_SUCCESS(IoCreateDevice(Drv, sizeof(AUXDEV), &dn, FILE_DEVICE_UNKNOWN,
+                                      FILE_DEVICE_SECURE_OPEN, FALSE, &ad))) {
+            a = (AUXDEV *)ad->DeviceExtension;
+            a->Owner = x;
+            ad->Flags &= ~DO_DEVICE_INITIALIZING;
+            (VOID)IoCreateSymbolicLink(&sn, &dn);
+            x->AuxDev = ad;
+        }
+    }
     return STATUS_SUCCESS;
 }
 
@@ -1028,6 +1570,8 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Reg)
     Drv->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = SysCtrl;
     Drv->MajorFunction[IRP_MJ_CREATE] = CreateClose;
     Drv->MajorFunction[IRP_MJ_CLOSE] = CreateClose;
+    Drv->MajorFunction[IRP_MJ_CLEANUP] = CreateClose;
+    Drv->MajorFunction[IRP_MJ_SHUTDOWN] = CreateClose;
     Drv->DriverExtension->AddDevice = AddDevice;
     Drv->DriverUnload = Unload;
     return STATUS_SUCCESS;

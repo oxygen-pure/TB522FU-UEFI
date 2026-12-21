@@ -1,7 +1,11 @@
 # Windows 电池（ADSP pmic_glink + `mojito_batt.sys`）
 
-**状态：2026-12-21 实机验证（acpi219 + `mojito_batt` 0.4.0.0 + `mojito_ucsi` 0.1.3.0）。**
-0.4.0.0 在 0.3.0.0 电池类 miniport 基础上增加 UCSI bridge，供
+**状态：2026-12-21 实机验证（acpi219 + `mojito_ucsi` 0.1.3.0；电池/UCSI 路径为 0.4.0.0 基线的延续）。**
+当前源码/安装包为 **0.7.1.0**：在 0.4.0.0（0.3.0.0 电池 miniport + UCSI bridge）
+之上增加 AudioReach GPR 音频桥（`adsp_apps` 通道 + `\Device\MojitoAdsp`），
+供 [`../audio/`](../audio/README.md) 的 `mojito_audio` 扬声器驱动使用；电池与
+UCSI 行为不变（`Win32_Battery`/`BatteryStatus`、`UcmUcsiCx` 均已实机验证）。
+0.4.0.0 在 0.3.0.0 基础上增加 UCSI bridge，供
 [`../usbc/`](../usbc/README.md) 的 `UcmUcsiCx` 标准 USB-C/PD 驱动使用；电池
 遥测链路不变。本机
 `pmih0108` 充电/电量计由 ADSP 固件独占；UEFI 通过标准 Qualcomm PAS/PIL
@@ -143,7 +147,28 @@ ADSP 通知。诊断在 `Services\mojito_batt\Parameters`：
 `UcsiBridge`、`UcsiOps`、`UcsiFails`。完整的 Windows UCSI/PD 验证见
 [`../usbc/README.md`](../usbc/README.md)。
 
-## 3. Windows 驱动（`mojito_batt.sys` 0.4.0.0）
+### 2.6 AudioReach GPR 音频桥（0.7.1.0）
+
+0.7.1.0 在同一 GLINK 线程中打开第二个逻辑通道 `adsp_apps`（ALCID=2，
+20 × 512 B intents），向 APM 发 `GET_SPF_STATE`，并在通道就绪后自动发送
+`kGraph0`（0x4001）/`kGraph40`（0x4010）的 `APM_CMD_GRAPH_OPEN`（包数据在
+[`src/graph_pkts.h`](src/graph_pkts.h)，由 `repro/woa/audio/tools/gen_graph.py`
+生成）。对内核音频驱动创建设备 `\Device\MojitoAdsp`（符号链接
+`\DosDevices\MojitoAdsp`），支持：
+
+| IOCTL | 码 | 说明 |
+|---|---|---|
+| SEND | `0x83002000` | 发送任意 GPR 包（`GprLock` 串行化） |
+| RECV | `0x83002004` | 旧接口，输入前 4 字节为超时 |
+| FLUSH | `0x83002008` | 清空 16 × 512 B 接收环 |
+| RECV_NB | `0x8300200c` | 非阻塞取包（空时返回负 `STATUS_IO_TIMEOUT`） |
+| RECV_WAIT | `0x83002010` | 固定 20 ms 等待取包 |
+
+所有收到的 GPR 包经 `OnGpr` 入环（`GprLock` + `GprRxEvt`）；写完成包
+（`0x05001004`）不再写注册表诊断。音频路径的详细构建/验证见
+[`../audio/README.md`](../audio/README.md)。
+
+## 3. Windows 驱动（`mojito_batt.sys` 0.7.1.0）
 
 源码：[`src/mojito_batt.c`](src/mojito_batt.c)，INF：
 [`src/mojito_batt.inf`](src/mojito_batt.inf)，构建脚本：
@@ -209,7 +234,7 @@ GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/O
 SDK_PKG=/path/to/sdk/pkg \
 CLANG_BIN=/path/to/clang-19/bin CERT=/path/mjt.crt KEY=/path/mjt.key \
   bash repro/woa/battery/src/build.sh /path/to/YARP /tmp/batt_out
-# -> mojito_batt.sys（25,624 B，0.4.0.0）、mojito_batt.inf
+# -> mojito_batt.sys（37,400 B，0.7.1.0）、mojito_batt.inf
 
 # 2) Windows 上生成可被 pnputil 接受的 catalog（离线 make_cat.py 布局会被拒：
 #    "hash for INF not present in catalog"）
@@ -225,14 +250,18 @@ pnputil /add-driver C:\Windows\Temp\batt\mojito_batt.inf /install
 # 安装/更新后重启 Windows（让 ADSP GLINK 重新握手）
 ```
 
-INF `DriverVer = 12/21/2026,0.4.0.0`；catalog 需要用本地测试证书重签，
+INF `DriverVer = 12/21/2026,0.7.1.0`；catalog 需要用本地测试证书重签，
 测试证书/私钥不随仓库分发。
 
-**源码/产物指纹（0.4.0.0，2026-12-21）**：`mojito_batt.c`
-`90065992bc4928ce8cffa013d0aa7986be1242af400e19a1b8dd7dabf42f773e`；
-`mojito_batt.inf` `7334623e50779e8460f00b59b4b7d46d2a4309af77c4ee075b8e512033b5c5fb`；
-作者机签名后 `mojito_batt.sys` 25,624 B
-`5c42ef82718845bebd4fd244367808f8eaef3d2c9fd26016a56be9bc0df1f6df`。
+**源码/产物指纹（0.7.1.0，2026-12-21）**：`mojito_batt.c`
+`afcdc75e9ef11d5b904be6a724653d924311fcc0b47ebc30462dfda2a4b875e9`；
+`mojito_batt.inf` `7352011082a359f002d57c68fb9cf9fbec074a3356f2c97a7f68c8de802effc2`；
+`graph_pkts.h` `df250a8a4035546b0dac63887858618b081dd6718608557e7f3d218fcea0d834`；
+作者机签名后 `mojito_batt.sys` 37,400 B
+`d423fbc244e4168279aa9449ec375c25f0e2cc91965da936461f4b02fb629d64`
+（用 `src/build.sh` 重建时 PE TimeDateStamp/签名时刻会变，代码节一致；
+0.4.0.0 历史指纹：`mojito_batt.c` `90065992…`，`mojito_batt.inf`
+`7334623e…`，`mojito_batt.sys` 25,624 B `5c42ef82…`）。
 
 ## 4. 验证
 

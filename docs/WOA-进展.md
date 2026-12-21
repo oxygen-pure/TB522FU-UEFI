@@ -5,6 +5,62 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
+## 2026-12-21（晚）：Windows 扬声器音频（`mojito_audio` 1.0.2.0 + `mojito_batt` 0.7.1.0）
+
+**目标**：为 Windows 增加原生默认扬声器输出端点，先打通本机 ADSP
+AudioReach + Secondary TDM + 6× AW88461 的播放链路（麦克风/相机另行）。
+
+**实现**：
+- `mojito_batt` 0.7.1.0：在同一 ADSP GLINK 线程打开第二个逻辑通道
+  `adsp_apps`（ALCID=2，20 × 512 B intents），发 `APM_CMD_GET_SPF_STATE`，
+  通道就绪后发送 `kGraph0`（0x4001）/`kGraph40`（0x4010）的
+  `APM_CMD_GRAPH_OPEN`；新增 `\Device\MojitoAdsp` 桥（SEND
+  `0x83002000`、RECV_NB `0x8300200c`、RECV_WAIT `0x83002010` 20 ms、FLUSH
+  `0x83002008`），`OnGpr` 把收到的 GPR 包放入 16 × 512 B 环；
+  原有电池/UCSI 路径不变。详见 [`repro/woa/battery/README.md`](../repro/woa/battery/README.md)。
+- `mojito_audio` 1.0.2.0（[`repro/woa/audio/README.md`](../repro/woa/audio/README.md)）：
+  改编自 Microsoft Simple Audio Sample（MIT，移除 WDF/KMDF，纯 WDM
+  PortCls），注册 `Speakers (Mojito TB522FU Speakers (AW88461))`；WaveRT
+  48 kHz / 16-bit / stereo 事件驱动、3840 B（2 × 1920 B 包）。`SetWritePacket`
+  按包边界把数据复制到 8 槽内核队列，DSP 线程写入 64 KiB 非缓存连续缓冲
+  并以 `DATA_CMD_WR_SH_MEM_EP_DATA_BUFFER_V2`（`0x0400100A`）提交到 WR_SH
+  `0x6001`；`MojitoDspReady` 完成 SMMU SID `0x1001/0x1041` 注册、TLMM 位
+  模拟 I2C 加载 6 颗 AW88461 ACF、TDM 引脚（GPIO121/123/124）、PRM 时钟
+  `0x202`=12.288 MHz、共享内存映射、10 个 SET_CFG（PCM_DEC/CNV 2ch
+  16-bit、WR_SH 16-bit 48k、MFC 8ch 32-bit、TDM 8×32-bit）、两图
+  prepare/start 与 6 颗功放启动（`AudAmpMask=63`）。硬件衰减固定在
+  profile + 256（对齐 Linux `awinic,maximum-volume=<767>`，约 −24 dB
+  安全余量）。
+- 关键修复：此前按模拟线性位置从 `m_pDmaBuffer` 任意偏移取样，会把相邻
+  包拼错，听到的“电流声/杂音”即来源于此；改为在 `SetWritePacket` 中按
+  1920 B 包边界取数后恢复正常。
+- 仓库整理：新增 `repro/woa/audio/`（源码、`build.sh`、`tools/gen_acf.py`、
+  `gen_cmds.py`、`gen_graph.py`、README、Microsoft MIT 许可文本）；
+  `repro/woa/battery/src/graph_pkts.h` 入仓并可由生成器逐字节复现；
+  ACF 二进制不入库，构建时由使用者自己的 `aw882xx_acf.bin` 生成
+  `acf_regs.h`；`THIRD_PARTY.md` 增补 Microsoft 样本 MIT 归属。
+
+**实机验证（2026-12-21，acpi219，Windows 11 26200 ARM64）**：
+- `ROOT\MEDIA\0000` 绑定 `mojito_audio` 1.0.2.0（DriverStore
+  `mojito_audio.inf_arm64_87d64b4c81eac49c`，发布名 `oem39.inf`），默认
+  端点 `Speakers (Mojito TB522FU Speakers (AW88461))`；开发期 t15 以 8 s
+  440 Hz 测试音测得 806 writes / 808 completions / 808 rx / `DspErrs=0` /
+  队列丢弃 0，抓取的第 51 包波形与 WAV 一致；
+- 正式构建用户确认：播放正常、无“电流声”，Windows 音量键/滑块可调，
+  最大音量可接受（“这个音量可以了”）；
+- 旧测试包 `mojito_audt3..15`/`mojito_audtest`/`mojito_audprobe` 已删除，
+  仅保留正式 `mojito_audio` 包；主机重启后本机会停在 UEFI SimpleInit
+  菜单，需手动选择 Windows；
+- 指纹：`mojito_audio.sys` 89,624 B
+  `5d46c4e3550a0b8baec0b066319978b813c7d8a6ec7f2f7019b33a8eaf629188`；
+  `mojito_audio.inf` `3030596a…`；`mojito_audio.cat` `d1a60404…`；
+  `mojito_batt.sys` 37,400 B `d423fbc2…`；
+  `mojito_batt.c` `afcdc75e…`；PE 时间戳与签名时间随构建时刻变化，
+  代码节内容一致，详见 audio README。
+
+**边界**：仅扬声器输出；Windows 麦克风（WCD9390 SoundWire）与相机未做；
+驱动首次流初始化同步完成 DSP 启动（约 1 s）；功放无硬件音量控制。
+
 ## 2026-12-21（下午）：Windows 电源模式切换 SCMI CPU 驱动（`mojito_pwr`）
 
 **背景**：DSDT 只有 8 个 `ACPI0007` CPU 设备、没有 `_CPC`/`_PSS`/PEP，
@@ -280,10 +336,17 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   与 `repro/woa/touch-hid/src/mojito_touch.c`（`792b473e…`）、
   `mojito_touch.inf`（`fdbcb595…`）。
 
-## 当前状态（2026-12-21 下午，acpi219 + 电源模式）
+## 当前状态（2026-12-21 晚，acpi219 + 电源模式 + Windows 扬声器音频）
 
 **已完成里程碑**
 
+- **Windows 扬声器音频（2026-12-21 晚，已验证）：`mojito_audio` 1.0.2.0 + `mojito_batt` 0.7.1.0**：
+  纯 WDM PortCls WaveRT 扬声器端点经 ADSP AudioReach + Secondary TDM +
+  6× AW88461 播放 48 kHz/16-bit stereo；`SetWritePacket` 包边界队列修复
+  电流声；默认端点 `Speakers (Mojito TB522FU Speakers (AW88461))` 可用，
+  音量键/滑块可调，最大音量可接受；麦克风/相机未做。详见
+  [`repro/woa/audio/README.md`](../repro/woa/audio/README.md)、
+  [`repro/woa/battery/README.md`](../repro/woa/battery/README.md)。
 - **Windows 电源模式切换（2026-12-21 下午，已验证）：`mojito_pwr` SCMI CPU 驱动**：
   监听 Windows 11 Power mode overlay，经 CPUCP SCMI protocol 0x13 控制
   cpu0–5/cpu6–7 两个 cluster；平衡 3532 MHz、能效上限 2400 MHz、性能至少
@@ -572,8 +635,9 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   `mojito_refresh` + `Mojito Refresh.exe` 独立工具完成 30/60/90/120/144
   硬件时序切换（Windows 保持 144）；**Windows 原生设置切换仍黑屏回滚，
   未修复**；详见上方 2026-12-21 小节与 `repro/woa/refresh/README.md`。
-- 音频/USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）等正式驱动
-  尚未适配；HDR/游戏基准、拔线放电/充满截止/任务栏图标视觉确认未测。
+- USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）、Windows 麦克风
+  （WCD9390 SoundWire）与相机尚未适配；HDR/游戏基准、拔线放电/充满截止/
+  任务栏图标视觉确认未测。
 
 **总体进度（WOA 线）**
 
@@ -589,11 +653,12 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 | 把 Windows 装到 UFS 分区 | ✅ 已通（ufs27 离线 DISM，Windows 11 Pro 26200 ARM64，2026-12-16） |
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
-| 基本驱动（显示/触屏/按键/USB/电源/电池） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测可用；音频端点/键盘/USB host/电源键待做 |
+| 基本驱动（显示/触屏/按键/USB/电源/电池/音频） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器音频可用；麦克风/键盘/USB host/电源键/相机待做 |
 | Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，D3D11 硬件 FL 11_0；144v14 + `mojito_refresh` + `Mojito Refresh.exe` 独立工具硬件切换 30/60/90/120/144 已实测；**Windows 原生设置切换黑屏回滚未修复**；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
-| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.4.0.0 SMEM GLINK battmgr + UCSI 0x800B bridge；真实电量/电压/充电状态；`Win32_Battery`/`BatteryStatus`/`GetSystemPowerStatus` 实测，重启保持；未测拔线续航/充满截止/图标视觉） |
-| Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.4.0.0；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
+| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.7.1.0（0.4.0.0 起 UCSI 0x800B bridge；0.7.1.0 加 AudioReach GPR 桥）SMEM GLINK battmgr；真实电量/电压/充电状态；`Win32_Battery`/`BatteryStatus`/`GetSystemPowerStatus` 实测，重启保持；未测拔线续航/充满截止/图标视觉） |
+| Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.7.1.0（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
+| Windows 音频（扬声器） | ✅ 已通（2026-12-21：`mojito_batt` 0.7.1.0 AudioReach GPR 桥 + `mojito_audio` 1.0.2.0 纯 WDM PortCls WaveRT，经 ADSP 图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；音量键/滑块可调；麦克风 WCD9390 未做） |
 | Windows 电源模式（CPU DVFS） | ✅ 已通（`mojito_pwr` SCMI CPU 驱动；最佳能效/平衡/最佳性能实际改变 CPU 频率并空闲回落；驱动补 overlay EPP 设置使原生设置页 Power Mode 可见并可实点切换，重启保持；不改 UEFI/DSDT） |
 | Windows Wi‑Fi（WCN7861/PCIe0） | ✅ 已通（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；主适配器 `Up/Connected`；6 GHz/Wi‑Fi 7 未专项测） |
 | Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`，`Phase=transport`、`Bluetooth Radio`/LE/BTHBRB 等 OK；`Baud=0` 115200 workaround；键鼠配对未验证） |

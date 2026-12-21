@@ -27,7 +27,7 @@ BSD-2-Clause-Patent），这两份文件不复制进本仓库，构建时从 `SU
 |---|---|---|---|
 | `repro/woa/wcn/src/nxbt.c` | `ui/bt/nxbt/nxbt.c` | MIT | 仅 `BtPowerCycle()` 一处：允许 PMIC BT_EN 初始值 `0x00`（mojito 无 `nxkeys` 预拉高）并写 `0x00→0x80` |
 | `repro/woa/wcn/src/nxbt.inf` | `ui/bt/nxbt/nxbt.inf`（适配 mojito 设备描述） | MIT | 设备描述/版本字符串调整；保留 `ACPI\HMRB7861` 与 `MS_BTHX_BTHMINI` 结构 |
-| `repro/woa/battery/src/mojito_batt.c` | `ui/power/nxbatt/nxbatt.c`（另见 `adsp/nxbatt/`） | MIT | 适配 mojito ADSP pmic_glink SMEM/GLINK 常量、属性/容量换算、本地完成不支持的 battery IOCTL、容量变化通知与注册后通知脉冲；0.4.0.0 增加 UCSI bridge（owner 0x800B，参考同一文件 0.4.x 的 `\Callback\NxUcsi` 设计，改名为 `\Callback\MojitoUcsi`）；INF/build.sh 为本项目编写 |
+| `repro/woa/battery/src/mojito_batt.c` | `ui/power/nxbatt/nxbatt.c`（另见 `adsp/nxbatt/`） | MIT | 适配 mojito ADSP pmic_glink SMEM/GLINK 常量、属性/容量换算、本地完成不支持的 battery IOCTL、容量变化通知与注册后通知脉冲；0.4.0.0 增加 UCSI bridge（owner 0x800B，参考同一文件 0.4.x 的 `\Callback\NxUcsi` 设计，改名为 `\Callback\MojitoUcsi`）；0.7.1.0 增加 `adsp_apps` AudioReach GPR 通道、`kGraph0`/`kGraph40` 打开与 `\Device\MojitoAdsp` IOCTL 桥（音频传输参考 Linux `q6apm`/GPR 协议布局，非复制代码）；INF/build.sh 为本项目编写 |
 | `repro/woa/usbc/src/mojito_ucsi.c` | `ui/usbc/nxucsi.c` | MIT | 适配 mojito：ACPI `MJTUC001`、`mojito_ucsi` 服务/注册表、`\Callback\MojitoUcsi`；增加 ADSP PPM 命令完成 CCI 轮询（PPM_RESET/ACK_CC_CI/CommandComplete）后调用 `UcmUcsiPpmNotification`、命令日志 `CmdLog`、power-managed UCSI 请求队列、D0Entry 预热 PPM_RESET 并跳过类扩展重复 reset（规避 ADSP ~1.2 s reset > UcmUcsiCx ~500 ms 超时）等改动 |
 | `repro/woa/usbc/src/mojito_ucsi_if.h` | `ui/usbc/nxucsi_if.h` | MIT | 重命名为 `MOJITO_UCSI_*` 接口/`\Callback\MojitoUcsi`；结构布局沿用 48 字节 UCSI block 与单槽请求 |
 | `repro/woa/power/src/mojito_pwr.c` | `ui/power/nxclk/nxclk.c` | MIT | 适配 mojito：改名/服务键 `mojito_pwr`，扩展 Windows 11 Power mode overlay GUID（含 High/Ultimate Performance），SCMI 响应缓冲与 domain/level 诊断，TSENS 读取失败时不强制降频；启动时为三个 overlay 幂等补齐 EPP 设置使原生设置页显示 Power Mode；保留 CPUCP SCMI DVFS 与电源设置回调 |
@@ -71,6 +71,51 @@ SOFTWARE.
 硬件事实对照了 SM8750 厂商 DT/内核模块与公开参考项目（包括
 Project-SunUEFI 的 SM8750 补丁、haotian 平台资料等）。未复制第三方
 驱动源码。
+
+## Microsoft Simple Audio Sample（MIT）
+
+来源：`https://github.com/microsoft/Windows-driver-samples` 的
+`audio/simpleaudiosample`（MIT License；作者机 2026-12-21 取得，见
+[`LICENSE-MS-SAMPLE.txt`](repro/woa/audio/LICENSE-MS-SAMPLE.txt) 与
+[`README-MS-SAMPLE.md`](repro/woa/audio/README-MS-SAMPLE.md)）。
+
+| 本仓库文件 | 原路径 | 许可 | 改动 |
+|---|---|---|---|
+| `repro/woa/audio/src/Source/Main/adapter.cpp`、`common.cpp`、`minwavert.cpp`、`minwavertstream.cpp`、`basetopo.cpp`、`mintopo.cpp`、`NewDelete.cpp`、`Source/Filters/*`、`Source/Utilities/*`、`Source/Inc/*`（除 `mojito_dsp.h`） | `audio/simpleaudiosample/Source/...` | MIT | 移除所有 WDF/KMDF 依赖（纯 WDM PortCls）、改为本地 mojito 端点/驱动对象/INF；`minwavertstream.cpp` 增加 WaveRT 包队列与 DSP 线程；`adapter.cpp` 的 `MojitoTrace` 改写自有 `Parameters` 键 |
+| `repro/woa/audio/src/Source/Main/mojito_dsp.cpp`、`.h`、`Source/Inc/audio_cmd_blobs.h`（构建生成）、`acf_regs.h`（构建生成） | 本项目新写 | GPL-2.0 | ADSP GPR 传输、AudioReach 图/PRM/TDM/SMMU/AW88461 初始化与 PCM 提交 |
+| `repro/woa/audio/src/Source/Main/mojito_audio.inf`、`build.sh`、`tools/*` | 本项目新写 | GPL-2.0 | INF、构建脚本与 ACF/命令/图包生成器 |
+
+Microsoft 样本代码保留原版权头；本项目不重新许可该部分。MIT 许可全文：
+
+```text
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+AW88461 的厂商 ACF 二进制（`aw882xx_acf.bin`）及由其生成的
+`acf_regs.h` 不随仓库分发；构建时由使用者从自己设备/固件提取后通过
+`repro/woa/audio/tools/gen_acf.py` 生成。AudioReach 拓扑/包格式与设备
+配置参考 `sources/uefi_ref/y900-linux` 与 `tb522fu-debian`（GPL-2.0 /
+BSD-3-Clause，见下文 Linux 侧上游）。
 
 ## Erhai / 一加平板 2 Pro WOA 驱动包（仅参考，不包含）
 

@@ -221,7 +221,10 @@ ADSP/GPU carveout，Fedora 恢复进入 KDE 桌面**。**acpi219 增加 ACPI
 reset > UcmUcsiCx 约 500 ms 超时）与 `mojito_batt` 0.4.0.0 UCSI bridge 将
 ADSP pmic_glink UCSI 接入 Windows 原生 UCM 栈：PC/PD 连接、PDO 读取与
 热插拔正常；`mojito_pwr` SCMI CPU 驱动把 Windows 11 电源模式（最佳能效/
-平衡/最佳性能）映射到 CPUCP 频率等级，三档实测生效、重启自动加载**。
+平衡/最佳性能）映射到 CPUCP 频率等级，三档实测生效、重启自动加载；驱动
+启动时自动补齐三个 overlay 的 EPP 设置，Windows 原生 `System → Power &
+battery → Power Mode` 卡片可见并可实点切换（Recommended / Better
+Performance / Best Performance，Plugged in / On battery 两行），重启保持**。
 同日修复了 Windows
 分区导致的
 **Android SPSS 早期崩溃**（GPT 19/21 BIT1 + acpi181 `PartitionDxe` 放行，
@@ -263,7 +266,7 @@ Android `sys.boot_completed=1`）。完整复现见
 | Windows 蓝牙 | ✅ 基础可用 | acpi191 `BTHU`/`HMRB7861` + acpi201 `nxbt`：完成 rampatch/NVM（`Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`），`Bluetooth Radio` 与 LE/BTHBRB/RFCOMM 等 OK；`Baud=0`（115200）workaround，键鼠配对/高速切换未验证 |
 | Windows 电池 | ✅ | acpi216/acpi219：UEFI PAS/PIL 启动/认证 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.4.0.0（SMEM GLINK battmgr + UCSI 0x800B bridge）：真实电量/电压/电流/温度/循环/充电状态；`Win32_Battery`、root\wmi `BatteryStatus`、`GetSystemPowerStatus` 实测；重启保持 |
 | Windows USB-C / PD | ✅ | acpi219 + `mojito_ucsi` 0.1.3.0（`UcmUcsiCx` PPM client，D0Entry 预热 `PPM_RESET`；修复启动/重启时 ADSP reset 约 0.5–1.3 s 超过 UcmUcsiCx 约 500 ms 超时导致的 Code 43）+ `mojito_batt` 0.4.0.0 UCSI bridge：重启后 `ACPI\MJTUC001\0` UCM 设备 OK、`WarmReset=1`/`SkipReset=1`/`Fails=0`；`UcmUcsiCx` 完成 PPM_RESET/SET_NOTIFICATION_ENABLE/GET_CAPABILITY/GET_CONNECTOR_CAPABILITY/GET_CONNECTOR_STATUS；PC 识别 DefaultUsb/Consumer/DFP，PD 充电器识别 `PowerOperationMode=PD`，`GET_PDOS` 读到 5/9/12/15V 3A、20V 5A+PPS，热插拔/充电正常；未测 host 角色/xHCI、DP alt-mode、PPS 电压请求 |
-| Windows 电源模式（CPU DVFS） | ✅ | `mojito_pwr` SCMI CPU 驱动（CPUCP performance protocol 0x13，domain 0 cpu0–5 / domain 1 cpu6–7）：监听 Windows 11 Power mode overlay（最佳能效/平衡/最佳性能），实测能效上限 2400/3072 MHz、平衡 3532 MHz、性能 ≥2438 MHz、空闲 384/1017 MHz，`SetErrors=0`；`start=auto` 重启后自动 Running，状态不变；不改 UEFI/DSDT |
+| Windows 电源模式（CPU DVFS） | ✅ | `mojito_pwr` SCMI CPU 驱动（CPUCP performance protocol 0x13，domain 0 cpu0–5 / domain 1 cpu6–7）：监听 Windows 11 Power mode overlay，实测能效上限 2400/3072 MHz、平衡 3532 MHz、性能 ≥2438 MHz、空闲 384/1017 MHz，`SetErrors=0`；启动时幂等补齐三个 overlay 的 EPP 设置，原生 `System → Power & battery → Power Mode` 卡片可见并可实点切换（Recommended / Better Performance / Best Performance，AC/DC 两行），重启保持；`start=auto` 重启后自动 Running；不改 UEFI/DSDT |
 | Windows 音频 / 电源键 | ⬜ | 正式音频驱动待做；当前无音频端点（音量滑块不动/静音图标），电源键默认不上报 |
 | 双启动与共存 | ✅ | Android `userdata` 未动；Fedora root 48 GiB 可用，2026-12-21 acpi218 下 Fedora 已恢复进入 KDE 桌面（ADSP remoteproc 运行、GPU GMU/msm 显示正常）；**2026-12-16 晚修复 Android SPSS 崩溃**（GPT 19/21 BIT1 + acpi181 `PartitionDxe` 放行），Android `sys.boot_completed=1` 与 Windows 桌面/触摸均已实机验证；Windows/Fedora 菜单整理待做 |
 | 固件与复现归档 | ✅ | acpi219（acpi218 PrepareBoot 路径分流 + acpi219 ACPI UCSI 设备；保留 acpi217 144Hz、acpi216 ADSP/电池、acpi208 GPU ZAP）：FD `16cce94e…`，合体 BOOT target=1 `2bfaa87a…`（seq=219），零请求页 `ba239060…`；acpi218 历史 FD `c90216f9…`/target1 `cf5fb615…`（seq=218）；acpi217 FD `ecd0dc9c…`/target1 `dd9b3adc…`；本机原厂 ZAP `80eeed4d…` 与 ADSP 68 文件放 ESP 不入库；`repro/uefi` 快照/补丁（含 `woa-win-firmware-prepareboot.patch`）、阶段文档 `woa-acpi219-ucsi.md` / `woa-acpi218-firmware-prepareboot.md`、`repro/woa/usbc/`（`mojito_ucsi` 0.1.3.0 驱动源码/README）、`repro/woa/power/`（`mojito_pwr` SCMI 电源模式驱动源码/README）、`repro/woa/gpu/patch_qcom_gpu_144.py`、`patch_qcom_gpu_multimode.py`、`repro/woa/refresh/`（驱动 + UI 源码）、`repro/woa/touch-hid/`（1.2.0.0 IRQ 触摸驱动）、`repro/woa/battery/`（0.4.0.0 UCSI bridge，本次未改）、`gpu/`、`backlight/` 已更新；acpi218/217/216/208/202/201/190/187/183/182/181 与 ufs22–ufs28 历史归档保留 |
@@ -279,7 +282,8 @@ Android `sys.boot_completed=1`）。完整复现见
   （GPIO162 IRQ 触发读取；空闲 WDT `FD/FE` 卡顿修复；重启后仍生效）
 - **Windows 电源模式（2026-12-21，`mojito_pwr` SCMI CPU 驱动）**：
   [repro/woa/power/README.md](repro/woa/power/README.md)
-  （最佳能效/平衡/最佳性能三档实测生效；`start=auto` 重启自动启动；
+  （最佳能效/平衡/最佳性能实测生效；驱动补 overlay EPP 设置使原生设置页
+  Power Mode 可见并实点切换，重启保持；`start=auto` 重启自动启动；
   不改 UEFI/DSDT）
 - **Windows 原生 USB-C/PD（2026-12-21，acpi219 + UcmUcsiCx）**：
   [repro/woa/usbc/README.md](repro/woa/usbc/README.md)、

@@ -1,14 +1,16 @@
 # Windows 电源模式 CPU SCMI 驱动（`mojito_pwr.sys`）
 
-**状态：2026-12-21 实机验证（acpi219 + `mojito_pwr` 0.1）。** 本目录提供
+**状态：2026-12-21 实机验证（acpi219 + `mojito_pwr`）。** 本目录提供
 `mojito_pwr.sys`：把 Windows 11 的“电源模式”选择（最佳能效 / 平衡 / 最佳
 性能）映射为 CPUCP SCMI performance protocol（0x13）的 CPU 频率上下限与
 自适应 DVFS，解决本机 `Kernel-Processor-Power` 没有 ACPI `_CPC`/PEP
-性能状态、电源模式切换不生效的问题。
+性能状态、电源模式切换不生效的问题；并在启动时补齐 Windows 设置页识别
+Power Mode 所需的 overlay 注册表项，让原生设置入口可见。
 
 > 说明：这是 SCMI CPU 电源驱动，使用 Windows ACPI 电源设置回调
 > （`PoRegisterPowerSettingCallback`）监听电源模式；不需要修改 UEFI/DSDT
-> （acpi219 保持），也不依赖额外用户态服务。
+> （acpi219 保持），也不依赖额外用户态服务。设置页的 Power Mode 入口由
+> Windows 提供，驱动只补齐系统缺失的 overlay 设置数据。
 
 ## 硬件与协议
 
@@ -49,6 +51,33 @@
 `HKLM\SYSTEM\CurrentControlSet\Services\mojito_pwr` 下；每次 1 s 重新读取。
 DC（电池）模式读取 `ActiveOverlayDcPowerScheme`，未设置时按平衡处理。
 
+### 原生设置页 Power Mode 入口
+
+干净安装的 Windows 11 25H2 上，设置页 Power & battery 默认不显示 Power Mode
+卡片：`PowerGetOverlaySchemes` 返回 0（系统内部会读取各 overlay 方案下的设置
+值做校验），因为本机 DSDT 没有 `_CPC`/PEP，Windows 安装时三个标准 overlay
+方案（`961cc777…`、`3af9b8d9…`、`ded574b5…`）下没有任何处理器设置键。驱动在
+`DriverEntry` 幂等创建
+`PowerSchemes\<overlay>\54533251-82be-4824-96c1-47b60b740d00\36687f9e-e3a5-4dbf-b1dc-15eb381c6863`
+（EPP 设置，缺失时写入 AC/DC 默认值：能效 overlay 100/100，两个性能 overlay
+0/0；不覆盖已有值，不改动 Balanced 方案，也不改 UEFI/DSDT）。之后
+`PowerGetOverlaySchemes` 返回 3 个 overlay，设置页出现 Power Mode 卡片及
+Plugged in / On battery 两行。
+
+实测（Windows 11 25H2 26200.6584，英文 UI）下拉选项为
+**Recommended / Better Performance / Best Performance**；该版本此平台 UI
+没有单独的 Best power efficiency 选项（能效 overlay `961cc777…` 与
+Energy saver 仍可在驱动侧触发 `PowerMode=0`）：
+
+| 设置页选项 | 写入的 ActiveOverlay GUID | 驱动 `PowerMode` |
+|---|---|---:|
+| Recommended | `00000000-0000-0000-0000-000000000000`（平衡） | 1 |
+| Better Performance | `3af9b8d9-7c97-431d-ad78-34a8bfea439f` | 2 |
+| Best Performance | `ded574b5-45a0-4f42-8737-46345c09c238` | 2 |
+
+Plugged in 写 `ActiveOverlayAcPowerScheme`，On battery 写
+`ActiveOverlayDcPowerScheme`；驱动每秒读取二者。
+
 ## 构建与签名
 
 ```bash
@@ -86,18 +115,37 @@ sc.exe start mojito_pwr
 
 空闲时自动回落到 384 MHz / 1017 MHz；`Sets` 增长、`SetErrors=0`。
 
-### 重启验证（2026-12-21 下午）
+原生设置页实点验证（2026-12-21，更新驱动后）：
+- `System → Power & battery → Power Mode` 显示 Plugged in / On battery 两行，
+  下拉为 Recommended / Better Performance / Best Performance；
+- Plugged in 选择 Better Performance → `ActiveOverlayAc=3af9b8d9…`、
+  `PowerMode=2`；Best Performance → `ActiveOverlayAc=ded574b5…`、
+  `PowerMode=2`；Recommended → `ActiveOverlayAc=00000000-…`、`PowerMode=1`；
+- On battery 选择 Best Performance → `ActiveOverlayDc=ded574b5…`；两行随后
+  均恢复 Recommended（`ActiveOverlayAc/Dc=00000000-…`、`PowerMode=1`）。
 
-`shutdown /r /f` 重启 Windows 后：
-- `Get-Service mojito_pwr` = `Running` / `Automatic`；
+### 重启验证（2026-12-21 下午；含原生设置页补键）
+
+更新驱动（23,576 B `6079ab21…`）后先删除三个 overlay 方案下的 EPP 设置键，
+确认 `PowerGetOverlaySchemes` 回到 0，再正常重启 Windows：
+- `Get-Service mojito_pwr` = `Running` / `Automatic`，驱动哈希
+  `6079ab212570431f2f5d5032cd7e7fde78dff56f5553f1938afdf293539781ba`；
+- 驱动 `DriverEntry` 自动补回三个 overlay 的
+  `54533251-82be-4824-96c1-47b60b740d00\36687f9e-…` EPP 设置，
+  `PowerGetOverlaySchemes` 返回 `r=0 n=3`（`3af9b8d9…`、`961cc777…`、
+  `ded574b5…`）；Balanced 方案未改动；
 - SCMI 诊断保持 `ScmiVersion=0x00040000`、`ScmiDomains=2`、
   `Dom0SustKHz=3532800`、`Dom1SustKHz=4089600`、`Dom0InitLevel=8`、
   `Dom1InitLevel=0`、`LastStatus=0`、`SetErrors=0`；
-- 默认平衡模式 `PowerMode=1`、`OverlayClass=1`；启动负载下
-  `Cur0=15`（3532 MHz）、`Cur1=15`（4473 MHz）、`Sets` 增长（实机 22 次）；
-- 同一启动中 `ACPI\MJTUC001\0`（`mojito_ucsi` 0.1.3.0）与
-  `ACPI\MJTB0001\0`（`mojito_batt` 0.4.0.0）均为 OK，触控/按键/蓝牙设备
-  正常；重启后无需手动起服务。
+- 默认平衡模式 `PowerMode=1`、`OverlayClass=1`、`ActiveOverlayAc/Dc=0`；
+  启动采样时 `Cur0=11/2745 MHz`、`Cur1=15/4473 MHz`、`Sets=35`、`SetErrors=0`；
+- 重启后打开 `System → Power & battery` 仍显示 Power Mode 卡片及
+  Recommended 值；`ACPI\MJT3653\0`、`ACPI\MJTUC001\0`、`ACPI\MJTB0001\0`
+  均为 OK；重启后无需手动起服务。
+
+更早的 `shutdown /r /f` 验证（驱动 0.1，21,528 B `9a84c4f7…`）：
+`PowerMode=1`、`OverlayClass=1`、`Cur0=15`（3532 MHz）、`Cur1=15`
+（4473 MHz）、`Sets` 增长（实机 22 次），UCSI/battery/touch 正常。
 
 ## 诊断
 
@@ -120,11 +168,11 @@ Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\mojito_pwr |
 
 | 文件 | 大小/说明 | sha256 |
 |---|---|---|
-| `src/mojito_pwr.c` | 源码（MIT 改编自 nx789j-woa `ui/power/nxclk/nxclk.c`） | `3aa9e438318580600706ff593aa507a2f9af5c7c2a2fb0b06bc48137e8fc9675` |
+| `src/mojito_pwr.c` | 源码（MIT 改编自 nx789j-woa `ui/power/nxclk/nxclk.c`） | `90416d2cda7494957e6013ebe1ab3c79d87d6e24f0534ebdb13623a71a974203` |
 | `src/loadcfg.c` | 最小 ARM64 IMAGE_LOAD_CONFIG_DIRECTORY64（改编自 nx789j-woa `drivers/loadcfg.c`） | `93f96d3ba8fbbd64599542aac7bc7b243ec0214fb42e4dd3bfe6c0b26aeb6cb6` |
-| `mojito_pwr.sys`（作者机签名后） | 21,528 B，ARM64 kernel service | `9a84c4f7ed555b19de2e1681c1072261a6f8a9b22ac7f1aed88e37cd91e8a269` |
+| `mojito_pwr.sys`（作者机签名后） | 23,576 B，ARM64 kernel service | `6079ab212570431f2f5d5032cd7e7fde78dff56f5553f1938afdf293539781ba` |
 
 MIT 许可全文与改动说明见仓库根目录 `THIRD_PARTY.md`。测试证书/私钥不随
-仓库分发。边界：未在电池（DC）下单独测试电源模式；未改动 UEFI/DSDT；
-未测试深度休眠/CPU hotplug；Windows 电源模式 UI 本身由系统提供，本驱动
-只响应其 overlay/电源设置。
+仓库分发。边界：未做电池供电拔线续航测试（仅验证 AC/DC overlay 写入）；
+未改动 UEFI/DSDT；未测试深度休眠/CPU hotplug；Windows 电源模式 UI 本身由
+系统提供，本驱动补齐其 overlay 校验数据并响应 overlay/电源设置。

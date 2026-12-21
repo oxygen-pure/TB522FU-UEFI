@@ -41,7 +41,8 @@ PAS 初始化移到 `PrepareBoot` 的 Windows 路径，修复 Fedora 启动回�
 acpi219 增加 ACPI UCSI 设备，`mojito_ucsi` 0.1.3.0（D0Entry 预热
 `PPM_RESET`，修复启动超时）+ `mojito_batt` 0.4.0.0 让 Windows 原生
 UcmUcsiCx 栈接管 USB-C/PD/PDO/热插拔；`mojito_pwr` SCMI CPU 驱动接通
-Windows 电源模式（最佳能效/平衡/最佳性能三档实测）、
+Windows 电源模式（最佳能效/平衡/最佳性能三档实测；驱动启动补齐 overlay
+EPP 设置，原生设置页 Power Mode 可见并可实点切换，重启保持）、
 亮度（`mojito_bl` KTZ8869A/B，
 通过 Windows WMI 亮度接口调节以保持滑块同步）与真实电池/充电状态
 （acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）可用（音频端点/USB host、
@@ -683,8 +684,11 @@ pmic_glink UCSI 接入 Windows 原生 `UcmUcsiCx` 栈；重启后 UCM 设备 OK�
 `WarmReset=1`/`SkipReset=1`/`Fails=0`；PC 连接识别 DefaultUsb/Consumer/DFP，
 PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO，热插拔与充电
 正常；`mojito_pwr` SCMI CPU 驱动监听 Windows 电源模式 overlay，实测
-最佳能效/平衡/最佳性能三档改变 CPU 频率（`SetErrors=0`，`start=auto` 重启
-自动加载）；
+最佳能效/平衡/最佳性能改变 CPU 频率（`SetErrors=0`，`start=auto` 重启
+自动加载）；驱动启动时幂等补齐三个 overlay 的 EPP 设置，原生设置页
+`System → Power & battery → Power Mode` 卡片可见并实点切换
+（Recommended / Better Performance / Best Performance，AC/DC 两行），
+重启保持；
 `mojito_bl`（KTZ8869A/B 双芯）通过
 Windows WMI 亮度接口调节（30%/75% 实测、重启保持）。acpi181 修复了 19/21 号
 Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致的
@@ -704,7 +708,8 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
   （GPU ZAP/ADSP 初始化移到 Windows `PrepareBoot`；Fedora 恢复 KDE 桌面）
 - **Windows 电源模式（2026-12-21，`mojito_pwr` SCMI CPU 驱动）**：
   [`repro/woa/power/README.md`](woa/power/README.md)
-  （最佳能效/平衡/最佳性能三档实测生效；`start=auto` 重启自动启动；
+  （最佳能效/平衡/最佳性能实测生效；启动补齐 overlay EPP 设置使原生设置页
+  Power Mode 可见并可实点切换，重启保持；`start=auto` 重启自动启动；
   不改 UEFI/DSDT）
 - **Windows 原生 USB-C/PD（2026-12-21，acpi219 + UcmUcsiCx）**：
   [`repro/woa/usbc/README.md`](woa/usbc/README.md)、

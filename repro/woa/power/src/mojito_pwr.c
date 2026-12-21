@@ -106,6 +106,69 @@ static HANDLE OpenKey(PUNICODE_STRING name, ACCESS_MASK acc)
     return NT_SUCCESS(ZwOpenKey(&h, acc, &oa)) ? h : NULL;
 }
 
+static void CatW(WCHAR *d, ULONG cap, PCWSTR s)
+{
+    ULONG n = 0;
+    while (n < cap && d[n]) n++;
+    while (n + 1 < cap && *s) d[n++] = *s++;
+    if (n < cap) d[n] = 0;
+}
+
+static HANDLE CreateKeyPath(PCWSTR path, ACCESS_MASK acc)
+{
+    UNICODE_STRING s;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h = NULL;
+    ULONG disp;
+    RtlInitUnicodeString(&s, path);
+    InitializeObjectAttributes(&oa, &s, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwCreateKey(&h, acc, &oa, 0, NULL, REG_OPTION_NON_VOLATILE, &disp))) return NULL;
+    return h;
+}
+
+static void EnsureRegDword(HANDLE h, PCWSTR name, ULONG val)
+{
+    UNICODE_STRING s;
+    UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
+    PKEY_VALUE_PARTIAL_INFORMATION k = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
+    ULONG len;
+    RtlInitUnicodeString(&s, name);
+    if (NT_SUCCESS(ZwQueryValueKey(h, &s, KeyValuePartialInformation, k, sizeof(buf), &len))) return;
+    ZwSetValueKey(h, &s, 0, REG_DWORD, &val, sizeof(val));
+}
+
+// Windows Settings only shows the Power mode row when PowerGetOverlaySchemes returns >= 2 overlays.
+// UMPO validates each overlay by reading a processor setting value stored under that overlay scheme;
+// a fresh install on this platform has empty overlay keys because Windows exposed no ACPI _CPC/PEP
+// processor settings. Give the three standard overlays an EPP setting so Windows recognizes them all.
+static void EnsureOverlaySchemes(void)
+{
+    static const WCHAR *const kOverlay[3] = {
+        L"961cc777-2547-4f9d-8174-7d86181b8a7a",   // Best power efficiency
+        L"3af9b8d9-7c97-431d-ad78-34a8bfea439f",   // High performance
+        L"ded574b5-45a0-4f42-8737-46345c09c238",   // Best performance
+    };
+    static const ULONG kEpp[3][2] = { { 100, 100 }, { 0, 0 }, { 0, 0 } };
+    static const WCHAR kBase[] = L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes\\";
+    WCHAR path[256];
+    for (ULONG i = 0; i < 3; i++) {
+        path[0] = 0;
+        CatW(path, ARRAYSIZE(path), kBase);
+        CatW(path, ARRAYSIZE(path), kOverlay[i]);
+        CatW(path, ARRAYSIZE(path), L"\\54533251-82be-4824-96c1-47b60b740d00");
+        HANDLE sub = CreateKeyPath(path, KEY_CREATE_SUB_KEY | KEY_QUERY_VALUE | KEY_SET_VALUE);
+        if (!sub) continue;
+        CatW(path, ARRAYSIZE(path), L"\\36687f9e-e3a5-4dbf-b1dc-15eb381c6863");
+        HANDLE set = CreateKeyPath(path, KEY_QUERY_VALUE | KEY_SET_VALUE);
+        if (set) {
+            EnsureRegDword(set, L"ACSettingIndex", kEpp[i][0]);
+            EnsureRegDword(set, L"DCSettingIndex", kEpp[i][1]);
+            ZwClose(set);
+        }
+        ZwClose(sub);
+    }
+}
+
 // SoC max temperature in 0.1 C straight from TSENS (same sensors as nxtemp), or -1000 if none valid
 static LONG SocC10(void)
 {
@@ -401,6 +464,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING reg)
     NTSTATUS st;
 
     d->DriverUnload = Unload;
+    EnsureOverlaySchemes();
     gKey.Buffer = gKeyBuf;
     gKey.MaximumLength = sizeof(gKeyBuf);
     RtlCopyUnicodeString(&gKey, reg);

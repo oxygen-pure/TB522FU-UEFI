@@ -373,7 +373,7 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
      与最终树一致的 `UFS_HCI`/`PCIE_0_WRAPPER`/`PCIE_0_ECAM_MEM` 行（旧版
      输出 `PianoProductExitLib` 与重复 USB PHY 行，和 acpi201 作者树不一致）。
 - **已验证**：在干净生成的产品树上复制本目录 overlay 并依序应用补丁
-  （acpi201 当时为上表前 10 个；当前 acpi219 仍为 13 个补丁：acpi217 新增
+  （acpi201 当时为上表前 10 个；当前 acpi220 仍为 13 个补丁（ACPI/产品补丁沿用 acpi219，EbsMarker 为双布局）：acpi217 新增
   `woa-display-144.patch`，acpi218 新增 `woa-win-firmware-prepareboot.patch`，
   acpi219 仅更新 Dsdt overlay 的 UCSI 节点；另加 SunUEFI 与 SimpleInit 侧
   补丁）后，

@@ -1,5 +1,7 @@
 # WOA acpi208：UEFI 标准 PAS/PIL ZAP 加载收口（Adreno 830）
 
+> 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
+
 **状态：2026-12-17 上午实机验证。** 在 acpi202（Erhai `qcom_gpu` 26.12.4.137 +
 自写 `mojito_bl` 背光）基础上，acpi208 把 GPU 从“DSDT 静态暴露 `GPU0`”改为
 **UEFI 标准 PAS/PIL 认证加载 ZAP，成功后才动态安装 `GPU0` SSDT**：

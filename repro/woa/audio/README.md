@@ -1,6 +1,9 @@
 # Windows 音频（`mojito_audio.sys` WaveRT 扬声器 + 麦克风端点）
 
-**状态：2026-12-22 实机验证（acpi219；Windows 11 ARM64，`mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0）。**
+**状态：2026-12-22 实机验证（acpi219；Windows 11 ARM64，`mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0）。
+2026-12-22 官方 26300 cleanroom 已安装同版本驱动并加载扬声器/麦克风端点
+（`AudStage=11`、`AudAmpMask=63`）；按用户要求 cleanroom 当次**未做**播放/
+录音测试。**
 Windows 默认扬声器端点 `Speakers (Mojito TB522FU Speakers (AW88461))`
 通过 ADSP AudioReach 与 6 颗 AW88461 功放正常播放 PCM；**2026-12-22
 `mojito_audio` 1.1.0.6 修复音量/静音未实际作用于 PCM 的问题**：驱动按

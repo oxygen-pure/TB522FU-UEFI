@@ -15,6 +15,12 @@
 > （见 `../../docs/WOA-进展.md`）；本清单中的 `128G`、`df -h / = 128G`、
 > `/home` 等条目针对 2026-12-16 之前的 128G clean-room 目标，复现当前设备时
 > 以 48 GiB root + Windows 分区为准。
+>
+> **2026-12-22 cleanroom 更新**：官方 Windows 11 ARM64 26300 ISO cleanroom
+> 已完成（acpi220，Windows 11 Pro 26300 安装到 21 号分区，驱动栈重装，所有
+> 目标 PnP 设备 OK）；当前状态见 [`../../docs/status.md`](../../docs/status.md)
+> 与 [`../woa/cleanroom-26300/README.md`](../woa/cleanroom-26300/README.md)。
+> 本页的 WOA/Windows 哈希为历史阶段记录。
 
 ## 作者机镜像哈希
 
@@ -31,7 +37,7 @@
 | ESP（救援壳基线，2026-12-13；1 GiB / 4K 扇区 FAT） | `45be411b…` |
 | UKI（救援壳基线，2026-12-13；39,014,400 B） | `135de0a8…` |
 | UKI（HDR 输出色彩版，2026-12-14 作者机；39,014,400 B） | `a9af752d…` |
-| dual2 合体 BOOT（当前设备；100,663,296 B） | `1a09633d…` |
+| dual2 合体 BOOT（作者机当时设备；100,663,296 B） | `1a09633d…` |
 | Fedora root 备份 | 作者机曾生成 `6be2633c18c2864a`（8.28 GB），未随包保留 |
 | YARP v7 镜像 | `3a8e2b5ae29758a2` |
 | systemd stub | `7c9e61a5b168725e` |

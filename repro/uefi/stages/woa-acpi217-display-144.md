@@ -1,5 +1,7 @@
 # WOA acpi217：UEFI 144Hz 显示时序 + Windows 固定 3840×2560@144
 
+> 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
+
 **状态：2026-12-17 实机验证。** 在 acpi216（ADSP PAS/PIL + Windows 真实
 电池）基础上，acpi217 把 UEFI 继承给 Windows 的 MDSS 时序从 120Hz 切到
 144Hz，并用 `qcom_gpu.sys` 144v8 补丁让 Windows 也使用/报告 144Hz。

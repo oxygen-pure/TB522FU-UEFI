@@ -1,5 +1,7 @@
 # WOA acpi216：标准 UEFI PAS/PIL 启动 ADSP + Windows 真实电池
 
+> 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
+
 **状态：2026-12-17 下午实机验证。** 在 acpi208（标准 GPU ZAP/PIL + 动态
 `GPU0` SSDT）基础上，acpi216 完成 ADSP 的标准 UEFI PAS/PIL 加载与 TZ 认证，
 并把 Windows 侧电池从“无驱动/参考包假驱动”推进到**自写 Battery-class

@@ -1,9 +1,15 @@
-# WinPE 内部 UFS 存储驱动与 Windows 离线安装（2026-12-16，已到 Windows 桌面 + 触屏可用）
+# WinPE 内部 UFS 存储驱动与 Windows 离线安装（历史阶段 + 驱动源码归档）
 
-**状态：Windows 11 Pro 26200 ARM64 已离线安装到 UFS LUN0 并启动到
-Windows 11 桌面，HID 多点触控、音量按键、USB 设备模式 PC 直连、离线
-管理员修复、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）与蓝牙（`nxbt`）可用**
-（2026-12-17 凌晨，当前 **acpi201 + 维护型 helper**；ufs28 + acpi182 完成
+> **2026-12-22 更新**：Windows 安装的当前标准流程已改为**官方 26300 ISO
+> cleanroom**，见 [`../cleanroom-26300/README.md`](../cleanroom-26300/README.md)
+> （acpi220 + 官方启动文件/BCD + 官方 `boot.wim` 注入 helper；不再使用
+> Tiny11/旧 ufs28 WinPE）。本目录继续作为 `mojito_ufs`、旧 helper 维护路径
+> 与历史阶段的源码/档案；下列“状态”为 2026-12-17 当时记录。
+
+**历史状态（2026-12-17 凌晨，当时 acpi201 + 维护型 helper）：Windows 11 Pro 26200
+ARM64 已离线安装到 UFS LUN0 并启动到 Windows 11 桌面，HID 多点触控、
+音量按键、USB 设备模式 PC 直连、离线管理员修复、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）
+与蓝牙（`nxbt`）可用**（ufs28 + acpi182 完成
 桌面/触屏，acpi183 完成按键，acpi187–190 USB 直连，acpi191–201 打通
 WCN7861 Wi‑Fi/蓝牙，acpi208 完成 UEFI PAS/PIL ZAP 收口并动态暴露 GPU0 + Adreno 830 GPU 与 KTZ8869 背光）。WinPE 下
 `mojito_ufs`（Storport miniport，ufs19 驱动不变）使
@@ -261,7 +267,7 @@ Storport miniport `mojito_ufs`（源码源自 `haotianufs`/Windows 11 ARM64
 
 ## 诊断 helper（`src/mjt_init.c`，WinPE Setup CmdLine）
 
-当前快照是 **ufs28** WinPE helper（在 ufs27 干净重装流程上增加触摸驱动
+本目录快照是 **ufs28** WinPE helper（历史）（在 ufs27 干净重装流程上增加触摸驱动
 注入、新 unattend 与 SetupComplete；同时保留早期的 UFS/Setup 诊断弹框与
 relay 触屏），流程（诊断段为历史中间版本，最终安装见下方 ufs28 小节）：
 
@@ -285,7 +291,7 @@ relay 触屏），流程（诊断段为历史中间版本，最终安装见下�
 `HKLM\SYSTEM\CurrentControlSet\Services\mojito_ufs\Status`（RtlWriteRegistryValue，
 `RTL_REGISTRY_SERVICES`）。
 
-## 驱动源码（`src/`，当前快照）
+## 驱动源码（`src/`，本目录快照）
 
 - `mojito_ufs.c/.h`：从 `haotianufs` 适配的 Storport miniport（SM8750 UFS
   HCI 轮询/queue 实现、诊断注册表值、`PORT_CONFIGURATION_INFORMATION` /
@@ -304,7 +310,7 @@ relay 触屏），流程（诊断段为历史中间版本，最终安装见下�
   Notification`、`RtlCreateRegistryKey/RtlWriteRegistryValue/DbgPrintEx`。
 - `make_cat.py`：自签 catalog 生成（与 touch 里程碑同一套自签测试证书，
   私钥不入库）。
-- `mjt_init.c`：**当前 helper 源码快照**（sha256
+- `mjt_init.c`：**本目录 helper 源码快照**（sha256
   `6aa971a5d08a8c08bed8df83767fa6d308e7fe6f4ea4470541e8f5547dff488a`）：
   含 ufs28 干净重装流程（ufs27 + 触摸驱动离线注入 + 新 `unattend.xml`
   `mojito`/`mojito` + AutoLogon + `SetupComplete.cmd`）与

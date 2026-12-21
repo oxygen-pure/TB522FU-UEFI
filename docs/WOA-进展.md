@@ -4,6 +4,11 @@
 > 目标是在本机 UEFI（合体 BOOT，`boot_a`）上启动 Windows on ARM，与
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
+>
+> **阅读提示**：本文按时间倒序记录（最新在上），保留各阶段当时的结论与
+> 指纹。当前状态以 [项目状态](status.md) 和
+> [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) 为准；
+> 当前固件为 **acpi220**（2026-12-22），Windows 为官方 26300 ISO cleanroom。
 
 ## 2026-12-22（凌晨三）：官方 26300 ISO cleanroom 完成 + acpi220（EbsMarker 双 winload 布局）
 
@@ -565,7 +570,17 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   与 `repro/woa/touch-hid/src/mojito_touch.c`（`792b473e…`）、
   `mojito_touch.inf`（`fdbcb595…`）。
 
-## 当前状态（2026-12-22 凌晨，acpi219 + 电源模式 + Windows 音频 1.1.0.6/0.7.2.0 + 相机预览/拍照；充电基线见 2026-12-22）
+## 当前状态（2026-12-22 cleanroom 完成：acpi220 + Windows 11 Pro 26300 / Fedora 45）
+
+> **最新（2026-12-22）**：官方 26300 ISO cleanroom 已安装 Windows 11 专业版
+> 26300 到 UFS 21 号分区并重装完整 WOA 驱动栈，所有目标 PnP 设备 OK；
+> 屏幕刷新率切换视为**待完善**（`mojito_refresh` 在 26300 触发 `dwm.exe`
+> 0xC00000FD 栈溢出被禁用，Windows 原生设置切换仍黑屏回滚，当前固定
+> 3840×2560@144 Hz）；cleanroom 未复测音频出声/相机应用/Wi‑Fi 联网/PD
+> 插拔。详见 [项目状态](status.md) 与
+> [cleanroom 26300](../repro/woa/cleanroom-26300/README.md)。
+
+**以下为 2026-12-22 凌晨阶段总结（保留各驱动/固件细节）**
 
 **已完成里程碑**
 
@@ -601,7 +616,7 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   卡片可见并可实点切换（Recommended / Better Performance / Best Performance，
   AC/DC 两行），重启保持；不改 UEFI。详见
   [`repro/woa/power/README.md`](../repro/woa/power/README.md)。
-- **acpi219（当前，已验证）：ACPI UCSI 设备 + Windows 原生 UCSI/PD 栈接管**：
+- **acpi219（在 acpi220 中沿用，已验证）：ACPI UCSI 设备 + Windows 原生 UCSI/PD 栈接管**：
   DSDT 新增 `\_SB.UCSI`（`_HID MJTUC001`）+ `CON0`；Windows `mojito_batt`
   0.4.0.0（UCSI owner 0x800B bridge）与 `mojito_ucsi` 0.1.3.0（`UcmUcsiCx`
   PPM client，含 D0Entry 预热 PPM_RESET）让原生栈识别 DefaultUsb/PD、读取
@@ -708,7 +723,7 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   `GPU0`（`_HID="HMRG0830"`）+ Erhai `qcom_gpu` 26.12.4.137，未使用 UEFI
   ZAP/PIL；指纹 FD `25b248d5…` / target1 `e6ad880c…`（seq=202）/ zero
   `52dae671…`，详见 [`repro/uefi/stages/woa-acpi202-gpu-display.md`](../repro/uefi/stages/woa-acpi202-gpu-display.md)。
-- **acpi191–acpi201（当前，已验证）：WCN7861 Wi‑Fi + 蓝牙打通**：
+- **acpi191–acpi201（历史里程碑，已验证）：WCN7861 Wi‑Fi + 蓝牙打通**：
 - acpi191 DSDT 增加 `BTHU`（`HMRB7861`，QUP2 SE6/UART14 `0x00898000/0x4000`，
   GSI `0x1ED`）并安装 `nxbt` 总线驱动；acpi192 增加 `MMU0`（`HMRI8750`，
   `0x15000000/0x100000`，GSI `0x61`）并开始 PCIe0 初始化迭代。
@@ -823,7 +838,7 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   （`Other user`），UFS 驱动与显示工作。详见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
-**当前状态（2026-12-21 下午，acpi219 + 固定 144Hz + WCN7861 + Adreno 830/背光 + 真实电池 + 原生 UCSI/PD + 电源模式 SCMI）：桌面、触屏、音量键、GPU/显示 144Hz、亮度、PC 直连、Wi‑Fi、蓝牙、电池/充电状态、Windows 原生 USB-C/PD 栈与三档电源模式可用；Fedora 启动恢复正常**
+**阶段总结（2026-12-21 下午，历史：acpi219 + 固定 144Hz + WCN7861 + Adreno 830/背光 + 真实电池 + 原生 UCSI/PD + 电源模式 SCMI）：桌面、触屏、音量键、GPU/显示 144Hz、亮度、PC 直连、Wi‑Fi、蓝牙、电池/充电状态、Windows 原生 USB-C/PD 栈与三档电源模式可用；Fedora 启动恢复正常。该阶段验证环境为 Windows 11 Pro 26200，2026-12-22 已由官方 26300 cleanroom 取代，当前状态见 [status.md](status.md)**
 
 - Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=219,
   target=1）→ UEFI acpi219 → SimpleInit → Windows Boot Manager` 启动，
@@ -898,11 +913,11 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 | Fedora 触摸（WOA 固件下） | ✅ 已通（acpi180：保留 UEFI 触摸 + EBS GPI 释放） |
 | UEFI 菜单触摸（WOA 固件） | ✅ 已通（acpi180 恢复） |
 | Windows 安装空间 | ✅ 已划出 80 GiB（sunuefi_root 缩到 48 GiB）；19/20/21 号分区已建立 |
-| 把 Windows 装到 UFS 分区 | ✅ 已通（ufs27 离线 DISM，Windows 11 Pro 26200 ARM64，2026-12-16） |
+| 把 Windows 装到 UFS 分区 | ✅ 已通（2026-12-16 ufs27 离线 DISM 安装 26200；2026-12-22 官方 26300 ISO cleanroom 装 26300 Pro） |
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
 | 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 相机预览/拍照可用；键盘/USB host/电源键待做；相机视频录制受 MF D3D 管线限制 |
-| Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，D3D11 硬件 FL 11_0；144v14 + `mojito_refresh` + `Mojito Refresh.exe` 独立工具硬件切换 30/60/90/120/144 已实测；**Windows 原生设置切换黑屏回滚未修复**；HDR/基准未测） |
+| Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，D3D11 硬件 FL 11_0；144v14 + `mojito_refresh` + `Mojito Refresh.exe` 在 Windows 26200 已实测 30/60/90/120/144 硬件切换；**Windows 原生设置切换黑屏回滚未修复**；**Windows 26300 cleanroom 上 `mojito_refresh` 触发 DWM 栈溢出被禁用，刷新率切换待完善**；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
 | Windows 电池 / 充电遥测 | ✅ 基线已测（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.7.2.0 SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；已知限制：PD 快充下 `Charging/ChargeRate` 字段因 SM8750 负电流符号上报异常，修复与充电阈值功能挂起未部署；未测拔线续航/图标视觉） |
 | Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.7.2.0（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
@@ -1021,7 +1036,7 @@ ExitBootServices 回调会：禁用所有 SPI/PPI、`ArmGicV3DisableInterruptInt
 
 ### 构建
 
-完整可复现顺序（干净树 + SimpleInit 重建 + overlay + 9 个产品补丁）见
+完整可复现顺序（干净树 + SimpleInit 重建 + overlay + 13 个产品补丁）见
 [`repro/uefi/README.md`](../repro/uefi/README.md)。已生成产品包时的构建命令：
 
 ```bash
@@ -1072,7 +1087,7 @@ tools/edl.sh reset
 winload；真正卡点（EBS 后 SVAM/页表上下文切换）已在 2026-12-15 下午
 acpi173–175 解决。历史细节见下方按时间排序章节与 `repro/uefi/stages/`。
 
-## 当前下一步（2026-12-17）
+## 下一步（2026-12-17 记录，历史）
 
 当前已通：WinPE、Windows 安装与桌面、触摸 HID、音量按键、USB 设备模式
 PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真实电池
@@ -1103,9 +1118,9 @@ Windows 原生 UCSI/PD 栈，`mojito_pwr` 接通 Windows 电源模式。下一�
 
 - `repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe/`：EBS/SVAM 诊断驱动
   源码（`EbsMarkerDxe.c/.inf`）：阶段色块、`EBS/RET/ARM/TST/GIC/H/E`
-  文本、内存图 dump 与定时器中断采样。
-- `repro/uefi/mojitoProductPkg/AcpiTables/`：当前 **acpi216+（acpi217 沿用）**
-  ACPI 表（`Dsdt.asl` 含 `UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0`/`BAT0` +
+  文本、内存图 dump 与定时器中断采样；acpi220 起用 `WL_LAYOUT` 双布局表同时支持旧 winload 26100.6584 与官方 26300 的 winload 26100.9444 / ntoskrnl 26300。
+- `repro/uefi/mojitoProductPkg/AcpiTables/`：当前 **acpi219 沿用（acpi220 未改）**
+  ACPI 表（`Dsdt.asl` 含 `UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0`/`BAT0` + `UCSI`/`CON0`、
   `UUPC`/`URS0`/`USB0`/`UFN0`，`GPU0` 由动态 SSDT 提供；`Fadt`/`Gtdt`/`Madt`/
   `Pptt`/`PianoAcpi.h`/`AcpiTables.inf`）。
 - `repro/uefi/mojitoProductPkg/Applications/AcpiProbe/`：ACPI 表探测应用。
@@ -1148,20 +1163,21 @@ Windows 原生 UCSI/PD 栈，`mojito_pwr` 接通 Windows 电源模式。下一�
   安装与验证）。
 - `repro/woa/link/`：`MojitoLink` 服务/客户端源码；`repro/woa/touch-winpe/`、
   `repro/woa/touch-hid/`、`repro/woa/keys-hid/`、`repro/woa/ufs-winpe/`。
-- `repro/uefi/stages/`：各阶段文档（当前最新
-  `woa-acpi219-ucsi.md`；历史 acpi175/177/178/179/180/181/182/183/
-  187-190/191-201/202/208/216/217/218 保留）。
+- `repro/uefi/stages/`：各阶段文档索引见
+  [`README.md`](../repro/uefi/stages/README.md)（当前最新 `woa-acpi220-winload-26300.md`；
+  acpi175/177/178/179/180/181/182/183/187-190/191-201/202/208/216/217/218/219 保留）。
 - `tools/mojito_boot_combined.py`：合体镜像装配（原厂 BOOT + 选择器 +
   BootShim + FD + APP），母本在 `private/`，不进仓库。
 
-产品侧改动（当前 acpi219，acpi218/217/216/208 为基底；均由
-`mojito_product_prepare.py` 生成后叠加）：
+产品侧改动（当前 acpi220：EbsMarkerDxe 支持双 winload 布局；ACPI/产品补丁
+沿用 acpi219，acpi218/217/216/208 为基底；均由 `mojito_product_prepare.py`
+生成后叠加）：
 
 | 路径 | 改动 |
 |---|---|
 | `mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c` | `UFS_HCI`、`PCIE_0_WRAPPER 0x01C00000/0x100000`、`PCIE_0_ECAM_MEM 0x40000000/0x04000000`、`MDSS 0xAE00000/0xA0000`（acpi217）；`LLCC_LPI 0xFF800000/0x800000`；完整 DRAM 行 |
 | `mojitoProductPkg/Library/ConfigurationMapLib/ConfigurationMapLib.c` | `EnableACPIFallback=1`、`SmcInvokeConfig=0x20040100` |
-| `mojitoProductPkg/AcpiTables/` | 当前 acpi219（acpi216 DSDT 基底 + acpi219 `UCSI`/`CON0`）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、`UCSI`=`MJTUC001`+`CON0`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
+| `mojitoProductPkg/AcpiTables/` | 当前 acpi220 沿用 acpi219（acpi216 DSDT 基底 + acpi219 `UCSI`/`CON0`）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、`UCSI`=`MJTUC001`+`CON0`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
 | `mojitoProductPkg/Applications/AcpiProbe/` | ACPI 探测应用（DSC/FDF 引用） |
 | `mojitoProductPkg/Applications/ProductCore/` | `MojitoPcie*`、`MojitoGpu*`、`MojitoAdsp*`、`MojitoDisplayTiming*` + `ProductCore.inf`（`gEfiAcpiTableProtocolGuid`/`gQcomScmProtocolGuid`）+ `PianoProductCore.c`/`PianoUsbController.c` 调用（acpi218：GPU/ADSP 移至 PrepareBoot 的 Windows 路径）；`NativeProbe.c`/`PianoNativeImages.h` 原生模块结果追踪；`woa-ufs-smmu-identity`、`woa-touch-ebs-release`、`woa-usb-ufn-handoff`、`woa-gpu-zap`、`woa-adsp-battery`、`woa-display-144`、`woa-win-firmware-prepareboot`、`product-bringup` |
 | `mojitoProductPkg/mojitoProduct.dsc` + `.fdf` | `PianoProductExitLibNull`、`AcpiTables/AcpiProbe/EbsMarkerDxe` 与 `AcpiTableDxe`/`AcpiPlatformDxe`/`ACPITABLE` |

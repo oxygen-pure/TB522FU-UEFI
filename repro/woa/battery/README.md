@@ -1,6 +1,8 @@
 # Windows 电池（ADSP pmic_glink + `mojito_batt.sys`）
 
-**状态：2026-12-22 实机验证（acpi219 + `mojito_ucsi` 0.1.3.0；电池/UCSI 路径为 0.4.0.0 基线的延续）。**
+**状态：2026-12-22 实机验证（acpi219 + `mojito_ucsi` 0.1.3.0；电池/UCSI 路径为 0.4.0.0 基线的延续）。
+2026-12-22 官方 26300 cleanroom（acpi220）已安装 0.7.2.0：`ACPI\MJTB0001\0`
+OK、`Win32_Battery` 75% 充电中、`BatteryStatus.Charging=True`。**
 当前源码/安装包为 **0.7.2.0**：在 0.7.1.0（0.4.0.0 电池 miniport + UCSI bridge
 + AudioReach GPR 音频桥）之上只增加**音频桥开机重放修复**：启动时不再
 重放注册表里残留的 `GprTxData`/`PcmLoadSeq` 调试值（0.7.1.0 曾因残留

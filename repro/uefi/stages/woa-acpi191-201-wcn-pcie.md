@@ -1,5 +1,7 @@
 # WOA acpi191–acpi201：PCIe0 / WCN7861 Wi-Fi + Bluetooth 打通
 
+> 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
+
 **状态：2026-12-17 凌晨实机验证。** acpi201 固件下，Windows 11 Pro 26200
 ARM64 同时具备可用 Wi‑Fi 与蓝牙：
 

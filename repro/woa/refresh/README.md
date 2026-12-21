@@ -1,6 +1,7 @@
 # Windows 硬件刷新率切换（mojito_refresh + Mojito Refresh UI）
 
-**状态：2026-12-21 实机验证（可用，但仅为独立工具方案）。**
+**状态：Windows 26200 上 2026-12-21 实机验证（可用，但仅为独立工具方案）；
+Windows 26300 cleanroom 上因 DWM 栈溢出禁用，屏幕刷新率切换待完善。**
 在 acpi217 固件、`qcom_gpu` 144v14 五模式补丁（见
 [`../gpu/README.md`](../gpu/README.md)）与 `mojito_refresh.sys` 下，
 `Mojito Refresh.exe` 的 144/120/90/60/30 Hz 五个按钮可切换本机 MDSS

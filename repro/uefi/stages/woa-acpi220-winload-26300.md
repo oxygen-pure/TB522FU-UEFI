@@ -1,5 +1,7 @@
 # acpi220：EbsMarkerDxe 双 winload/ntoskrnl 布局支持（官方 26300 WinPE）
 
+> 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
+
 **状态：2026-12-22 实机验证。** 官方 Windows 11 ARM64 26300 ISO 的
 WinPE 在 acpi219 下卡在静态徽标（无转圈），纯官方未修改 WinPE 也复现；
 根因是 `EbsMarkerDxe` 所有 winload/ntoskrnl 补丁地址都硬编码为旧版

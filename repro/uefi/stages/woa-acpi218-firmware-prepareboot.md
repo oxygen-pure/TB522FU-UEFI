@@ -1,5 +1,7 @@
 # WOA acpi218：GPU/ADSP 初始化改为 Windows PrepareBoot，修复 Fedora 启动
 
+> 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
+
 **状态：2026-12-21 实机验证。** 在 acpi217 基础上把 UEFI 的 GPU ZAP
 认证与 ADSP PAS/PIL 加载从 ProductCore 早期无条件执行，移到
 `PrepareBoot` 的 Windows 路径，修复 Fedora 启动回归。

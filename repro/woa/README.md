@@ -1,0 +1,45 @@
+# Windows on ARM（WOA）复现索引
+
+Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT 固件。
+**当前标准流程是官方 26300 ISO cleanroom**：见
+[cleanroom-26300/README.md](cleanroom-26300/README.md)（2026-12-22 完成：
+Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有目标 PnP
+设备 OK）。
+
+## 当前状态与重要说明
+
+详见 [docs/status.md](../../docs/status.md#windows-11-arm64woa-线)。
+
+- 当前固件 **acpi220**（EbdMarkerDxe 双 winload 布局）；cleanroom 26300
+  已部署 `qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
+  `mojito_batt` 0.7.2.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
+  `mojito_cam` 1.0.0.3、`mojito_bl`、`mojito_pwr`、`mojito_refresh`
+  （禁用）并验证设备/服务状态。
+- 2026-12-21 前各驱动 README 中的“Windows 11 Pro 26200”实机验证记录仍是
+  其功能和哈希的原始验证环境；2026-12-22 cleanroom 26300 只重新验证了
+  驱动安装/设备状态/显示 144Hz/DWM/电池/蓝牙等状态项，**音频出声、相机
+  应用预览、Wi‑Fi 联网、PD 插拔等未在 cleanroom 重新实测**（以各 README
+  为准，不重复宣称）。
+- **屏幕刷新率切换待完善**：`mojito_refresh` 在 Windows 26300 上导致
+  登录时 `dwm.exe` 栈溢出（`0xc00000fd`），cleanroom 已禁用它；原生
+  Windows 设置切换仍黑屏回滚；当前固定 3840×2560@144Hz。
+
+## 目录
+
+| 目录 | 内容 |
+| --- | --- |
+| [cleanroom-26300/](cleanroom-26300/README.md) | 官方 Windows 11 ARM64 26300 ISO cleanroom 全流程与脚本（helper、WIM/BCD、GPT/install、ESP、EDL、驱动部署） |
+| [ufs-winpe/](ufs-winpe/README.md) | UFS Storport 驱动 `mojito_ufs`、旧 WinPE 离线安装与维护型 helper 源码/历史流程（旧 ufs22–ufs28 方法已由 cleanroom 取代，仍为驱动源码归档） |
+| [touch-hid/](touch-hid/README.md) | 已安装 Windows 的 NT36536 KMDF/VHF HID 驱动 `mojito_touch`（1.2.0.0） |
+| [touch-winpe/](touch-winpe/README.md) | 历史 WinPE Setup 触屏 WDM + `SendInput` relay |
+| [keys-hid/](keys-hid/README.md) | 实体音量/电源键 KMDF+VHF 驱动 `mojito_keys` |
+| [link/](link/README.md) | USB 设备模式 PC 直连 `MojitoLink`（SYSTEM shell + 文件读写） |
+| [wcn/](wcn/README.md) | WCN7861 Wi‑Fi（`qcom_smmu`/`qcom_wlan` 安装与 catalog）与蓝牙 `nxbt` |
+| [gpu/](gpu/README.md) | `qcom_gpu` 26.12.4.137、144v8/144v14 补丁脚本与 D3D 验证 |
+| [backlight/](backlight/README.md) | KTZ8869A/B 背光驱动 `mojito_bl` |
+| [refresh/](refresh/README.md) | 刷新率工具 `mojito_refresh` + `Mojito Refresh.exe` 与 26300 已知问题 |
+| [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt`（UCSI bridge + AudioReach GPR 桥） |
+| [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（UcmUcsiCx） |
+| [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |
+| [audio/](audio/README.md) | `mojito_audio` 扬声器 + WCD9390 麦克风（WaveRT）与 ACF/拓扑生成 |
+| [camera-win/](camera-win/README.md) | OV02B10 AVStream 相机驱动 `mojito_cam` |

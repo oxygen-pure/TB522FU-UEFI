@@ -1,6 +1,8 @@
 # WOA acpi187–acpi190：Windows USB 设备模式 PC 直连、离线管理员修复与维护 helper
+> 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
+
 > **历史阶段说明（2026-12-17 审计）**：本文件是当时阶段的记录与作者机指纹；
-> 仓库当前 `repro/uefi/` 快照与补丁已更新到 **acpi208**。复现当前固件请用
+> 仓库当前 `repro/uefi/` 快照与补丁已更新到 **acpi220**。复现当前固件请用
 > [`../README.md`](../README.md) 的完整顺序；如需逐字节复现本阶段，请从本仓库
 > git 历史取出当时的 `Dsdt.asl`/源码快照与补丁（例如
 > `git log -- repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`）。
@@ -83,7 +85,7 @@ USB 控制器交接钩子从未执行；Windows 的 xHCI 控制器因此报 Code
 
 ### acpi189：DSDT 双角色节点
 
-`repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`（本阶段当时即 acpi190 快照；当前快照已到 acpi201）
+`repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`（本阶段当时即 acpi190 快照；当前快照已到 acpi220）
 在 `\_SB` 增加：
 
 ```asl

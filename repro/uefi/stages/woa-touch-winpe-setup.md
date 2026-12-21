@@ -1,5 +1,7 @@
 # WOA 阶段存档：WinPE Setup 触屏（2026-12-15）
 
+> 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
+
 状态：**WinPE Setup 语言界面触屏可点击**（驱动 + 固件重下载 + IOCTL +
 用户态 SendInput relay）。与 acpi175 的 WinPE Setup 里程碑衔接：
 acpi175 把 WinPE 启动到语言选择界面，本阶段让该界面可以触控操作。

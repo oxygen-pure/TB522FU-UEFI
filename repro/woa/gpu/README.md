@@ -1,6 +1,10 @@
 # Windows Adreno 830 GPU（acpi208/acpi217 + qcom_gpu.sys）
 
-**状态：2026-12-21 更新（实机验证）。** acpi217 固件 + 下方 144v8
+**状态：2026-12-21 更新（Windows 11 Pro 26200 实机验证）；2026-12-22
+官方 26300 cleanroom（acpi220）安装 144v14 后 `ACPI\HMRG0830\0` OK、
+`qcom_gpu` Running、3840×2560@144、DWM 正常；**在 26300 上 `mojito_refresh`
+触发 DWM 栈溢出被禁用，屏幕刷新率切换待完善**（当前固定 144Hz）。**
+acpi217 固件 + 下方 144v8
 `qcom_gpu.sys` 补丁可把 Windows 固定到 **3840×2560@144**
 （`Win32_VideoController` Current/Min/MaxRefreshRate=144，用户会话
 `EnumDisplaySettings` 唯一模式 `3840x2560@144`，硬件 DSI/PLL/INTF

@@ -1,6 +1,8 @@
 # Windows 电源模式 CPU SCMI 驱动（`mojito_pwr.sys`）
 
-**状态：2026-12-21 实机验证（acpi219 + `mojito_pwr`）。** 本目录提供
+**状态：2026-12-21 实机验证（acpi219 + `mojito_pwr`）；2026-12-22 官方
+26300 cleanroom（acpi220）上 `mojito_pwr` Running/Automatic，`PowerMode=1`、
+`Sets` 增长、`SetErrors=0`、`LastStatus=0`。** 本目录提供
 `mojito_pwr.sys`：把 Windows 11 的“电源模式”选择（最佳能效 / 平衡 / 最佳
 性能）映射为 CPUCP SCMI performance protocol（0x13）的 CPU 频率上下限与
 自适应 DVFS，解决本机 `Kernel-Processor-Power` 没有 ACPI `_CPC`/PEP

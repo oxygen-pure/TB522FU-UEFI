@@ -1,11 +1,15 @@
 # TB522FU（mojito）标准复现流程 — 起点：缩分区之后（合体 BOOT + Fedora）
 
-_2026-12-21 更新。**默认起点**：GPT 已缩分（userdata 318G /
+_2026-12-22 更新。**默认起点**：GPT 已缩分（userdata 318G /
 sunuefi_root 48G〔2026-12-16 为 WOA 从 128G 缩至 48G〕/ sunuefi_esp 1G，
-并在 80 GiB 空区新增 `#19 win_install` 3G / `#20 MSR` 16M /
-`#21 Windows` 76.98G；旧 128G 起点为历史），设备能进 UEFI，手上有一份可运行的
-Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedora root 开始；
-从 9008 救砖包 + f2fs 缩分区的完整路径见附录 A。_
+19 `win_install` 9G / 20 MSR 16M / 21 `Windows` 约 71G〔2026-12-22 cleanroom
+重排；2026-12-16 的 3G/76.98G 为历史〕；旧 128G 起点为历史），设备能进
+UEFI，手上有一份可运行的 Fedora root 作为“构建宿主”。本流程从刷合体 BOOT
+与重建 Fedora root 开始；从 9008 救砖包 + f2fs 缩分区的完整路径见附录 A。
+**Windows 11（WOA）线的安装、驱动与状态见
+[`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md) 与
+[`../docs/status.md`](../docs/status.md)（当前固件 acpi220，官方 26300 ISO
+cleanroom；屏幕刷新率切换待完善）。**_
 
 细节原理见 `REPRODUCE.md`、`fedora/README.md`、`sensors/README.md`、
 `camera/README.md`。
@@ -14,51 +18,18 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
 
 - GPT（主 LUN，4K 扇区）：`#16 userdata` 318G、`#17 sunuefi_root` 48G
   （2026-12-16 WOA 后；原 128G）、`#18 sunuefi_esp` 1G、`#19 win_install`
-  3G、`#20 MSR` 16M、`#21 Windows` 76.98G（WOA Windows 分区）；
-  `sgdisk --verify` 无问题。详见 `docs/WOA-进展.md` 与
-  `repro/uefi/stages/woa-windows-offline-install.md`。
+  9G、`#20 MSR` 16M、`#21 Windows` 约 71G（2026-12-22 cleanroom 重排；
+  旧 3G/76.98G 为 2026-12-16 布局）；`sgdisk --verify` 无问题。详见
+  `../docs/status.md` 与 `../docs/WOA-进展.md`。
   **⚠️ Android 共存必需**：19/21 号 Windows 分区与 LUN4 `modem_a` 同为
   Microsoft Basic Data，会让原厂 UEFI 的 SPSSDxe 找不到唯一分区、Android
-  启动在 `qcom_spss auth_and_reset` panic。必须用
-  `tools/mojito_gpt_hide_windows.py` 给 19/21 号分区设置 GPT 属性 BIT1，
-  并在产品固件中应用 `repro/uefi/patches/woa-partitiond-bit1-expose.patch`
-  （acpi181），详见 `repro/uefi/stages/woa-android-spss-gpt-bit1.md`；
-  触屏/桌面阶段为 acpi182 + ufs28（`repro/uefi/stages/woa-acpi182-touch-hid.md`），
-  按键/维护 helper 阶段为 acpi183 + `maint keys`
-  （`repro/uefi/stages/woa-acpi183-keys-hid.md`），USB 设备模式 PC 直连与离线
-  管理员修复为 acpi187–acpi190（`repro/uefi/stages/woa-acpi187-190-usb-link.md`、
-  `repro/woa/link/README.md`），WCN7861 Wi‑Fi/蓝牙为 acpi201
-  （`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`、`repro/woa/wcn/README.md`），
-  ADSP PAS/PIL + Windows 真实电池为 acpi216
-  （`repro/uefi/stages/woa-acpi216-adsp-battery.md`、`repro/woa/battery/README.md`），
-  **当前固件为 acpi219（在 acpi218 PrepareBoot 路径分流 + acpi217 UEFI
-  144Hz 基础上，DSDT 增加 `\_SB.UCSI`/`CON0`；Windows `mojito_ucsi` 0.1.3.0
-  （D0Entry 预热 `PPM_RESET`，规避 ADSP 约 1.2 s reset > UcmUcsiCx 约 500 ms
-  超时）+ `mojito_batt` 0.7.2.0（0.4.0.0 起包含 UCSI bridge，0.7.2.0 修复开机 GPR 重放）接入 `UcmUcsiCx`，原生 UCSI/PD 栈接管
-  USB-C；`mojito_pwr` SCMI CPU 驱动接通 Windows 电源模式，并自动补齐
-  overlay EPP 设置使原生设置页出现 Power Mode 卡片（可实点切换、重启保持）；
-  `qcom_gpu.sys` 144v8/144v14 补丁使 Windows 固定 3840×2560@144；2026-12-21
-  可用 `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具切换
-  30/60/90/120/144 硬件时序，Windows 保持 144；原生 Windows 设置切换
-  仍黑屏回滚、未修复；同日修复 NT36536 触摸空闲 WDT 卡顿，
-  `mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 + 110 字节报告）；
-  2026-12-21 晚 `mojito_batt` 0.7.1.0（AudioReach GPR 桥，现 0.7.2.0 修复开机重放）+
-  `mojito_audio` 1.0.2.0（WaveRT 端点）打通 Windows 扬声器播放与音量调节；
-  2026-12-21 深夜 `mojito_audio` 1.1.0.5 新增 WCD9390 SoundWire 麦克风采集
-  端点（WASAPI/AAC 录音与扬声器并行实测）；2026-12-22 `mojito_audio` 1.1.0.6
-  修复音量/静音软件缩放、`mojito_batt` 0.7.2.0 修复开机重放旧 `GprTxData`
-  导致图 0x4010 duplicate/无声（`repro/woa/audio/README.md`）；
-  `mojito_cam` 1.0.0.3 打通 Windows 相机预览/拍照（`repro/woa/camera-win/README.md`，
-  视频录制仍受 MF 视频编码/D3D 类型管线限制）**
-  （`repro/uefi/stages/woa-acpi219-ucsi.md`、`repro/woa/usbc/README.md`、
-  `repro/woa/power/README.md`、
-  `repro/uefi/stages/woa-acpi218-firmware-prepareboot.md`、
-  `repro/uefi/stages/woa-acpi217-display-144.md`、
-  `repro/woa/gpu/README.md`、`repro/woa/gpu/patch_qcom_gpu_144.py`、
-  `repro/woa/gpu/patch_qcom_gpu_multimode.py`、`repro/woa/refresh/README.md`、
-  `repro/woa/touch-hid/README.md`；
-  早期 GPU/背光见 `repro/uefi/stages/woa-acpi208-gpu-zap.md`、
-  `repro/uefi/stages/woa-acpi202-gpu-display.md`、`repro/woa/backlight/README.md`）。
+  启动在 `qcom_spss auth_and_reset` panic。必须给 19/21 号分区设置 GPT 属性
+  BIT1，并在产品固件中应用
+  `repro/uefi/patches/woa-partitiond-bit1-expose.patch`（acpi181），详见
+  `repro/uefi/stages/woa-android-spss-gpt-bit1.md`。WOA 当前固件为 **acpi220**
+  （EbsMarkerDxe 双 winload 布局；ACPI/产品补丁沿用 acpi219），Windows 11 Pro
+  26300 官方 ISO cleanroom 见 `repro/woa/cleanroom-26300/README.md`；
+  历史阶段索引见 `repro/uefi/stages/README.md`。
 - boot_a 在 UFS boot LUN（EDL LUN4 / Linux `/dev/sde12`）；已有 stock
   `boot_a` 备份（基线 `5cc96eae…`）；9008 EDL 救砖通道可用。
 - bootloader 已解锁；私有数据（WiFi 密码、蓝牙地址、序列号）不进仓。

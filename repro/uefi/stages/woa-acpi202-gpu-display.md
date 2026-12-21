@@ -1,5 +1,7 @@
 # WOA acpi202：Adreno 830 GPU 与 KTZ8869 背光/显示打通
 
+> 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
+
 > **历史阶段说明（2026-12-17 ZAP 收口审计）**：本文件记录 acpi202（DSDT 静态
 > `GPU0`，无 UEFI ZAP 预加载）的作者机里程碑与指纹；仓库当前 `repro/uefi/`
 > 快照、补丁与指纹已更新到 **acpi208（UEFI PAS/PIL ZAP + 动态 GPU0 SSDT）**，
@@ -148,7 +150,7 @@ Device (GPU0)
   `private/analysis/before_acpi202_boot_a.img` = acpi201 target1
   `26a2205240bdaf794a003b8e4112b6ca9c9f16c9cd99651710745520d1ea05d2`；
   EDL 写后回读哈希与 target1 一致。
-- 设备当前 `boot_a` = acpi202 target1（请求页 target=1，默认
+- 当时设备 `boot_a` = acpi202 target1（请求页 target=1，默认
   UEFI/Windows）。
 
 ## 5. 复现步骤（固件）

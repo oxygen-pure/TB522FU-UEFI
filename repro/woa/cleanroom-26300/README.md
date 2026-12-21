@@ -1,6 +1,7 @@
 # 官方 Windows 11 ARM64 26300 ISO cleanroom（TB522FU / mojito）
 
-**状态：2026-12-22 实测完成。** 只使用官方 consumer ISO
+**状态：2026-12-22 实测完成（之后项目状态见
+[`docs/status.md`](../../../docs/status.md)）。** 只使用官方 consumer ISO
 `Windows11_Client_arm64_zh-cn_26300_9457.iso`（SHA-256
 `cd573df724862300895d0f5d0836e663756d22cc4e964c752efdc05b4fc09e8b`，8,852,006,912 B）
 作为 Windows 镜像/启动文件来源，不依赖 Tiny11/旧 ufs28 WinPE。结果：

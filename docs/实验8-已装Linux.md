@@ -7,8 +7,9 @@ _最后同步：2026-12-12（补充 HDR/传感器/计步与 Fedora root 非破�
 > **后续变更（2026-12-14/15/16）**：root 已改为单分区 `sda17`（旧
 > sda17+sda19 两设备方案被取代）；2026-12-16 为 WOA 将 root 缩至 48 GiB，
 > 在 80 GiB 空区建立 19/20/21 号 GPT 分区并离线安装 Windows 11 Pro 26200
-> 至登录界面（见 `docs/WOA-进展.md` 与
-> `repro/uefi/stages/woa-windows-offline-install.md`）；熄屏→亮屏已修复；
+> 至登录界面（历史；2026-12-22 已用官方 26300 ISO cleanroom 重装为
+> Windows 11 Pro 26300，见 `repro/woa/cleanroom-26300/README.md` 与
+> `docs/status.md`）；熄屏→亮屏已修复；
 > 电源键改为切换屏幕；sleep target 已 mask。本文中的 32G+96G、
 > 128G root、NoAction、"DPMS 不可靠" 等描述只反映当时状态；当前 Fedora
 > root 为 48 GiB。_

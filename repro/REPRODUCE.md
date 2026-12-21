@@ -1,15 +1,20 @@
 # TB522FU（mojito）完整复现指南
 
-_最后同步：2026-12-21。这是本项目的构建/刷写/验证总清单；**从缩分区之后
-（合体 BOOT + Fedora）的线性标准流程见 [`RUNBOOK.md`](RUNBOOK.md)**（9008/缩分区
-路径见其附录 A）。注意 root 方案：**当前标准是单分区 `sda17`（2026-12-16
-为 WOA 从 128 GiB 缩至 48 GiB；80 GiB 空区已建 19 `win_install` /
-20 MSR / 21 `Windows` 并离线安装 Windows 11，见
-[`uefi/stages/woa-windows-offline-install.md`](uefi/stages/woa-windows-offline-install.md)）**；
-下文 §6/§8 仍保留旧的“32G + 96G 两设备”（`sda17`+`sda19`）变体，涉及
-`device=/dev/sda19` 的段落只适用于后者；旧的 128 GiB root 说明为历史容量。
-硬件细节见 [`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与
-[`../README.md`](../README.md)。_
+_最后同步：2026-12-22。这是本项目 Fedora/Linux 线的构建/刷写/验证总清单；
+**从缩分区之后（合体 BOOT + Fedora）的线性标准流程见
+[`RUNBOOK.md`](RUNBOOK.md)**（9008/缩分区路径见其附录 A）。**Windows 11
+ARM64（WOA）的当前标准流程已改为官方 26300 ISO cleanroom，见
+[`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)；
+当前状态见 [`../docs/status.md`](../docs/status.md)。**_
+
+> **当前布局（2026-12-22 cleanroom）**：`sunuefi_root` 48 GiB btrfs；
+> 19 `win_install` 9 GiB NTFS、20 MSR 16 MiB、21 `Windows` 约 71 GiB NTFS
+> （19/21 置 GPT BIT1）；18 `sunuefi_esp` 1 GiB。下文 §6/§8 仍保留旧的
+> “32G + 96G 两设备”（`sda17`+`sda19`）变体，涉及 `device=/dev/sda19` 的
+> 段落只适用于后者；旧 128 GiB root 与 2026-12-16 的 3 GiB `win_install`
+> 说明为历史容量。硬件细节见
+> [`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与
+> [`../README.md`](../README.md)。_
 
 ## 0. 状态：已实机验证，clean-room 部分通过
 
@@ -24,35 +29,19 @@ _最后同步：2026-12-21。这是本项目的构建/刷写/验证总清单；*
 本机（作者设备）已经验证：Android + UEFI 双启动、Fedora 45
 root（btrfs，当前单分区 `sda17`；2026-12-16 为 WOA 缩至 48 GiB，原
 128G 容量与旧 sda17+sda19 两设备方案为历史，见 §6）、
-Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；Windows 11 Pro 26200
-已离线安装到 UFS 21 号分区，经 acpi219 + 维护 helper 启动到桌面，触摸 HID、
-音量按键、管理员账号、USB 设备模式 PC 直连（`MojitoLink`：SYSTEM shell +
-分块文件读写）、Wi‑Fi（`qcom_smmu`/`qcom_wlan`，主适配器 Connected）、
-蓝牙（`nxbt`，HCI transport + Bluetooth Radio/协议栈）、Adreno 830 GPU
-（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8 补丁，
-`qcom_gpu` 26.12.4.137，WDDM 3.1，D3D11 硬件 FL 11_0，固定
-3840×2560@144，硬件/Win32/会话枚举均 144；2026-12-21 起可用
-144v14 五模式补丁 + `mojito_refresh.sys` + `Mojito Refresh.exe`
-独立工具切换 30/60/90/120/144 硬件时序，Windows 保持 144；**Windows
-原生设置切换仍黑屏回滚，未修复**；2026-12-21 修复 NT36536 触摸空闲
-WDT 卡顿：`mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 +
-TB522FU 110 字节报告，实机与重启后空闲/触摸验证；acpi218 将 GPU ZAP/ADSP
-PAS 初始化移到 `PrepareBoot` 的 Windows 路径，修复 Fedora 启动回归；
-acpi219 增加 ACPI UCSI 设备，`mojito_ucsi` 0.1.3.0（D0Entry 预热
-`PPM_RESET`，修复启动超时）+ `mojito_batt` 0.7.2.0（0.4.0.0 起包含 UCSI bridge，0.7.2.0 修复开机 GPR 重放）让 Windows 原生
-UcmUcsiCx 栈接管 USB-C/PD/PDO/热插拔；`mojito_pwr` SCMI CPU 驱动接通
-Windows 电源模式（最佳能效/平衡/最佳性能三档实测；驱动启动补齐 overlay
-EPP 设置，原生设置页 Power Mode 可见并可实点切换，重启保持）、
-亮度（`mojito_bl` KTZ8869A/B，
-通过 Windows WMI 亮度接口调节以保持滑块同步）与真实电池/充电状态
-（acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）、Windows 扬声器 +
-WCD9390 麦克风音频（`mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0，AudioReach
-+ TDM + 6× AW88461 播放与 SWR2/TX macro 采集；1.1.0.6 修复静音/音量软件
-缩放，0.7.2.0 修复开机重放旧 GprTxData 导致图 0x4010 duplicate/无声；
-WASAPI/AAC 录音与并行播放实测，见 `woa/audio/README.md`）以及 Windows 相机预览/拍照（`mojito_cam`
-1.0.0.3，Camera 应用可用，视频录制仍受 MF 视频编码/D3D 类型管线限制，见
-`woa/camera-win/README.md`）可用（USB host、蓝牙键鼠配对与高速波特率、
-HDR/游戏基准等仍待做）。
+Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版 26300**
+于 2026-12-22 用**官方 Windows 11 ARM64 26300.9457 ISO** 完成 cleanroom
+安装到 UFS 21 号分区（acpi220 合体 BOOT，官方启动文件 + 官方 `boot.wim`
+注入 UFS/触摸/安装助手），OOBE 完成、触控正常、MojitoLink 正常；驱动栈
+（`qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
+`mojito_batt` 0.7.2.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
+`mojito_cam` 1.0.0.3、`mojito_bl`、`mojito_pwr`）重装后所有目标 PnP 设备
+OK，显示 3840×2560@144、电池充电、蓝牙 transport、音频端点加载（cleanroom
+未复测出声）。**屏幕刷新率切换视为待完善**：`mojito_refresh` 在 Windows
+26300 上导致登录时 `dwm.exe` 栈溢出（`0xc00000fd`），cleanroom 默认禁用；
+Windows 原生设置切换仍黑屏回滚；当前固定 144Hz。详见
+[`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)、
+[`../docs/status.md`](../docs/status.md) 与 [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
 2026-12-07 的 clean-room 进展：
 
 - 内核/initramfs/UKI/ESP：在干净树从 pin 重建成功；大小一致，
@@ -127,8 +116,10 @@ HDR/游戏基准等仍待做）。
 - 联想拯救者 Y900 13（TB522FU，`mojito`，SM8750P），bootloader 已解锁。
 - 系统为 ZUX OS 2.5.10.093（A17 BETA）；分区布局与本文一致：
   `sda16` userdata、`sda17` sunuefi_root（当前 48 GiB，原 128G）、
-  `sda18` sunuefi_esp、`sda19` win_install（3 GiB，2026-12-16）、
-  `sda20` MSR（16 MiB）、`sda21` Windows（76.98 GiB，2026-12-16）。
+  `sda18` sunuefi_esp（1 GiB）、`sda19` win_install（9 GiB，2026-12-22
+  cleanroom；2026-12-16 的 3 GiB 为历史）、
+  `sda20` MSR（16 MiB）、`sda21` Windows（约 71 GiB，2026-12-22 cleanroom；
+  76.98 GiB 为历史）。
   注：GPT entry 18/19/20/21 对应 Linux 设备 `sda18`/`sda19`/`sda20`/`sda21`；
   旧 32G+96G 方案的 `sunuefi_extra`（`sda19`）已不存在。
 - 能进 9008 EDL（本机 programmer 见 `device/README.md`），并能进
@@ -657,154 +648,27 @@ EDID 取模式。
 
 ## WOA（Windows/WinPE，独立实验线）
 
-与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-21 下午，**acpi219 +
-固定 144Hz + WCN7861 Wi‑Fi/蓝牙 + 真实电池 + 原生 UCSI/PD；Fedora 启动已恢复**）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号
-分区，经同一合体 BOOT 固件（seq=219,target=1）启动到 **Windows 11 桌面**；
-**NT36536 多点触控 HID**（acpi182/ufs28）、**音量加/减键**（acpi183 +
-`mojito_keys`）、**离线管理员修复**（`mojito` ∈ Administrators）、
-**USB 设备模式 PC 直连**（acpi187–acpi190，`MojitoLink` 提供 `1209:8752`
-枚举 / SYSTEM shell / 分块文件读写）、**Wi‑Fi**（acpi192–acpi201：UEFI
-PCIe0 十阶段初始化 + 动态 SSDT `WCN0` 四窗口 + DBI MSI target +
-`qcom_smmu`/`qcom_wlan`，主 `Wi‑Fi` 适配器 `Up/Connected`）、**蓝牙**
-（acpi191 `BTHU`/`HMRB7861` + acpi201 `nxbt`：`Phase=transport`、
-`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`，`Bluetooth Radio` 与
-LE/BTHBRB/RFCOMM/PAN 枚举、`bthserv`/`BTAGService`/`BthAvctpSvc` 运行）
-与**真实电池/充电状态**（acpi216/acpi219：UEFI PAS/PIL ADSP + `BAT0`/`MJTB0001` +
-`mojito_batt` 0.7.1.0 + UCSI bridge）均已实机验证。**2026-12-21 晚新增
-Windows 扬声器音频**：`mojito_batt` 0.7.1.0 提供 `adsp_apps` AudioReach GPR
-桥，`mojito_audio` 1.0.2.0（纯 WDM PortCls WaveRT）经 ADSP 图 0x4001/0x4010
-+ TDM + 6× AW88461 播放 48k/16-bit stereo，音量键/滑块可调，最大音量可接受。
-**2026-12-21 深夜 `mojito_audio` 1.1.0.5 加入 WCD9390 SoundWire 麦克风采集
-端点**（WASAPI 共享捕获、WinRT 纯音频 AAC 录音、440 Hz 扬声器+采集并行均
-实测；初始化偶发静音由活性检查+重试规避）；**2026-12-22 `mojito_audio`
-1.1.0.6 修复音量/静音未实际作用于 PCM（按端点 dB 软件缩放），`mojito_batt`
-0.7.2.0 修复开机重放残留 `GprTxData`（旧 `kGraph40`）导致图 0x4010
-duplicate/重启无声；重启后 `Graph0Status=0`、`Graph40Status=0`，50% 音量
-与 mute 均经 440 Hz+麦克风回采验证**；同日 `mojito_cam` 1.0.0.3 打通
-Camera 预览/拍照，但 Camera 视频录制仍因 MF 视频编码/D3D 类型管线失败（非
-麦克风问题）。电源键默认不上报；USB host 鼠标等正式驱动待做；蓝牙键鼠配对
-与高速波特率、HDR/游戏基准未验证。
-显示/GPU 与亮度由 acpi217 + `qcom_gpu` 144v8 打通：UEFI `MojitoDisplayTiming`
-把 MDSS 切到 3840×2560@144（硬件 144.00Hz），`qcom_gpu` 144v8 补丁
-（26.12.4.137，WDDM 3.1，D3D11 硬件 FL 11_0）使 `Win32_VideoController`
-与活动会话枚举固定 3840×2560@144；2026-12-21 起增加 `qcom_gpu` 144v14
-五模式补丁 + `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具，已实测
-30/60/90/120/144 硬件切换（Windows 保持 144；**原生 Windows 设置切换
-仍黑屏约 15 秒后回滚，未修复**）；同日修复 Windows NT36536 触摸空闲
-WDT 卡顿（`mojito_touch` 1.2.0.0，GPIO162 IRQ 触发读取 + 110 字节报告，
-实机空闲/触摸 + 重启后空闲/触摸验证）；acpi218 把 GPU ZAP/ADSP PAS 初始化
-从早期 ProductCore 移到 `PrepareBoot` 的 Windows 路径，Fedora 恢复进入
-KDE 桌面；acpi219 增加 `\_SB.UCSI`（`MJTUC001`）+ `CON0`，`mojito_ucsi`
-0.1.3.0（D0Entry 预热 `PPM_RESET`，规避 ADSP 约 1.2 s reset > UcmUcsiCx
-约 500 ms 超时导致的 Code 43）+ `mojito_batt`（0.4.0.0 起 UCSI bridge；
-0.7.1.0 增加 AudioReach GPR 音频桥）将 ADSP 的 pmic_glink UCSI 接入 Windows
-原生 `UcmUcsiCx` 栈；重启后 UCM 设备 OK，
-`WarmReset=1`/`SkipReset=1`/`Fails=0`；PC 连接识别 DefaultUsb/Consumer/DFP，
-PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO，热插拔与充电
-正常；`mojito_pwr` SCMI CPU 驱动监听 Windows 电源模式 overlay，实测
-最佳能效/平衡/最佳性能改变 CPU 频率（`SetErrors=0`，`start=auto` 重启
-自动加载）；驱动启动时幂等补齐三个 overlay 的 EPP 设置，原生设置页
-`System → Power & battery → Power Mode` 卡片可见并实点切换
-（Recommended / Better Performance / Best Performance，AC/DC 两行），
-重启保持；
-`mojito_bl`（KTZ8869A/B 双芯）通过
-Windows WMI 亮度接口调节（30%/75% 实测、重启保持）。acpi181 修复了 19/21 号
-Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致的
-**Android 早期 panic**（GPT BIT1 + `PartitionDxe` 放行；Android
-`sys.boot_completed=1`）。
+与 Fedora/Linux 线并行，共用同一份合体 BOOT 固件。**当前标准流程与最新
+状态**见：
 
-- **Windows 音频（扬声器 + 麦克风，2026-12-22，`mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0）**：
-  [`repro/woa/audio/README.md`](woa/audio/README.md)、
-  [`repro/woa/battery/README.md`](woa/battery/README.md)
-  （`mojito_batt` 增加 `\Device\MojitoAdsp` AudioReach GPR 桥；WaveRT 扬声器
-  端点经 ADSP 图 0x4001/0x4010 + PRM/TDM + SMMU + 6× AW88461 播放；WaveRT
-  包边界队列修复电流声；1.1.0.5 新增 WCD9390 SoundWire 麦克风采集端点
-  WaveMicArray1/TopologyMicArray1，采集图 0x4009/0x4003、共享内存映射/
-  读取与初始化活性重试，WASAPI/AAC 录音与并行播放已实测；1.1.0.6 修复
-  音量/静音软件缩放，0.7.2.0 修复开机重放旧 `GprTxData`/图 0x4010 duplicate）
-- **Windows 相机（2026-12-21，`mojito_cam` 1.0.0.3）**：
-  [`repro/woa/camera-win/README.md`](woa/camera-win/README.md)
-  （OV02B10 → NV12 AVStream；Windows Camera 应用预览/拍照可用；YUY2 导致
-  DXGI_ERROR_DEVICE_REMOVED 的根因与修复、驱动内 180° 旋转、`cam2_tables.h`
-  GPL-2.0 归属；麦克风已由 `mojito_audio` 1.1.0.6 打通（含音量/静音软件缩放），视频录制仍失败，
-  受 MF 视频编码/D3D 类型管线限制，非麦克风问题）
-- **Windows 刷新率独立工具（2026-12-21，acpi217 + qcom_gpu 144v14）**：
-  [`repro/woa/refresh/README.md`](woa/refresh/README.md)、
-  [`repro/woa/gpu/patch_qcom_gpu_multimode.py`](woa/gpu/patch_qcom_gpu_multimode.py)
-  （30/60/90/120/144 硬件切换；原生 Windows 设置切换仍黑屏回滚）
-- **Windows NT36536 触摸空闲卡顿修复（2026-12-21，mojito_touch 1.2.0.0）**：
-  [`repro/woa/touch-hid/README.md`](woa/touch-hid/README.md)、
-  [`repro/woa/touch-hid/src/mojito_touch.c`](woa/touch-hid/src/mojito_touch.c)
-- **Fedora 启动修复（2026-12-21 下午，acpi218）**：
-  [`repro/uefi/stages/woa-acpi218-firmware-prepareboot.md`](uefi/stages/woa-acpi218-firmware-prepareboot.md)、
-  [`repro/uefi/patches/woa-win-firmware-prepareboot.patch`](uefi/patches/woa-win-firmware-prepareboot.patch)
-  （GPU ZAP/ADSP 初始化移到 Windows `PrepareBoot`；Fedora 恢复 KDE 桌面）
-- **Windows 电源模式（2026-12-21，`mojito_pwr` SCMI CPU 驱动）**：
-  [`repro/woa/power/README.md`](woa/power/README.md)
-  （最佳能效/平衡/最佳性能实测生效；启动补齐 overlay EPP 设置使原生设置页
-  Power Mode 可见并可实点切换，重启保持；`start=auto` 重启自动启动；
-  不改 UEFI/DSDT）
-- **Windows 原生 USB-C/PD（2026-12-21，acpi219 + UcmUcsiCx）**：
-  [`repro/woa/usbc/README.md`](woa/usbc/README.md)、
-  [`repro/uefi/stages/woa-acpi219-ucsi.md`](uefi/stages/woa-acpi219-ucsi.md)
-  （`mojito_ucsi` 0.1.3.0 + `mojito_batt` 0.7.2.0（0.4.0.0 起 UCSI bridge）；PD 模式/PDO/热插拔验证；
-  0.1.3.0 D0Entry 预热 `PPM_RESET` 修复启动超时）
-- **UEFI 144Hz + Windows 固定 144Hz（2026-12-17 下午，acpi217）**：
-  [`repro/uefi/stages/woa-acpi217-display-144.md`](uefi/stages/woa-acpi217-display-144.md)、
-  [`repro/woa/gpu/README.md`](woa/gpu/README.md)、
-  [`repro/woa/gpu/patch_qcom_gpu_144.py`](woa/gpu/patch_qcom_gpu_144.py)
-- **Windows 真实电池 + UEFI ADSP PAS/PIL（2026-12-17 下午，acpi216）**：
-  [`repro/uefi/stages/woa-acpi216-adsp-battery.md`](uefi/stages/woa-acpi216-adsp-battery.md)、
-  [`repro/woa/battery/README.md`](woa/battery/README.md)
-- **Windows Adreno 830 GPU + 显示/背光（2026-12-17 上午，acpi208）**：
-  [`repro/uefi/stages/woa-acpi208-gpu-zap.md`](uefi/stages/woa-acpi208-gpu-zap.md)、
-  [`repro/uefi/stages/woa-acpi202-gpu-display.md`](uefi/stages/woa-acpi202-gpu-display.md)、
-  [`repro/woa/gpu/README.md`](woa/gpu/README.md)、
-  [`repro/woa/backlight/README.md`](woa/backlight/README.md)
-- **Windows WCN7861 Wi‑Fi + 蓝牙（2026-12-17 凌晨，acpi191–acpi201）**：
-  [`repro/uefi/stages/woa-acpi191-201-wcn-pcie.md`](uefi/stages/woa-acpi191-201-wcn-pcie.md)、
-  [`repro/woa/wcn/README.md`](woa/wcn/README.md)
-  （PCIe0 十阶段、动态 `WCN0`/四窗口、DBI MSI target、SMMU 所有权、
-  acpi191–201 迭代指纹、qcom_wlan catalog 重签、nxbt 构建/注册表/固件映射）
-- **Windows USB 设备模式 PC 直连 + 离线管理员修复（2026-12-16 深夜，acpi187–acpi190）**：
-  [`repro/uefi/stages/woa-acpi187-190-usb-link.md`](uefi/stages/woa-acpi187-190-usb-link.md)、
-  [`repro/woa/link/README.md`](woa/link/README.md)
-  （SimpleInit `PrepareBoot` 钩子、URS0/UFN0 DSDT、DWC3 保留交接、
-  `MojitoLink` 协议/构建/客户端、SAM 管理员离线修复、helper 扩展与指纹）
-- **Windows 实体按键 + 维护型 helper（2026-12-16 晚，acpi183）**：
-  [`repro/uefi/stages/woa-acpi183-keys-hid.md`](uefi/stages/woa-acpi183-keys-hid.md)、
-  [`repro/woa/keys-hid/README.md`](woa/keys-hid/README.md)
-- **Windows 11 桌面 + 触摸 HID（2026-12-16 晚，acpi182 + ufs28）**：
-  [`repro/uefi/stages/woa-acpi182-touch-hid.md`](uefi/stages/woa-acpi182-touch-hid.md)、
-  [`repro/woa/touch-hid/README.md`](woa/touch-hid/README.md)
-- **Windows 11 Pro 26200 离线安装（2026-12-16，ufs22–ufs27）**：
-  [`repro/uefi/stages/woa-windows-offline-install.md`](uefi/stages/woa-windows-offline-install.md)
-- **Android 共存修复（2026-12-16 晚，acpi181）**：
-  [`repro/uefi/stages/woa-android-spss-gpt-bit1.md`](uefi/stages/woa-android-spss-gpt-bit1.md)
-- **UFS 驱动与离线安装 helper（ufs18–ufs28）**：
-  [`repro/woa/ufs-winpe/README.md`](woa/ufs-winpe/README.md)
-- **WinPE Setup 触屏（2026-12-15）**：
-  [`repro/woa/touch-winpe/README.md`](woa/touch-winpe/README.md) 与
-  [`repro/uefi/stages/woa-touch-winpe-setup.md`](uefi/stages/woa-touch-winpe-setup.md)
-- **acpi175/177/178/179/180**：
-  [`repro/uefi/stages/woa-acpi175-winpe-setup.md`](uefi/stages/woa-acpi175-winpe-setup.md)、
-  [`woa-acpi177-ufs-acpi.md`](uefi/stages/woa-acpi177-ufs-acpi.md)、
-  [`woa-acpi178-smmu-identity.md`](uefi/stages/woa-acpi178-smmu-identity.md)、
-  [`woa-acpi179-touch-gpi-handoff.md`](uefi/stages/woa-acpi179-touch-gpi-handoff.md)、
-  [`woa-acpi180-touch-ebs-release.md`](uefi/stages/woa-acpi180-touch-ebs-release.md)
-- 早期 acpi160 蓝屏 0x1E 阶段：
-  [`repro/uefi/stages/woa-acpi160-bsod.md`](uefi/stages/woa-acpi160-bsod.md)
-- 驱动/ACPI 源码：`repro/uefi/mojitoProductPkg/`（`AcpiTables/` 当前 acpi216+、
-  `Applications/AcpiProbe/`、`Applications/ProductCore/MojitoPcie*`、
-  `MojitoGpu*`、`MojitoAdspInit*`、`MojitoDisplayTiming*`、
-  `Drivers/EbsMarkerDxe/`）；WOA 补丁：`repro/uefi/patches/woa-*.patch`
-  （含 acpi217 `woa-display-144.patch`、acpi218
-  `woa-win-firmware-prepareboot.patch`）、`mu-secureboot-multi-fs.patch`；
-  Windows USB-C/UCSI 驱动 `repro/woa/usbc/`（`mojito_ucsi` 0.1.3.0）；
-  Windows 电源模式驱动 `repro/woa/power/`（`mojito_pwr`）；
-  Windows `qcom_gpu` 144v8/144v14 补丁脚本
-  `repro/woa/gpu/patch_qcom_gpu_144.py`、
-  `repro/woa/gpu/patch_qcom_gpu_multimode.py`、刷新率驱动与 UI
-  `repro/woa/refresh/`；完整干净构建顺序与审计结论见
-  [`repro/uefi/README.md`](uefi/README.md)
-- 过程与调试结论：`docs/WOA-进展.md`
+- 标准化安装（只使用官方 Windows 11 ARM64 26300.9457 ISO）：
+  [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)
+  （helper 构建、官方 `boot.wim`/BCD 处理、GPT/`win_install`、ESP 组装、
+  EDL 刷写、驱动部署与验证；2026-12-22 完成，Windows 11 Pro 26300，
+  OOBE/触控/MojitoLink 正常，所有目标 PnP 设备 OK）。
+- 当前状态与待完善项：[`../docs/status.md`](../docs/status.md)
+  （**屏幕刷新率切换待完善**：`mojito_refresh` 在 26300 触发 DWM 栈溢出，
+  已禁用；原生设置切换仍黑屏回滚；当前固定 144Hz；cleanroom 未复测音频
+  出声、Camera 应用、Wi-Fi 联网与 PD 插拔）。
+- 完整调试时间线与各阶段根因/指纹：[`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
+- 固件快照与补丁：[`uefi/README.md`](uefi/README.md)（当前 acpi220：
+  EbsMarkerDxe 同时支持旧 winload 26100.6584 与官方 26300 的
+  winload 26100.9444 / ntoskrnl 26300 布局，修复官方 WinPE 卡静态徽标）、
+  [`uefi/stages/README.md`](uefi/stages/README.md)。
+- 驱动源码/构建说明索引：[`woa/README.md`](woa/README.md)。关键驱动指纹与
+  历史验证环境：`mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0、
+  `mojito_cam` 1.0.0.3、`mojito_ucsi` 0.1.3.0、`mojito_pwr`、
+  `mojito_bl`、`mojito_touch` 1.2.0.0、`mojito_keys`、`nxbt`、
+  `qcom_gpu` 144v14；早期 26200 实机细节保留在各 README 与
+  [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
+- 阶段存档：[`uefi/stages/`](uefi/stages/)（acpi160–acpi220）。

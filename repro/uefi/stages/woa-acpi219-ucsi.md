@@ -1,5 +1,7 @@
 # WOA acpi219：ACPI UCSI 设备 + Windows 原生 USB-C/PD 接管
 
+> 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
+
 **状态：2026-12-21 实机验证。** 在 acpi218 基础上，DSDT 增加标准 ACPI
 USB-C 连接器节点 `\_SB.UCSI`；Windows 侧安装 `mojito_batt` 0.4.0.0
 （UCSI bridge）和 `mojito_ucsi` 0.1.3.0（`UcmUcsiCx` PPM client，D0Entry

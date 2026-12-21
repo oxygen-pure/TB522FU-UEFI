@@ -237,3 +237,8 @@ UEFI 的 Linux `Image` 内嵌 initramfs（`CONFIG_INITRAMFS_SOURCE`），其中
 | systemd-boot stub（Debian `systemd-boot-efi_262.2-1_arm64.deb`） | LGPL-2.1-or-later | UKI 的 `linuxaa64.efi.stub`（不随仓库分发） |
 | Fedora Cloud 45 aarch64 | Fedora 各自许可 | Fedora root 基础镜像（不随仓库分发） |
 | Noto CJK（SimpleInit 字体） | OFL-1.1 | 产品 UI 字体（不随仓库分发） |
+| wimlib / wimtools、libhivex（hivex） | LGPL-3.0-or-later / LGPL-2.1-or-later | 官方 `boot.wim`/BCD 处理脚本在宿主使用（不随仓库分发） |
+| ntfs-3g（`mkntfs`/`ntfscp`） | GPL-2.0 | 生成 9 GiB `win_install` NTFS 镜像（不随仓库分发） |
+| osslsigncode | GPL-2.0 | 测试签名相机驱动（不随仓库分发） |
+| 7-Zip | LGPL-2.1-or-later | 从 ISO 提取 WIM/启动文件（不随仓库分发） |
+| Windows ADK `devcon.exe` | Microsoft 许可 | 在设备上创建 `ROOT\MojitoAudio`/`Root\MojitoCam` 根设备节点（不随仓库分发） |

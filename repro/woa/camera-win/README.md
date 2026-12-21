@@ -1,6 +1,8 @@
 # Windows 相机（`mojito_cam.sys`，OV02B10 → NV12 AVStream）
 
-**状态：2026-12-21 实机验证（Windows 11 ARM64；`ROOT\CAMERA\0000`）。**
+**状态：2026-12-21 实机验证（Windows 11 ARM64；`ROOT\CAMERA\0000`）。
+2026-12-22 官方 26300 cleanroom 已安装 1.0.0.3：`ROOT\CAMERA\0000` OK、
+`mojito_cam` Running；cleanroom 当次未打开 Camera 应用复测预览/拍照。**
 Windows Camera 应用可以实时预览 OV02B10（1600×1200）并拍照（保存到
 `C:\Users\<user>\Pictures\Camera Roll\WIN_*.jpg`）。预览方向已修正，用户
 确认方向正确。麦克风（WCD9390）已由 `mojito_audio` 1.1.0.6 打通（WASAPI /

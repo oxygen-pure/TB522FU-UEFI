@@ -59,13 +59,14 @@
     initramfs；`ROOT=` 指向你的工作区；fragment 已含 zram/zsmalloc）
 12. `mojito_gpt_shrink.py`（Fedora root 在线缩至 48 GiB 并更新 GPT 主/备分区表；
     写盘后校验 CRC）
-13. `mojito_gpt_add_windows.py`（读取 EDL 回读的 LUN0 GPT 主/备 sectors，
-    校验当前布局、空闲 entry 与 CRC 后，在 80 GiB 空区生成 19 `win_install`
-    / 20 MSR / 21 `Windows` 三个分区的新 GPT；用法见
-    `repro/uefi/stages/woa-windows-offline-install.md`）
-14. `make_mojito_win_install_img.sh`（从 Windows ARM64 ISO 的
-    `sources/install.esd` 生成 3 GiB 4Kn-NTFS `win_install.img`，供 WinPE
-    helper 作为 DISM 安装源；ISO/ESD 不随仓库分发）
+13. `mojito_gpt_add_windows.py`（历史：2026-12-16 从 80 GiB 空区生成初始
+    19/20/21 分区；当前 cleanroom 重排用
+    `repro/woa/cleanroom-26300/src/gpt_resize_win.py`：19 `win_install` 9 GiB、
+    20 MSR、21 `Windows` 约 71 GiB，19/21 置 GPT BIT1）
+14. `make_mojito_win_install_img.sh`（历史：从 Windows ARM64 ISO 的
+    `sources/install.esd` 生成 3 GiB 4Kn-NTFS `win_install.img`；当前官方
+    26300 cleanroom 改用 `repro/woa/cleanroom-26300/src/make_install_img.sh`
+    生成 9 GiB `install.wim` 镜像；ISO/ESD/WIM 不随仓库分发）
 15. `mojito_gpt_hide_windows.py`（给 19 `win_install` / 21 `Windows` 设置
     GPT 属性 BIT1；`--clear` 撤销。原厂 UEFI 的 `SPSSDxe` 要求唯一的
     Microsoft Basic Data 分区（`modem_a`），否则 Android 启动会在

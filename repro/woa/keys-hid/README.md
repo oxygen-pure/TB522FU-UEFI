@@ -1,9 +1,11 @@
 # Windows 实体按键驱动（KMDF + VHF，acpi183）
 
-**状态：2026-12-16 晚实机验证（按键 HID 生效）。** 通过 acpi183 的 ACPI
-设备 `MJT4B59` 绑定本驱动；用户确认 **音量加/减键有响应**。由于已安装
-Windows 尚无音频驱动/音频端点（扬声器驱动缺失，系统静音、无可用输出），
-音量键不会让系统音量滑块变化——这属于音频栈缺失，不是按键驱动问题。
+**状态：2026-12-16 晚实机验证（按键 HID 生效）；2026-12-22 cleanroom 26300
+中设备 OK、`mojito_keys` Running。** 通过 acpi183 的 ACPI
+设备 `MJT4B59` 绑定本驱动；用户确认 **音量加/减键有响应**。acpi183 当时
+尚无音频驱动/端点，音量键不会改变音量滑块；2026-12-21 起
+[`../audio/README.md`](../audio/README.md) 的 `mojito_audio` 已提供扬声器/
+麦克风端点，音量键/滑块可调。
 **电源键默认不上报**（`PowerEnable=0`），避免触发未验证的睡眠/挂起；可在
 `HKLM\SYSTEM\CurrentControlSet\Services\mojito_keys\Status` 下把
 `PowerEnable` 设为 1 再重启启用（建议先配置 Windows 电源按钮行为）。

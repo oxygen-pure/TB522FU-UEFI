@@ -1,7 +1,9 @@
 # Windows 原生 USB-C / PD（UcmUcsiCx over ADSP pmic_glink）
 
-**状态：2026-12-21 实机验证（当前 `mojito_ucsi` 0.1.3.0 + `mojito_batt`
-0.4.0.0）。** 本目录提供标准 Windows UCSI PPM client `mojito_ucsi.sys`：它把
+**状态：2026-12-21 实机验证（`mojito_ucsi` 0.1.3.0 + `mojito_batt`
+0.4.0.0）；2026-12-22 官方 26300 cleanroom 已安装 0.1.3.0 + `mojito_batt`
+0.7.2.0，`ACPI\MJTUC001\0` OK、UCM 驱动加载，cleanroom 未复测 PD 插拔。**
+本目录提供标准 Windows UCSI PPM client `mojito_ucsi.sys`：它把
 ADSP 的 pmic_glink UCSI 1.1 服务接入 Windows 自带的 `UcmUcsiCx` / USB
 Connector Manager 栈，让 Windows 原生 UCSI/UCM 逻辑处理 Type-C 连接状态、
 PD 合约、PDO 和电源角色；不是自写电源 UI，也不依赖 `MojitoLink` 做 PD 判断。

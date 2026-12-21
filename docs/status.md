@@ -1,0 +1,117 @@
+# 项目状态
+
+_最后同步：2026-12-22（官方 26300 ISO cleanroom 完成、acpi220 固件）。_
+
+本页是 [README](../README.md) 状态表的完整版，按系统与功能列出当前状态。
+逐项硬件证据、未标定/未验证项见 [硬件能力矩阵](硬件能力矩阵.md)；Windows
+线的完整调试日志与历史阶段见 [WOA 进展](WOA-进展.md)；Windows 的标准化
+安装流程见 [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md)。
+
+## 设备与当前基线
+
+- 设备：联想拯救者 Y900 13（TB522FU，`mojito`，SM8750P，16 GB 标称 /
+  约 14.7 GiB 可用），原厂系统 ZUX OS 2.5.10.093（Android 17 BETA）。
+- 存储布局（主 LUN，4Kn GPT）：16 `userdata`、17 `sunuefi_root`（48 GiB
+  btrfs，subvol `root`）、18 `sunuefi_esp`（1 GiB FAT32，含 Fedora UKI、
+  Windows 启动文件、`\FW` 固件）、19 `win_install`（9 GiB NTFS）、
+  20 MSR、21 `Windows`（约 71 GiB NTFS）。19/21 置 GPT BIT1 以便 Android
+  与 Windows 共存。
+- 固件快照：**acpi220**（`EbsMarkerDxe` 同时支持旧 winload 26100.6584 与
+  官方 Windows 26300 的 winload 26100.9444 / ntoskrnl 26300 布局）。
+  作者机指纹：FD `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e`；
+  合体 BOOT target=1（seq=220）
+  `151fea1c211a27a0ed24b78da6861a458d31293df65863460698fa303121a834`；
+  零请求页 `82a06515309b32908ff4549787a74a839a28dc58774bb32f448177e356bd3f86`。
+  详见 [acpi220 阶段说明](../repro/uefi/stages/woa-acpi220-winload-26300.md)。
+- 请求页：`boot_a` 偏移 37,556,224（16 字节 `MOJREQ1\0` + target + seq）；
+  当前设备写入 `target=1`（默认 UEFI），清零则默认 Android。
+- 设备当前系统：**Windows 11 专业版 26300**（官方
+  `Windows11_Client_arm64_zh-cn_26300_9457.iso` cleanroom 安装，
+  2026-12-22）；Fedora 45 分区与 ESP UKI 保留。
+
+## 启动与安装
+
+| 项目 | 状态 | 说明 |
+| --- | --- | --- |
+| 合体 BOOT | ✅ 可用 | 原厂 Android 内核保留，只改 code1 入口跳转；3 秒选择页；`boot_a` 经 EDL LUN 4 写入并回读校验 |
+| Android 直通 | ✅ 可用 | 请求页清零或在选择页选 Android 进入原厂系统；2026-12-16 acpi181 修复 Windows 分区导致的 SPSS 早期 panic（GPT BIT1 + `PartitionDxe` 放行），之后固件未重测 Android |
+| UEFI / SimpleInit | ✅ 可用 | 中文菜单、触屏/音量/电源键、USB fastboot、UFS/GPT、`ramlog` + `get_staged` |
+| Fedora 45 启动 | ✅ 可用 | ESP 标准 UKI direct entry → 主线 7.3 内核 → btrfs root；最近在 acpi218 实机验证进入 KDE 桌面，acpi219/acpi220 后未重测 |
+| Windows 11 安装 | ✅ 可用 | 2026-12-22 官方 26300 ISO cleanroom：官方启动文件 + 官方 `boot.wim` 注入 UFS/触摸/安装助手；Windows 11 Pro Index 3 → UFS 21 号分区；OOBE 完成、触控正常、MojitoLink 正常 |
+| Windows 启动 | ✅ 可用 | 合体 BOOT → UEFI acpi220 → SimpleInit → Windows Boot Manager |
+| WinPE 触屏输入 | ✅ 历史可用 | acpi175/ufs28 阶段的 WDM+`SendInput` relay；cleanroom 26300 的 WinPE 改为注入正式 KMDF/VHF 触摸驱动到离线系统，不依赖 WinPE 触屏 |
+| 9008 EDL 恢复 | ✅ 可用 | 备份 `boot_a` 经 EDL 写回；Linux `dd` 写 UFS boot LUN 会被静默丢弃 |
+
+## UEFI 固件
+
+| 项目 | 状态 | 说明 |
+| --- | --- | --- |
+| 显示与面板 | ✅ | 3840×2560；UEFI 侧继承原厂显示状态；acpi217 起 UEFI 切到 144Hz MDSS 时序（硬件实测 144.00 Hz） |
+| 触摸 | ✅ | NT36536E，UEFI SimpleInit 菜单可触控；EBS 时释放 GPI 给 Linux/Windows（acpi180） |
+| 按键 | ✅ | 音量/电源键 SPMI 直读（菜单导航）；`mojito_keys` 在 Windows 侧提供音量 HID |
+| GPU / ADSP / WCN | ✅ | GPU ZAP（PAS ID 13）与 ADSP 固件经标准 PAS/PIL 在 Windows `PrepareBoot` 路径认证（acpi218）；PCIe0/WCN7861 上电十阶段 + 动态 `WCN0` SSDT（acpi192–201） |
+| ACPI 设备节点 | ✅ | `UFS0`、`TCH0`、`KEY0`、`BTHU`、`MMU0`、`BAT0`、`UCSI`/`CON0`、`UUPC`/`URS0`/`USB0`/`UFN0` |
+| 存储 | ✅ | UFS SMMU identity（acpi178）、GPT 读写；Windows 分区 GPT BIT1 对 Android 隐藏 |
+| SimpleInit / 应用载荷 | ✅ | APPv1 载荷经 EMBEDv1 记录交接；SimpleInit 26.8 MB（RamLog 基址 `0xA8200000` 避开 ADSP carveout） |
+| 升级与复制 | ⚠️ | 干净树可复现构建但非逐字节（编译时间/绝对路径影响哈希）；详见 [UEFI 复现说明](../repro/uefi/README.md) |
+
+## Fedora 45（Linux 主线）
+
+_详细证据见 [硬件能力矩阵](硬件能力矩阵.md)。最近整机验证在 acpi218
+（2026-12-21），之后 acpi220/cleanroom 未重新启动 Fedora 验证。_
+
+| 功能 | 状态 | 说明 |
+| --- | --- | --- |
+| 显示 | ✅ | 3840×2560；30/60/90/120/144 Hz seamless 切换；10-bit；HDR/WCG（默认关闭，DPU 输出色彩 + QDCM） |
+| GPU | ✅ | Adreno 830，freedreno / KWin；视频编解码 Iris（H.264/HEVC/VP9/AV1，V4L2，需 overlay + 自有固件；VA-API 未接） |
+| 触屏 / 触控笔 | ✅ / ⚠️ | 触摸四角标定、144Hz falling IRQ；触控笔基本可用，长期压感/倾斜未验证 |
+| 音频 | ✅ | 六扬声器 + 麦克风（`snd_soc_aw88461` ×6；DSP speaker protection 未启用） |
+| Wi‑Fi / 蓝牙 | ✅ | WCN7861（ath12k + BT）；6 GHz/速率未专项测 |
+| 相机 | ⚠️ | libcamera/PipeWire 1592×1200 ABGR8888/软件 ISP；AE helper 已修；未标定 |
+| 传感器 | ⚠️ | accel/方向、环境光、proximity 走 iio；gyro/计步由 `org.mojito.Sensors` D-Bus；无指南针；未标定 |
+| 电源 / 电池 | ✅ / ⚠️ | `qcom-battmgr` 遥测、PD 快充、5% 步进充电阈值、睡眠 target 已 mask；USB-C/UCSI 输入功率不可读 |
+| 熄屏 / 唤醒 | ✅ | 面板保持供电（`keep_panel_on=1`），DSI/DPU 断电上电 + 补发 `SET_DISPLAY_ON` |
+| suspend / NPU / USB host | ❌ / ❌ / ❓ | s2idle 挂死、deep 不可行；CDSP disabled、无 Linux QNN；USB host/DP alt 未接外设验证 |
+| RTC / 磁吸键盘 / SD | ❌ / ❓ / ➖ | PMIC RTC 对 AP 只读（NTP + fake-hwclock）；键盘未购置；microSD 无硬件 |
+| 系统状态 | ✅ | 无振动（设备事实）；无蜂窝/GPS/NFC/指纹 |
+
+## Windows 11 ARM64（WOA 线）
+
+_2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设备
+`OK / CM_PROB_NONE`；下列“cleanroom 状态”为当次重启后实测/加载状态。
+详细流程与版本见 [cleanroom 文档](../repro/woa/cleanroom-26300/README.md)。_
+
+| 功能 | 当前状态 | 说明 |
+| --- | --- | --- |
+| 系统版本 | ✅ | Windows 11 专业版 `10.0.26300` ARM64，cleanroom 来源仅官方 ISO 26300.9457；账户 `mojito` |
+| 显示 / GPU | ✅（144Hz） | Adreno 830 `qcom_gpu` 26.12.4.137（144v14 补丁），3840×2560@144，WDDM 3.1，D3D11 硬件 FL 11_0；`dwm`/`explorer` 正常 |
+| 刷新率切换 | ⚠️ **待完善** | `mojito_refresh` 在 Windows 26300 触发登录时 `dwm.exe` 栈溢出（`0xc00000fd`），cleanroom 默认禁用；Windows 原生设置切换仍黑屏回滚；当前固定 144Hz |
+| 背光 | ✅ | `mojito_bl` Running/System，KTZ8869A/B `PrimaryOk=1`/`SecondaryOk=1`；通过 Windows WMI 亮度接口调节 |
+| 触摸 / 按键 | ✅ | `mojito_touch` 1.2.0.0（GPIO162 IRQ，TB522FU 110 字节报告）；`mojito_keys` 音量键；电源键默认不上报（`PowerEnable=0`） |
+| USB 设备直连 | ✅ | `MojitoLink`（`1209:8752`）提供 SYSTEM shell 与分块文件读写 |
+| 蓝牙 | ✅ 驱动/协议栈 | `nxbt` `Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`；`Baud=0`（115200）；键鼠配对未验证 |
+| Wi‑Fi | ✅ 驱动就绪 | `qcom_smmu`/`qcom_wlan` Running；cleanroom 26300 未配置网络（适配器 Disconnected） |
+| 电池 / 充电 | ✅ | `mojito_batt` 0.7.2.0 + `BAT0`；cleanroom 实测 `Win32_Battery` 75% 充电中、`BatteryStatus.Charging=True`；PD 快充遥测字段异常修复与充电阈值挂起未部署 |
+| USB-C / PD | ✅ | `mojito_ucsi` 0.1.3.0 + `mojito_batt` UCSI bridge；26300 cleanroom 设备 OK/UCM 加载，PD 插拔未在 cleanroom 复测 |
+| 电源模式 | ✅ | `mojito_pwr` Running/Auto，`SetErrors=0`；原生设置页 Power Mode 三档可用 |
+| 音频 | ✅ 驱动就绪 | `mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0；扬声器与麦克风端点已枚举（`AudStage=11`、`AudAmpMask=63`）；**cleanroom 当次未做播放/录音测试** |
+| 相机 | ✅ 驱动就绪 | `mojito_cam` 1.0.0.3，`ROOT\CAMERA\0000` OK；cleanroom 当次未打开 Camera 应用复测；视频录制仍失败（MF 编码/D3D 管线） |
+| 网络/远程管理 | ✅ | `WlanSvc` Automatic、定位权限 Allow；`MojitoLink` 认证证书为自签测试证书，系统开启 testsigning |
+| Android 共存 | ✅ 结构保持 | GPT 19/21 BIT1 + `PartitionDxe` 放行；cleanroom 重排 GPT/格式化 21 号分区未动 Android 分区，acpi220 后未重测 Android |
+| Fedora 共存 | ✅ 结构保持 | 17 root、18 ESP 的 Fedora UKI 与 `/FW` 保留；cleanroom 后未启动 Fedora 复测 |
+
+## 待完善 / 挂起
+
+- **Windows 屏幕刷新率**：见上表；`mojito_refresh` 在 26300 的 DWM
+  栈溢出根因未隔离，原生 Windows 设置黑屏问题未修复；当前固定 144 Hz。
+- **Windows 电源键/睡眠**：`PowerEnable=0`；休眠未做。
+- **Windows 蓝牙键鼠配对、`Baud=0x11` 高速**：未验证/失败。
+- **Windows 充电阈值/停充**：battmgr 属性 24/25/26 与 opcode `0x48`
+  已确认，未实现；PD 快充下 `Charging/ChargeRate` 负电流误判修复挂起。
+- **Windows 相机视频录制**：Media Foundation 视频编码/D3D 类型管线限制。
+- **清理/复测项**：cleanroom 26300 未复测音频出声、Camera 预览/拍照、
+  Wi-Fi 实际联网、USB-C PD 插拔、Android/Fedora 启动；`mojito_refresh`
+  在 Windows 26200 的旧验证有效但 26300 待修。
+- **Linux/硬件**：suspend、NPU、USB host/DP alt、相机/传感器标定、
+  RTC 持久化、磁吸键盘、microSD、HDR/游戏基准等见
+  [硬件能力矩阵](硬件能力矩阵.md)。

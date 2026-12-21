@@ -4,7 +4,7 @@ Signature   = "$Windows NT$"
 Class       = MEDIA
 ClassGuid   = {4d36e96c-e325-11ce-bfc1-08002be10318}
 Provider    = %Provider%
-DriverVer   = 12/21/2026,1.0.2.0
+DriverVer   = 12/21/2026,1.1.0.5
 CatalogFile = mojito_audio.cat
 PnpLockdown = 1
 
@@ -39,6 +39,11 @@ AddInterface = %KSCATEGORY_RENDER%, %KSNAME_WaveSpeaker%, MojitoAudio.WaveSpeake
 AddInterface = %KSCATEGORY_REALTIME%, %KSNAME_WaveSpeaker%, MojitoAudio.WaveSpeaker
 AddInterface = %KSCATEGORY_AUDIO%, %KSNAME_TopologySpeaker%, MojitoAudio.TopologySpeaker
 AddInterface = %KSCATEGORY_TOPOLOGY%, %KSNAME_TopologySpeaker%, MojitoAudio.TopologySpeaker
+AddInterface = %KSCATEGORY_AUDIO%, %KSNAME_WaveMicArray1%, MojitoAudio.WaveMicArray1
+AddInterface = %KSCATEGORY_CAPTURE%, %KSNAME_WaveMicArray1%, MojitoAudio.WaveMicArray1
+AddInterface = %KSCATEGORY_REALTIME%, %KSNAME_WaveMicArray1%, MojitoAudio.WaveMicArray1
+AddInterface = %KSCATEGORY_AUDIO%, %KSNAME_TopologyMicArray1%, MojitoAudio.TopologyMicArray1
+AddInterface = %KSCATEGORY_TOPOLOGY%, %KSNAME_TopologyMicArray1%, MojitoAudio.TopologyMicArray1
 
 [MojitoAudio.Install.NT.Services]
 AddService = mojito_audio, 0x00000002, MojitoAudio.Service
@@ -86,19 +91,43 @@ HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,1
 HKR,EP\0,%PKEY_AudioEndpoint_Disable_SysFx%,0x00010001,0
 HKR,EP\0,%PKEY_AudioEngine_OEMFormat%,0x00000001,fe,ff,02,00,80,bb,00,00,00,ee,02,00,04,00,10,00,16,00,10,00,03,00,00,00,01,00,00,00,00,00,10,00,80,00,00,aa,00,38,9b,71
 
+[MojitoAudio.WaveMicArray1]
+AddReg = MojitoAudio.WaveMicArray1.AddReg
+
+[MojitoAudio.WaveMicArray1.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%DeviceNameMic%
+
+[MojitoAudio.TopologyMicArray1]
+DelReg = MojitoAudio.FxReset
+AddReg = MojitoAudio.TopologyMicArray1.AddReg
+
+[MojitoAudio.TopologyMicArray1.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%DeviceNameMic%
+HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_MICROPHONE_ARRAY%
+HKR,EP\0,%PKEY_AudioEndpoint_FormFactor%,0x00010001,4
+HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,1
+HKR,EP\0,%PKEY_AudioEndpoint_Disable_SysFx%,0x00010001,0
+
 [Strings]
 Provider = "Mojito"
 Manufacturer = "Mojito"
 DiskName = "Mojito TB522FU Audio Driver"
 DeviceName = "Mojito TB522FU Speakers (AW88461)"
+DeviceNameMic = "Mojito TB522FU Microphone Array"
 KSNAME_WaveSpeaker = "WaveSpeaker"
 KSNAME_TopologySpeaker = "TopologySpeaker"
+KSNAME_WaveMicArray1 = "WaveMicArray1"
+KSNAME_TopologyMicArray1 = "TopologyMicArray1"
 Proxy.CLSID = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
 KSCATEGORY_AUDIO = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
 KSCATEGORY_RENDER = "{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_CAPTURE = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
 KSCATEGORY_REALTIME = "{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
 KSCATEGORY_TOPOLOGY = "{DDA54A40-1E4C-11D1-A050-405705C10000}"
 KSNODETYPE_SPEAKER = "{DFF21CE1-F70F-11D0-B917-00A0C9223196}"
+KSNODETYPE_MICROPHONE_ARRAY = "{DFF21BE5-F70F-11D0-B917-00A0C9223196}"
 PKEY_AudioEndpoint_Association = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2"
 PKEY_AudioEndpoint_FormFactor = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},0"
 PKEY_AudioEndpoint_FullRangeSpeakers = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},6"

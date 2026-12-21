@@ -111,6 +111,12 @@ Return Value:
     //
     KeFlushQueuedDpcs();
 
+    if (m_bCapture && m_CapDspReady)
+    {
+        MojitoDspCaptureClose();
+        m_CapDspReady = FALSE;
+    }
+
     DPF_ENTER(("[CMiniportWaveRTStream::~CMiniportWaveRTStream]"));
 } // ~CMiniportWaveRTStream
 
@@ -211,6 +217,7 @@ Return Value:
     m_ulPin = 0;
     m_bUnregisterStream = FALSE;
     m_bCapture = FALSE;
+    m_CapDspReady = FALSE;
     m_ulDmaBufferSize = 0;
     m_pDmaBuffer = NULL;
     m_ulNotificationsPerBuffer = 0;
@@ -432,6 +439,20 @@ Return Value:
             m_pMiniport->StreamClosed(m_ulPin, this);
             m_bUnregisterStream = FALSE;
         }
+    }
+    else if (NT_SUCCESS(ntStatus) && m_bCapture)
+    {
+        NTSTATUS stCap = MojitoDspCaptureOpen();
+        if (!NT_SUCCESS(stCap))
+        {
+            if (m_bUnregisterStream)
+            {
+                m_pMiniport->StreamClosed(m_ulPin, this);
+                m_bUnregisterStream = FALSE;
+            }
+            return stCap;
+        }
+        m_CapDspReady = TRUE;
     }
 
     return ntStatus;
@@ -1313,6 +1334,10 @@ NTSTATUS CMiniportWaveRTStream::SetState
             break;
 
         case KSSTATE_RUN:
+            if (m_bCapture && m_CapDspReady)
+            {
+                MojitoDspCaptureFlush();
+            }
             // Start DMA
             LARGE_INTEGER ullPerfCounterTemp;
             ullPerfCounterTemp = KeQueryPerformanceCounter(&m_ullPerformanceCounterFrequency);
@@ -1481,7 +1506,14 @@ ByteDisplacement - # of bytes to process.
     {
         ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
         
-        m_ToneGenerator.GenerateSine(m_pDmaBuffer + bufferOffset, runWrite);
+        if (m_bCapture && m_CapDspReady)
+        {
+            (void)MojitoDspCaptureRead(m_pDmaBuffer + bufferOffset, runWrite);
+        }
+        else
+        {
+            m_ToneGenerator.GenerateSine(m_pDmaBuffer + bufferOffset, runWrite);
+        }
            	
         bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
         ByteDisplacement -= runWrite;
@@ -1656,7 +1688,7 @@ VOID CMiniportWaveRTStream::DspThreadLoop()
                 KeAcquireSpinLock(&m_DspQlock, &irql);
                 m_DspQHead = m_DspQTail = 0;
                 KeReleaseSpinLock(&m_DspQlock, irql);
-                MojitoDspFlush();
+                MojitoDspFlushWriteDone();
             }
             to.QuadPart = -10000LL * 100;
             (VOID)KeWaitForSingleObject(&m_DspStopEvt, Executive, KernelMode, FALSE, &to);
@@ -1669,7 +1701,7 @@ VOID CMiniportWaveRTStream::DspThreadLoop()
         {
             UCHAR pkt[512];
             ULONG rlen = 0, addr = 0, status = 0;
-            NTSTATUS st = MojitoDspRecv(pkt, sizeof(pkt), &rlen, 0);
+            NTSTATUS st = MojitoDspRecvWriteDone(pkt, sizeof(pkt), &rlen, 0);
             if (!NT_SUCCESS(st)) break;
             m_DspRxPkts++;
             if (MojitoDspParseDone(pkt, rlen, &addr, &status))

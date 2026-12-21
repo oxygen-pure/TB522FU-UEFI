@@ -22,6 +22,7 @@ Abstract:
 #include "definitions.h"
 #include "endpoints.h"
 #include "minipairs.h"
+#include "mojito_dsp.h"
 
 typedef void (*fnPcDriverUnload) (PDRIVER_OBJECT);
 fnPcDriverUnload gPCDriverUnloadRoutine = NULL;
@@ -127,6 +128,8 @@ Environment:
     {
         gPCDriverUnloadRoutine(DriverObject);
     }
+
+    MojitoDspShutdown();
 
 Done:
     return;
@@ -293,6 +296,7 @@ Return Value:
 
     DPF(D_TERSE, ("[DriverEntry]"));
     g_MojitoDriverObject = DriverObject;
+    MojitoDspInit();
     MojitoDrvDbg(1, 0);
 
     // Copy registry Path name in a global variable to be used by modules inside driver.
@@ -741,8 +745,14 @@ Return Value:
     IF_FAILED_JUMP(ntStatus, Exit);
 
     //
-    // Capture filter not installed in this build (speaker render only).
+    // Install wave+topology filters for the microphone array capture endpoint.
     //
+    {
+        NTSTATUS stCap = InstallAllCaptureFilters(DeviceObject, Irp, pAdapterCommon);
+        MojitoDrvDbg(25, (ULONG)stCap);
+        if (NT_SUCCESS(stCap)) MojitoDrvDbg(26, 0);
+    }
+    ntStatus = STATUS_SUCCESS;
 
 Exit:
 

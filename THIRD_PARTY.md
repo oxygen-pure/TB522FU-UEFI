@@ -82,8 +82,8 @@ Project-SunUEFI 的 SM8750 补丁、haotian 平台资料等）。未复制第三
 | 本仓库文件 | 原路径 | 许可 | 改动 |
 |---|---|---|---|
 | `repro/woa/audio/src/Source/Main/adapter.cpp`、`common.cpp`、`minwavert.cpp`、`minwavertstream.cpp`、`basetopo.cpp`、`mintopo.cpp`、`NewDelete.cpp`、`Source/Filters/*`、`Source/Utilities/*`、`Source/Inc/*`（除 `mojito_dsp.h`） | `audio/simpleaudiosample/Source/...` | MIT | 移除所有 WDF/KMDF 依赖（纯 WDM PortCls）、改为本地 mojito 端点/驱动对象/INF；`minwavertstream.cpp` 增加 WaveRT 包队列与 DSP 线程；`adapter.cpp` 的 `MojitoTrace` 改写自有 `Parameters` 键 |
-| `repro/woa/audio/src/Source/Main/mojito_dsp.cpp`、`.h`、`Source/Inc/audio_cmd_blobs.h`（构建生成）、`acf_regs.h`（构建生成） | 本项目新写 | GPL-2.0 | ADSP GPR 传输、AudioReach 图/PRM/TDM/SMMU/AW88461 初始化与 PCM 提交 |
-| `repro/woa/audio/src/Source/Main/mojito_audio.inf`、`build.sh`、`tools/*` | 本项目新写 | GPL-2.0 | INF、构建脚本与 ACF/命令/图包生成器 |
+| `repro/woa/audio/src/Source/Main/mojito_dsp.cpp`、`.h`、`Source/Inc/audio_cmd_blobs.h`（构建生成）、`a5_capture_pkts.h`（构建生成）、`acf_regs.h`（构建生成） | 本项目新写 | GPL-2.0 | ADSP GPR 传输/路由、AudioReach 播放图/PRM/TDM/SMMU/AW88461 初始化、PCM 提交，以及 WCD9390 采集硬件初始化/采集图/共享内存读取/活性重试 |
+| `repro/woa/audio/src/Source/Main/mojito_audio.inf`、`build.sh`、`tools/*`（含 `gen_a5_capture.py`、`miccap.cpp`、`mcarec_test.ps1`） | 本项目新写 | GPL-2.0 | INF、构建脚本、ACF/命令/播放图/采集图包生成器与采集测试工具 |
 
 Microsoft 样本代码保留原版权头；本项目不重新许可该部分。MIT 许可全文：
 
@@ -114,8 +114,23 @@ SOFTWARE.
 AW88461 的厂商 ACF 二进制（`aw882xx_acf.bin`）及由其生成的
 `acf_regs.h` 不随仓库分发；构建时由使用者从自己设备/固件提取后通过
 `repro/woa/audio/tools/gen_acf.py` 生成。AudioReach 拓扑/包格式与设备
-配置参考 `sources/uefi_ref/y900-linux` 与 `tb522fu-debian`（GPL-2.0 /
-BSD-3-Clause，见下文 Linux 侧上游）。
+配置参考 Linux 音频驱动（`sound/soc/qcom/qdsp6/q6apm*.c`、`audioreach.h`、
+`sound/soc/codecs/lpass-tx-macro.c`、`wcd939x.c`、`wcd939x-sdw.c` 等，
+GPL-2.0）与 `tb522fu-debian` 的 BSD-3-Clause 拓扑模板；WCD9390 采集侧
+寄存器序列/延时、SWR2/TX macro 配置与 AudioReach 采集图包格式均据上述
+Linux 驱动整理（`a5_capture_pkts.h` 由 `tools/gen_a5_capture.py` 生成，
+不随仓库保存；原厂固件/寄存器表不包含在仓库中）。
+
+## Windows 相机驱动（Linux 表参考，GPL-2.0）
+
+`repro/woa/camera-win/src/cam2_tables.h` 的 DPHY5 / OV02B10 初始化表由
+Linux 主线 `drivers/phy/qualcomm/phy-qcom-mipi-csi2-sm8750.c` 与
+`drivers/media/i2c/ov02b10.c` 的寄存器表整理生成；`mojito_cam.c` 中的
+CAMCC/CSIPHY/CSID/VFE 初始化序列同样参考上述 Linux 驱动与 `camcc-sun`
+的寄存器操作顺序（GPL-2.0）。`repro/woa/camera-win/src/` 其余驱动代码、
+INF 与 `build.sh` 为本项目新写，按本仓库 GPL-2.0 分发。AVStream 描述符
+写法参考 Microsoft Windows-driver-samples 的 `avshws` / `avscamera` 样例
+（MIT），未复制其代码；驱动中不包含或分发任何厂商二进制或固件。
 
 ## Erhai / 一加平板 2 Pro WOA 驱动包（仅参考，不包含）
 

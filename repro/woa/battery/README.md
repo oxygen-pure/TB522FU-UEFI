@@ -22,10 +22,11 @@ UCSI 行为不变（`Win32_Battery`/`BatteryStatus`、`UcmUcsiCx` 均已实机�
   `BatteryLifePercent=37`；连续重启后保持，`qcom_gpu` 与 `mojito_bl`
   同时正常运行。
 
-> 边界：已验证充电态与重启后的遥测/状态；未做拔掉 USB 线后的放电时长、
-> 充电截止行为、任务栏图标逐像素截图验证；电池计/充电策略仍由 ADSP
-> 固件决定，本驱动只提供 Windows 电池类接口与遥测。原厂 ADSP 固件二进制
-> 不随仓库分发，需从自己的设备/固件包提取。
+> 边界：已验证充电态与重启后的遥测/状态；2026-12-22 完成一次 PD 快充
+> 基线测试（51%→100% 约 43.8 分钟，满充后稳定保持 100%，未出现过充）；
+> 未做拔掉 USB 线后的长期放电时长、任务栏图标逐像素截图验证；电池计/
+> 充电策略仍由 ADSP 固件决定，本驱动只提供 Windows 电池类接口与遥测。
+> 原厂 ADSP 固件二进制不随仓库分发，需从自己的设备/固件包提取。
 
 ## 1. 硬件与软件栈
 
@@ -292,6 +293,28 @@ sc query mojito_batt     # STATE 4 RUNNING
 遥测仍正常（PD 充电阶段电量 63%→64%，`Win32_Battery` OK），并同时向
 `mojito_ucsi` 提供 UCSI bridge（`UcsiBridge=1`、`UcsiFails=0`）；完整
 UCSI/PD 交换记录见 [`../usbc/README.md`](../usbc/README.md)。
+
+### 4.1 充电基线测试与已知限制（2026-12-22）
+
+- **测试方法**：Windows 设备与记录主机接入同一 Wi‑Fi；设备侧后台脚本每 2 秒
+  经 TCP 反向上报 `Win32_Battery`、root\wmi `BatteryStatus` 与
+  `BatteryFullChargedCapacity`（主动出站连接，USB 数据线断开也不影响）。
+- **实测基线（0.7.1.0）**：PD 快充 51%（3.86 V）→100%（4.529 V）约
+  **43.8 分钟**，满容量 48,049 mWh，按容量增量折合平均约 31.7 W；90% 后
+  恒压收尾（峰值约 4.557 V），100% 后 5.7 分钟保持 100%、电压稳定在
+  4.53–4.54 V，无过充；当前无充电阈值，默认直接充满。
+- **已知限制（挂起）**：PD 快充切换后 `BatteryStatus.Charging=False`、
+  `ChargeRate=0`，但电量/电压/容量正常上升；原因是 SM8750 ADSP 在快充时把
+  `BATT_CURR_NOW` 报成负值，驱动 `Publish`/`BQueryStatus0` 中“负电流视为
+  未充电”的弱 USB 源保护误判。Linux 主线 `qcom_battmgr.c` 对同样现象有
+  注释和符号规范化处理。修复需更新并部署 `mojito_batt`，当前版本仍为
+  已验证的 0.7.1.0。
+- **充电阈值/停充（待实现）**：SM8750 battmgr 支持官方充电控制接口：
+  `BATT_CHG_CTRL_EN/START_THR/END_THR`（属性 24/25/26）与请求
+  `BATTMGR_CHG_CTRL_LIMIT_EN=0x48`（`enable,target_soc,delta_soc`；
+  停止 55–100%、恢复 50–95%，典型停充 80%/恢复 75%）。可在 `mojito_batt`
+  增加属性读取与 0x48 下发，并由本地脚本/托盘工具设置；当前挂起，未修改
+  驱动行为。
 
 ## 5. 排错
 

@@ -43,8 +43,11 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   仍黑屏回滚、未修复；同日修复 NT36536 触摸空闲 WDT 卡顿，
   `mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 + 110 字节报告）；
   2026-12-21 晚 `mojito_batt` 0.7.1.0（AudioReach GPR 桥）+
-  `mojito_audio` 1.0.2.0（WaveRT 端点）打通 Windows 扬声器播放与音量调节
-  （`repro/woa/audio/README.md`）**
+  `mojito_audio` 1.0.2.0（WaveRT 端点）打通 Windows 扬声器播放与音量调节；
+  2026-12-21 深夜 `mojito_audio` 1.1.0.5 新增 WCD9390 SoundWire 麦克风采集
+  端点（WASAPI/AAC 录音与扬声器并行实测，`repro/woa/audio/README.md`）；
+  `mojito_cam` 1.0.0.3 打通 Windows 相机预览/拍照（`repro/woa/camera-win/README.md`，
+  视频录制仍受 MF 视频编码/D3D 类型管线限制）**
   （`repro/uefi/stages/woa-acpi219-ucsi.md`、`repro/woa/usbc/README.md`、
   `repro/woa/power/README.md`、
   `repro/uefi/stages/woa-acpi218-firmware-prepareboot.md`、

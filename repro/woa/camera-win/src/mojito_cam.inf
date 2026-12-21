@@ -1,0 +1,74 @@
+; mojito_cam.inf - TB522FU OV02B10 AVStream camera (NV12 1600x1200)
+[Version]
+Signature   = "$Windows NT$"
+Class       = Camera
+ClassGuid   = {ca3e7ab9-b4c3-4ae6-8251-579ef933890f}
+Provider    = %Provider%
+DriverVer   = 12/21/2026,1.0.0.3
+CatalogFile = mojito_cam.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+MojitoCam.CopyFiles = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,
+
+[SourceDisksFiles]
+mojito_cam.sys = 1
+
+[Manufacturer]
+%Manufacturer% = MojitoCam.Device, NTarm64.10.0...22000
+
+[MojitoCam.Device.NTarm64.10.0...22000]
+%DeviceDesc% = MojitoCam.Install, Root\MojitoCam
+
+[MojitoCam.Install]
+CopyFiles = MojitoCam.CopyFiles
+AddReg    = MojitoCam.AddReg
+
+[MojitoCam.Install.NT]
+Include   = ks.inf,kscaptur.inf
+Needs     = KS.Registration,KSCAPTUR.Registration.NT
+CopyFiles = MojitoCam.CopyFiles
+AddReg    = MojitoCam.AddReg
+
+[MojitoCam.Install.NT.Interfaces]
+AddInterface = %KSCATEGORY_CAPTURE%, %FilterReference%, MojitoCam.Interface, 0
+AddInterface = %KSCATEGORY_VIDEO%, %FilterReference%, MojitoCam.Interface, 0
+AddInterface = %KSCATEGORY_VIDEO_CAMERA%, %FilterReference%, MojitoCam.Interface, 0
+
+[MojitoCam.Interface]
+AddReg = MojitoCam.Interface.AddReg
+
+[MojitoCam.Interface.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%CameraName%
+
+[MojitoCam.AddReg]
+HKR,,CameraIndex,0x00010001,0
+
+[MojitoCam.Install.NT.Services]
+AddService = mojito_cam, 0x00000002, MojitoCam.Service
+
+[MojitoCam.Service]
+DisplayName   = %CameraName%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\mojito_cam.sys
+
+[MojitoCam.CopyFiles]
+mojito_cam.sys
+
+[Strings]
+Provider = "Mojito"
+Manufacturer = "Mojito"
+DiskName = "Mojito TB522FU Camera Driver"
+DeviceDesc = "Mojito TB522FU Camera"
+CameraName = "Mojito TB522FU Camera"
+FilterReference = "GLOBAL"
+Proxy.CLSID = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_CAPTURE = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_VIDEO = "{6994AD05-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_VIDEO_CAMERA = "{E5323777-F976-4F5B-9B55-B94699C46E44}"

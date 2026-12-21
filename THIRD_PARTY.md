@@ -2,7 +2,7 @@
 
 ## Project SunUEFI
 
-来源：`https://github.com/slwyts/Project-SunUEFI`，pinned 提交 `cb9518dffce62383e8217e84f4fcc544250e0f05`（2026-12-05）；
+来源：[Project SunUEFI](https://github.com/slwyts/Project-SunUEFI)，pinned 提交 `cb9518dffce62383e8217e84f4fcc544250e0f05`（2026-12-05）；
 其 Mu-Silicium 子模块为 `8471e47f5248ebbffc2e6196b683204163efe155`。
 
 | 本仓库文件 | 原路径 | 许可 |
@@ -20,7 +20,7 @@ BSD-2-Clause-Patent），这两份文件不复制进本仓库，构建时从 `SU
 
 ## nx789j-woa（蓝牙 nxbt 驱动，MIT）
 
-来源：`https://github.com/devnotcc/nx789j-woa`，pinned 提交
+来源：[devnotcc/nx789j-woa](https://github.com/devnotcc/nx789j-woa)，pinned 提交
 `88cff07d949f2e22ee559b52350e5efbe1e26560`（MIT License，见其 `LICENSE`）。
 
 | 本仓库文件 | 原路径 | 许可 | 改动 |
@@ -74,7 +74,7 @@ Project-SunUEFI 的 SM8750 补丁、haotian 平台资料等）。未复制第三
 
 ## Microsoft Simple Audio Sample（MIT）
 
-来源：`https://github.com/microsoft/Windows-driver-samples` 的
+来源：[microsoft/Windows-driver-samples](https://github.com/microsoft/Windows-driver-samples) 的
 `audio/simpleaudiosample`（MIT License；作者机 2026-12-21 取得，见
 [`LICENSE-MS-SAMPLE.txt`](repro/woa/audio/LICENSE-MS-SAMPLE.txt) 与
 [`README-MS-SAMPLE.md`](repro/woa/audio/README-MS-SAMPLE.md)）。
@@ -116,7 +116,7 @@ AW88461 的厂商 ACF 二进制（`aw882xx_acf.bin`）及由其生成的
 `repro/woa/audio/tools/gen_acf.py` 生成。AudioReach 拓扑/包格式与设备
 配置参考 Linux 音频驱动（`sound/soc/qcom/qdsp6/q6apm*.c`、`audioreach.h`、
 `sound/soc/codecs/lpass-tx-macro.c`、`wcd939x.c`、`wcd939x-sdw.c` 等，
-GPL-2.0）与 `tb522fu-debian` 的 BSD-3-Clause 拓扑模板；WCD9390 采集侧
+GPL-2.0）与 [yeyebbc/tb522fu-debian](https://github.com/yeyebbc/tb522fu-debian) 的 BSD-3-Clause 拓扑模板；WCD9390 采集侧
 寄存器序列/延时、SWR2/TX macro 配置与 AudioReach 采集图包格式均据上述
 Linux 驱动整理（`a5_capture_pkts.h` 由 `tools/gen_a5_capture.py` 生成，
 不随仓库保存；原厂固件/寄存器表不包含在仓库中）。
@@ -135,7 +135,7 @@ INF 与 `build.sh` 为本项目新写，按本仓库 GPL-2.0 分发。AVStream �
 ## Erhai / 一加平板 2 Pro WOA 驱动包（仅参考，不包含）
 
 Wi‑Fi 驱动验证参考了公开 WOA 参考项目
-`https://github.com/zlj857857-alt/onepluspad-2pro-woa`（作者机查阅提交
+[zlj857857-alt/onepluspad-2pro-woa](https://github.com/zlj857857-alt/onepluspad-2pro-woa)（作者机查阅提交
 `051f87a9fa0048f271aa82b348d2581fce639ca8`）所用的 SM8750 Peach v2 参考
 驱动包（`qcom_smmu.sys`、`qcom_wlan.sys`、相关 INF/catalog/测试证书）。
 **本仓库不包含该驱动包的任何二进制、证书或固件**；`repro/woa/wcn/README.md`
@@ -181,9 +181,9 @@ IOCTL 兼容接口。`repro/woa/gpu/patch_qcom_gpu_144.py`、
 
 | 项目 | 提交 | 作用 | 许可 |
 |---|---|---|---|
-| `arkylin/y900-linux` | 公共分支 `y900/m184-ctty`：旧 origin tip `623188dd0` → 28 commits 到 `759ead12e`（19 个 arkylin、8 个 `Codex <codex@localhost>`、1 个 `y900 <y900@local>`）→ 后续 3 个 `y900 <y900@local>` 提交 `6a4881cb4`/`9891858db`/`eccf7f8cd`（分支 tip）；再叠加 working patch + 未跟踪源 | 主线 7.3 + Y900 板级 DTS/驱动（内核基底） | 树为 GPL-2.0；`sm8750-lenovo-y900-acm.dts` 等 DTS 文件头为 BSD-3-Clause |
-| `yeyebbc/tb522fu-debian` | `e77aeae0`（2026-11-16） | 内核补丁栈/config、音频 m4、显示唤醒/挂起台账参考 | GPL-2.0 |
-| `linux-msm/audioreach-topology` | `d6bb205a` | 音频拓扑模板（BSD-3-Clause，见 `repro/audio/`） | BSD-3-Clause |
+| [arkylin/y900-linux](https://github.com/arkylin/y900-linux) | 公共分支 `y900/m184-ctty`：旧 origin tip `623188dd0` → 28 commits 到 `759ead12e`（19 个 arkylin、8 个 `Codex <codex@localhost>`、1 个 `y900 <y900@local>`）→ 后续 3 个 `y900 <y900@local>` 提交 `6a4881cb4`/`9891858db`/`eccf7f8cd`（分支 tip）；再叠加 working patch + 未跟踪源 | 主线 7.3 + Y900 板级 DTS/驱动（内核基底） | 树为 GPL-2.0；`sm8750-lenovo-y900-acm.dts` 等 DTS 文件头为 BSD-3-Clause |
+| [yeyebbc/tb522fu-debian](https://github.com/yeyebbc/tb522fu-debian) | `e77aeae0`（2026-11-16） | 内核补丁栈/config、音频 m4、显示唤醒/挂起台账参考 | GPL-2.0 |
+| [linux-msm/audioreach-topology](https://github.com/linux-msm/audioreach-topology) | `d6bb205a` | 音频拓扑模板（BSD-3-Clause，见 `repro/audio/`） | BSD-3-Clause |
 | SunUEFI 的 Linux 上游 | 见其 `docs/devel/upstreams.md` | linux-piano / debian-piano / piano-firmware / piano-sensors 等（参考） | 见各自仓库 |
 
 > **基底 pin 说明**：`759ead12e` 不是 arkylin 旧默认分支 `y900/diag-7.3`

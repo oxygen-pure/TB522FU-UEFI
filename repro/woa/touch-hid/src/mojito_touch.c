@@ -144,6 +144,15 @@ typedef struct _MOJITO_DEV {
     ULONG FwRecoveryCount;
     ULONG FwVer;
     ULONG FwResetState;
+    ULONG IrqLowSamples;
+    ULONG IrqHighSamples;
+    ULONG IdleReads;
+    ULONG IrqEdges;
+    ULONG HostReads;
+    ULONG LastFrame0;
+    ULONG LastFrame1;
+    ULONG LastFrame2;
+    ULONG LastFrame3;
 
     ULONG PrevCount;
     MOJITO_CONTACT Prev[MOJITO_MAX_CONTACTS];
@@ -524,8 +533,9 @@ static NTSTATUS NvtDownloadAttempt(MOJITO_DEV *d, const NVT_IMAGE *Image,
 {
     UCHAR value = 0;
     UCHAR state = 0;
-    UCHAR clear[2] = { 0x60, 0x00 };
-    UCHAR crc[2] = { 0x50, 0xAE };
+    /* TB522FU variant: reset_clear_len=7, crc_enable_len=3 */
+    UCHAR clear[7] = { 0x60, 0x00 };
+    UCHAR crc[3] = { 0x50, 0xAE };
     ULONG P, O, Total, Len, I;
 
     if (EngReset) {
@@ -622,16 +632,19 @@ static NTSTATUS MojitoDownloadFirmware(MOJITO_DEV *d)
 
 static NTSTATUS ReadFrame(MOJITO_DEV *d, UCHAR *PointData)
 {
-    static UCHAR tx[122];
-    static UCHAR rx[122];
+    /* TB522FU variant (stock nvt_36xxx.ko): report_len = 109, i.e. total
+       110 SPI bytes (read command + dummy + 108 data bytes).  Page is
+       selected once as EVENT_BUF before the poll loop (Linux/vendor IRQ
+       handler also reads without re-issuing set-page on every frame). */
+    static UCHAR tx[110];
+    static UCHAR rx[110];
 
-    NvtSetPage(d, NVT_EVENT_BUF);
     RtlZeroMemory(tx, sizeof(tx));
     tx[0] = 0x00;
     BbXfer(d, tx, rx, sizeof(tx));
-    // CTP_SPI_READ(121): point_data[1..120] = rx[2..121]
+    // CTP_SPI_READ(109): point_data[1..108] = rx[2..109]
     RtlZeroMemory(PointData, 121);
-    RtlCopyMemory(PointData + 1, rx + 2, 120);
+    RtlCopyMemory(PointData + 1, rx + 2, sizeof(rx) - 2);
     return STATUS_SUCCESS;
 }
 
@@ -1023,7 +1036,9 @@ static VOID ConfigPins(MOJITO_DEV *d)
     Wr32(d->Pin[PIN_CS], TLMM_CFG, base51 | 0x303UL);
     // IRQ: GPIO input, pull-up.
     Wr32(d->Pin[PIN_IRQ], TLMM_CFG, baseIrq | 0x03UL);
-    Wr32(d->Pin[PIN_IRQ], TLMM_INTR_CFG, 0);
+    Wr32(d->Pin[PIN_IRQ], TLMM_INTR_STATUS, 0);
+    /* falling edge, raw status enabled, target APSS (3), enable */
+    Wr32(d->Pin[PIN_IRQ], TLMM_INTR_CFG, 0x31BUL);
 
     Wr32(d->Pin[PIN_CS], TLMM_IN_OUT, 2);
     BbDelay();
@@ -1056,6 +1071,7 @@ static VOID MojitoWorker(PVOID Context)
     ULONG wdtCount = 0;
     ULONG lastRecoverFrame = 0;
 
+
     RegWriteStr(L"Phase", L"worker-start");
 
     if (!d->Pin[PIN_CS]) {
@@ -1065,6 +1081,7 @@ static VOID MojitoWorker(PVOID Context)
     }
     MojitoResetPulse(d);
     MojitoDownloadFirmware(d);
+    RegWriteDword(L"FwRecoveryCount", 0);
 
     // Determine the firmware report format from the FWINFO block.
     // Linux nvt_get_fw_info() stores the command byte at buf[0] and copies
@@ -1081,6 +1098,10 @@ static VOID MojitoWorker(PVOID Context)
         RegWriteDword(L"FwByte13", d->FwByte13);
         RegWriteDword(L"Format16", d->Format16 ? 1 : 0);
     }
+    NvtSetPage(d, NVT_EVENT_BUF);
+    Wr32(d->Pin[PIN_IRQ], TLMM_INTR_STATUS, 0);
+    RegWriteDword(L"IrqEdges", 0);
+    RegWriteDword(L"IrqLow", 0);
 
     for (;;) {
         LARGE_INTEGER wait;
@@ -1103,7 +1124,27 @@ static VOID MojitoWorker(PVOID Context)
             KeMemoryBarrier();
         }
 
+        {
+            ULONG irqSt = Rd32(d->Pin[PIN_IRQ], TLMM_INTR_STATUS);
+            if (irqSt & 1U) {
+                Wr32(d->Pin[PIN_IRQ], TLMM_INTR_STATUS, 0);
+                d->IrqEdges++;
+            } else {
+                if (!PinIn(d, PIN_IRQ)) {
+                    d->IrqLowSamples++;
+                }
+                continue;
+            }
+        }
         ReadFrame(d, point);
+        d->LastFrame0 = (ULONG)point[1] | ((ULONG)point[2] << 8) |
+                        ((ULONG)point[3] << 16) | ((ULONG)point[4] << 24);
+        d->LastFrame1 = (ULONG)point[5] | ((ULONG)point[6] << 8) |
+                        ((ULONG)point[7] << 16) | ((ULONG)point[8] << 24);
+        d->LastFrame2 = (ULONG)point[9] | ((ULONG)point[10] << 8) |
+                        ((ULONG)point[11] << 16) | ((ULONG)point[12] << 24);
+        d->LastFrame3 = (ULONG)point[13] | ((ULONG)point[14] << 8) |
+                        ((ULONG)point[15] << 16) | ((ULONG)point[16] << 24);
         if (!d->Markers[2]) {
             SetMarker(d, 2, 0x00FF8000); // orange: SPI transfer done
         }
@@ -1122,13 +1163,21 @@ static VOID MojitoWorker(PVOID Context)
                 wdtCount = 0;
             }
             if (wdt && wdtCount > 10 &&
-                (d->FrameCount - lastRecoverFrame) > 128) {
+                (lastRecoverFrame == 0 ||
+                 (d->FrameCount - lastRecoverFrame) > 128)) {
+                MOJITO_CONTACT none[1];
                 lastRecoverFrame = d->FrameCount;
                 wdtCount = 0;
                 d->FwRecoveryCount++;
                 RegWriteDword(L"FwRecoveryCount", d->FwRecoveryCount);
+                if (d->PrevCount > 0 && d->VhfStarted) {
+                    RtlZeroMemory(none, sizeof(none));
+                    (void)MojitoVhfSubmit(d, none, 0);
+                }
                 MojitoResetPulse(d);
                 MojitoDownloadFirmware(d);
+                NvtSetPage(d, NVT_EVENT_BUF);
+                Wr32(d->Pin[PIN_IRQ], TLMM_INTR_STATUS, 0);
                 d->LatestCount = 0;
                 zeroFrames = 0;
                 continue;
@@ -1222,7 +1271,7 @@ static VOID MojitoWorker(PVOID Context)
             }
         }
 
-        if ((d->FrameCount & 127) == 0) {
+        if ((d->FrameCount & 31) == 0) {
             RegWriteDword(L"FrameCount", d->FrameCount);
             RegWriteDword(L"FrameOk", d->FrameOk);
             RegWriteDword(L"FrameBad", d->FrameBad);
@@ -1230,6 +1279,14 @@ static VOID MojitoWorker(PVOID Context)
             RegWriteDword(L"VhfReports", d->VhfReports);
             RegWriteDword(L"LastX", d->LastX);
             RegWriteDword(L"LastY", d->LastY);
+            RegWriteDword(L"IrqLow", d->IrqLowSamples);
+            RegWriteDword(L"IrqHigh", d->IrqHighSamples);
+            RegWriteDword(L"IrqEdges", d->IrqEdges);
+            RegWriteDword(L"HostReads", d->HostReads);
+            RegWriteDword(L"LastF0", d->LastFrame0);
+            RegWriteDword(L"LastF1", d->LastFrame1);
+            RegWriteDword(L"LastF2", d->LastFrame2);
+            RegWriteDword(L"LastF3", d->LastFrame3);
         }
     }
 

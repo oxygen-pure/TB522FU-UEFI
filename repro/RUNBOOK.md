@@ -35,10 +35,12 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   `qcom_gpu.sys` 144v8 补丁使 Windows 固定 3840×2560@144；2026-12-21 起
   用 144v14 + `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具切换
   30/60/90/120/144 硬件时序，Windows 保持 144；原生 Windows 设置切换
-  仍黑屏回滚、未修复）**
+  仍黑屏回滚、未修复；同日修复 NT36536 触摸空闲 WDT 卡顿，
+  `mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 + 110 字节报告）**
   （`repro/uefi/stages/woa-acpi217-display-144.md`、
   `repro/woa/gpu/README.md`、`repro/woa/gpu/patch_qcom_gpu_144.py`、
-  `repro/woa/gpu/patch_qcom_gpu_multimode.py`、`repro/woa/refresh/README.md`；
+  `repro/woa/gpu/patch_qcom_gpu_multimode.py`、`repro/woa/refresh/README.md`、
+  `repro/woa/touch-hid/README.md`；
   早期 GPU/背光见 `repro/uefi/stages/woa-acpi208-gpu-zap.md`、
   `repro/uefi/stages/woa-acpi202-gpu-display.md`、`repro/woa/backlight/README.md`）。
 - boot_a 在 UFS boot LUN（EDL LUN4 / Linux `/dev/sde12`）；已有 stock

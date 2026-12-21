@@ -1,8 +1,10 @@
 # Windows 11 已安装系统的 NT36536 HID 触摸驱动（KMDF + VHF）
 
-**状态：2026-12-16 晚实机验证** —— Windows 11 Pro 26200 ARM64 安装到
-UFS 21 号分区后，通过 acpi182 的 ACPI 设备 `MJT3653` 绑定本驱动，
-用户确认已进入桌面且多点触控 HID 可用。
+**状态：2026-12-21 实机验证（含空闲卡顿修复）。** Windows 11 Pro
+26200 ARM64 安装到 UFS 21 号分区后，通过 acpi182 的 ACPI 设备
+`MJT3653` 绑定本驱动；桌面触控与多点触控正常。2026-12-21 修复了空闲
+约 10 秒后触摸芯片进入 `FD/FE` 固件 WDT 状态、触发约 9–10 秒固件
+重下载导致的触控卡住问题（见“2026-12-21 空闲卡顿修复”一节）。
 
 本目录是 **已安装 Windows** 使用的正式 PnP 驱动源码；WinPE 安装阶段的
 WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/README.md)
@@ -12,8 +14,8 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
 
 | 文件 | 说明 |
 |---|---|
-| `src/mojito_touch.c` | KMDF 1.33 函数驱动 + VHF HID digitizer：TLMM GPIO48-51 bitbang SPI（QUP1 SE4 引脚）、GPIO161 reset、GPIO162 IRQ/状态；启动时复位并下发内嵌 NT36536 固件（`novatek_ts_38_new_fw.bin` 由 `make_fw.py` 生成，仓库不含固件字节）；10 指 HID 报告描述符（Report ID 1 触摸、ID 2 最大触点数、ID 3 THQA），坐标 0..3839 / 0..2559 横屏映射 |
-| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/16/2026,1.1.0.0` |
+| `src/mojito_touch.c` | KMDF 1.33 函数驱动 + VHF HID digitizer：TLMM GPIO48-51 bitbang SPI（QUP1 SE4 引脚）、GPIO161 reset、GPIO162 falling-edge IRQ；启动时复位并下发内嵌 NT36536 固件（`novatek_ts_38_new_fw.bin` 由 `make_fw.py` 生成，仓库不含固件字节）；空闲时不轮询 EVENT_BUF，仅在 GPIO162 下降沿中断时读帧（TB522FU 变体 109 字节报告）；10 指 HID 报告描述符（Report ID 1 触摸、ID 2 最大触点数、ID 3 THQA），坐标 0..3839 / 0..2559 横屏映射 |
+| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/21/2026,1.2.0.0` |
 | `src/build.sh` | 用 WDK/SDK 头文件与 clang-19/lld-link 构建，`/entry:FxDriverEntry`，链接 `wdfdriverentry.lib wdfldr.lib vhfkm.lib`，自签 `.sys` 并生成签名 `.cat` |
 | `src/vhf_compat.S` | ARM64 MSVC `/GS` 与 interlocked 兼容辅助函数 |
 
@@ -41,7 +43,57 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   时序；驱动状态写到
   `HKLM\SYSTEM\CurrentControlSet\Services\mojito_touch\Status`
   （`Phase`、`VhfCreateStatus`、`FrameCount/Ok/Bad`、`TouchFrames`、
-  `VhfReports`、`FwDownloadStatus/Attempts/Recoveries`、`FwVer` 等）。
+  `VhfReports`、`FwDownloadStatus/Attempts/Recoveries`、`FwVer`、`IrqEdges` 等）。
+
+## 2026-12-21 空闲卡顿修复
+
+**现象与根因排查**
+
+- 旧版 ufs28 驱动（1.1.0.0）的工作线程每 8 ms 无条件轮询 `EVENT_BUF`，
+  并且按通用 NT36536 变体读取 122 字节 SPI（`CTP_SPI_READ(121)`）。
+- 实测空闲约 10 秒后芯片开始连续返回 `0xFD`（或 `0xFE`）帧；驱动按
+  WDT 恢复流程复位并重下载 253,952 B 固件，位操作 SPI 下每次约
+  9–10 秒；之后约 10 秒再次进入 `FD`，形成约 20 秒周期。用户感知为
+  触控卡住、要等一阵/多点几次。关闭恢复后芯片停留在 `FD/FE`，触控
+  完全不响应；连续触摸期间（58 秒）不会进入该状态。
+- 单纯把报告长度改为 TB522FU 的 109 字节（总 SPI 110 字节）、
+  调整 `reset_clear_len=7`/`crc_enable_len=3`、去掉每帧重复 set-page，
+  在持续 8 ms 轮询下仍会在空闲后进入 `FD/FE`；即使在空闲时完全停止
+  读 60 秒，再连续读取 9 帧后也会进入 `FE`。因此问题与**空闲时持续
+  轮询 EVENT_BUF** 相关，而不是单次读长度本身。
+
+**修复**
+
+1. **改中断驱动**：配置 TLMM GPIO162 为下降沿中断
+   （`INTR_CFG=0x31B`：raw status、falling edge、polarity=1、target
+   APSS、enable；`INTR_STATUS` 位于 +0x0C，bit0 置位后写 0 清除）。
+   工作线程空闲时不发 SPI 读，只有 `INTR_STATUS` 置位时才读取一帧；
+   收到松手帧后中断停止，不再轮询。
+2. **按 TB522FU 变体读帧**：`report_len=109`，`BbXfer` 共 110 字节、
+   从 `rx[2..]` 复制 108 字节到 `point_data[1..108]`；进入循环前只做
+   一次 `NvtSetPage(EVENT_BUF)`，循环中不再每帧重设 page（与 Linux/
+   原厂中断路径一致）。
+3. **按变体下发启动命令**：`reset_clear_len=7`、`crc_enable_len=3`
+   （`clear[7]={0x60,0x00}`、`crc[3]={0x50,0xAE}`）。
+4. **保留并完善 WDT 恢复**：首次检测到 >10 帧 `FD/FE` 即可恢复
+   （不再被初始帧计数阈值延迟）；恢复前向 VHF 提交松手报告、恢复后
+   重设 `EVENT_BUF` page 并清除 GPIO162 中断状态，避免恢复后遗留
+   粘住的触点或旧中断。
+
+**验证（2026-12-21，acpi217 + qcom_gpu 144v14，3840×2560@144）**
+
+- 部署 `oem29.inf`（DriverVer `12/21/2026,1.2.0.0`）后：空闲约 2 分钟
+  计数器完全不变（`FrameCount=832/FrameOk=832/FrameBad=0/FwRecoveryCount=0`），
+  之后第一次触摸正常响应；连续触摸统计
+  `FrameCount=1280/FrameOk=1280/FrameBad=0/TouchFrames=1273/VhfReports=1278/FwRecoveryCount=0`；
+  松手后中断与帧计数停止，无粘键。
+- 重启 Windows 后仍自动绑定 `oem29.inf` / `1.2.0.0`，
+  `ACPI\MJT3653\0` Status=OK，`Win32_VideoController`=144Hz，
+  `Mojito Refresh` 服务 Running。重启后早期使用中记录到一次恢复事件
+  （`FwRecoveryCount=1`/`FrameBad=10`），用户确认当时触控正常；随后
+  空闲 3 分钟计数稳定，空闲后首次触摸正常（`TouchFrames` 1226→1544、
+  `FrameOk` 1270→1590，`FrameBad`/`FwRecoveryCount` 未再增加），
+  松手后计数停止。
 
 ## 构建
 
@@ -59,17 +111,23 @@ CERT=$OUT/mjt.crt KEY=$OUT/mjt.key \
   src/build.sh "$YARP_ROOT" "$OUT"
 ```
 
-产物：`out/package/mojito_touch.sys`、`.inf`、`.cat`。作者机**实机刷入
-ufs28 的产物**指纹：
-- `mojito_touch.sys`（签名后 294,424 B）
-  sha256 `58129f77499fc4d35c32c6084e45ecb5f9fd024bd932c838f66709f597404408`
-- `mojito_touch.inf` sha256 `a20b10bfe1ab78c1cb58876a07a410a391ced50076f30e7e68be59c08918ff14`
-- `mojito_touch.cat` sha256 `91b484d04324aded65116421825c1b0aa4e3d5930f62c0d5c6f3b61dc53c2669`
+产物：`out/package/mojito_touch.sys`、`.inf`、`.cat`。作者机**2026-12-21
+修复版实机产物**指纹：
+- `mojito_touch.sys`（签名后 294,936 B）
+  sha256 `ed444dacc606da0223fbc88640401a47e0f98390007ef2146e55a087409fba43`
+- `mojito_touch.inf`（DriverVer 12/21/2026,1.2.0.0）sha256
+  `fdbcb595ca1a096ba30de8337f8725bed1dab6a5f236735e944488a5ff76987e`
+- `mojito_touch.cat`（Windows `New-FileCatalog` + 测试证书签名，2,173 B）sha256
+  `4c803a37776f4822bef1820aba81ef1d1c0ab19b74fee334b90ca4b71ea7c534`
+- 源文件：`mojito_touch.c` sha256 `792b473e…`。
 
-可复现性说明：同一源码/工具链重建出的 `.sys` 大小相同（签名后 294,424 B），
-但 PE timestamp/编译路径与 catalog 时间戳/随机数不同，**哈希不要求逐字节
-一致**；判据是大小、签名有效、PE ARM64 驱动结构、能加载且触摸工作。
-作者机另一次重建得到 `.sys` `3999faf9…`。
+可复现性说明：同一源码/工具链重建出的 `.sys` 大小相同（签名后
+294,936 B），但 PE timestamp/编译路径与 catalog 时间戳/随机数不同，
+**哈希不要求逐字节一致**；判据是大小、签名有效、PE ARM64 驱动结构、
+能加载且触摸/空闲 soak 工作。若 `pnputil /add-driver` 报
+`0xE000024B`（hash not present in catalog），可在 Windows 上重新用
+`New-FileCatalog -CatalogVersion 2.0` 生成 catalog 后以测试证书
+`Set-AuthenticodeSignature` 签名（作者机最终部署采用此方式）。
 
 ## 安装/部署
 
@@ -83,3 +141,11 @@ ufs28 的产物**指纹：
 离线把测试证书写入 ROOT/TrustedPublisher/TestSignRoot；首次启动
 `SetupComplete.cmd` 再执行 `certutil` + `pnputil /add-driver /install` 并记录
 PnP 状态，BCD 保持 `testsigning on`。
+
+已安装 Windows 上更新驱动（作者机 2026-12-21 验证）：
+
+```powershell
+pnputil /add-driver C:\Windows\Temp\touch\mojito_touch.inf /install
+# 成功后 Get-PnpDeviceProperty -InstanceId 'ACPI\MJT3653\0' 显示新 oemXX.inf / 1.2.0.0
+# 旧版测试 oem 包可用 pnputil /delete-driver <oemXX.inf> /force 清理（保留当前活动包）
+```

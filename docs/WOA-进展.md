@@ -45,6 +45,51 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   已签名的 144v14 驱动、Windows 144 Hz、DWM 正常；所有诊断用内存钩子
   已清理，不留在系统。
 
+## 2026-12-21（下午）：NT36536 触摸空闲卡顿修复
+
+**现象与根因**：旧版 Windows 触摸驱动 `mojito_touch` 1.1.0.0（ufs28）
+工作线程每 8 ms 无条件轮询 `EVENT_BUF`。实测空闲约 10 秒后 NT36536
+开始返回 `0xFD`（或 `0xFE`）帧，驱动进入 WDT 恢复：GPIO161 复位 +
+位操作 SPI 重下载 253,952 B 固件（每次约 9–10 秒）；之后约 10 秒再次
+`FD`，形成约 20 秒周期，表现为触控卡住/等待后需要多点几次。连续触摸
+58 秒期间不会进入该状态；关闭恢复后芯片停在 `FD/FE`，触控完全不响应。
+单独修正报告长度（TB522FU 109 字节 → 总 SPI 110 字节）、
+`reset_clear_len=7`/`crc_enable_len=3` 或去掉每帧 set-page，在持续
+8 ms 轮询下仍会空闲进入 `FD/FE`；空闲完全不读 60 秒后第一次帧仍有效，
+但随后连续读取 9 帧后进入 `FE`。结论：空闲时持续轮询 `EVENT_BUF`
+会让固件进入 WDT 复位态。
+
+**修复**：
+- 按原厂/Linux 中断路径，配置 TLMM GPIO162 下降沿中断
+  （`INTR_CFG=0x31B`，raw status/falling/APSS/enable；`INTR_STATUS`
+  +0x0C bit0 置位后写 0 清除）；空闲时不发 SPI 读，只在中断置位时
+  读取一帧。
+- 读帧按 TB522FU 变体：`report_len=109`（`BbXfer` 总 110 字节，
+  `point_data[1..108]=rx[2..109]`），循环前仅 `NvtSetPage(EVENT_BUF)`
+  一次；固件启动命令长度改为 `clear[7]`、`crc[3]`。
+- WDT 恢复保留并完善：首次连续 >10 帧 `FD/FE` 即触发（不再被初始
+  帧计数阈值延迟）；恢复前向 VHF 提交松手报告，恢复后重设 page 并
+  清除 GPIO162 中断状态。
+
+**实机验证（Windows 11 Pro 26200 ARM64，acpi217 + qcom_gpu 144v14）**：
+- 部署 `oem29.inf`（DriverVer `12/21/2026,1.2.0.0`，签名后
+  `mojito_touch.sys` 294,936 B `ed444dac…`）后，空闲约 2 分钟计数
+  完全不变（`FrameCount=832/FrameOk=832/FrameBad=0/FwRecoveryCount=0`），
+  空闲后首次触摸正常；连续触摸
+  `FrameCount=1280/FrameOk=1280/FrameBad=0/TouchFrames=1273/VhfReports=1278/FwRecoveryCount=0`，
+  松手后中断/帧计数停止，无粘键。
+- 重启 Windows 后仍绑定 `oem29.inf / 1.2.0.0`，设备
+  `ACPI\MJT3653\0` OK，显示保持 144Hz，`Mojito Refresh` 服务 Running。
+  重启后早期使用中记录到 1 次恢复事件（`FrameBad=10`/`FwRecoveryCount=1`），
+  用户确认当时触控正常；随后空闲 3 分钟计数稳定，空闲后首次触摸正常
+  （`TouchFrames` 1226→1544、`FrameOk` 1270→1590，`FrameBad`/
+  `FwRecoveryCount` 未增加）。旧的测试 oem 包已清理，测试证书
+  私钥已从设备 `LocalMachine\My` 移除。
+- 复现与源码指纹见
+  [`repro/woa/touch-hid/README.md`](../repro/woa/touch-hid/README.md)
+  与 `repro/woa/touch-hid/src/mojito_touch.c`（`792b473e…`）、
+  `mojito_touch.inf`（`fdbcb595…`）。
+
 ## 当前状态（2026-12-17 下午）
 
 **已完成里程碑**

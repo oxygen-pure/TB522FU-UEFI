@@ -34,7 +34,9 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；Windows 11 Pro 26200
 3840×2560@144，硬件/Win32/会话枚举均 144；2026-12-21 起可用
 144v14 五模式补丁 + `mojito_refresh.sys` + `Mojito Refresh.exe`
 独立工具切换 30/60/90/120/144 硬件时序，Windows 保持 144；**Windows
-原生设置切换仍黑屏回滚，未修复**）、亮度（`mojito_bl` KTZ8869A/B，
+原生设置切换仍黑屏回滚，未修复**；2026-12-21 修复 NT36536 触摸空闲
+WDT 卡顿：`mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 +
+TB522FU 110 字节报告，实机与重启后空闲/触摸验证）、亮度（`mojito_bl` KTZ8869A/B，
 通过 Windows WMI 亮度接口调节以保持滑块同步）与真实电池/充电状态
 （acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）可用（音频端点/USB host、
 蓝牙键鼠配对与高速波特率、HDR/游戏基准等仍待做）。
@@ -664,7 +666,9 @@ LE/BTHBRB/RFCOMM/PAN 枚举、`bthserv`/`BTAGService`/`BthAvctpSvc` 运行）
 与活动会话枚举固定 3840×2560@144；2026-12-21 起增加 `qcom_gpu` 144v14
 五模式补丁 + `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具，已实测
 30/60/90/120/144 硬件切换（Windows 保持 144；**原生 Windows 设置切换
-仍黑屏约 15 秒后回滚，未修复**）；`mojito_bl`（KTZ8869A/B 双芯）通过
+仍黑屏约 15 秒后回滚，未修复**）；同日修复 Windows NT36536 触摸空闲
+WDT 卡顿（`mojito_touch` 1.2.0.0，GPIO162 IRQ 触发读取 + 110 字节报告，
+实机空闲/触摸 + 重启后空闲/触摸验证）；`mojito_bl`（KTZ8869A/B 双芯）通过
 Windows WMI 亮度接口调节（30%/75% 实测、重启保持）。acpi181 修复了 19/21 号
 Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致的
 **Android 早期 panic**（GPT BIT1 + `PartitionDxe` 放行；Android
@@ -674,6 +678,9 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
   [`repro/woa/refresh/README.md`](woa/refresh/README.md)、
   [`repro/woa/gpu/patch_qcom_gpu_multimode.py`](woa/gpu/patch_qcom_gpu_multimode.py)
   （30/60/90/120/144 硬件切换；原生 Windows 设置切换仍黑屏回滚）
+- **Windows NT36536 触摸空闲卡顿修复（2026-12-21，mojito_touch 1.2.0.0）**：
+  [`repro/woa/touch-hid/README.md`](woa/touch-hid/README.md)、
+  [`repro/woa/touch-hid/src/mojito_touch.c`](woa/touch-hid/src/mojito_touch.c)
 - **UEFI 144Hz + Windows 固定 144Hz（2026-12-17 下午，acpi217）**：
   [`repro/uefi/stages/woa-acpi217-display-144.md`](uefi/stages/woa-acpi217-display-144.md)、
   [`repro/woa/gpu/README.md`](woa/gpu/README.md)、

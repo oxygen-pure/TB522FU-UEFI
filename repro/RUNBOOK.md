@@ -32,14 +32,17 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   ADSP PAS/PIL + Windows 真实电池为 acpi216
   （`repro/uefi/stages/woa-acpi216-adsp-battery.md`、`repro/woa/battery/README.md`），
   **当前固件为 acpi219（在 acpi218 PrepareBoot 路径分流 + acpi217 UEFI
-  144Hz 基础上，DSDT 增加 `\_SB.UCSI`/`CON0`；Windows `mojito_ucsi` 0.1.2.0 +
-  `mojito_batt` 0.4.0.0 接入 `UcmUcsiCx`，原生 UCSI/PD 栈接管 USB-C；
+  144Hz 基础上，DSDT 增加 `\_SB.UCSI`/`CON0`；Windows `mojito_ucsi` 0.1.3.0
+  （D0Entry 预热 `PPM_RESET`，规避 ADSP 约 1.2 s reset > UcmUcsiCx 约 500 ms
+  超时）+ `mojito_batt` 0.4.0.0 接入 `UcmUcsiCx`，原生 UCSI/PD 栈接管
+  USB-C；`mojito_pwr` SCMI CPU 驱动接通 Windows 电源模式；
   `qcom_gpu.sys` 144v8/144v14 补丁使 Windows 固定 3840×2560@144；2026-12-21
   可用 `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具切换
   30/60/90/120/144 硬件时序，Windows 保持 144；原生 Windows 设置切换
   仍黑屏回滚、未修复；同日修复 NT36536 触摸空闲 WDT 卡顿，
   `mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 + 110 字节报告）**
   （`repro/uefi/stages/woa-acpi219-ucsi.md`、`repro/woa/usbc/README.md`、
+  `repro/woa/power/README.md`、
   `repro/uefi/stages/woa-acpi218-firmware-prepareboot.md`、
   `repro/uefi/stages/woa-acpi217-display-144.md`、
   `repro/woa/gpu/README.md`、`repro/woa/gpu/patch_qcom_gpu_144.py`、

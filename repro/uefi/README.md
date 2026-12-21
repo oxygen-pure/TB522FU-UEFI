@@ -456,7 +456,8 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
   2. 新增阶段文档
      [`stages/woa-acpi219-ucsi.md`](stages/woa-acpi219-ucsi.md) 与 Windows
      UCSI 驱动目录 [`../woa/usbc/`](../woa/usbc/README.md)
-     （`mojito_ucsi` 0.1.2.0 + `mojito_batt` 0.4.0.0 UCSI bridge）；
+     （`mojito_ucsi` 0.1.3.0（D0Entry 预热 `PPM_RESET` 修复启动超时）+
+     `mojito_batt` 0.4.0.0 UCSI bridge）；
   3. fingerprint 更新到 acpi219（FD `16cce94e…`、target1 `2bfaa87a…`
      seq=219、zero `ba239060…`），历史 acpi218/217/216/208 指纹保留。
 - **已验证**：作者机在现有 acpi218 产品树上更新 DSDT 并重建 FD，EDL 写入
@@ -464,6 +465,8 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
   `UcmUcsiCx` 完成标准初始化；PC 连接识别 DefaultUsb/Consumer/DFP，PD
   充电器插拔识别 `PowerOperationMode=PD` 并发送 `GET_PDOS` 读取 Source
   PDO（5/9/12/15V 3A、20V/5A+PPS），电池由 63%→64%；`MojitoLink` 正常恢复。
+  `mojito_ucsi` 0.1.3.0 另经重启验证：`ACPI\MJTUC001\0` OK、
+  `WarmReset=1`、`SkipReset=1`、`Sends=15`、`Notifies=39`、`Fails=0`。
 - **验证边界**：未测 USB-C host 角色切换/xHCI、DP alt-mode、PPS 电压
   请求、Windows UI 逐项视觉；Android 原生路径本次未重测；未重跑从零
   clean-room。

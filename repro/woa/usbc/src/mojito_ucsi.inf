@@ -4,7 +4,7 @@ Class       = UCM
 ClassGuid   = {e6f1aa1c-7f3b-4473-b2e8-c97d8ac71d53}
 Provider    = %Provider%
 CatalogFile = mojito_ucsi.cat
-DriverVer   = 12/21/2026,0.1.2.0
+DriverVer   = 12/21/2026,0.1.3.0
 PnpLockdown = 1
 
 [Manufacturer]

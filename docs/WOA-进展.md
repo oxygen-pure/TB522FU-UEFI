@@ -5,6 +5,60 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
+## 2026-12-21（下午）：Windows 电源模式切换 SCMI CPU 驱动（`mojito_pwr`）
+
+**背景**：DSDT 只有 8 个 `ACPI0007` CPU 设备、没有 `_CPC`/`_PSS`/PEP，
+Windows `Kernel-Processor-Power` 性能状态为 None。Windows 11 设置里的
+“最佳能效/平衡/最佳性能”只会写 PowerSchemes overlay，不会改变 CPU 频率。
+
+**实现**：新增 [`repro/woa/power/`](../repro/woa/power/README.md)
+`mojito_pwr.sys`（ARM64 WDM kernel service，MIT 改编自 nx789j-woa
+`ui/power/nxclk/nxclk.c`）：
+- 经 CPUCP SCMI performance protocol `0x13`（shmem `0x17B4E000`，
+  doorbell `0x17830000+0x104`）控制两个 CPU cluster：domain 0 =
+  cpu0–5（384–3532.8 MHz，16 级），domain 1 = cpu6–7（1017.6–4473.6 MHz，
+  16 级）；启动时查询 SCMI 版本/域/等级并写入注册表诊断。
+- 每 40 ms 读取每 CPU busy/idle，按 `busy * current * Headroom` 选最低
+  SCMI 等级（schedutil 风格），`DownHoldMs=200` 抑制降频抖动；空闲回到
+  384/1017 MHz；默认把温度上限交给 CPUCP/LMh 固件，`Eco=1` 时可用 TSENS
+  做可选的 90 °C 软上限。
+- 用 `PoRegisterPowerSettingCallback` 监听 personality/节能/AC-DC/EPP，并
+  每秒读取 `ActiveOverlayAc/DcPowerScheme`，映射 Windows 电源模式：
+  - 最佳能效 `961cc777-…`（或节能模式/Power Saver）→ `PowerMode=0`，
+    `maxL0=10`（2.40 GHz）、`maxL1=9`（3.072 GHz）、`headroom=115`、`Eco=1`；
+  - 平衡 → `PowerMode=1`，全范围、`headroom=125`；
+  - 最佳性能（`ded574b5-…`、`3af9b8d9-…`、`e9a42b02-…`）→ `PowerMode=2`，
+    `minL0=8`、`minL1=6`、全范围、`headroom=160`。
+- `FollowPowerMode=1` 为默认；设为 0 可手动用 `Mode`/`MinLevel*`/
+  `MaxLevel*` 等注册表项控制。**不需要改 UEFI/DSDT**（acpi219 保持不变）。
+
+**实机验证（2026-12-21，acpi219）**：
+- 服务 `mojito_pwr` 自动启动 Running；SCMI 查询：
+  `ScmiVersion=0x00040000`、`ScmiDomains=2`、`Dom0SustKHz=3532800`、
+  `Dom1SustKHz=4089600`、`Dom0InitLevel=8`、`Dom1InitLevel=0`、
+  `LastStatus=0`、`SetErrors=0`。
+- 用 `PowerSetActiveOverlayScheme`（Windows 设置使用的同一 API）切换模式，
+  8 线程 CPU 负载下读取注册表：
+  - 平衡：`PowerMode=1`、`Cur0=15/3532 MHz`、`Cur1=3/1689 MHz`；
+  - 最佳能效：`PowerMode=0`、`Cur0=10/2400 MHz`、`Cur1=0/1017 MHz`；
+  - 最佳性能：`PowerMode=2`、`Cur0=15/3532 MHz`、`Cur1=6/2438 MHz`；
+  - 恢复平衡后空闲回落 `Cur0=0/384 MHz`、`Cur1=0/1017 MHz`；
+    全程 `SetErrors=0`。
+- 重启验证（2026-12-21 下午）：`shutdown /r /f` 后服务自动 `Running` /
+  `Automatic`，SCMI 仍返回 `ScmiVersion=0x00040000`、`ScmiDomains=2`、
+  `Dom0SustKHz=3532800`、`Dom1SustKHz=4089600`、`Dom0InitLevel=8`、
+  `Dom1InitLevel=0`、`LastStatus=0`；平衡模式启动负载下 `PowerMode=1`、
+  `OverlayClass=1`、`Cur0=15/3532 MHz`、`Cur1=15/4473 MHz`、`Sets` 增长、
+  `SetErrors=0`；同启动 UCSI/battery/touch 均正常。
+
+**指纹**：`mojito_pwr.c`
+`3aa9e438318580600706ff593aa507a2f9af5c7c2a2fb0b06bc48137e8fc9675`；
+`loadcfg.c` `93f96d3b…`；作者机签名后 `mojito_pwr.sys` 21,528 B
+`9a84c4f7ed555b19de2e1681c1072261a6f8a9b22ac7f1aed88e37cd91e8a269`。
+完整参数/诊断见 [`repro/woa/power/README.md`](../repro/woa/power/README.md)。
+边界：未在电池（DC）下单独验证电源模式；未测深度休眠/CPU hotplug；
+Windows 电源模式 UI 本身由系统提供。
+
 ## 2026-12-21（下午）：acpi219 + Windows 原生 UCSI/PD 接管
 
 **目标**：不再用自定义状态/工具拼 USB-C 电源管理，改由 Windows 自带
@@ -26,7 +80,7 @@ PD 合约、PDO 和电源角色。
   CommandComplete）并调用 `UcmUcsiPpmNotification`，ADSP 主动插拔通知走
   callback；诊断写入 `Services\mojito_ucsi\Parameters`（含 `CmdLog`）。
 
-**实机验证（acpi219 + `mojito_batt` 0.4.0.0 + `mojito_ucsi` 0.1.2.0）**：
+**实机验证（acpi219 + `mojito_batt` 0.4.0.0 + `mojito_ucsi` 0.1.2.0，PD/状态验证）**：
 - `ACPI\MJTUC001\0` 为 UCM 类 `Mojito TB522FU USB-C (UCSI over ADSP)`、
   Status OK；`mojito_ucsi` Running、`Bridge=1`、`PpmStart=0`、`Fails=0`；
   `ACPI\MJTB0001\0` 电池 0.4.0.0 仍 OK、`Win32_Battery` 正常。
@@ -53,6 +107,18 @@ PD 合约、PDO 和电源角色。
 `Dsdt.asl` `f4f72903f7dcb5e5c01b455fe1f1ee305bcbf012fc25925e4f66b63ffc717069`；
 写入前备份 acpi218 target=1/seq=218
 `cf5fb6155e2cd7f32d2c789af68317e4182c14cc84191d8cd355ccf3a83ad91d`。
+**2026-12-21 下午补充（`mojito_ucsi` 0.1.3.0，启动超时修复）**：重启/冷
+启动时发现 `ACPI\MJTUC001` 会出现 `CM_PROB_FAILED_POST_START`：ADSP
+pmic_glink PPM 完成 `PPM_RESET` 约需 0.5–1.3 s，超过 `UcmUcsiCx` 约 500 ms 的
+命令超时（事件日志 `UCSI Command: PpmReset` / `Command Timeout`）。
+0.1.3.0 在 `D0Entry` 调用 `UcmUcsiPpmStart` 前先经 bridge 发一条预热
+`PPM_RESET` 并等待 `ResetCompleted`（10 ms 轮询，最多 5 s），随后类扩展
+发出的首条 `PPM_RESET` 不再重复下发（`SkipReset=1`），直接用已完成的 CCI
+发通知。重启验证：`ACPI\MJTUC001\0` Status OK、`WarmReset=1`、
+`WarmReads=45`、`SkipReset=1`、`Sends=15`、`Notifies=39`、`Fails=0`，
+启动后无 UCM 失败事件；`mojito_batt` 保持 0.4.0.0 不改，PD/UCSI 状态
+处理逻辑不变（0.1.3.0 只补 D0Entry 预热 reset，UCM 初始化已复验；PD
+热插拔逻辑不在本次改动内，沿用 0.1.2.0 验证结果）。
 驱动源码/产物指纹见
 [`repro/woa/usbc/README.md`](../repro/woa/usbc/README.md) 与
 [`repro/woa/battery/README.md`](../repro/woa/battery/README.md)；
@@ -195,14 +261,20 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   与 `repro/woa/touch-hid/src/mojito_touch.c`（`792b473e…`）、
   `mojito_touch.inf`（`fdbcb595…`）。
 
-## 当前状态（2026-12-21 下午，acpi219）
+## 当前状态（2026-12-21 下午，acpi219 + 电源模式）
 
 **已完成里程碑**
 
+- **Windows 电源模式切换（2026-12-21 下午，已验证）：`mojito_pwr` SCMI CPU 驱动**：
+  监听 Windows 11 Power mode overlay，经 CPUCP SCMI protocol 0x13 控制
+  cpu0–5/cpu6–7 两个 cluster；最佳能效/平衡/最佳性能三档实测生效（平衡
+  3532 MHz，能效上限 2400 MHz，性能至少 2438 MHz，空闲回落 384/1017 MHz），
+  `SetErrors=0`；不改 UEFI。详见 [`repro/woa/power/README.md`](../repro/woa/power/README.md)。
 - **acpi219（当前，已验证）：ACPI UCSI 设备 + Windows 原生 UCSI/PD 栈接管**：
   DSDT 新增 `\_SB.UCSI`（`_HID MJTUC001`）+ `CON0`；Windows `mojito_batt`
-  0.4.0.0（UCSI owner 0x800B bridge）与 `mojito_ucsi` 0.1.2.0（`UcmUcsiCx`
-  PPM client）让原生栈识别 DefaultUsb/PD、读取 Source PDO 并处理插拔；
+  0.4.0.0（UCSI owner 0x800B bridge）与 `mojito_ucsi` 0.1.3.0（`UcmUcsiCx`
+  PPM client，含 D0Entry 预热 PPM_RESET）让原生栈识别 DefaultUsb/PD、读取
+  Source PDO 并处理插拔；
   指纹见上方 acpi219 小节与
   [`repro/uefi/stages/woa-acpi219-ucsi.md`](../repro/uefi/stages/woa-acpi219-ucsi.md)。
 - **acpi218（在 acpi219 中沿用，已验证）：GPU/ADSP 初始化改为 Windows PrepareBoot，修复 Fedora 启动**：
@@ -420,7 +492,7 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   （`Other user`），UFS 驱动与显示工作。详见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
-**当前状态（2026-12-21 下午，acpi219 + 固定 144Hz + WCN7861 + Adreno 830/背光 + 真实电池 + 原生 UCSI/PD）：桌面、触屏、音量键、GPU/显示 144Hz、亮度、PC 直连、Wi‑Fi、蓝牙、电池/充电状态与 Windows 原生 USB-C/PD 栈可用；Fedora 启动恢复正常**
+**当前状态（2026-12-21 下午，acpi219 + 固定 144Hz + WCN7861 + Adreno 830/背光 + 真实电池 + 原生 UCSI/PD + 电源模式 SCMI）：桌面、触屏、音量键、GPU/显示 144Hz、亮度、PC 直连、Wi‑Fi、蓝牙、电池/充电状态、Windows 原生 USB-C/PD 栈与三档电源模式可用；Fedora 启动恢复正常**
 
 - Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=219,
   target=1）→ UEFI acpi219 → SimpleInit → Windows Boot Manager` 启动，
@@ -463,10 +535,15 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   `Win32_VideoController` Current/Min/MaxRefreshRate=144、活动会话
   `EnumDisplaySettings` 唯一模式 144、重启保持；
 - **Windows 原生 USB-C/PD（acpi219，2026-12-21 更新）**：`mojito_ucsi`
-  0.1.2.0（UcmUcsiCx PPM client）+ `mojito_batt` 0.4.0.0 UCSI bridge；
+  0.1.3.0（UcmUcsiCx PPM client，D0Entry 预热 PPM_RESET 规避 ADSP 0.5–1.3 s
+  reset > UcmUcsiCx 500 ms 超时）+ `mojito_batt` 0.4.0.0 UCSI bridge；
   `UcmUcsiCx` 完成标准初始化，PC 连接识别 DefaultUsb/Consumer/DFP，PD
   充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO；电池 63%→64%；
   旧 `MojitoLink` 设备模式并存正常；
+- **Windows 电源模式（2026-12-21 更新）**：`mojito_pwr` SCMI CPU 驱动把
+  Windows 电源模式（最佳能效/平衡/最佳性能）映射到 CPUCP SCMI 频率等级；
+  实测平衡 3532 MHz、能效上限 2400 MHz、性能≥2438 MHz、空闲 384/1017 MHz，
+  所有 SCMI 写 `SetErrors=0`；不改 UEFI/DSDT；
 - **刷新率切换（2026-12-21 更新）**：`qcom_gpu` 144v14 五模式补丁 +
   `mojito_refresh` + `Mojito Refresh.exe` 独立工具完成 30/60/90/120/144
   硬件时序切换（Windows 保持 144）；**Windows 原生设置切换仍黑屏回滚，
@@ -492,7 +569,8 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 | Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，D3D11 硬件 FL 11_0；144v14 + `mojito_refresh` + `Mojito Refresh.exe` 独立工具硬件切换 30/60/90/120/144 已实测；**Windows 原生设置切换黑屏回滚未修复**；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
 | Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.4.0.0 SMEM GLINK battmgr + UCSI 0x800B bridge；真实电量/电压/充电状态；`Win32_Battery`/`BatteryStatus`/`GetSystemPowerStatus` 实测，重启保持；未测拔线续航/充满截止/图标视觉） |
-| Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.2.0 `UcmUcsiCx` PPM client + `mojito_batt` 0.4.0.0；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
+| Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.4.0.0；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
+| Windows 电源模式（CPU DVFS） | ✅ 已通（`mojito_pwr` SCMI CPU 驱动；最佳能效/平衡/最佳性能三档实际改变 CPU 频率并空闲回落；不改 UEFI/DSDT） |
 | Windows Wi‑Fi（WCN7861/PCIe0） | ✅ 已通（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；主适配器 `Up/Connected`；6 GHz/Wi‑Fi 7 未专项测） |
 | Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`，`Phase=transport`、`Bluetooth Radio`/LE/BTHBRB 等 OK；`Baud=0` 115200 workaround；键鼠配对未验证） |
 | 完整日用手感（音频/电池/休眠等） | ⬜ 长期工作 |
@@ -662,7 +740,7 @@ acpi173–175 解决。历史细节见下方按时间排序章节与 `repro/uefi
 PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真实电池
 （acpi216 ADSP + `mojito_batt`）、固定 144Hz（acpi217 UEFI MDSS +
 `qcom_gpu` 144v8）；2026-12-21 acpi218 修复 Fedora 启动回归，acpi219 接入
-Windows 原生 UCSI/PD 栈。下一步：
+Windows 原生 UCSI/PD 栈，`mojito_pwr` 接通 Windows 电源模式。下一步：
 
 1. **蓝牙实测与外设**：实测蓝牙键鼠配对/输入；调通 `Baud=0x11`
    高速波特率切换（当前 `Baud=0` 115200 workaround）；继续减少启动延迟。
@@ -704,8 +782,11 @@ Windows 原生 UCSI/PD 栈。下一步：
   `adsp.mdt` PAS `1`，`MojitoAdspDiag`）。
 - `repro/uefi/mojitoProductPkg/Applications/ProductCore/MojitoDisplayTiming*`：
   acpi217 UEFI MDSS 144Hz 时序（`MojitoDisplayTiming.c/.h`）。
-- `repro/woa/usbc/`：Windows `mojito_ucsi`（`UcmUcsiCx` PPM client）+ interface
-  + build.sh/README；配套 `mojito_batt` 0.4.0.0 的 UCSI bridge。
+- `repro/woa/usbc/`：Windows `mojito_ucsi` 0.1.3.0（`UcmUcsiCx` PPM client，
+  D0Entry 预热 PPM_RESET）+ interface + build.sh/README；配套 `mojito_batt`
+  0.4.0.0 的 UCSI bridge。
+- `repro/woa/power/`：Windows `mojito_pwr`（CPUCP SCMI CPU DVFS + Windows
+  电源模式映射）+ build.sh/README。
 - `repro/uefi/patches/`：`woa-pcie-wcn.patch`（acpi192–201）、
   `woa-gpu-zap.patch`（acpi208）、`woa-adsp-battery.patch`（acpi216）、
   `woa-adsp-ramlog.patch`（SunUEFI 根目录，acpi216）、

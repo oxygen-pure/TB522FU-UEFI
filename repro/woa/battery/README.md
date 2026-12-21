@@ -1,6 +1,6 @@
 # Windows 电池（ADSP pmic_glink + `mojito_batt.sys`）
 
-**状态：2026-12-21 实机验证（acpi219 + `mojito_batt` 0.4.0.0 + `mojito_ucsi` 0.1.2.0）。**
+**状态：2026-12-21 实机验证（acpi219 + `mojito_batt` 0.4.0.0 + `mojito_ucsi` 0.1.3.0）。**
 0.4.0.0 在 0.3.0.0 电池类 miniport 基础上增加 UCSI bridge，供
 [`../usbc/`](../usbc/README.md) 的 `UcmUcsiCx` 标准 USB-C/PD 驱动使用；电池
 遥测链路不变。本机

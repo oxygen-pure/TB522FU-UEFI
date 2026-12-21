@@ -38,8 +38,10 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；Windows 11 Pro 26200
 WDT 卡顿：`mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 +
 TB522FU 110 字节报告，实机与重启后空闲/触摸验证；acpi218 将 GPU ZAP/ADSP
 PAS 初始化移到 `PrepareBoot` 的 Windows 路径，修复 Fedora 启动回归；
-acpi219 增加 ACPI UCSI 设备，`mojito_ucsi` 0.1.2.0 + `mojito_batt` 0.4.0.0
-让 Windows 原生 UcmUcsiCx 栈接管 USB-C/PD/PDO/热插拔）、
+acpi219 增加 ACPI UCSI 设备，`mojito_ucsi` 0.1.3.0（D0Entry 预热
+`PPM_RESET`，修复启动超时）+ `mojito_batt` 0.4.0.0 让 Windows 原生
+UcmUcsiCx 栈接管 USB-C/PD/PDO/热插拔；`mojito_pwr` SCMI CPU 驱动接通
+Windows 电源模式（最佳能效/平衡/最佳性能三档实测）、
 亮度（`mojito_bl` KTZ8869A/B，
 通过 Windows WMI 亮度接口调节以保持滑块同步）与真实电池/充电状态
 （acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）可用（音频端点/USB host、
@@ -675,9 +677,14 @@ WDT 卡顿（`mojito_touch` 1.2.0.0，GPIO162 IRQ 触发读取 + 110 字节报�
 实机空闲/触摸 + 重启后空闲/触摸验证）；acpi218 把 GPU ZAP/ADSP PAS 初始化
 从早期 ProductCore 移到 `PrepareBoot` 的 Windows 路径，Fedora 恢复进入
 KDE 桌面；acpi219 增加 `\_SB.UCSI`（`MJTUC001`）+ `CON0`，`mojito_ucsi`
-0.1.2.0 + `mojito_batt` 0.4.0.0 将 ADSP 的 pmic_glink UCSI 接入 Windows
-原生 `UcmUcsiCx` 栈；PC 连接识别 DefaultUsb/Consumer/DFP，PD 充电器识别
-PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO，热插拔与充电正常；
+0.1.3.0（D0Entry 预热 `PPM_RESET`，规避 ADSP 约 1.2 s reset > UcmUcsiCx
+约 500 ms 超时导致的 Code 43）+ `mojito_batt` 0.4.0.0 将 ADSP 的
+pmic_glink UCSI 接入 Windows 原生 `UcmUcsiCx` 栈；重启后 UCM 设备 OK，
+`WarmReset=1`/`SkipReset=1`/`Fails=0`；PC 连接识别 DefaultUsb/Consumer/DFP，
+PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO，热插拔与充电
+正常；`mojito_pwr` SCMI CPU 驱动监听 Windows 电源模式 overlay，实测
+最佳能效/平衡/最佳性能三档改变 CPU 频率（`SetErrors=0`，`start=auto` 重启
+自动加载）；
 `mojito_bl`（KTZ8869A/B 双芯）通过
 Windows WMI 亮度接口调节（30%/75% 实测、重启保持）。acpi181 修复了 19/21 号
 Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致的
@@ -695,10 +702,15 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
   [`repro/uefi/stages/woa-acpi218-firmware-prepareboot.md`](uefi/stages/woa-acpi218-firmware-prepareboot.md)、
   [`repro/uefi/patches/woa-win-firmware-prepareboot.patch`](uefi/patches/woa-win-firmware-prepareboot.patch)
   （GPU ZAP/ADSP 初始化移到 Windows `PrepareBoot`；Fedora 恢复 KDE 桌面）
+- **Windows 电源模式（2026-12-21，`mojito_pwr` SCMI CPU 驱动）**：
+  [`repro/woa/power/README.md`](woa/power/README.md)
+  （最佳能效/平衡/最佳性能三档实测生效；`start=auto` 重启自动启动；
+  不改 UEFI/DSDT）
 - **Windows 原生 USB-C/PD（2026-12-21，acpi219 + UcmUcsiCx）**：
   [`repro/woa/usbc/README.md`](woa/usbc/README.md)、
   [`repro/uefi/stages/woa-acpi219-ucsi.md`](uefi/stages/woa-acpi219-ucsi.md)
-  （`mojito_ucsi` 0.1.2.0 + `mojito_batt` 0.4.0.0；PD 模式/PDO/热插拔验证）
+  （`mojito_ucsi` 0.1.3.0 + `mojito_batt` 0.4.0.0；PD 模式/PDO/热插拔验证；
+  0.1.3.0 D0Entry 预热 `PPM_RESET` 修复启动超时）
 - **UEFI 144Hz + Windows 固定 144Hz（2026-12-17 下午，acpi217）**：
   [`repro/uefi/stages/woa-acpi217-display-144.md`](uefi/stages/woa-acpi217-display-144.md)、
   [`repro/woa/gpu/README.md`](woa/gpu/README.md)、
@@ -750,7 +762,8 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
   `Drivers/EbsMarkerDxe/`）；WOA 补丁：`repro/uefi/patches/woa-*.patch`
   （含 acpi217 `woa-display-144.patch`、acpi218
   `woa-win-firmware-prepareboot.patch`）、`mu-secureboot-multi-fs.patch`；
-  Windows USB-C/UCSI 驱动 `repro/woa/usbc/`（`mojito_ucsi`）；
+  Windows USB-C/UCSI 驱动 `repro/woa/usbc/`（`mojito_ucsi` 0.1.3.0）；
+  Windows 电源模式驱动 `repro/woa/power/`（`mojito_pwr`）；
   Windows `qcom_gpu` 144v8/144v14 补丁脚本
   `repro/woa/gpu/patch_qcom_gpu_144.py`、
   `repro/woa/gpu/patch_qcom_gpu_multimode.py`、刷新率驱动与 UI

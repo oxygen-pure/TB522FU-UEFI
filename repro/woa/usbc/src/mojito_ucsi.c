@@ -10,9 +10,15 @@
  * ACPI: \_SB.UCSI (_HID MJTUC001) with child CON0 (_ADR 0, _UPC Type-C,
  * _PLD GroupToken/Position matching URS0's children).
  *
+ * The ADSP pmic_glink PPM takes ~1.2 s to complete PPM_RESET, longer than
+ * UcmUcsiCx's ~500 ms command timeout. D0Entry therefore issues a warm-up
+ * PPM_RESET through the bridge before UcmUcsiPpmStart; the reset the class
+ * sends immediately afterwards is acknowledged from that already-completed
+ * CCI instead of resetting the PPM a second time.
+ *
  * Registry diagnostics: Services\mojito_ucsi\Parameters
  * (Phase, Sends, Gets, Notifies, Fails, LastCci, LastCtrl, PpmStart,
- *  Trace/TraceN, LastMsgIn).
+ *  WarmReset/WarmReads/WarmStatus/SkipReset, Trace/TraceN, LastMsgIn).
  */
 #include <ntddk.h>
 #include <wdf.h>
@@ -29,6 +35,7 @@ typedef struct {
     volatile LONG Started;
     volatile LONG WorkPending;
     volatile LONG AdspNotifyPending;
+    volatile LONG SkipReset;
     ULONG Sends, Gets, Notifies, Fails, LastCci;
     ULONG CmdMask;
     ULONGLONG LastCtrl;
@@ -207,7 +214,14 @@ static VOID Ioctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULONG C
             u->CmdMask = cmd == 0x01 ? 0x08000000U :   /* PPM_RESET -> ResetCompleted */
                          cmd == 0x04 ? 0x20000000U :   /* ACK_CC_CI -> AckComplete */
                                        0x80000000U;    /* CommandComplete */
-            s = Xfer(u, MOJITO_UCSI_OP_WRITE, (UCHAR *)&in->UcmUcsiDataBlock);
+            if (cmd == 0x01 && InterlockedExchange(&u->SkipReset, 0)) {
+                /* The D0Entry warm-up reset already reset the ADSP PPM; do not
+                   start a second slow reset that trips UcmUcsiCx's timeout. */
+                s = STATUS_SUCCESS;
+                RegDword(L"SkipReset", 1);
+            } else {
+                s = Xfer(u, MOJITO_UCSI_OP_WRITE, (UCHAR *)&in->UcmUcsiDataBlock);
+            }
             RegDword(L"Sends", u->Sends);
             RegDword(L"LastCtrlLo", (ULONG)u->LastCtrl);
         }
@@ -270,11 +284,48 @@ static NTSTATUS Release(WDFDEVICE D, WDFCMRESLIST Trans)
     return STATUS_SUCCESS;
 }
 
+/* Reset the ADSP PPM before UcmUcsiPpmStart and wait for ResetCompleted.
+   PPM_RESET takes ~1.2 s on the ADSP; UcmUcsiCx would time out at ~500 ms. */
+static void WarmReset(MJU *u)
+{
+    UCHAR blk[MOJITO_UCSI_BLOCK];
+    ULONG i, cci = 0, reads = 0;
+    NTSTATUS s;
+    LARGE_INTEGER d;
+    RtlZeroMemory(blk, sizeof(blk));
+    *(ULONGLONG *)(blk + 8) = 1ULL;   /* UCSI Control: PPM_RESET */
+    s = Xfer(u, MOJITO_UCSI_OP_WRITE, blk);
+    RegDword(L"WarmStatus", (ULONG)s);
+    if (!NT_SUCCESS(s)) {
+        RegDword(L"WarmReset", 0);
+        return;
+    }
+    for (i = 0; i < 500; i++) {
+        RtlZeroMemory(blk, sizeof(blk));
+        s = Xfer(u, MOJITO_UCSI_OP_READ, blk);
+        reads++;
+        cci = *(ULONG *)(blk + 4);
+        if (NT_SUCCESS(s) && (cci & 0x08000000U))
+            break;
+        d.QuadPart = -100000LL;   /* 10 ms */
+        KeDelayExecutionThread(KernelMode, FALSE, &d);
+    }
+    RegDword(L"WarmReads", reads);
+    RegDword(L"WarmStatus", (ULONG)s);
+    if (NT_SUCCESS(s) && (cci & 0x08000000U)) {
+        InterlockedExchange(&u->SkipReset, 1);
+        RegDword(L"WarmReset", 1);
+    } else {
+        RegDword(L"WarmReset", 0);
+    }
+}
+
 static NTSTATUS D0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE Prev)
 {
     MJU *u = Ctx(D);
     NTSTATUS s;
     UNREFERENCED_PARAMETER(Prev);
+    WarmReset(u);
     InterlockedExchange(&u->Started, 1);
     s = UcmUcsiPpmStart(u->Ppm);
     RegDword(L"PpmStart", (ULONG)s);

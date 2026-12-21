@@ -5,6 +5,55 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
+## 2026-12-21（下午）：acpi218 —— GPU/ADSP 初始化移到 Windows PrepareBoot，修复 Fedora 启动
+
+**现象**：从 SimpleInit 启动 Fedora 后，内核 log 滚动一段时间即黑屏，随后
+重新走启动流程（自动重启）。Fedora 最后明确验证在 acpi180，此后 acpi181–217
+的改动未回测 Fedora；ESP 原版 clean-room UKI 与 48 GiB root 分区均完好。
+
+**根因（串口日志定位）**：用临时诊断 UKI（同一内核加 `console=ttyGS0
+ignore_loglevel` 并启用 `CONFIG_U_SERIAL_CONSOLE=y`）抓到启动在约 3.7 秒处
+突然中断，最后几行是：
+
+```
+remoteproc remoteproc0: powering up adsp
+remoteproc remoteproc0: Booting fw image qcom/sm8750/lenovo/tb522fu/adsp.mdt, size 8604
+```
+
+acpi216 的 `MojitoAdspInit()` 在 UEFI 早期通过 PAS/PIL 认证 ADSP 后，
+TZ 对 ADSP carveout（`0x9EE00000..0xA4400000`）开 XPU 保护；Fedora 主线
+`qcom_q6v5_pas` 随后再次把 `adsp.mdt` 写入同一 carveout，触发保护/复位。
+acpi208 的 `MojitoGpuInit()` 同样会提前认证 GPU ZAP 并写 GPU carveout，
+Linux Adreno 驱动也会自行加载 ZAP，因此一并延后。
+
+**修复**：产品树补丁
+[`repro/uefi/patches/woa-win-firmware-prepareboot.patch`](../repro/uefi/patches/woa-win-firmware-prepareboot.patch)：
+`PianoProductCore.c` 移除早期 `MojitoGpuInit()`/`MojitoAdspInit()` 调用；
+`PianoUsbController.c` 在 `PianoUsbControllerServicePrepareBoot()` 已有的
+Windows 路径分支（`IsWinPath || !IsLinuxPath`）首次执行两者（静态标志只执行
+一次），Fedora/Linux 路径保持 carveout 原样让 Linux 自行加载。补丁位于
+`woa-display-144.patch` 之后；`MojitoDisplayTimingInit()` 仍保持早期执行。
+
+**实机验证**：
+- Windows（刷入 acpi218 后）：`ACPI\HMRG0830\0` GPU OK，`qcom_gpu` Running，
+  3840×2560@144（Current 144 / Min 30 / Max 144）；`ACPI\MJTB0001\0` 电池
+  OK、`mojito_batt` Running、真实电量 63%；`mojito_touch`/`mojito_refresh`/
+  `mojito_bl` 均 Running；
+- Fedora（恢复原版 ESP UKI）：进入 KDE 桌面，`systemctl is-system-running`
+  = `running`、无 failed unit，`remoteproc0 adsp running`，GMU firmware
+  `v5.1.25`，msm 原生显示初始化，触控设备 `NVTCapacitiveTouchScreen` 存在，
+  13 GiB 可用内存 + 8 GiB zram swap。
+
+**指纹**：FD（3,145,728 B）
+`c90216f9ba64eb95474b88711c56f305c3eb8a38f4faa025dac8a898083fb647`；
+合体 BOOT target=1（seq=218）
+`cf5fb6155e2cd7f32d2c789af68317e4182c14cc84191d8cd355ccf3a83ad91d`；
+零请求页 `e647177558cc45356c507a4269c1110b5a722e2200fecbabc4f4ce18b90489ea`；
+写入前备份 acpi217 target=1 / seq=217
+`dd9b3adc98307686d5e3691303eabe88e0155c01d70d4fac3c6ed535de93eabe`。
+完整复现见
+[`repro/uefi/stages/woa-acpi218-firmware-prepareboot.md`](../repro/uefi/stages/woa-acpi218-firmware-prepareboot.md)。
+
 ## 2026-12-21：Windows 刷新率切换（独立工具可用；原生设置未修复）
 
 **交付状态**：在 acpi217（UEFI/MDSS 144Hz 时序）之上新增 Windows 侧
@@ -90,11 +139,17 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   与 `repro/woa/touch-hid/src/mojito_touch.c`（`792b473e…`）、
   `mojito_touch.inf`（`fdbcb595…`）。
 
-## 当前状态（2026-12-17 下午）
+## 当前状态（2026-12-21 下午）
 
 **已完成里程碑**
 
-- **acpi217（当前，已验证）：UEFI 144Hz 显示时序 + Windows 固定 3840×2560@144**：
+- **acpi218（当前，已验证）：GPU/ADSP 初始化改为 Windows PrepareBoot，修复 Fedora 启动**：
+  `MojitoGpuInit()`/`MojitoAdspInit()` 从早期 ProductCore 移到
+  `PianoUsbControllerServicePrepareBoot()` 的 Windows 路径；Fedora/Linux
+  路径不再提前认证 ADSP/GPU carveout。Windows GPU/电池/144Hz 保持，Fedora
+  恢复进入 KDE 桌面。指纹见上方 acpi218 小节与
+  [`repro/uefi/stages/woa-acpi218-firmware-prepareboot.md`](../repro/uefi/stages/woa-acpi218-firmware-prepareboot.md)。
+- **acpi217（在 acpi218 中沿用，已验证）：UEFI 144Hz 显示时序 + Windows 固定 3840×2560@144**：
 - UEFI 新增 `MojitoDisplayTiming.c/.h`（`woa-display-144.patch` 接入
   ProductCore，并在 `MemoryMapLib.c` 映射 MDSS `0xAE00000/0xA0000`）：
   先停 DPU INTF1/2 timing engine，写 DSI0/1 与 INTF1/2 的 144Hz
@@ -303,10 +358,10 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   （`Other user`），UFS 驱动与显示工作。详见
   [`repro/uefi/stages/woa-windows-offline-install.md`](../repro/uefi/stages/woa-windows-offline-install.md)。
 
-**当前状态（2026-12-17 下午，acpi217 + 固定 144Hz + WCN7861 + Adreno 830/背光 + 真实电池）：桌面、触屏、音量键、GPU/显示 144Hz、亮度、PC 直连、Wi‑Fi、蓝牙、电池/充电状态可用**
+**当前状态（2026-12-21 下午，acpi218 + 固定 144Hz + WCN7861 + Adreno 830/背光 + 真实电池）：桌面、触屏、音量键、GPU/显示 144Hz、亮度、PC 直连、Wi‑Fi、蓝牙、电池/充电状态可用；Fedora 启动恢复正常**
 
-- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=217,
-  target=1）→ UEFI acpi217 → SimpleInit → Windows Boot Manager` 启动，
+- Windows 11 Pro 26200 ARM64 已安装在 UFS 21 号分区，经 `合体 BOOT（seq=218,
+  target=1）→ UEFI acpi218 → SimpleInit → Windows Boot Manager` 启动，
   本地账户 `mojito`（密码 `mojito`），已离线修复为 Administrators 组成员；
 - acpi182 DSDT `TCH0`（`MJT3653`）+ ufs28 注入 KMDF/VHF `mojito_touch`：
   多点触控 HID 可用；acpi183 `KEY0`（`MJT4B59`）+ `mojito_keys`：
@@ -538,7 +593,7 @@ acpi173–175 解决。历史细节见下方按时间排序章节与 `repro/uefi
 当前已通：WinPE、Windows 安装与桌面、触摸 HID、音量按键、USB 设备模式
 PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真实电池
 （acpi216 ADSP + `mojito_batt`）、固定 144Hz（acpi217 UEFI MDSS +
-`qcom_gpu` 144v8）。下一步：
+`qcom_gpu` 144v8）；2026-12-21 acpi218 修复 Fedora 启动回归。下一步：
 
 1. **蓝牙实测与外设**：实测蓝牙键鼠配对/输入；调通 `Baud=0x11`
    高速波特率切换（当前 `Baud=0` 115200 workaround）；继续减少启动延迟。
@@ -584,6 +639,7 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真�
   `woa-gpu-zap.patch`（acpi208）、`woa-adsp-battery.patch`（acpi216）、
   `woa-adsp-ramlog.patch`（SunUEFI 根目录，acpi216）、
   `woa-display-144.patch`（acpi217）、
+  `woa-win-firmware-prepareboot.patch`（acpi218）、
   `woa-usb-ufn-handoff.patch`、`woa-simpleinit-prepare-boot.patch`、
   `woa-touch-ebs-release.patch`、`woa-ufs-smmu-identity.patch`、
   `woa-partitiond-bit1-expose.patch`、`woa-diagnostics-product.patch`、
@@ -603,12 +659,12 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真�
 - `repro/woa/link/`：`MojitoLink` 服务/客户端源码；`repro/woa/touch-winpe/`、
   `repro/woa/touch-hid/`、`repro/woa/keys-hid/`、`repro/woa/ufs-winpe/`。
 - `repro/uefi/stages/`：各阶段文档（当前最新
-  `woa-acpi217-display-144.md`；历史 acpi175/177/178/179/180/181/182/183/
-  187-190/191-201/202/208/216 保留）。
+  `woa-acpi218-firmware-prepareboot.md`；历史 acpi175/177/178/179/180/181/182/183/
+  187-190/191-201/202/208/216/217 保留）。
 - `tools/mojito_boot_combined.py`：合体镜像装配（原厂 BOOT + 选择器 +
   BootShim + FD + APP），母本在 `private/`，不进仓库。
 
-产品侧改动（当前 acpi217，acpi216/208 为基底；均由
+产品侧改动（当前 acpi218，acpi217/216/208 为基底；均由
 `mojito_product_prepare.py` 生成后叠加）：
 
 | 路径 | 改动 |
@@ -617,14 +673,15 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真�
 | `mojitoProductPkg/Library/ConfigurationMapLib/ConfigurationMapLib.c` | `EnableACPIFallback=1`、`SmcInvokeConfig=0x20040100` |
 | `mojitoProductPkg/AcpiTables/` | 当前 acpi216+（acpi217 沿用）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
 | `mojitoProductPkg/Applications/AcpiProbe/` | ACPI 探测应用（DSC/FDF 引用） |
-| `mojitoProductPkg/Applications/ProductCore/` | `MojitoPcie*`、`MojitoGpu*`、`MojitoAdsp*`、`MojitoDisplayTiming*` + `ProductCore.inf`（`gEfiAcpiTableProtocolGuid`/`gQcomScmProtocolGuid`）+ `PianoProductCore.c` 调用；`NativeProbe.c`/`PianoNativeImages.h` 原生模块结果追踪；`woa-ufs-smmu-identity`、`woa-touch-ebs-release`、`woa-usb-ufn-handoff`、`woa-gpu-zap`、`woa-adsp-battery`、`woa-display-144`、`product-bringup` |
+| `mojitoProductPkg/Applications/ProductCore/` | `MojitoPcie*`、`MojitoGpu*`、`MojitoAdsp*`、`MojitoDisplayTiming*` + `ProductCore.inf`（`gEfiAcpiTableProtocolGuid`/`gQcomScmProtocolGuid`）+ `PianoProductCore.c`/`PianoUsbController.c` 调用（acpi218：GPU/ADSP 移至 PrepareBoot 的 Windows 路径）；`NativeProbe.c`/`PianoNativeImages.h` 原生模块结果追踪；`woa-ufs-smmu-identity`、`woa-touch-ebs-release`、`woa-usb-ufn-handoff`、`woa-gpu-zap`、`woa-adsp-battery`、`woa-display-144`、`woa-win-firmware-prepareboot`、`product-bringup` |
 | `mojitoProductPkg/mojitoProduct.dsc` + `.fdf` | `PianoProductExitLibNull`、`AcpiTables/AcpiProbe/EbsMarkerDxe` 与 `AcpiTableDxe`/`AcpiPlatformDxe`/`ACPITABLE` |
 | `Mo_Basecore`/Mu 根补丁 | `PcdDebugPropertyMask=0x02`、`CoreGetMemoryMap` 排序、SecureBoot 多 FS、PartitionDxe GPT BIT1 放行 |
 
 完整生成顺序见 [`repro/uefi/README.md`](../repro/uefi/README.md)
 （生成后复制整个 `repro/uefi/mojitoProductPkg/.` overlay，先
 `product-bringup.patch`，再依序 `woa-diagnostics-product` 等产品补丁
-（acpi217 表中共 12 个，含 `woa-display-144.patch`；另加 SunUEFI 根的
+（acpi218 表中共 13 个，含 `woa-display-144.patch` 与
+`woa-win-firmware-prepareboot.patch`；另加 SunUEFI 根的
 `woa-adsp-ramlog.patch`）；
 `woa-diagnostics-product.patch` 已按干净基线重生成，包含
 `AcpiProbe`/`AcpiTables`/`EbsMarkerDxe` 接线）。
@@ -636,8 +693,10 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真�
   Wi‑Fi 适配器 `Up/Connected`、蓝牙 `Phase=transport`、`Bluetooth Radio`
   与协议栈枚举；`MojitoPcieDiag` 变量读到 Stage 10/`AcpiInstalled=1`；
   acpi217 实机硬件 144.00Hz、Windows 固定 144Hz 重启保持；2026-12-21
-  Windows 侧独立刷新率工具（144v14 + `mojito_refresh` + UI）30/60/90/
-  120/144 硬件切换人工验证，Windows 原生设置切换仍黑屏回滚。
+  acpi218 实机 Windows GPU/电池/144Hz 正常，Fedora 恢复进入 KDE 桌面
+  （`remoteproc0 adsp running`）；Windows 侧独立刷新率工具（144v14 +
+  `mojito_refresh` + UI）30/60/90/120/144 硬件切换人工验证，Windows 原生
+  设置切换仍黑屏回滚。
 - 历史阶段指纹保留在各自 `stages/` 文档；acpi175 FD 曾逐字节重建复验。
 - 不声称 bit-reproducible：构建绝对路径/时间戳、作者 acpi201 树早于
   branding 提交的字符串差异会影响 FD 哈希；功能行为一致。

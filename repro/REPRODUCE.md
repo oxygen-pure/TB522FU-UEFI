@@ -1,6 +1,6 @@
 # TB522FU（mojito）完整复现指南
 
-_最后同步：2026-12-17。这是本项目的构建/刷写/验证总清单；**从缩分区之后
+_最后同步：2026-12-21。这是本项目的构建/刷写/验证总清单；**从缩分区之后
 （合体 BOOT + Fedora）的线性标准流程见 [`RUNBOOK.md`](RUNBOOK.md)**（9008/缩分区
 路径见其附录 A）。注意 root 方案：**当前标准是单分区 `sda17`（2026-12-16
 为 WOA 从 128 GiB 缩至 48 GiB；80 GiB 空区已建 19 `win_install` /
@@ -25,7 +25,7 @@ _最后同步：2026-12-17。这是本项目的构建/刷写/验证总清单；*
 root（btrfs，当前单分区 `sda17`；2026-12-16 为 WOA 缩至 48 GiB，原
 128G 容量与旧 sda17+sda19 两设备方案为历史，见 §6）、
 Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；Windows 11 Pro 26200
-已离线安装到 UFS 21 号分区，经 acpi217 + 维护 helper 启动到桌面，触摸 HID、
+已离线安装到 UFS 21 号分区，经 acpi218 + 维护 helper 启动到桌面，触摸 HID、
 音量按键、管理员账号、USB 设备模式 PC 直连（`MojitoLink`：SYSTEM shell +
 分块文件读写）、Wi‑Fi（`qcom_smmu`/`qcom_wlan`，主适配器 Connected）、
 蓝牙（`nxbt`，HCI transport + Bluetooth Radio/协议栈）、Adreno 830 GPU
@@ -36,7 +36,9 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；Windows 11 Pro 26200
 独立工具切换 30/60/90/120/144 硬件时序，Windows 保持 144；**Windows
 原生设置切换仍黑屏回滚，未修复**；2026-12-21 修复 NT36536 触摸空闲
 WDT 卡顿：`mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 +
-TB522FU 110 字节报告，实机与重启后空闲/触摸验证）、亮度（`mojito_bl` KTZ8869A/B，
+TB522FU 110 字节报告，实机与重启后空闲/触摸验证；acpi218 将 GPU ZAP/ADSP
+PAS 初始化移到 `PrepareBoot` 的 Windows 路径，修复 Fedora 启动回归）、
+亮度（`mojito_bl` KTZ8869A/B，
 通过 Windows WMI 亮度接口调节以保持滑块同步）与真实电池/充电状态
 （acpi216：UEFI PAS/PIL ADSP + `BAT0`/`mojito_batt`）可用（音频端点/USB host、
 蓝牙键鼠配对与高速波特率、HDR/游戏基准等仍待做）。
@@ -644,9 +646,9 @@ EDID 取模式。
 
 ## WOA（Windows/WinPE，独立实验线）
 
-与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-17 下午，**acpi217 +
-固定 144Hz + WCN7861 Wi‑Fi/蓝牙 + 真实电池**）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号
-分区，经同一合体 BOOT 固件（seq=217,target=1）启动到 **Windows 11 桌面**；
+与 Fedora/Linux 线并行、互不耦合。当前状态（2026-12-21 下午，**acpi218 +
+固定 144Hz + WCN7861 Wi‑Fi/蓝牙 + 真实电池；Fedora 启动已恢复**）：Windows 11 Pro 26200 ARM64 已离线安装到 UFS 21 号
+分区，经同一合体 BOOT 固件（seq=218,target=1）启动到 **Windows 11 桌面**；
 **NT36536 多点触控 HID**（acpi182/ufs28）、**音量加/减键**（acpi183 +
 `mojito_keys`）、**离线管理员修复**（`mojito` ∈ Administrators）、
 **USB 设备模式 PC 直连**（acpi187–acpi190，`MojitoLink` 提供 `1209:8752`
@@ -668,7 +670,9 @@ LE/BTHBRB/RFCOMM/PAN 枚举、`bthserv`/`BTAGService`/`BthAvctpSvc` 运行）
 30/60/90/120/144 硬件切换（Windows 保持 144；**原生 Windows 设置切换
 仍黑屏约 15 秒后回滚，未修复**）；同日修复 Windows NT36536 触摸空闲
 WDT 卡顿（`mojito_touch` 1.2.0.0，GPIO162 IRQ 触发读取 + 110 字节报告，
-实机空闲/触摸 + 重启后空闲/触摸验证）；`mojito_bl`（KTZ8869A/B 双芯）通过
+实机空闲/触摸 + 重启后空闲/触摸验证）；acpi218 把 GPU ZAP/ADSP PAS 初始化
+从早期 ProductCore 移到 `PrepareBoot` 的 Windows 路径，Fedora 恢复进入
+KDE 桌面；`mojito_bl`（KTZ8869A/B 双芯）通过
 Windows WMI 亮度接口调节（30%/75% 实测、重启保持）。acpi181 修复了 19/21 号
 Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致的
 **Android 早期 panic**（GPT BIT1 + `PartitionDxe` 放行；Android
@@ -681,6 +685,10 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
 - **Windows NT36536 触摸空闲卡顿修复（2026-12-21，mojito_touch 1.2.0.0）**：
   [`repro/woa/touch-hid/README.md`](woa/touch-hid/README.md)、
   [`repro/woa/touch-hid/src/mojito_touch.c`](woa/touch-hid/src/mojito_touch.c)
+- **Fedora 启动修复（2026-12-21 下午，acpi218）**：
+  [`repro/uefi/stages/woa-acpi218-firmware-prepareboot.md`](uefi/stages/woa-acpi218-firmware-prepareboot.md)、
+  [`repro/uefi/patches/woa-win-firmware-prepareboot.patch`](uefi/patches/woa-win-firmware-prepareboot.patch)
+  （GPU ZAP/ADSP 初始化移到 Windows `PrepareBoot`；Fedora 恢复 KDE 桌面）
 - **UEFI 144Hz + Windows 固定 144Hz（2026-12-17 下午，acpi217）**：
   [`repro/uefi/stages/woa-acpi217-display-144.md`](uefi/stages/woa-acpi217-display-144.md)、
   [`repro/woa/gpu/README.md`](woa/gpu/README.md)、
@@ -730,7 +738,8 @@ Windows 分区与原厂 UEFI `SPSSDxe` 的唯一 Basic Data 分区冲突导致�
   `Applications/AcpiProbe/`、`Applications/ProductCore/MojitoPcie*`、
   `MojitoGpu*`、`MojitoAdspInit*`、`MojitoDisplayTiming*`、
   `Drivers/EbsMarkerDxe/`）；WOA 补丁：`repro/uefi/patches/woa-*.patch`
-  （含 acpi217 `woa-display-144.patch`）、`mu-secureboot-multi-fs.patch`；
+  （含 acpi217 `woa-display-144.patch`、acpi218
+  `woa-win-firmware-prepareboot.patch`）、`mu-secureboot-multi-fs.patch`；
   Windows `qcom_gpu` 144v8/144v14 补丁脚本
   `repro/woa/gpu/patch_qcom_gpu_144.py`、
   `repro/woa/gpu/patch_qcom_gpu_multimode.py`、刷新率驱动与 UI

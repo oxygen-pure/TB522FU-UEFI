@@ -1,0 +1,46 @@
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoProductCore.c
+@@ -738,12 +738,9 @@
+   // Wire PCIe0 + WCN7861 PMU/PDC power after foundation + ESP are ready;
+   // failure is non-fatal (diagnostics persisted to ESP \EFI\Mojito\pciediag.txt).
+   (VOID)MojitoPcieInit();
+-  // Authenticate/load the Adreno 830 ZAP shader through PAS/PIL; GPU0 is only
+-  // exposed to the OS when AUTH_AND_RESET succeeds (\EFI\Mojito\gpudiag.txt).
+-  (VOID)MojitoGpuInit();
+-  // Load the stock Lenovo ADSP firmware through PAS/PIL from ESP \fw\adsp\.
+-  // ADSP runs the pmic_glink charger/battery service for the Windows driver.
+-  (VOID)MojitoAdspInit();
++  // GPU ZAP authentication and ADSP PAS/PIL loading are Windows-only handoffs:
++  // they are deferred to PrepareBoot for Windows boot paths so Linux (which
++  // runs its own remoteproc/GPU loaders) does not touch TZ-protected carveouts.
+   mBootLogStage="UFS";
+   Status=PianoNvFileStart();
+   DEBUG((DEBUG_WARN,"PIANO_NV_FILE_BACKEND status=%r\n",Status));
+--- a/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoUsbController.c
++++ b/Platforms/Xiaomi/mojitoProductPkg/Applications/ProductCore/PianoUsbController.c
+@@ -79,6 +79,8 @@
+ #include "../Protocol/PianoProductRuntime.h"
+ #endif
+ #include "PianoUsbRamBootExperiment.h"
++#include "MojitoGpuInit.h"
++#include "MojitoAdspInit.h"
+ #if PIANO_USB_RAM_BOOT
+ STATIC BOOLEAN mRamBootMode,mRamClockUnknown,mRamDomainReleased;
+ STATIC UINT32 mRamClockReleaseMask;
+@@ -949,6 +951,16 @@
+   BOOLEAN IsWinPath=PathLooksLikeWindows(Path);
+   BOOLEAN IsLinuxPath=PathLooksLikeLinux(Path);
+   if(IsWinPath || !IsLinuxPath) {
++    // Windows-only firmware handoff: UEFI authenticates GPU ZAP and loads
++    // ADSP via PAS/PIL just before bootmgfw. Linux paths keep these carveouts
++    // untouched so remoteproc/GPU drivers can load their own firmware.
++    STATIC BOOLEAN WinFirmwareInitDone=FALSE;
++    if(!WinFirmwareInitDone){
++      WinFirmwareInitDone=TRUE;
++      DEBUG((DEBUG_WARN,"SUNUEFI_MOJITO_WIN_FW_INIT gpu=1 adsp=1\n"));
++      (VOID)MojitoGpuInit();
++      (VOID)MojitoAdspInit();
++    }
+     // Windows UFN handoff (acpi190): keep the UEFI DWC3 device-mode register
+     // state, clocks and PHY intact; prevent RolePoll from changing role.
+     // ServiceExit halts DWC3 at EBS and then applies the USB0 SMMU identity

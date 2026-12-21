@@ -3,7 +3,7 @@
 **状态：2026-12-21 实机验证（Windows 11 ARM64；`ROOT\CAMERA\0000`）。**
 Windows Camera 应用可以实时预览 OV02B10（1600×1200）并拍照（保存到
 `C:\Users\<user>\Pictures\Camera Roll\WIN_*.jpg`）。预览方向已修正，用户
-确认方向正确。麦克风（WCD9390）已由 `mojito_audio` 1.1.0.5 打通（WASAPI /
+确认方向正确。麦克风（WCD9390）已由 `mojito_audio` 1.1.0.6 打通（WASAPI /
 WinRT AAC 录音与扬声器同时采集实测正常）；Camera 应用视频录制仍失败，
 根因为 Media Foundation 视频编码/D3D 类型管线，不是麦克风问题（见第 7 节）。
 
@@ -183,7 +183,7 @@ $LD /subsystem:console /machine:arm64 /entry:mainCRTStartup /nodefaultlib \
 ## 7. 已知限制
 
 - **视频录制仍失败（非麦克风问题）**：麦克风 WCD9390 已由 `mojito_audio`
-  1.1.0.5 提供采集端点，WinRT `MediaCapture` 纯音频 AAC 录音（3.05 s、
+  1.1.0.6 提供采集端点，WinRT `MediaCapture` 纯音频 AAC 录音（3.05 s、
   48 kHz stereo、非静音）与扬声器+采集同时工作均已实测正常。但 Camera
   应用视频模式与直接 WinRT `MediaCapture` 音视频/纯视频录制仍失败：
   H264/HEVC `StartRecordToStorageFileAsync`/`StopRecordAsync` 报

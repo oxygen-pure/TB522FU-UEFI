@@ -4,7 +4,7 @@ Signature   = "$Windows NT$"
 Class       = MEDIA
 ClassGuid   = {4d36e96c-e325-11ce-bfc1-08002be10318}
 Provider    = %Provider%
-DriverVer   = 12/21/2026,1.1.0.5
+DriverVer   = 12/22/2026,1.1.0.6
 CatalogFile = mojito_audio.cat
 PnpLockdown = 1
 

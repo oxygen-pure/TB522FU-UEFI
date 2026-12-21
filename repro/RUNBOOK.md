@@ -34,7 +34,7 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   **当前固件为 acpi219（在 acpi218 PrepareBoot 路径分流 + acpi217 UEFI
   144Hz 基础上，DSDT 增加 `\_SB.UCSI`/`CON0`；Windows `mojito_ucsi` 0.1.3.0
   （D0Entry 预热 `PPM_RESET`，规避 ADSP 约 1.2 s reset > UcmUcsiCx 约 500 ms
-  超时）+ `mojito_batt` 0.7.1.0（0.4.0.0 起包含 UCSI bridge）接入 `UcmUcsiCx`，原生 UCSI/PD 栈接管
+  超时）+ `mojito_batt` 0.7.2.0（0.4.0.0 起包含 UCSI bridge，0.7.2.0 修复开机 GPR 重放）接入 `UcmUcsiCx`，原生 UCSI/PD 栈接管
   USB-C；`mojito_pwr` SCMI CPU 驱动接通 Windows 电源模式，并自动补齐
   overlay EPP 设置使原生设置页出现 Power Mode 卡片（可实点切换、重启保持）；
   `qcom_gpu.sys` 144v8/144v14 补丁使 Windows 固定 3840×2560@144；2026-12-21
@@ -42,10 +42,12 @@ Fedora root 作为“构建宿主”。本流程从刷合体 BOOT 与重建 Fedo
   30/60/90/120/144 硬件时序，Windows 保持 144；原生 Windows 设置切换
   仍黑屏回滚、未修复；同日修复 NT36536 触摸空闲 WDT 卡顿，
   `mojito_touch` 1.2.0.0 改为 GPIO162 IRQ 触发读取 + 110 字节报告）；
-  2026-12-21 晚 `mojito_batt` 0.7.1.0（AudioReach GPR 桥）+
+  2026-12-21 晚 `mojito_batt` 0.7.1.0（AudioReach GPR 桥，现 0.7.2.0 修复开机重放）+
   `mojito_audio` 1.0.2.0（WaveRT 端点）打通 Windows 扬声器播放与音量调节；
   2026-12-21 深夜 `mojito_audio` 1.1.0.5 新增 WCD9390 SoundWire 麦克风采集
-  端点（WASAPI/AAC 录音与扬声器并行实测，`repro/woa/audio/README.md`）；
+  端点（WASAPI/AAC 录音与扬声器并行实测）；2026-12-22 `mojito_audio` 1.1.0.6
+  修复音量/静音软件缩放、`mojito_batt` 0.7.2.0 修复开机重放旧 `GprTxData`
+  导致图 0x4010 duplicate/无声（`repro/woa/audio/README.md`）；
   `mojito_cam` 1.0.0.3 打通 Windows 相机预览/拍照（`repro/woa/camera-win/README.md`，
   视频录制仍受 MF 视频编码/D3D 类型管线限制）**
   （`repro/uefi/stages/woa-acpi219-ucsi.md`、`repro/woa/usbc/README.md`、

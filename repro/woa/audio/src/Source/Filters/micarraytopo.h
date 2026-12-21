@@ -42,7 +42,7 @@ public:
         _In_        eDeviceType             DeviceType
     )
         : CUnknown(UnknownOuter),
-        CMiniportTopologySimpleAudioSample(FilterDesc, DeviceMaxChannels),
+        CMiniportTopologySimpleAudioSample(FilterDesc, DeviceMaxChannels, FALSE),
         m_DeviceType(DeviceType)
     {
         ASSERT(m_DeviceType == eMicArrayDevice1);

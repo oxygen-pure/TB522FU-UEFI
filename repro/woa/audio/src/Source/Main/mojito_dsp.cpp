@@ -75,6 +75,25 @@ static BOOLEAN gDspInitOk;
 static KMUTEX gCmdMutex;
 static BOOLEAN gSmmuRegistered;
 
+/* Speaker playback software volume/mute (Windows topology hardware-volume path). */
+static volatile LONG gSpeakerMuted;
+static volatile LONG gSpeakerGainQ15 = 32768;
+static const USHORT kSpeakerAttenQ15[193] = {
+    32768, 30935, 29205, 27571, 26029, 24573, 23198, 21900, 20675, 19519, 18427, 17396, 16423, 15504, 14637, 13818,
+    13045, 12315, 11627, 10976, 10362, 9783, 9235, 8719, 8231, 7771, 7336, 6925, 6538, 6172, 5827, 5501,
+    5193, 4903, 4629, 4370, 4125, 3894, 3677, 3471, 3277, 3093, 2920, 2757, 2603, 2457, 2320, 2190,
+    2068, 1952, 1843, 1740, 1642, 1550, 1464, 1382, 1305, 1232, 1163, 1098, 1036, 978, 924, 872,
+    823, 777, 734, 693, 654, 617, 583, 550, 519, 490, 463, 437, 413, 389, 368, 347,
+    328, 309, 292, 276, 260, 246, 232, 219, 207, 195, 184, 174, 164, 155, 146, 138,
+    130, 123, 116, 110, 104, 98, 92, 87, 82, 78, 73, 69, 65, 62, 58, 55,
+    52, 49, 46, 44, 41, 39, 37, 35, 33, 31, 29, 28, 26, 25, 23, 22,
+    21, 20, 18, 17, 16, 16, 15, 14, 13, 12, 12, 11, 10, 10, 9, 9,
+    8, 8, 7, 7, 7, 6, 6, 6, 5, 5, 5, 4, 4, 4, 4, 3,
+    3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1,
+};
+
 static PVOID gCapVa;
 static PHYSICAL_ADDRESS gCapPhys;
 static ULONG gCapMapHandle;
@@ -108,6 +127,26 @@ static VOID AudDbg(PCWSTR Name, ULONG Value)
 {
     (VOID)RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"mojito_audio",
                                 Name, REG_DWORD, &Value, sizeof(Value));
+}
+
+VOID MojitoDspSetSpeakerVolume(LONG VolumeDbQ16)
+{
+    ULONG steps = 0;
+    if (VolumeDbQ16 < 0) {
+        ULONGLONG neg = (ULONGLONG)(-(LONGLONG)VolumeDbQ16);
+        steps = (ULONG)((neg + 0x4000ULL) / 0x8000ULL);
+        if (steps > 192) steps = 192;
+    }
+    InterlockedExchange((volatile LONG *)&gSpeakerGainQ15, (LONG)kSpeakerAttenQ15[steps]);
+    AudDbg(L"AudVolRaw", (ULONG)VolumeDbQ16);
+    AudDbg(L"AudVolSteps", steps);
+    AudDbg(L"AudGainQ15", (ULONG)kSpeakerAttenQ15[steps]);
+}
+
+VOID MojitoDspSetSpeakerMute(BOOLEAN Mute)
+{
+    InterlockedExchange(&gSpeakerMuted, Mute ? 1 : 0);
+    AudDbg(L"AudMute", Mute ? 1 : 0);
 }
 
 static inline volatile UINT32 *PinCtl(UINT32 pin) { return (volatile UINT32 *)(mTlmm + (SIZE_T)pin * 0x1000U); }
@@ -378,6 +417,8 @@ static BOOLEAN QInit(MJ_PKTQ **Out)
 VOID MojitoDspInit(VOID)
 {
     if (gDspInitOk) return;
+    gSpeakerMuted = 0;
+    InterlockedExchange((volatile LONG *)&gSpeakerGainQ15, 32768);
     KeInitializeMutex(&gCmdMutex, 0);
     KeInitializeSpinLock(&gCapRingLock);
     KeInitializeEvent(&gRxStopEvt, NotificationEvent, FALSE);
@@ -848,7 +889,40 @@ NTSTATUS MojitoDspSubmit(ULONG Slot, const UCHAR *Data, ULONG Len)
     NTSTATUS st;
     if (!gReady || !gPcmVa) return STATUS_DEVICE_NOT_READY;
     if (Slot >= MJAD_SLOTS || Len > MJAD_PERIOD_BYTES) return STATUS_INVALID_PARAMETER;
-    RtlCopyMemory((PUCHAR)gPcmVa + Slot * MJAD_PERIOD_BYTES, Data, Len);
+    {
+        LONG gain = InterlockedCompareExchange((volatile LONG *)&gSpeakerGainQ15, 0, 0);
+        LONG muted = InterlockedCompareExchange(&gSpeakerMuted, 0, 0);
+        UCHAR *dst = (PUCHAR)gPcmVa + Slot * MJAD_PERIOD_BYTES;
+        if (muted || gain <= 0) {
+            RtlZeroMemory(dst, Len);
+        } else if (gain >= 32768) {
+            RtlCopyMemory(dst, Data, Len);
+        } else {
+            ULONG i;
+            if (((ULONG_PTR)Data & 1) == 0) {
+                const SHORT *src = (const SHORT *)Data;
+                SHORT *out = (SHORT *)dst;
+                for (i = 0; i < Len / 2; i++) {
+                    LONG v = ((LONG)src[i] * gain) >> 15;
+                    if (v > 32767) v = 32767;
+                    if (v < -32768) v = -32768;
+                    out[i] = (SHORT)v;
+                }
+            } else {
+                for (i = 0; i + 1 < Len; i += 2) {
+                    SHORT sv;
+                    LONG v;
+                    RtlCopyMemory(&sv, Data + i, sizeof(sv));
+                    v = ((LONG)sv * gain) >> 15;
+                    if (v > 32767) v = 32767;
+                    if (v < -32768) v = -32768;
+                    sv = (SHORT)v;
+                    RtlCopyMemory(dst + i, &sv, sizeof(sv));
+                }
+            }
+            if (Len & 1) dst[Len - 1] = 0;
+        }
+    }
     KeMemoryBarrier();
     physLo = gPcmPhys.LowPart + Slot * MJAD_PERIOD_BYTES;
     RtlZeroMemory(pkt, sizeof(pkt));

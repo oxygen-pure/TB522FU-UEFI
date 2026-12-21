@@ -8,7 +8,13 @@ UEFI 以**合体 BOOT** 的形式放在 `boot_a`：原厂 Android 内核保留�
 128G 用户数据方案会缩小 `userdata`（Fedora root 最初的标准起点），见实验 8
 文档；2026-12-16 为 WOA 又将 `sunuefi_root` 从 128 GiB 缩至 48 GiB，并在
 80 GiB 空区建立 19/20/21 号 Windows 分区、离线安装 Windows 11 到桌面
-（触控/音量键/Adreno 830 GPU/亮度/Wi-Fi/蓝牙/USB 设备模式 PC 直连可用），见 `docs/WOA-进展.md`。
+（触控/音量键/Adreno 830 GPU/亮度/Wi-Fi/蓝牙/USB 设备模式 PC 直连可用）。
+2026-12-22 进一步用官方 Windows 11 ARM64 26300 ISO 完成 cleanroom 安装
+（acpi220 修复 `EbsMarkerDxe` 新旧 winload 布局），驱动栈已恢复；基于当前
+cleanroom 26300 情况，**屏幕刷新率切换视为待完善**（`mojito_refresh` 在
+26300 上触发 DWM 崩溃而禁用，当前固定 144Hz）。步骤与脚本见
+[`repro/woa/cleanroom-26300/README.md`](repro/woa/cleanroom-26300/README.md)
+与 `docs/WOA-进展.md`。
 
 > **⚠️ 128G 风险提示（2026-12-08 复查）**：128G 方案使用 f2fs
 > partial-shrink（WIP）离线缩小 `userdata`。作者机复查**未发现**可归因

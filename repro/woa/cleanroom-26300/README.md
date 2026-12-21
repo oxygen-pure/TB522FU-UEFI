@@ -1,0 +1,334 @@
+# 官方 Windows 11 ARM64 26300 ISO cleanroom（TB522FU / mojito）
+
+**状态：2026-12-22 实测完成。** 只使用官方 consumer ISO
+`Windows11_Client_arm64_zh-cn_26300_9457.iso`（SHA-256
+`cd573df724862300895d0f5d0836e663756d22cc4e964c752efdc05b4fc09e8b`，8,852,006,912 B）
+作为 Windows 镜像/启动文件来源，不依赖 Tiny11/旧 ufs28 WinPE。结果：
+
+- 纯官方 26300 WinPE 在 acpi220 固件下正常启动到 Windows Setup
+  （无 UFS 驱动时停在“安装驱动程序以显示硬件”页，属预期）；
+- 用官方 26300 启动文件 + 官方 `boot.wim`（仅把 `SYSTEM\Setup\CmdLine` 改为
+  `X:\Windows\System32\mjt_init.exe` 并注入 UFS/触摸驱动与安装助手）完成
+  Windows 11 专业版（Index 3）到 UFS 21 号分区的 cleanroom 离线安装；
+- OOBE 完成、进入桌面、触屏正常、MojitoLink (`1209:8752`) 正常；
+- 重装 WOA 驱动栈后所有目标设备 OK（详见“驱动栈部署”与“实测结果”）。
+
+> **关键前提：UEFI 固件必须为 acpi220 或更高。** 官方 26300 的
+> `winload.efi`（10.0.26100.9444）布局与旧 WinPE（26100.6584）不同；
+> acpi219 的 `EbsMarkerDxe` 只硬编码旧布局，导致官方 WinPE 卡在静态徽标。
+> acpi220 同时支持新旧两套 winload/ntoskrnl 布局，详见
+> [`../../uefi/stages/woa-acpi220-winload-26300.md`](../../uefi/stages/woa-acpi220-winload-26300.md)。
+
+## 1. 文件与工具
+
+本目录：
+
+| 文件 | 说明 |
+|---|---|
+| `src/build_cleanroom_helper.sh` | 给 `repro/woa/ufs-winpe/src/mjt_init.c` 应用 `mjt_init_26300.patch` 并构建 `mjt_init.exe` |
+| `src/mjt_init_26300.patch` | 对线上 helper 的 cleanroom 改动：`install.esd→install.wim`、`/Index:1→3`、zh-CN locale、复制/配置 `mojito_link.exe`、状态框文字 |
+| `src/patch_cmdline_only.py` | 只把 WinPE `SYSTEM\Setup\CmdLine` 设为 `mjt_init.exe`（不启动触摸服务；官方 WinPE 没有 KMDF/VHF 运行库） |
+| `src/patch_winpe_bootwim.sh` | 从官方 `boot.wim` 镜像 2 生成 cleanroom WinPE WIM |
+| `src/make_install_img.sh` | 生成 9 GiB 4Kn NTFS `win_install`（内含完整官方 `install.wim`） |
+| `src/gpt_resize_win.py` | 重排 19/20/21 分区：19=9 GiB `win_install`、20=MSR、21=Windows；19/21 保留 GPT BIT1 属性 |
+| `src/fat32_replace_first.py` | 先释放旧簇再替换 ESP 内文件（替换 ~700 MB `boot.wim` 时必需） |
+| `src/edl_backup.sh` / `src/edl_flash_cleanroom.sh` | EDL 备份当前 GPT/ESP 与按 4Kn LBA 写入 cleanroom 布局 |
+| `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | cleanroom 驱动配置（nxbt/WLAN/定位；默认关闭 `mojito_refresh`）与只读检查 |
+
+宿主工具：`7z`、`wimlib-imagex`（wimtools + libwim15t64）、`libhivex0`（供
+`patch_cmdline_only.py` / `patch_bcd.py` 或直接使用 `hivexsh`）、ntfs-3g
+（`mkntfs`、`ntfscp`）、Python 3；设备操作沿用 `tools/edl.sh` 与
+`tools/fat32.py`（本仓库 `tools/`）。
+
+不随仓库分发、需自备的二进制/固件：
+- `mjt.crt` / `mjt.key` 自签测试证书；
+- `mojito_ufs`（`.inf/.sys/.cat`）、`mojito_touch`（`.inf/.sys/.cat`）、
+  `mojito_link.exe` 的构建产物（源码/构建脚本见
+  [`../ufs-winpe/README.md`](../ufs-winpe/README.md)、
+  [`../touch-hid/README.md`](../touch-hid/README.md)、
+  [`../link/README.md`](../link/README.md)）；
+- Erhai 参考驱动包中的 `qcom_gpu` / `qcom_wlan` / `qcom_smmu` 及其证书、
+  `qcom-gpu` GPU 固件；
+- 从本机 stock 固件提取的 WCN7861 Wi-Fi 七件套与 WCN7861 蓝牙固件；
+- 自写驱动 `mojito_keys` / `mojito_batt` 0.7.2.0 / `mojito_ucsi` 0.1.3.0 /
+  `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_bl` /
+  `mojito_pwr` / `mojito_refresh` 的构建产物。
+
+## 2. 从官方 ISO 生成 WinPE 安装镜像
+
+以下命令均在 Linux 宿主执行，变量按实际路径设置。
+
+```bash
+ISO=Windows11_Client_arm64_zh-cn_26300_9457.iso
+WORK=/path/to/cleanroom-work
+mkdir -p "$WORK/iso_extract" "$WORK/iso_boot" "$WORK/iso_full" "$WORK/stage"
+
+# 1) 提取官方 WIM 与启动文件
+7z x -y -o"$WORK/iso_extract" "$ISO" sources/install.wim sources/boot.wim
+7z x -y -o"$WORK/iso_full"  "$ISO" \
+  'EFI/Microsoft/Boot' 'boot/boot.sdi'
+7z x -y -o"$WORK/iso_boot"  "$ISO" 'efi/boot/bootaa64.efi' \
+  'EFI/Microsoft/Boot/bcd' 'EFI/Microsoft/Boot/boot.stl' \
+  'EFI/Microsoft/Boot/winsipolicy.p7b' 'EFI/Microsoft/Boot/bootmgr.efi'
+# 官方 install.wim: de1c9b5b...（7,864,545,655 B，Index 3=Windows 11 专业版）
+# 官方 boot.wim:    d331c473...（700,187,372 B，Index 2=Windows Setup）
+# 官方 bootaa64.efi/bootmgfw.efi: fae47d78...；bootmgr.efi: aac2b943...
+```
+
+构建 cleanroom helper（与作者机产物同源；时间戳/路径不同哈希可能变化）：
+
+```bash
+SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang-19/bin \
+  bash repro/woa/cleanroom-26300/src/build_cleanroom_helper.sh "$WORK/stage/mjt_init.exe"
+```
+
+在 `stage/` 按以下结构放置文件（`mjt.crt` 为测试证书公钥）：
+
+```text
+$WORK/stage/
+  mjt_init.exe
+  mojito_link.exe
+  mojito_ufs/{mojito_ufs.inf,mojito_ufs.cat,mojito_ufs.sys}
+  mojito_touch/{mojito_touch.inf,mojito_touch.cat,mojito_touch.sys,mjt.crt}
+```
+
+生成 WIM（官方镜像 2 + 替换 `SYSTEM` + 注入 helper/drivers）：
+
+```bash
+WIMLIB=wimlib-imagex \
+  bash repro/woa/cleanroom-26300/src/patch_winpe_bootwim.sh \
+  "$WORK/iso_extract/boot.wim" "$WORK/boot_winpe_cleanroom_26300_v2.wim" "$WORK/stage"
+```
+
+作者机实际使用指纹：`mjt_init.exe` 79,872 B
+`ae21a1c12508493932ccb3aee67bd4e2484e4e7cfa36755af7e417ee8c1ae649`；
+`boot_winpe_cleanroom_26300_v2.wim` 702,852,938 B
+`b044b86ad481499ebe16e0c4191e4b2377efeb7dcffcf22c2d85426a026418f8`
+（Boot Index 2）。用上面的脚本重新构建 helper 得到同为 79,872 B 的
+`mjt_init.exe`（本次验证 sha256 `73934b5f…`）；PE 时间戳/构建路径等
+元数据不同，哈希不要求逐字节一致。
+
+官方 BCD 需要打开测试签名/关闭完整性校验才能让 WinPE 加载自签
+`mojito_ufs`：
+
+```bash
+python3 repro/woa/touch-winpe/src/patch_bcd.py \
+  "$WORK/iso_boot/bcd" "$WORK/iso_boot/bcd_patched"
+# 作者机产物: 20,480 B sha256 9e6a7046accca7da10e18ae9dd94dbc12760ce3902534dd6b7d399177424ab7f
+```
+
+## 3. GPT 与安装介质
+
+沿用设备已有的 19 `win_install` / 20 MSR / 21 `Windows` 分区（位于 18
+`sunuefi_esp` 之前、17 `sunuefi_root` 之后；如尚未划分，先完成
+`sunuefi_root` 缩小与分区创建）。清理重建前先用 `edl_backup.sh` 备份当前
+主/备 GPT 扇区与 ESP；写入前务必确认备份在位。
+
+```bash
+# 备份（设备进 9008 后运行；脚本等待 EDL 最多 30 分钟）
+YARP_ROOT=/path/to/YARP WORK="$WORK" \
+  bash repro/woa/cleanroom-26300/src/edl_backup.sh
+
+# 生成重排后的 GPT 扇区（19=9 GiB，20=16 MiB MSR，21=剩余 ~71 GiB；19/21 attr=0x2）
+python3 repro/woa/cleanroom-26300/src/gpt_resize_win.py \
+  --p-hdr "$WORK/backup/p_hdr.bin" --p-ent "$WORK/backup/p_ent.bin" \
+  --b-ent "$WORK/backup/b_ent.bin" --b-hdr "$WORK/backup/b_hdr.bin" \
+  --outdir "$WORK/gpt_new"
+
+# 9 GiB 4Kn NTFS win_install（内含官方 install.wim）
+bash repro/woa/cleanroom-26300/src/make_install_img.sh \
+  "$WORK/iso_extract/install.wim" "$WORK/win_install_9g.img"
+# 作者机产物 sha256: ab2f963f34b1c9a2c440907a0fd87e2edf9e780ac3319c30e8a944df8ab2ed93
+```
+
+## 4. 组装 helper ESP
+
+以**当前合并 ESP 的备份**（`backup/esp_current.img`）为底，保留 `/FW`
+（ADSP + ZAP 固件）与 `/EFI/BOOT/BOOTAA64.EFI`（Fedora UKI），做以下替换：
+
+```bash
+cp "$WORK/backup/esp_current.img" "$WORK/esp_work.img"
+python3 repro/woa/cleanroom-26300/src/fat32_replace_first.py \
+  "$WORK/esp_work.img" /sources/boot.wim "$WORK/boot_winpe_cleanroom_26300_v2.wim"
+python3 repro/woa/cleanroom-26300/src/fat32_replace_first.py \
+  "$WORK/esp_work.img" /EFI/Microsoft/Boot/bcd "$WORK/iso_boot/bcd_patched"
+# 将官方 26300 的 EFI/Microsoft/Boot 文件（bootmgfw.efi/BOOTMGR.EFI/
+# boot.stl/winsipolicy.p7b/fonts/resources 等）复制进 ESP 对应目录；
+# bootmgfw.efi 使用官方 bootaa64.efi（fae47d78...），bootmgr.efi 使用官方
+# install.wim 内的 bootmgr（aac2b943...）。sources/boot.sdi 保持官方。
+```
+
+作者机实测 helper ESP 1 GiB sha256：
+`0b05e22d29ab667bf28e38919bc4fadcc1012ec22d5fc25c0f218976ce3996c2`
+（`esp_install_26300_v2.img`）。
+
+## 5. 刷写与首次安装
+
+先用 acpi220 合体 BOOT 刷写 `boot_a`（LUN4，EDL），再刷 GPT/ESP/
+`win_install`（LUN0，EDL）。所有写入都必须回读校验；`edl_flash_cleanroom.sh`
+按 4Kn LBA 写 GPT 主/备表、ESP、`win_install`（起始 LBA `102393856`）并
+reset。
+
+```bash
+YARP_ROOT=/path/to/YARP WORK="$WORK" \
+  bash repro/woa/cleanroom-26300/src/edl_flash_cleanroom.sh
+```
+
+设备重启后：
+
+1. SimpleInit 选择 **启动 Windows**；
+2. WinPE 运行 `mjt_init.exe`（官方 26300 内核 + zh-CN 界面），依次
+   `diskpart` 分配盘符（19→N、21→W、18→S）、格式化 21 号为 NTFS、
+   `dism /Apply-Image /ImageFile:N:\install.wim /Index:3 /ApplyDir:W:\`；
+3. 复制/注入 `mojito_ufs`、`mojito_touch` 与测试证书，写 zh-CN
+   unattend / `SetupComplete.cmd`、复制 `mojito_link.exe` 并写
+   `Services\MojitoLink` 与 USBFN 配置；
+4. `bcdboot W:\Windows /s S: /f UEFI` 重建 BCD，写 `TreatAsSystem=1`、
+   `testsigning on`、`nointegritychecks on`、`hypervisorlaunchtype off`；
+   显示 `mjt cleanroom 26300 INSTALL OK (reboot in 30s)` 后自动重启；
+5. 再次 SimpleInit 选择 **启动 Windows**，完成 OOBE 进入桌面。
+
+## 6. 驱动栈部署（到桌面后，通过 MojitoLink）
+
+> 以下二进制不随仓库分发，使用自己的合法包/测试证书；`C:\Windows\Temp\deploy`
+> 是设备上的暂存根目录。安装完建议重启一次 Windows（仍会停在 SimpleInit，
+> 需要再选一次“启动 Windows”）。
+
+### 6.1 证书与固件
+
+将 `mjt.crt` 与 Erhai 参考包测试证书（`erhai_driver_codesign.cer`、
+`erhai_test.cer`）导入 `LocalMachine\Root` 与 `TrustedPublisher`（`certutil
+-addstore -f Root ...` / `-addstore -f TrustedPublisher ...`）；把 Windows RTC
+设置到当前 2026 年日期后再用 `pnputil`。
+
+固件目录（本机 stock 固件，不要用 Erhai 参考包里的 WCN 固件，两者大小/哈希
+不同）：
+
+- `C:\Windows\System32\drivers\qcom-gpu\`：`gen80000_gmu.bin`
+  (`1ad8175e…`)、`gen80000_sqe.fw` (`9c8f009b…`)、`gen80000_aqe.fw`
+  (`f04cb97e…`)；
+- `C:\Windows\System32\drivers\wcn7861\`：`amss.bin` (`270e3be7…`,
+  6,963,264 B)、`board.bin` (`1a6dd9f0…`, 125,420 B)、`m3.bin`
+  (`abadac3b…`, 290,816 B)、`tmel.bin` (`bdd87062…`, 63,780 B)、
+  `aux_ucode.bin` (`6bf34205…`, 61,440 B)、`regdb.bin` (`780b55e6…`,
+  24,278 B)、`qdss_trace_config.bin` (`94251904…`, 6,237 B)；
+- `C:\Windows\System32\drivers\wcn7861-bt\`：`brhbtfw20.tlv`
+  (`1d55257c…`, 253,428 B，来自 stock `brhbtfw20.device.tlv`)、
+  `brhbtnv20.bin` (`34450975…`, 14,139 B)。
+
+### 6.2 驱动安装
+
+驱动包放在 `C:\Windows\Temp\deploy\<pkg>\`。Windows 26300 对新组装的包
+要求 catalog 与目录内容严格匹配；作者机 cleanroom 对 `qcom_smmu`、
+`qcom_wlan`、`qcom_gpu`、`mojito_keys`、`nxbt`、`mojito_cam` 均在设备上用
+`New-FileCatalog -CatalogPath ... -CatalogVersion 2.0` 重新生成未签名
+catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；其余包直接
+使用已有签名 catalog。
+
+- **SMMU/Wi-Fi**：`qcom_smmu`（`ACPI\HMRI8750`）、`qcom_wlan`
+  （`ACPI\HMRW7861`，INF 需在 `[Version]` 加 `CatalogFile=qcom_wlan.cat`）；
+  先装 SMMU 再装 WLAN。`sc config WlanSvc start= auto`，另写位置权限
+  `ConsentStore\location\Value=Allow` 与 `lfsvc` 配置。
+- **GPU/显示**：Erhai `pkg_gpu` 全部文件 + `qcom_gpu.sys` 替换为 144v14
+  已签名版本（220,696 B `ce0a6c08…`）+ 上述 3 个 GPU 固件 + 重签 catalog；
+  安装后应出现 `ACPI\HMRG0830\0` OK、`qcom_gpu` Running、
+  `3840x2560@144`。
+- **蓝牙**：`nxbt`（`ACPI\HMRB7861`），注册表
+  `HKLM\SYSTEM\CurrentControlSet\Services\nxbt\Parameters`：
+  `Mode=3`、`FwDir=\??\C:\Windows\System32\drivers\wcn7861-bt\`、
+  `BtEnCycle=1`、`StartDelayMs=3000`、`Baud=0`。
+- **按键**：`mojito_keys`（`ACPI\MJT4B59`）。
+- **电池/充电**：`mojito_batt` 0.7.2.0（`ACPI\MJTB0001`）；安装后需重启
+  让 ADSP GLINK 重新握手。
+- **USB-C/PD**：`mojito_ucsi` 0.1.3.0（`ACPI\MJTUC001`，依赖
+  `mojito_batt`）。
+- **音频（不测声）**：`mojito_audio` 1.1.0.6（`ROOT\MojitoAudio`，INF
+  声明硬编码 id，需用 `devcon.exe install ...\mojito_audio.inf
+  ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0。
+- **相机**：`mojito_cam` 1.0.0.3（`Root\MojitoCam`）；重新签名
+  `mojito_cam_unsigned.sys` 并重签 catalog，再 `devcon.exe install
+  ...\mojito_cam.inf Root\MojitoCam`。
+- **背光**：`mojito_bl` 为无 INF 内核服务：
+  `copy mojito_bl.sys C:\Windows\System32\drivers\` +
+  `sc create mojito_bl type= kernel start= system binPath=
+  C:\Windows\System32\drivers\mojito_bl.sys`。
+- **CPU 电源模式**：`mojito_pwr.sys` 无 INF：
+  `sc create mojito_pwr type= kernel start= auto binPath=
+  C:\Windows\System32\drivers\mojito_pwr.sys`。
+- **触摸/UFS**：已由 helper 离线注入（`mojito_touch` 应为 1.2.0.0；
+  `mojito_ufs` 为启动必需）。
+- 运行 `src/configure_cleanroom.ps1` 完成 nxbt/WLAN/定位配置；它默认禁用
+  `mojito_refresh`（见下）。
+
+### 6.3 Windows 26300 已知问题：`mojito_refresh` 导致 DWM 崩溃
+
+在 Windows 11 **26300** cleanroom 上启用 `mojito_refresh.sys`（即使 QCOM
+hook 特征校验通过、服务 Running）后，登录时 `dwm.exe` 会以栈溢出
+`0xc00000fd`（`ntdll.dll`，DWM `10.0.26100.9278` / ntdll
+`10.0.26100.9457`）连续崩溃，表现为锁屏正常、登录后桌面有背光黑屏；
+`Dwminit` 记录显示设备 ID 为 Qualcomm Adreno 830。停止并禁用
+`mojito_refresh`（同时移除计划任务和启动项）后桌面恢复，GPU 仍固定
+`3840x2560@144`（UEFI acpi217+ 与 `qcom_gpu` 144v14 提供）。
+
+因此在 26300 cleanroom 中**不要启用** `mojito_refresh` /
+`Mojito Refresh.exe`（脚本默认跳过）；Windows 26200 上该工具原已验证，
+26300 上的修复留待后续（优先排查 `QCOM_SKIP_RVA 0x2c34c` legacy surface
+stub 与 `QCOM_SETTER_CALL_RVA 0x2a0d8` hook 哪一个触发 DWM 栈溢出）。
+
+## 7. 作者机 cleanroom 实测结果（2026-12-22）
+
+- 系统：Windows 11 专业版，`Version 10.0.26300` / `BuildNumber 26300`，
+  ARM64，用户 `MOJITO\mojito`；OOBE 完成、触控正常。
+- PnP：`MJT3653`（触摸）、`ROOT\CAMERA\0000`（相机）、`MJTUC001`
+  （UCSI）、`MJT4B59`（按键）、`HMRB7861`（BT）、`HMRG0830`（GPU）、
+  `MJTB0001`（电池）、`HMRI8750`（SMMU）、`HMRW7861`（Wi-Fi）、
+  `ROOT\MEDIA\0000`（音频）全部 `OK / CM_PROB_NONE`，无异常设备。
+- 服务：`qcom_smmu` Boot、`qcom_wlan`/`qcom_gpu`/`mojito_touch`/
+  `mojito_batt`/`mojito_ucsi`/`mojito_audio`/`mojito_cam`/`nxbt`/
+  `mojito_keys` Running；`mojito_bl` Running/System、`mojito_pwr`
+  Running/Automatic；`mojito_refresh` Stopped/Manual（见 6.3）。
+- 显示/GPU：`Win32_VideoController` = Qualcomm Adreno 830，
+  `3840 x 2560`，`144`；`dwm` 与 `explorer` 正常运行。
+- 背光：`mojito_bl\Status` `Stage=259`、`PrimaryOk=1`、`SecondaryOk=1`、
+  `PrimaryErrors=0`、`SecondaryErrors=0`。
+- 电池：`Win32_Battery` 75%、充电中；root\wmi `BatteryStatus`
+  `Charging=True`、`PowerOnline=True`、`Voltage≈4030mV`。
+- 蓝牙：`nxbt` `Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、
+  `ChildD0=1`、`Dropped/Overruns/Stray=0`。
+- 电源模式：`mojito_pwr` `PowerMode=1`、`Sets` 增长、`SetErrors=0`、
+  `LastStatus=0`；`Cur0=11/2745 MHz`、`Cur1=15/4473 MHz`。
+- 音频：端点 `Speakers (Mojito TB522FU Speakers (AW88461))` 与麦克风数组
+  已枚举，`mojito_audio` Running，`AudStage=11`、`AudAmpMask=63`；
+  **本次 cleanroom 按要求未做任何播放/录音测试**。
+- 相机：`ROOT\CAMERA\0000` OK、`mojito_cam` Running；本次 cleanroom 未
+  重新打开 Camera 应用验证预览/拍照。
+- Wi-Fi：`qcom_wlan` Running，适配器 `WLAN` 为 `Disconnected`（cleanroom
+  未配置无线连接；驱动与定位服务已就绪）。
+
+## 8. 复现指纹
+
+| 对象 | 大小 | sha256 |
+|---|---:|---|
+| 官方 ISO | 8,852,006,912 | `cd573df724862300895d0f5d0836e663756d22cc4e964c752efdc05b4fc09e8b` |
+| 官方 `install.wim` | 7,864,545,655 | `de1c9b5b7d1a7c3eaf946f38d99024d8be3f6dad037f01e29fea5daf75fae4c9` |
+| 官方 `boot.wim` | 700,187,372 | `d331c473ed54fdaf22f555e53365af11d4f42d6fa7eeb5099424506f0a2bb290` |
+| `mjt_init.exe` | 79,872 | `ae21a1c12508493932ccb3aee67bd4e2484e4e7cfa36755af7e417ee8c1ae649` |
+| cleanroom WinPE WIM (v2) | 702,852,938 | `b044b86ad481499ebe16e0c4191e4b2377efeb7dcffcf22c2d85426a026418f8` |
+| helper ESP (`esp_install_26300_v2.img`) | 1,073,741,824 | `0b05e22d29ab667bf28e38919bc4fadcc1012ec22d5fc25c0f218976ce3996c2` |
+| `win_install_9g.img` | 9,663,676,416 | `ab2f963f34b1c9a2c440907a0fd87e2edf9e780ac3319c30e8a944df8ab2ed93` |
+| acpi220 FD | 3,145,728 | `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e` |
+| acpi220 合体 target1 (seq=220) | 100,663,296 | `151fea1c211a27a0ed24b78da6861a458d31293df65863460698fa303121a834` |
+
+## 9. 边界与后续
+
+- 官方 WinPE 本身不含 UFS 驱动，所以纯官方 ESP 会停在 Setup“缺少媒体
+  驱动程序”页；这是预期诊断步骤，正式安装必须使用本目录的 helper ESP。
+- 本次 cleanroom 未重测扬声器/麦克风出声、相机应用预览/拍照、蓝牙键鼠
+  配对、Wi-Fi 上网、USB-C PD 插拔与刷新率切换工具；驱动/服务/设备状态
+  已确认，出声与相机验证留待白天/后续按需进行。
+- `mojito_refresh` 在 Windows 26300 上的 DWM 栈溢出未修复（见 6.3）。
+- **屏幕刷新率待完善**：基于当前 cleanroom 26300 情况，Windows 原生刷新率
+  设置仍黑屏回滚，独立 `mojito_refresh`/`Mojito Refresh` 因上述 DWM 崩溃
+  被禁用；目前仅固定 3840×2560@144 Hz。
+- 仍不随仓库分发任何 Windows 镜像、厂商固件、Erhai 驱动二进制或测试签名
+  私钥。

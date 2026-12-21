@@ -5,6 +5,64 @@
 > Linux/Fedora 双启动并存。本文只记录可公开的固件/驱动侧事实与复现步骤；
 > 镜像、备份和序列号在 `private/`，不进仓库。
 
+## 2026-12-22（凌晨三）：官方 26300 ISO cleanroom 完成 + acpi220（EbsMarker 双 winload 布局）
+
+**目标**：只用官方 Windows 11 ARM64 26300.9457 ISO 做一次 WOA cleanroom
+安装（不依赖 Tiny11/旧 ufs28 WinPE），并把复现步骤脚本化。
+
+**根因与修复（acpi220）**：
+- 官方 26300 `winload.efi`（10.0.26100.9444）布局与旧 WinPE
+  （26100.6584）不同；旧 `EbsMarkerDxe` 把 EBS 返回点 `0x173C4`、上下文 D
+  `0x31F420`、ntoskrnl 入口/AMU 地址等全部写死，新 winload 返回点低 12 位
+  为 `0x534`，导致 EBS 钩子整段跳过（上下文恢复、SVAM 重定向、页表遍历
+  NOP、LocalSwitch、ntos AMU 补丁均未执行），官方 WinPE 卡在静态徽标。
+  纯官方未修改 WinPE 同样复现，排除 helper/BCD/驱动因素。
+- acpi220 的 `EbsMarkerDxe.c` 引入 `WL_LAYOUT` 双布局表（旧 26100.6584
+  与新 26100.9444/ntoskrnl 26300），所有偏移经新旧二进制逐项核对：
+  EBS 返回点 `0x17534`、上下文恢复 `0x17544`（`0x9400C737`）、
+  switch helper `0x49220`、SVAM `0x17B78`、`RtlQueryFeatureConfiguration`
+  `0x609C8`、最终跳板 walker `0x2166C`（`0x9406C6C7`）、上下文 D
+  `0x338B80`、F7 `0x338E98`、交接栈 `0x338CD8`、ntos 入口 `0xAA2B90`、
+  AMU 补丁 `0x487DE4`/`0x49A770`；旧布局 offset 与旧 bugcheck stub 保留。
+- 指纹：FD `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e`；
+  合体 BOOT target=1（seq=220）
+  `151fea1c211a27a0ed24b78da6861a458d31293df65863460698fa303121a834`；
+  zero `82a06515309b32908ff4549787a74a839a28dc58774bb32f448177e356bd3f86`。
+  详见 [`repro/uefi/stages/woa-acpi220-winload-26300.md`](../repro/uefi/stages/woa-acpi220-winload-26300.md)。
+
+**cleanroom 实测（官方 ISO 26300.9457，SHA-256 `cd573df7…`）**：
+- 纯官方 26300 WinPE ESP（官方 BCD/bootmgfw/boot.sdi + 未修改 `boot.wim`）
+  在 acpi220 下越过徽标，进入 Windows Setup“安装驱动程序以显示硬件”
+  页面（无 UFS 驱动，预期）；证明修复生效。
+- helper ESP（官方 26300 启动文件 + 官方 `boot.wim` 仅把 `SYSTEM\Setup\
+  CmdLine` 改为 `mjt_init.exe`，注入 `mojito_ufs`/`mojito_touch`/helper，
+  WIM sha `b044b86a…`，ESP sha `0b05e22d…`）完成 Windows 11 专业版
+  Index 3（`install.wim` 9 GiB `win_install` 分区，镜像 sha `ab2f963f…`）
+  到 UFS 21 号分区的离线安装；helper 指纹 `ae21a1c1…`；OOBE 完成、
+  触控正常、MojitoLink 正常。
+- cleanroom 重装驱动栈后（Erhai qcom_smmu/qcom_wlan/qcom_gpu 144v14、
+  nxbt、mojito_keys、mojito_batt 0.7.2.0、mojito_ucsi 0.1.3.0、
+  mojito_audio 1.1.0.6、mojito_cam 1.0.0.3、mojito_bl、mojito_pwr）：
+  `MJT3653`/`ROOT\CAMERA\0000`/`MJTUC001`/`MJT4B59`/`HMRB7861`/
+  `HMRG0830`/`MJTB0001`/`HMRI8750`/`HMRW7861`/`ROOT\MEDIA\0000` 全部 OK，
+  无异常设备；GPU 3840×2560@144，DWM 正常；电池 75% 充电中；BT
+  `Phase=transport`；`mojito_pwr` `SetErrors=0`；音频端点/驱动已加载
+  （`AudStage=11`、`AudAmpMask=63`），按用户要求未做任何播放/录音测试；
+  Wi-Fi 驱动 Running/未连接。
+- **发现**：Windows 26300 上启用 `mojito_refresh.sys` 会导致登录时
+  `dwm.exe` 栈溢出（`0xc00000fd` in `ntdll.dll`，DWM 10.0.26100.9278 /
+  ntdll 10.0.26100.9457；Dwminit 显示设备 Qualcomm Adreno 830），表现为
+  锁屏正常、桌面有背光黑屏；停止并禁用 `mojito_refresh`（服务/计划任务
+  启动项）后桌面恢复，GPU 仍固定 144。26300 上暂不启用该工具，根因待隔离。
+- **屏幕刷新率状态**：基于当前 cleanroom 26300 情况，屏幕刷新率切换
+  （Windows 原生设置切换仍黑屏回滚；独立 `mojito_refresh`/`Mojito Refresh`
+  在 26300 触发 DWM 栈溢出而禁用）整体**视为待完善**；当前 cleanroom 仅
+  固定 3840×2560@144 Hz。
+- 复现脚本与详细步骤见
+  [`repro/woa/cleanroom-26300/README.md`](../repro/woa/cleanroom-26300/README.md)
+  （含 helper 构建、官方 boot.wim/BCD 处理、GPT/win_install、ESP 组装、
+  EDL 刷写、驱动部署与 `mojito_refresh` 注意事项）。
+
 ## 2026-12-22（凌晨二）：Windows 音频静音/音量与重启无声修复（`mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0）
 
 **现象**：Windows 下把扬声器调成静音后仍有声音；重启一次后，音量滑块/

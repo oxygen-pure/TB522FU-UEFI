@@ -40,6 +40,15 @@
 > （[`../woa/touch-hid/README.md`](../woa/touch-hid/README.md)，
 > `mojito_touch` 1.2.0.0：GPIO162 IRQ 触发读取 + TB522FU 110 字节报告）。
 > UEFI FD/APP 不需要重建。
+>
+> **2026-12-22 acpi220 更新（官方 26300 WinPE / cleanroom）**：
+> `EbsMarkerDxe` 增加对 Windows 11 26300（winload 26100.9444 / ntoskrnl
+> 26300）PE 布局的支持，同时保留旧 26100.6584 布局；修复官方 26300 ISO
+> WinPE 卡静态徽标。指纹更新为 FD `7d18fb21…`、合体 target=1
+> `151fea1c…`（seq=220）、zero `82a06515…`，详见
+> [`stages/woa-acpi220-winload-26300.md`](stages/woa-acpi220-winload-26300.md)
+> 与官方 ISO cleanroom 步骤
+> [`../woa/cleanroom-26300/README.md`](../woa/cleanroom-26300/README.md)。
 
 ## 命名约定（2026-12-11）
 
@@ -81,7 +90,7 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 阶段固件与源码快照（acpi219）
+## WOA 阶段固件与源码快照（acpi220）
 
 Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上，**不会**
 改 `mojitoProbePkg` 骨架。当前 `repro/uefi/mojitoProductPkg/` 是产品 overlay
@@ -108,7 +117,9 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   接入 `ProductCore.inf`/`PianoProductCore.c` 并在 `MemoryMapLib.c` 加
   `MDSS 0xAE00000/0xA0000` 映射；详见
   [`stages/woa-acpi217-display-144.md`](stages/woa-acpi217-display-144.md)）；
-- `Drivers/EbsMarkerDxe/`（EBS/SVAM 诊断驱动）。
+- `Drivers/EbsMarkerDxe/`（EBS/SVAM 诊断驱动；acpi220 起同时支持旧
+  winload 26100.6584 与新 winload 26100.9444 / ntoskrnl 26300 的
+  `WL_LAYOUT` 双布局）。
 
 当前 `patches/` 全量补丁与顺序（均在生成产品包之后应用；`product-bringup`
 在产品目录，其余在 Mu-Silicium 根目录）：
@@ -141,7 +152,15 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   取代，当前不要应用。
 - 历史阶段文档中出现的旧 `Dsdt.asl` 覆盖步骤仅适用于当时快照；当前统一复制
   整个 `repro/uefi/mojitoProductPkg/.` overlay。各阶段指纹保留为当时作者机记录。
-- 当前 acpi219 指纹：FD（3,145,728 B）
+- 当前 acpi220 指纹：FD（3,145,728 B）
+  `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e`；
+  合体 BOOT target=1（seq=220）
+  `151fea1c211a27a0ed24b78da6861a458d31293df65863460698fa303121a834`；
+  零请求页 `82a06515309b32908ff4549787a74a839a28dc58774bb32f448177e356bd3f86`；
+  `EbsMarkerDxe.c` `7e56df5fea61985d24529be1eeecb0dc07c978cf88495d605b1a8ea3644385ca`。
+  详见 [`stages/woa-acpi220-winload-26300.md`](stages/woa-acpi220-winload-26300.md)
+  与 [`../woa/cleanroom-26300/README.md`](../woa/cleanroom-26300/README.md)。
+  acpi219 历史指纹：FD（3,145,728 B）
   `16cce94e2f30c25004d7d2118140d64910f439cad863ff20a39e7d05004d1357`；
   合体 BOOT target=1（seq=219）
   `2bfaa87af2854a0d63354a8c7bfab7af1ba3ba8ce044f2443508b65e32c80cfd`；
@@ -192,7 +211,8 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   acpi179/180 触摸、acpi181 Android 共存、acpi182 触摸 HID、acpi183 按键+
   维护 helper、acpi187–190 USB 直连/管理员修复、acpi191–201 WCN7861、
   acpi202 Adreno 830 GPU/显示/背光、acpi208 UEFI PAS/PIL ZAP 标准收口、
-  acpi216 UEFI PAS/PIL 启动 ADSP + Windows 真实电池。
+  acpi216 UEFI PAS/PIL 启动 ADSP + Windows 真实电池、acpi220 官方 26300
+  WinPE/cleanroom（winload 新布局）。
   完整逐阶段文档见 [`stages/`](stages/)、
   [`stages/woa-acpi191-201-wcn-pcie.md`](stages/woa-acpi191-201-wcn-pcie.md)、
   [`stages/woa-acpi202-gpu-display.md`](stages/woa-acpi202-gpu-display.md)、

@@ -10,6 +10,16 @@ DSI/INTF/PLL 硬件时序；Windows 自身保持 3840×2560@144 模式不变
 
 > **重要：不要用 Windows“设置 → 显示 → 高级显示”的原生刷新率下拉框。**
 > 原生切换目前仍有黑屏缺陷（见第 6 节），本工具是已交付的替代方案。
+>
+> **⚠️ Windows 11 26300 已知问题（2026-12-22 cleanroom）**：在官方
+> 26300 cleanroom 上启用本驱动后，登录时 `dwm.exe` 因栈溢出
+> （`0xc00000fd`，`ntdll.dll`）连续崩溃，表现为锁屏正常、桌面有背光
+> 黑屏；停止并禁用 `mojito_refresh` 服务、计划任务与启动项后桌面恢复。
+> Windows 26200 上原验证正常。**基于当前 cleanroom 26300 情况，屏幕
+> 刷新率切换（含本工具与 Windows 原生设置切换）整体视为待完善**：
+> 26300 cleanroom 默认禁用本工具，仅保持 UEFI/`qcom_gpu` 固定 144 Hz；
+> 根因待隔离（优先排查 `QCOM_SETTER_CALL_RVA 0x2a0d8` hook 与
+> `QCOM_SKIP_RVA 0x2c34c` legacy surface stub 哪一个触发 DWM 栈溢出）。
 
 ## 1. 组成与文件
 

@@ -1,0 +1,87 @@
+--- a/mjt_init.c
++++ b/mjt_init.c
+@@ -2012,10 +2012,10 @@
+   "  </settings>\r\n"
+   "  <settings pass=\"oobeSystem\">\r\n"
+   "    <component name=\"Microsoft-Windows-International-Core\" processorArchitecture=\"arm64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">\r\n"
+-  "      <InputLocale>en-US</InputLocale>\r\n"
+-  "      <SystemLocale>en-US</SystemLocale>\r\n"
+-  "      <UILanguage>en-US</UILanguage>\r\n"
+-  "      <UserLocale>en-US</UserLocale>\r\n"
++  "      <InputLocale>zh-CN</InputLocale>\r\n"
++  "      <SystemLocale>zh-CN</SystemLocale>\r\n"
++  "      <UILanguage>zh-CN</UILanguage>\r\n"
++  "      <UserLocale>zh-CN</UserLocale>\r\n"
+   "    </component>\r\n"
+   "    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"arm64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\">\r\n"
+   "      <OOBE>\r\n"
+@@ -2424,8 +2424,8 @@
+     AppLogTail(L"X:\\bcdedit.log");
+   }
+   MessageBoxTimeoutA(0, g_buf,
+-                     ok ? "mjt ufs28 INSTALL OK (reboot in 30s)" :
+-                          "mjt ufs28 FAILED (auto close 120s)",
++                     ok ? "mjt cleanroom 26300 INSTALL OK (reboot in 30s)" :
++                          "mjt cleanroom 26300 FAILED (auto close 120s)",
+                      (ok ? 0x40 : 0x10) | 0x1000 | 0x10000, 0,
+                      ok ? 30000 : 120000);
+   if (ok) {
+@@ -2470,7 +2470,7 @@
+   g_dpExit = RunProcessWait(L"X:\\Windows\\System32\\cmd.exe /c X:\\Windows\\System32\\diskpart.exe /s X:\\mjt_dp.txt > X:\\mjt_dp.log 2>&1", 300000UL);
+   Sleep(3000);
+ 
+-  g_esdFound = FileExistsW(L"N:\\install.esd") ? 1UL : 0UL;
++  g_esdFound = FileExistsW(L"N:\\install.wim") ? 1UL : 0UL;
+   if (!g_esdFound) {
+     for (i = 0; i < 26; i++) {
+       wchar_t wc = (wchar_t)(L'A' + i);
+@@ -2482,14 +2482,14 @@
+         g_esdFound = 1;
+         g_esdPathA[0] = (char)wc; g_esdPathA[1] = ':'; g_esdPathA[2] = '\\';
+         g_esdPathA[3] = 0;
+-        AAppend(g_esdPathA, "install.esd", sizeof(g_esdPathA));
++        AAppend(g_esdPathA, "install.wim", sizeof(g_esdPathA));
+         break;
+       }
+     }
+   } else {
+     g_esdPathA[0] = 'N'; g_esdPathA[1] = ':'; g_esdPathA[2] = '\\';
+     g_esdPathA[3] = 0;
+-    AAppend(g_esdPathA, "install.esd", sizeof(g_esdPathA));
++    AAppend(g_esdPathA, "install.wim", sizeof(g_esdPathA));
+   }
+   if (!g_esdFound || g_esdPathA[0] != 'N' || !FileExistsW(L"W:\\") || !FileExistsW(L"S:\\")) {
+     g_applyExit = 0xE0000001UL;
+@@ -2505,7 +2505,7 @@
+     AAppend(dyn, "@echo off\r\n"
+                   "X:\\Windows\\System32\\dism.exe /Apply-Image /ImageFile:", sizeof(dyn));
+     AAppend(dyn, g_esdPathA, sizeof(dyn));
+-    AAppend(dyn, " /Index:1 /ApplyDir:W:\\ /LogPath:X:\\dism_apply.log /LogLevel:2 > X:\\mjt_apply_out.txt 2>&1\r\n"
++    AAppend(dyn, " /Index:3 /ApplyDir:W:\\ /LogPath:X:\\dism_apply.log /LogLevel:2 > X:\\mjt_apply_out.txt 2>&1\r\n"
+                  "exit /b %errorlevel%\r\n", sizeof(dyn));
+     WriteSimpleFile(L"X:\\mjt_apply.cmd", dyn);
+   }
+@@ -2568,6 +2568,11 @@
+ 
+   g_sysRegRc = (DWORD)OfflineInstallService();
+   g_swRegRc = (DWORD)OfflineInstallCert();
++  if (FileExistsW(L"X:\\Windows\\System32\\mjt\\mojito_link.exe")) {
++    (void)CopyFileW(L"X:\\Windows\\System32\\mjt\\mojito_link.exe",
++                    L"W:\\Windows\\System32\\mojito_link.exe", FALSE);
++  }
++  (void)OfflineConfigureLink();
+ 
+   (void)CreateDirectoryW(L"W:\\Windows\\Panther", 0);
+   (void)CreateDirectoryW(L"W:\\Windows\\Panther\\Unattend", 0);
+@@ -3219,9 +3224,9 @@
+                      0x40 | 0x40000 | 0x1000 | 0x10000, 0, 5000);
+   OfflineMaint();
+ #else
+-  App("mjt ufs28 fresh install starting...\n");
++  App("mjt cleanroom 26300 fresh install starting...\n");
+   App("format W: -> dism apply -> driver/cert/BCD+TreatAsSystem\n");
+-  MessageBoxTimeoutA(0, g_buf, "mjt ufs28 start (auto close 5s)",
++  MessageBoxTimeoutA(0, g_buf, "mjt cleanroom 26300 start (auto close 5s)",
+                      0x40 | 0x40000 | 0x1000 | 0x10000, 0, 5000);
+   OfflineInstall();
+ #endif

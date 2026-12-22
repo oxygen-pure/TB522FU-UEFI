@@ -10,6 +10,47 @@
 > [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) 为准；
 > 当前固件为 **acpi220**（2026-12-22），Windows 为官方 26300 ISO cleanroom。
 
+## 2026-12-22（下午二）：刷新率工具 26300 恢复（hookless `mojito_refresh`）+ Wi-Fi 自动取证
+
+**背景**：官方 26300 cleanroom 上启用旧版 `mojito_refresh.sys` 后登录时
+`dwm.exe` 栈溢出（`0xc00000fd`，`ntdll.dll`）；旧版驱动启动时自动安装
+`qcom_gpu` 运行时补丁（`0x2a0d8` setter hook + `0x2c34c` legacy surface
+skip），原生 Settings 切换也仍黑屏回滚。
+
+**修复**：`mojito_refresh.c` 的 `EnsureAutoPatched()` 默认直接返回，不再
+自动安装 qcom_gpu hook/skip 补丁；保留原代码供后续研究原生设置切换。
+`Mojito Refresh.exe` 继续通过 IOCTL `CMD_APPLY` 直接重写 MDSS
+DSI/INTF/PLL 时序。构建产物：`mojito_refresh.sys` 17,944 B
+`bdf4cd18…`（hookless，`build.sh` 重建时间戳不同会变哈希），源文件
+`mojito_refresh.c` `59e297a3…`；旧 hook 版 18,456 B `c1353038…` 备份在
+`private/woa/refresh/backup_v1/`。
+
+**26300 cleanroom 实机验证（2026-12-22）**：
+- 服务 `mojito_refresh` Running/Automatic，重启登录后 `dwm.exe` 稳定、
+  Application 日志无崩溃，桌面与 explorer 正常；
+- `Mojito Refresh.exe` 随用户启动目录运行（`mojito_rate_ui.log` 到达
+  message loop）；
+- 通过 IOCTL 依次应用 30/60/90/120/144 Hz 并回到 144：DSI0_H
+  `0x025A005A/0x025A005A/0x02EA00EA/0x025A005A/0x02400040`、
+  INTF period 与 PLL 寄存器逐项匹配模式表，`hookInstalled=0`，
+  DWM 全程保持同一 PID、无异常事件；
+- **Windows 原生“设置 → 显示 → 高级显示”切换仍黑屏回滚**，继续待完善；
+  独立 UI 切换（Windows 模式保持 144）为可用方案。
+
+**Wi‑Fi 掉线持续观测**：2026-12-22 下午多次复现 `qcom_wlan`
+（26.12.1.100）掉线：主接口在 15:02、15:23、15:53 等时间固定出现
+`11004 无线安全功能已停止` → `8003 网络被驱动程序断开连接` → 自动重连
+`关联时驱动程序已断开连接` → `无可见连接接入点 RSSI 255`，之后
+`WLAN`/`WLAN 4` 均断开，扫描/关联路径不可用；主机同一 AP 稳定、无睡眠/
+唤醒/PNP/WER 错误，NDIS Operational 无事件，`ResetRecoveryHistory` 未更新。
+在线 `Restart-NetAdapter WLAN` 会卡住并可能把主接口留在 Disabled，需重启
+恢复。设备已安装 `MojitoWiFiWatch` 计划任务（SYSTEM 开机自启），每 5 s
+观察 `WLAN` 状态，检测到 Up→断开后等待 35 s 自动保存 WLAN 事件、NDIS
+日志、WLAN report、适配器/PnP/注册表快照到
+`C:\ProgramData\MojitoDiag\wifi\`（保留最近 5 次）；15:53:31 的掉线已由
+它成功捕获到 `20261222-155439`。根因仍待驱动层/固件进一步定位；恢复
+手段为重启 Windows（重启后连接恢复）。
+
 ## 2026-12-22（下午）：PD 快充遥测修复 + 用户充电阈值（`mojito_batt` 0.8.5.0）
 
 **目标**：修复 PD 快充下 `Charging=False/ChargeRate=0` 误判；实现用户可调的
@@ -140,15 +181,15 @@ DWM 加载 UMD 失败、黑屏（背光）且 `dwmcore.dll 0x889800b0` 循环崩
   `Phase=transport`；`mojito_pwr` `SetErrors=0`；音频端点/驱动已加载
   （`AudStage=11`、`AudAmpMask=63`），按用户要求未做任何播放/录音测试；
   Wi-Fi 驱动 Running/未连接。
-- **发现**：Windows 26300 上启用 `mojito_refresh.sys` 会导致登录时
-  `dwm.exe` 栈溢出（`0xc00000fd` in `ntdll.dll`，DWM 10.0.26100.9278 /
-  ntdll 10.0.26100.9457；Dwminit 显示设备 Qualcomm Adreno 830），表现为
-  锁屏正常、桌面有背光黑屏；停止并禁用 `mojito_refresh`（服务/计划任务
-  启动项）后桌面恢复，GPU 仍固定 144。26300 上暂不启用该工具，根因待隔离。
-- **屏幕刷新率状态**：基于当前 cleanroom 26300 情况，屏幕刷新率切换
-  （Windows 原生设置切换仍黑屏回滚；独立 `mojito_refresh`/`Mojito Refresh`
-  在 26300 触发 DWM 栈溢出而禁用）整体**视为待完善**；当前 cleanroom 仅
-  固定 3840×2560@144 Hz。
+- **发现（历史，2026-12-22 下午已修复）**：旧版 `mojito_refresh.sys` 在
+  Windows 26300 登录时因自动 qcom_gpu hook/skip 补丁导致 `dwm.exe`
+  栈溢出（`0xc00000fd` in `ntdll.dll`，DWM 10.0.26100.9278 / ntdll
+  10.0.26100.9457；Dwminit 显示设备 Qualcomm Adreno 830），表现为锁屏
+  正常、桌面有背光黑屏；停止并禁用服务/任务/启动项后桌面恢复。hookless
+  版本已修复该崩溃（见顶部 2026-12-22 下午二节）。
+- **屏幕刷新率状态**：独立 `Mojito Refresh.exe` 在 26300 已恢复可用
+  （30/60/90/120/144 硬件时序切换，Windows 模式固定 144）；
+  **Windows 原生设置切换仍黑屏回滚**，属待完善。
 - 复现脚本与详细步骤见
   [`repro/woa/cleanroom-26300/README.md`](../repro/woa/cleanroom-26300/README.md)
   （含 helper 构建、官方 boot.wim/BCD 处理、GPT/win_install、ESP 组装、
@@ -662,10 +703,10 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 > 专业版 26300 到 UFS 21 号分区并重装完整 WOA 驱动栈，所有目标 PnP 设备
 > OK；`mojito_batt` 0.8.5.0 修复 PD 快充遥测（`Charging=True`、32–37 W）并
 > 实现用户可调充电阈值/物理停充（80/75，完整停充/恢复周期与 UI 已验证）；
-> Wi‑Fi 联网与 PD 快充已在 cleanroom 实测；屏幕刷新率切换仍视为**待完善**
-> （`mojito_refresh` 在 26300 触发 `dwm.exe` 0xC00000FD 栈溢出被禁用，
-> Windows 原生设置切换仍黑屏回滚，当前固定 3840×2560@144 Hz）；
-> cleanroom 未复测音频出声/相机应用。详见 [项目状态](status.md) 与
+> Wi‑Fi 联网与 PD 快充已在 cleanroom 实测；独立 `Mojito Refresh.exe`
+> 已恢复 26300 五档硬件刷新率切换（hookless `mojito_refresh`），
+> **Windows 原生设置切换仍黑屏回滚**（待完善）；cleanroom 未复测音频
+> 出声/相机应用。详见 [项目状态](status.md) 与
 > [cleanroom 26300](../repro/woa/cleanroom-26300/README.md)。
 
 **以下为 2026-12-22 凌晨阶段总结（保留各驱动/固件细节）**
@@ -1007,7 +1048,7 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
 | 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 相机预览/拍照可用；键盘/USB host/电源键待做；相机视频录制受 MF D3D 管线限制 |
-| Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，D3D11 硬件 FL 11_0；144v14 + `mojito_refresh` + `Mojito Refresh.exe` 在 Windows 26200 已实测 30/60/90/120/144 硬件切换；**Windows 原生设置切换黑屏回滚未修复**；**Windows 26300 cleanroom 上 `mojito_refresh` 触发 DWM 栈溢出被禁用，刷新率切换待完善**；HDR/基准未测） |
+| Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；3840×2560，D3D11 硬件 FL 11_0；`mojito_refresh` hookless 版 + `Mojito Refresh.exe` 在 Windows 26200/26300 cleanroom 均实测 30/60/90/120/144 硬件切换，Windows 模式保持 144，26300 登录 DWM 栈溢出已修复；**Windows 原生设置切换仍黑屏回滚待完善**；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
 | Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.8.5.0 SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置，`充电阈值` 桌面 UI），完整停充/恢复周期通过；未测长期拔线续航/图标视觉） |
 | Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.7.2.0（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |

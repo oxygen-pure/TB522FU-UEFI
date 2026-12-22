@@ -1,26 +1,25 @@
 # Windows 硬件刷新率切换（mojito_refresh + Mojito Refresh UI）
 
-**状态：Windows 26200 上 2026-12-21 实机验证（可用，但仅为独立工具方案）；
-Windows 26300 cleanroom 上因 DWM 栈溢出禁用，屏幕刷新率切换待完善。**
+**状态：2026-12-22 实机验证（Windows 26200 与官方 26300 cleanroom）。
+独立工具在 26300 上已恢复可用；Windows 原生设置的刷新率切换仍待完善。**
 在 acpi217 固件、`qcom_gpu` 144v14 五模式补丁（见
 [`../gpu/README.md`](../gpu/README.md)）与 `mojito_refresh.sys` 下，
 `Mojito Refresh.exe` 的 144/120/90/60/30 Hz 五个按钮可切换本机 MDSS
 DSI/INTF/PLL 硬件时序；Windows 自身保持 3840×2560@144 模式不变
 （`Win32_VideoController` / 会话枚举仍为 144），切换后硬件实测为所选
-刷新率，触控与显示正常（作者机 30/60/90/120/144 均人工确认）。
+刷新率，触控与显示正常（26200 与 26300 cleanroom 均确认）。
 
 > **重要：不要用 Windows“设置 → 显示 → 高级显示”的原生刷新率下拉框。**
 > 原生切换目前仍有黑屏缺陷（见第 6 节），本工具是已交付的替代方案。
 >
-> **⚠️ Windows 11 26300 已知问题（2026-12-22 cleanroom）**：在官方
-> 26300 cleanroom 上启用本驱动后，登录时 `dwm.exe` 因栈溢出
-> （`0xc00000fd`，`ntdll.dll`）连续崩溃，表现为锁屏正常、桌面有背光
-> 黑屏；停止并禁用 `mojito_refresh` 服务、计划任务与启动项后桌面恢复。
-> Windows 26200 上原验证正常。**基于当前 cleanroom 26300 情况，屏幕
-> 刷新率切换（含本工具与 Windows 原生设置切换）整体视为待完善**：
-> 26300 cleanroom 默认禁用本工具，仅保持 UEFI/`qcom_gpu` 固定 144 Hz；
-> 根因待隔离（优先排查 `QCOM_SETTER_CALL_RVA 0x2a0d8` hook 与
-> `QCOM_SKIP_RVA 0x2c34c` legacy surface stub 哪一个触发 DWM 栈溢出）。
+> **Windows 11 26300 DWM 栈溢出已解决（2026-12-22）**：旧版驱动在
+> 启动时自动安装 `qcom_gpu` setter hook 与 legacy-surface skip 补丁，
+> 在官方 26300 cleanroom 上导致登录时 `dwm.exe` 栈溢出
+> （`0xc00000fd`，`ntdll.dll`）并黑屏。新版默认**关闭自动 qcom_gpu
+> 补丁**（`EnsureAutoPatched()` 直接返回），`Mojito Refresh.exe` 仍通过
+> IOCTL 直接重写 MDSS 时序；26300 cleanroom 重启登录、DWM 稳定性以及
+> 30/60/90/120/144 全五档切换均已实测通过。原生 Windows 设置切换仍
+> 黑屏回滚，仍属待完善（§6）。
 
 ## 1. 组成与文件
 
@@ -40,12 +39,14 @@ repro/woa/refresh/
   （`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`）即可
   随登录启动；退出按钮关闭窗口，不影响驱动。
 - 作者机构建产物指纹（重建时间戳/签名时间不同会改变哈希）：
-  - `mojito_refresh.sys` 18,456 B，sha256
-    `c1353038477857a6eb2370eec992299e13c03432ee572465b4c14b7e924fdba1`；
+  - `mojito_refresh.sys`（hookless，2026-12-22）17,944 B，sha256
+    `bdf4cd1885e97b5dcd55f02ad682af39ae416863807b0b45a8e218139a1d68e3`；
+    （历史 hook 版 18,456 B
+    `c1353038477857a6eb2370eec992299e13c03432ee572465b4c14b7e924fdba1`）
   - `Mojito Refresh.exe` 9,728 B，sha256
     `e85134ff17acb0339fcdfa9b2ad4cd937358eaf97afdb0358b60749ae32f7a1b`；
-  - 源文件：`mojito_refresh.c` `a0b91979…`、`mojito_rate_ui.c`
-    `72c87d17…`。
+  - 源文件：`mojito_refresh.c` `59e297a3…`（hookless）、
+    `mojito_rate_ui.c` `72c87d17…`。
 
 ## 2. 工作原理
 
@@ -94,9 +95,12 @@ surface 覆盖扫描输出；卸载时恢复原两字。
 `installed=0`），不会盲目修改未知版本。模块基址通过 `AuxKlib` 按
 `qcom_gpu` 名称查找（不依赖固定加载地址）。
 
-驱动自启动（`start= auto`）并在 `DriverEntry` 和 500 ms 后台线程中
-重试安装钩子；作者机另用计划任务 `MojitoRefreshDriver`（开机触发，
-`sc.exe start mojito_refresh`）确保 qcom_gpu 已加载后服务处于运行态。
+驱动自启动（`start= auto`），另有计划任务 `MojitoRefreshDriver`（开机
+触发，`sc.exe start mojito_refresh`）确保服务处于运行态。**2026-12-22
+起默认不再自动安装上述 qcom_gpu 钩子/skip 补丁**（`EnsureAutoPatched()`
+直接返回）：在 Windows 11 26300 上这些补丁会触发登录时 DWM 栈溢出；
+直接 MDSS 时序切换（IOCTL `CMD_APPLY`/UI 按钮）不依赖它们。相关代码保留
+在源文件中供后续研究原生 Settings 切换。
 
 ## 3. 构建
 
@@ -153,6 +157,10 @@ Register-ScheduledTask -TaskName 'MojitoRefreshDriver' -Action $act -Trigger $tr
   `Get-CimInstance Win32_VideoController | Select CurrentRefreshRate`
   始终保持 144；v14 `qcom_gpu` 向 Windows 枚举出 5 个模式
   （3840×2560 @ 30/60/90/120/144），但不要通过 Windows 设置去切换。
+- **26300 cleanroom 验证（2026-12-22，hookless 版）**：重启登录后
+  `dwm.exe` 稳定（无 `0xc00000fd`），`Mojito Refresh.exe` 随启动目录运行；
+  通过同一 IOCTL 路径依次切换 30/60/90/120/144 并回到 144，DSI/INTF/PLL
+  寄存器与模式表逐项一致，DWM 无异常事件。
 - 检查服务：`sc query mojito_refresh` 应为 `RUNNING`；
   `C:\Windows\Temp\mojito_rate_ui.log` 记录窗口创建/按钮应用日志。
 - 回退：`sc stop mojito_refresh` 卸载会恢复 qcom_gpu 两处代码并解除

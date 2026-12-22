@@ -1,4 +1,5 @@
 [Unit]
+ConditionUser=mojito
 Description=DSI mode cycle to initialize the NT36536 touch (retry if storming)
 After=default.target
 

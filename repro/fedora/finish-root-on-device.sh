@@ -65,6 +65,38 @@ d /run/systemd/seats 0755 root root -
 d /tmp/.X11-unix 1777 root root -
 d /tmp/.ICE-unix 1777 root root -
 EOF
+# The global /etc/systemd/user units are instantiated for every user with a
+# user manager (including root SSH logins), which made mojito-touch-init.sh
+# run kscreen-doctor 120<->144 cycles and destabilize the panel/TDDI.  Keep
+# them restricted to the desktop user even when the home unit is unmasked.
+for u in mojito-touch-init.service mojito-touch-watchdog.service; do
+  f="$NEW/etc/systemd/user/$u"
+  [ -f "$f" ] || continue
+  sed -i '/^ConditionUser=/d' "$f"
+  sed -i '/^\[Unit\]/a ConditionUser=mojito' "$f"
+done
+# NT36536 pen scanning is off after every firmware download; the mainline
+# driver exposes pen_scan as a sysfs attribute that sends EXT 0x7F 0x10.
+# Enable it at boot and again whenever the SPI device is reprobed.
+install -d "$NEW/etc/udev/rules.d" "$NEW/etc/systemd/system/multi-user.target.wants"
+cat > "$NEW/etc/udev/rules.d/99-mojito-pen-scan.rules" <<'EOF'
+ACTION=="add", SUBSYSTEM=="spi", KERNEL=="spi0.0", RUN+="/bin/sh -c 'echo 1 > /sys/bus/spi/devices/spi0.0/pen_scan'"
+EOF
+cat > "$NEW/etc/systemd/system/mojito-pen-scan.service" <<'EOF'
+[Unit]
+Description=Enable NT36536 pen scanning
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c "echo 1 > /sys/bus/spi/devices/spi0.0/pen_scan"
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+ln -sf ../mojito-pen-scan.service \
+  "$NEW/etc/systemd/system/multi-user.target.wants/mojito-pen-scan.service"
 # The DSI mode cycle (mojito-touch-init) is not required for touch: it flicks
 # the panel through 120/144 at every login and its mode switches have wedged
 # the DPU (vblank/frame-done timeouts, then a backlit black screen).  Mask the

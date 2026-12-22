@@ -1,8 +1,10 @@
 # Windows 11 已安装系统的 NT36536 HID 触摸驱动（KMDF + VHF）
 
-**状态：2026-12-21 实机验证（含空闲卡顿修复，Windows 11 Pro 26200）；
+**状态：2026-12-23 实机验证（Windows 11 26300 cleanroom，1.3.11.0 含手写笔 HID）。
 2026-12-22 官方 26300 cleanroom 中 1.2.0.0 随 WinPE 镜像注入离线系统，
-OOBE 后触控正常（用户确认）。** Windows 11 Pro 26200 ARM64 安装到 UFS
+OOBE 后触控正常（用户确认）；2026-12-23 在 1.3.11.0 上增加 NT36536 手写笔
+（Report ID 4）支持，**120Hz 硬件时序下用户实测可用**；144Hz 下 TDDI 不
+产生笔帧（OEM Android 全局手写笔模式本身会强制降到 120Hz，见下文）。 Windows 11 Pro 26200 ARM64 安装到 UFS
 21 号分区后，通过 acpi182 的 ACPI 设备
 `MJT3653` 绑定本驱动；桌面触控与多点触控正常。2026-12-21 修复了空闲
 约 10 秒后触摸芯片进入 `FD/FE` 固件 WDT 状态、触发约 9–10 秒固件
@@ -16,8 +18,8 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
 
 | 文件 | 说明 |
 |---|---|
-| `src/mojito_touch.c` | KMDF 1.33 函数驱动 + VHF HID digitizer：TLMM GPIO48-51 bitbang SPI（QUP1 SE4 引脚）、GPIO161 reset、GPIO162 falling-edge IRQ；启动时复位并下发内嵌 NT36536 固件（`novatek_ts_38_new_fw.bin` 由 `make_fw.py` 生成，仓库不含固件字节）；空闲时不轮询 EVENT_BUF，仅在 GPIO162 下降沿中断时读帧（TB522FU 变体 109 字节报告）；10 指 HID 报告描述符（Report ID 1 触摸、ID 2 最大触点数、ID 3 THQA），坐标 0..3839 / 0..2559 横屏映射 |
-| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/21/2026,1.2.0.0` |
+| `src/mojito_touch.c` | KMDF 1.33 函数驱动 + VHF HID digitizer：TLMM GPIO48-51 bitbang SPI（QUP1 SE4 引脚）、GPIO161 reset、GPIO162 falling-edge IRQ；启动时复位并下发内嵌 NT36536 固件（`novatek_ts_38_new_fw.bin` 由 `make_fw.py` 生成，仓库不含固件字节）；空闲时不轮询 EVENT_BUF，仅在 GPIO162 下降沿中断时读帧（TB522FU 变体 109 字节报告）；HID 报告描述符含 10 指触摸（Report ID 1、ID 2、ID 3）与手写笔 Digitizers Pen（Report ID 4），坐标 0..3839 / 0..2559 横屏映射；笔块 `point_data[66..79]`、压力 0..4095、tilt ±60° |
+| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/23/2026,1.3.11.0` |
 | `src/build.sh` | 用 WDK/SDK 头文件与 clang-19/lld-link 构建，`/entry:FxDriverEntry`，链接 `wdfdriverentry.lib wdfldr.lib vhfkm.lib`，自签 `.sys` 并生成签名 `.cat` |
 | `src/vhf_compat.S` | ARM64 MSVC `/GS` 与 interlocked 兼容辅助函数 |
 
@@ -96,6 +98,54 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   空闲 3 分钟计数稳定，空闲后首次触摸正常（`TouchFrames` 1226→1544、
   `FrameOk` 1270→1590，`FrameBad`/`FwRecoveryCount` 未再增加），
   松手后计数停止。
+
+## 2026-12-23 手写笔支持（1.3.11.0）
+
+**协议与 HID 映射**
+
+- NT36536 报告在 `point_data[66..79]` 带 14 字节笔数据；`point_data[66]==0x01`
+  时有效：raw X=`67<<8|68`、raw Y=`69<<8|70`、pressure=`71<<8|72`、
+  tiltX=`73`、tiltY=`74`（int8）、distance=`75<<8|76`、btn1=`77&1`、
+  btn2=`(77>>1)&1`，`0xFF` 表示无笔。坐标与触摸同一控制器坐标系：
+  `displayX = rawY/10`、`displayY = (25599 - rawX)/10`。
+- VHF HID 描述符在原触摸集合后增加第二个顶层 Digitizers/Pen 集合，
+  Report ID 4（10 字节）：Flags（bit0 Tip Switch、bit1 In Range、bit2
+  Barrel Switch、bit3 Secondary Barrel）、X/Y 16-bit、Tip Pressure、
+  X/Y Tilt。Windows 枚举为 `HID-compliant pen`；按键先不处理（OEM 私有
+  功能与蓝牙耦合复杂）。
+- 控制命令：启动/固件重下后先发 `0x7B=0x01`（Host Cmd `0x50`，support_pen
+  mailbox），约 2 秒后再发一次 `0x7B=0x01`，等 200 ms 后发
+  `0x7F 0x10`（EXT PEN_SCAN_ON）；工作线程约每 3 秒重发 scan 命令，
+  WDT 固件重下后自动重新走延迟使能流程。GPIO161 reset 脉冲已从驱动路径
+  移除（不触碰共享 TDDI/面板状态）。
+
+**刷新率限制（OEM 说明）**
+
+- 手写笔只在 **120Hz 硬件时序**下产生笔帧；120Hz 下记录到
+  `PenFrames=366 / PenReports=371`（rawX/rawY 映射、悬停 distance=1、
+  落笔 pressure>0 均正常）。
+- 144Hz 硬件时序下命令被固件确认消费（PenScan/Enable post=0x00），但
+  完全没有笔帧。**OEM 在 Android 系统说明中明确写明：开启全局手写笔
+  功能时刷新率会下调到 120Hz**——这是 TDDI/固件设计约束，不是 Windows
+  驱动缺陷。尝试在 144Hz 下把垂直消隐从 80 行扩展到 300 行（配 PLL
+  改频或压缩水平消隐至 56 行）都导致面板花屏/TDDI 失效，已放弃，不要
+  在 144Hz 下重复该实验。
+- Windows 默认由 UEFI 继承 144Hz；用笔前用 `Mojito Refresh.exe` 点
+  **120 Hz**（Windows 自身仍保持 3840×2560@144 模式）。重启后硬件回到
+  144Hz，需再次切 120Hz；详见 [`../refresh/README.md`](../refresh/README.md)。
+
+**1.3.11.0 清理与验证**
+
+- 去掉诊断期每帧写 `Status` 注册表与 `PenEcho/PenPost` 等临时字段，
+  恢复每 32 帧写一次状态；保留 `PenFrames/PenReports/PenScanStatus/
+  PenEnableStatus` 等少量排查计数。
+- 2026-12-23 实机安装并重启绑定 `oem29.inf` / 1.3.11.0（`ACPI\MJT3653\0`
+  OK）；120Hz 下手写笔功能沿用 1.3.10.0 已验证代码（用户确认 1.3.10.0 下
+  “120 下笔正常”），1.3.11.0 仅移除诊断写入；重启后初始化状态
+  `PenScanStatus=0x100`、`PenEnableStatus=0x100`、`PenDeferredDone=1`。
+  构建产物：`mojito_touch.sys`（签名后 297,496 B）sha256
+  `dcd0a3cbaff80482f2a3633f37ee16da94877d61bd11aecfe089d1c7a73257da`，
+  `mojito_touch.inf`（DriverVer 12/23/2026,1.3.11.0）。
 
 ## 构建
 

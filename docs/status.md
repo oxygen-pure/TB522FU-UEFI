@@ -1,6 +1,6 @@
 # 项目状态
 
-_最后同步：2026-12-22（官方 26300 ISO cleanroom 完成、Windows 更新 26100.10248 适配、acpi221 固件）。_
+_最后同步：2026-12-23（Windows 手写笔支持与 OEM 120Hz 限制、Fedora 手写笔持久化配置、acpi221 固件）。_
 
 本页是 [README](../README.md) 状态表的完整版，按系统与功能列出当前状态。
 逐项硬件证据、未标定/未验证项见 [硬件能力矩阵](硬件能力矩阵.md)；Windows
@@ -66,7 +66,7 @@ _详细证据见 [硬件能力矩阵](硬件能力矩阵.md)。最近整机验�
 | --- | --- | --- |
 | 显示 | ✅ | 3840×2560；30/60/90/120/144 Hz seamless 切换；10-bit；HDR/WCG（默认关闭，DPU 输出色彩 + QDCM） |
 | GPU | ✅ | Adreno 830，freedreno / KWin；视频编解码 Iris（H.264/HEVC/VP9/AV1，V4L2，需 overlay + 自有固件；VA-API 未接） |
-| 触屏 / 触控笔 | ✅ / ⚠️ | 触摸四角标定、144Hz falling IRQ；触控笔基本可用，长期压感/倾斜未验证 |
+| 触屏 / 触控笔 | ✅ | 触摸四角标定、144Hz falling IRQ；触控笔需 `pen_scan=1`（已由 `mojito-pen-scan.service` + udev 规则持久化），压力/悬停/倾斜/距离可用；`ConditionUser=mojito` 防止 root SSH 触发 touch-init 的 120↔144 循环 |
 | 音频 | ✅ | 六扬声器 + 麦克风（`snd_soc_aw88461` ×6；DSP speaker protection 未启用） |
 | Wi‑Fi / 蓝牙 | ✅ | WCN7861（ath12k + BT）；6 GHz/速率未专项测 |
 | 相机 | ⚠️ | libcamera/PipeWire 1592×1200 ABGR8888/软件 ISP；AE helper 已修；未标定 |
@@ -88,9 +88,9 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 | 系统版本 | ✅ | Windows 11 专业版 `10.0.26300` ARM64，cleanroom 来源仅官方 ISO 26300.9457；账户 `mojito` |
 | 显示 / GPU | ✅（144Hz） | Adreno 830 `qcom_gpu` 26.12.4.137（144v14 补丁），3840×2560@144，WDDM 3.1，D3D11 硬件 FL 11_0；`dwm`/`explorer` 正常 |
 | 内存 / GPU 固定占用 | ✅ 已修复（重负载通过） | 2026-12-22：`a830_umd_arm64.dll` descriptor pool 8192→512 sets + slab 32→8 MiB（`patch_a830_umd_memory.py`）；空 D3D11 设备固定占用 216→~27 MiB，开机 Commit 8.27→5.18 GB（可用 9.2 GB），3840×2560@144、DWM/Explorer/Notepad 正常；WebGL 3200×1800「毒蘑菇」压力测试通过：GPU 3D 峰值 120–134%（82°C），CPU 2–13%，内存 7.0/14.7 GB（48%）稳定无泄漏，无 TDR/WHEA/DWM 重启；大型游戏/3DMark 未测，轻量 KMD 无 GPU 频率/功耗读数 |
-| 刷新率切换 | ⚠️ 待完善 | 独立 `Mojito Refresh.exe` + `mojito_refresh`（hookless `bdf4cd18…`，17,944 B）支持 30/60/90/120/144 硬件时序切换，Windows 保持 144，26300 登录 DWM 稳定；Windows 原生“设置 → 高级显示”刷新率切换仍黑屏约 15 秒后回滚。2026-12-22 无钩子对照测试确认原厂 `qcom_gpu` 自身也会失败（Windows 报 120 但 MDSS 时序未变、SSPP 切黑色缓冲）；CommitVidPn 钩子尝试（17b0ce0 `b757e6b1…`）未解决特殊 Blt Present 路径，已回退 hookless。详见 `repro/woa/refresh/README.md` §6 |
+| 刷新率切换 | ⚠️ 待完善 | 独立 `Mojito Refresh.exe` + `mojito_refresh`（hookless `bdf4cd18…`，17,944 B）支持 30/60/90/120/144 硬件时序切换，Windows 保持 144，26300 登录 DWM 稳定；用笔前需切 120Hz（OEM 全局手写笔 120Hz 限制，重启后恢复 144）；Windows 原生“设置 → 高级显示”刷新率切换仍黑屏约 15 秒后回滚。2026-12-22 无钩子对照测试确认原厂 `qcom_gpu` 自身也会失败（Windows 报 120 但 MDSS 时序未变、SSPP 切黑色缓冲）；CommitVidPn 钩子尝试（17b0ce0 `b757e6b1…`）未解决特殊 Blt Present 路径，已回退 hookless。详见 `repro/woa/refresh/README.md` §6 |
 | 背光 | ✅ | `mojito_bl` Running/System，KTZ8869A/B `PrimaryOk=1`/`SecondaryOk=1`；通过 Windows WMI 亮度接口调节 |
-| 触摸 / 按键 | ✅ | `mojito_touch` 1.2.0.0（GPIO162 IRQ，TB522FU 110 字节报告）；`mojito_keys` 音量键；电源键默认不上报（`PowerEnable=0`） |
+| 触摸 / 按键 / 手写笔 | ✅ | `mojito_touch` 1.3.11.0（GPIO162 IRQ，TB522FU 110 字节报告，HID 触摸 + Report ID 4 手写笔）；120Hz 硬件时序下手写笔可用，**144Hz 不支持手写笔（OEM 全局手写笔模式强制 120Hz；TDDI 限制）**，侧键未做；`mojito_keys` 音量键；电源键默认不上报（`PowerEnable=0`） |
 | USB 设备直连 | ✅ | `MojitoLink`（`1209:8752`）提供 SYSTEM shell 与分块文件读写 |
 | 蓝牙 | ✅ 驱动/协议栈 | `nxbt` `Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`；`Baud=0`（115200）；键鼠配对未验证 |
 | Wi‑Fi | ⚠️ 可用但会间歇掉线 | `qcom_smmu`/`qcom_wlan` Running；26300 可连接 `ImmortalWrt`，但 `qcom_wlan` 26.12.1.100 会出现“驱动断开→无可见 AP”后需重启恢复（15:02/15:23/15:53/16:37 复现）；已设 WlanSvc 断连抑制标志、关闭 PCIe ASPM、无线节能最高性能、`MojitoWiFiWatch` 自动取证；根因待驱动/固件层定位 |
@@ -111,7 +111,9 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 - **Windows 相机视频录制**：Media Foundation 视频编码/D3D 类型管线限制。
 - **Windows 原生刷新率设置切换**：仍黑屏约 15 秒后回滚（待完善）；目前
   使用独立 `Mojito Refresh.exe` 五档硬件时序切换，详见
-  `repro/woa/refresh/README.md` §6。
+  `repro/woa/refresh/README.md` §6。手写笔在 120Hz 下可用；144Hz 手写笔
+  受 OEM/TDDI 限制不可用（Android 全局手写笔模式本身会降到 120Hz），
+  侧键/蓝牙私有功能未做。
 - **清理/复测项**：cleanroom 26300 未复测音频出声、Camera 预览/拍照、
   USB-C PD 插拔（充电与 PD 快充已在电池阈值测试中验证）、Android/Fedora
   启动；`mojito_refresh` hookless + 独立 UI 已在 26300 实测。

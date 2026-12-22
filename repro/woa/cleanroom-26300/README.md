@@ -271,7 +271,9 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `sc create mojito_pwr type= kernel start= auto binPath=
   C:\Windows\System32\drivers\mojito_pwr.sys`。
 - **触摸/UFS**：已由 helper 离线注入（`mojito_touch` 应为 1.2.0.0；
-  `mojito_ufs` 为启动必需）。
+  `mojito_ufs` 为启动必需）。2026-12-23 设备上已升级到
+  `mojito_touch` 1.3.11.0（增加手写笔 HID Report ID 4；120Hz 可用、144Hz
+  受 OEM/TDDI 限制，见 [`../touch-hid/README.md`](../touch-hid/README.md)）。
 - 运行 `src/configure_cleanroom.ps1` 完成 nxbt/WLAN/定位配置；加
   `-EnableRefresh` 可启用 `mojito_refresh`（hookless）/`Mojito Refresh.exe`
   （见 6.3）。

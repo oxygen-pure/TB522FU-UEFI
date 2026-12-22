@@ -76,7 +76,7 @@ flowchart LR
 | 启动 | ✅ | ✅ | 合体 BOOT 选择页；Android 保留；Fedora 最近验证于 acpi218，Windows 于 acpi221 cleanroom |
 | 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：`mojito_refresh` + 独立 `Mojito Refresh.exe` 支持 30/60/90/120/144 Hz 硬件时序切换（144v14 五模式）；原生“设置 → 高级显示”刷新率切换仍黑屏回滚（待完善） |
 | GPU | ✅ | ✅ | Adreno 830；Windows `qcom_gpu` 26.12.4.137（144v14 补丁）、WDDM 3.1、D3D11 FL 11_0 |
-| 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 含触控笔（精度未标定）；Windows HID 触摸 1.2.0.0、音量键（电源键未上报） |
+| 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 触控笔已配置 `pen_scan` 持久化；Windows `mojito_touch` 1.3.11.0（HID 触摸 + 手写笔 Report ID 4，**120Hz 下可用**；144Hz 手写笔受 OEM/TDDI 限制不可用）、音量键（电源键未上报） |
 | 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.6.0（音频桥不变；cleanroom 已加载端点，未复测出声） |
 | 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows `mojito_cam` 1.0.0.3 预览/拍照，视频录制受 MF 管线限制 |
 | Wi‑Fi / 蓝牙 | ✅ | ✅ | WCN7861；Windows 驱动/协议栈已装，cleanroom 可连接 Wi‑Fi（QCNCM865 多接口正常）；蓝牙 `nxbt` transport（`Baud=0`） |

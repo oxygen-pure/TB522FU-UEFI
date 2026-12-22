@@ -237,7 +237,8 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   [`../gpu/patch_a830_umd_memory.py`](../gpu/patch_a830_umd_memory.py) 修改
   `a830_umd_arm64.dll`（descriptor pool 8192→512、slab 32→8 MiB），重签并
   保持 ACL 可被 `Users`/`ALL APPLICATION PACKAGES` 读取，再重签 catalog；
-  开机 Commit 约 8.27→5.18 GB（详见 [`../gpu/README.md`](../gpu/README.md) §0）。
+  开机 Commit 约 8.27→5.18 GB；2026-12-22 WebGL 3200×1800「毒蘑菇」压力测试通过
+（内存 7.0/14.7 GB 稳定、无泄漏/TDR；详见 [`../gpu/README.md`](../gpu/README.md) §0）。
 - **蓝牙**：`nxbt`（`ACPI\HMRB7861`），注册表
   `HKLM\SYSTEM\CurrentControlSet\Services\nxbt\Parameters`：
   `Mode=3`、`FwDir=\??\C:\Windows\System32\drivers\wcn7861-bt\`、

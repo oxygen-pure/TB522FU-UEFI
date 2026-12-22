@@ -27,7 +27,16 @@ OnePlus Pad 2 Pro issue #2 同样报告 220 MiB/空设备。
 配套重新生成并签名 `qcom_gpu.cat`（含 144v14 `qcom_gpu.sys`）。
 结果：空设备固定占用 **216→~27 MiB**；cleanroom 26300 开机 Commit
 **8.27→5.18 GB**，可用 **6.4→9.2 GB**，3840×2560@144、DWM/Explorer/Notepad
-正常；复杂 3D 未压测（必要时 `--sets 1024/2048`）。
+正常。
+**重负载压测（2026-12-22）**：`TubaWinUi3 2.0.0` 内置 WebView2「毒蘑菇测试」
+3200×1800（720p×2.5）最高压运行：GPU 3D 引擎原始计数多帧峰值 **120–134%**
+（任务管理器平滑 45–76%）、GPU 温度 **82°C**，CPU 仅 2–13%，单帧约 2.3–3.0 s
+（覆盖层取整显示 0 FPS）；系统内存 **7.0/14.7 GB（48%）**、可用约 8.0 GB、
+Commit 6.9–7.1 GB 稳定，非分页池 221 MB 稳定；DWM 单实例，无 TDR/WHEA 事件；
+停止后 Commit 回落 5.72 GB、可用 9.11 GB。结论：512-set pool + 8 MiB slab
+足以支撑该重载，瓶颈是 GPU 执行而非内存容量（如遇 descriptor 池不足可用
+`--sets 1024/2048`）；该轻量驱动未暴露 Adreno 频率/功耗，无法确认是否满频；
+大型游戏/3DMark 未测。
 **踩坑**：替换 DriverStore DLL 时 ACL 只允许 SYSTEM/Administrators 会导致
 DWM 加载 UMD 失败、黑屏（背光）且 `dwmcore.dll 0x889800b0` 循环崩溃；必须
 先 `icacls ... /grant *S-1-5-32-545:(RX) *S-1-15-2-1:(RX)`。

@@ -68,7 +68,18 @@
 #define BM_OWNER        0x800A
 #define BM_REQ          1
 #define BM_BAT_PROP_GET 0x30
+#define BM_BAT_PROP_SET 0x31
 #define BM_USB_PROP_GET 0x32
+#define BM_CHG_CTRL_LIMIT 0x48
+#define BM_PROP_MAX     32
+#define BM_CHG_PROP_EN    24
+#define BM_CHG_PROP_START 25
+#define BM_CHG_PROP_END   26
+#define BM_CHG_START_MIN  50
+#define BM_CHG_START_MAX  95
+#define BM_CHG_END_MIN    55
+#define BM_CHG_END_MAX    100
+#define BM_CHG_DELTA_DEF  5
 
 /* UCSI over pmic_glink (same owner/opcodes as Linux ucsi_glink) */
 #define UC_OWNER        0x800B
@@ -108,8 +119,16 @@ typedef struct {
     ULONG RegRxLen;
     PVOID PcmVa, PcmTmp;
     ULONG PcmLoadSeq, PcmLoadedSeq;
-    ULONG Prop[24], PropSeen, Usb[8], UsbSeen;
+    ULONG Prop[BM_PROP_MAX], PropSeen, Usb[8], UsbSeen;
     ULONG ReplySeq;
+    /* charge-control threshold (ADSP battmgr opcode 0x48 + props 24..26) */
+    ULONG ChargeAck, ChargeResult, ChargeRspLen;
+    ULONG ChargeSent, ChargeFails, ChargeTries;
+    ULONG ChargeLastValid, ChargeCfgEnable, ChargeCfgEnd, ChargeCfgDelta;
+    ULONG ChargeLastP0, ChargeUsbSig;
+    /* measured physical stop via BATT_CHG_CTRL_LIM (property 10) = 0 */
+    ULONG ChgLimInit, ChgLimStopped, ChgLimValid, ChgLimVal, ChgLimMaxUsed;
+    ULONG ChgLimAck, ChgLimFails;
     /* audio GPR transport control device (audio driver <-> GLINK) */
     PDEVICE_OBJECT AuxDev;
     ULONG AuxRecvLog;
@@ -124,7 +143,7 @@ typedef struct {
     WMILIB_CONTEXT Wmi;
     KSPIN_LOCK Lock;
     ULONG Valid, Tag;
-    ULONG SProp[24], SUsb[8];
+    ULONG SProp[BM_PROP_MAX], SUsb[8];
     ULONG Rounds;
     ULONG LastPowerState, LastUsbOnline, LastPercent, NotifyPulse;
     ULONG NotifyActive, NotifyPowerState, NotifyLow, NotifyHigh;
@@ -543,12 +562,19 @@ static void OnData(MJB *x, const UCHAR *D, ULONG Len)
         } else x->UcsiOther++;
         return;
     }
+    if (owner != BM_OWNER) return;
+    if (op == BM_CHG_CTRL_LIMIT) {
+        x->ReplySeq++;
+        x->ChargeAck++;
+        x->ChargeRspLen = Len;
+        x->ChargeResult = Len >= 16 ? *(ULONG UNALIGNED *)(D + 12) : 0;
+        return;
+    }
     if (Len < 24) return;
     prop = *(ULONG UNALIGNED *)(D + 12); val = *(ULONG UNALIGNED *)(D + 16);
     res = *(ULONG UNALIGNED *)(D + 20);
-    if (owner != BM_OWNER) return;
     x->ReplySeq++;
-    if (op == BM_BAT_PROP_GET && prop < 24 && res == 0) { x->Prop[prop] = val; x->PropSeen |= 1u << prop; }
+    if (op == BM_BAT_PROP_GET && prop < BM_PROP_MAX && res == 0) { x->Prop[prop] = val; x->PropSeen |= 1u << prop; }
     else if (op == BM_USB_PROP_GET && prop < 8 && res == 0) { x->Usb[prop] = val; x->UsbSeen |= 1u << prop; }
 }
 
@@ -720,16 +746,28 @@ static BOOLEAN Pump(MJB *x)
     return TRUE;
 }
 
-static BOOLEAN Query(MJB *x, ULONG Op, ULONG Prop)
+static BOOLEAN QueryOp(MJB *x, ULONG Op, ULONG A, ULONG B, ULONG C)
 {
     ULONG msg[6], hd[4], k;
     for (k = 0; k < x->RIntents; k++) if (!x->RIntentBusy[k] && x->RIntentSize[k] >= sizeof(msg)) break;
     if (k == x->RIntents) return FALSE;
-    msg[0] = BM_OWNER; msg[1] = BM_REQ; msg[2] = Op; msg[3] = 0; msg[4] = Prop; msg[5] = 0;
+    msg[0] = BM_OWNER; msg[1] = BM_REQ; msg[2] = Op; msg[3] = A; msg[4] = B; msg[5] = C;
     hd[0] = G_TX_DATA | ((ULONG)LCID << 16); hd[1] = x->RIntentId[k]; hd[2] = sizeof(msg); hd[3] = 0;
     if (!Tx(x, hd, 16, msg, sizeof(msg))) return FALSE;
     x->RIntentBusy[k] = 1;
     return TRUE;
+}
+
+static BOOLEAN Query(MJB *x, ULONG Op, ULONG Prop)
+{
+    return QueryOp(x, Op, 0, Prop, 0);
+}
+
+/* ADSP battmgr charge-limit request (Linux qcom_battmgr opcode 0x48):
+   {owner=0x800A, type=1, opcode=0x48, enable, target_soc, delta_soc}. */
+static BOOLEAN ChargeQuery(MJB *x, ULONG Enable, ULONG End, ULONG Delta)
+{
+    return QueryOp(x, BM_CHG_CTRL_LIMIT, Enable, End, Delta);
 }
 
 static void ClassInit(MJB *x);
@@ -745,8 +783,9 @@ static void Publish(MJB *x)
         /* ADSP may keep USB online=1 after cable pull; require real VBUS */
         if ((x->UsbSeen & 2) && x->Usb[1] < 3500000) usb0 = 0;
         if (!usb0 && st0 == 1) st0 = 2;
-        /* weak USB source: charging status while pack net-discharging */
-        if (st0 == 1 && (x->PropSeen & 0x200) && (LONG)x->Prop[9] < -30000) st0 = 2;
+        /* SM8750 ADSP reports fast-charge current as negative while charging;
+           do not demote charging state on negative current (Linux battmgr
+           normalizes the sign instead). */
         /* one fake unplug after class registration refreshes the taskbar icon */
         if (x->Flip) { x->Flip--; usb0 = 0; st0 = 2; }
         if (usb0) ps |= BATTERY_POWER_ON_LINE;
@@ -801,7 +840,7 @@ static ULONG MwhFromUah(ULONG Uah) { return (ULONG)(((ULONGLONG)Uah * NOMINAL_MV
 static NTSTATUS BQueryTag0(PVOID C, PULONG Tag)
 {
     MJB *x = (MJB *)C;
-    ULONG P[24], U[8], v;
+    ULONG P[BM_PROP_MAX], U[8], v;
     Snap(x, P, U, &v);
     if (!v || !P[2]) return STATUS_NO_SUCH_DEVICE;
     *Tag = x->Tag;
@@ -819,7 +858,7 @@ static NTSTATUS Out(PVOID Buf, ULONG Len, PULONG Ret, const void *Src, ULONG SLe
 static NTSTATUS BQueryInfo0(PVOID C, ULONG Tag, BATTERY_QUERY_INFORMATION_LEVEL Level, LONG AtRate, PVOID Buf, ULONG Len, PULONG Ret)
 {
     MJB *x = (MJB *)C;
-    ULONG P[24], U[8], v;
+    ULONG P[BM_PROP_MAX], U[8], v;
     *Ret = 0;
     Snap(x, P, U, &v);
     if (!v || Tag != x->Tag) return STATUS_NO_SUCH_DEVICE;
@@ -881,13 +920,13 @@ static NTSTATUS BQueryInfo0(PVOID C, ULONG Tag, BATTERY_QUERY_INFORMATION_LEVEL 
 static NTSTATUS BQueryStatus0(PVOID C, ULONG Tag, PBATTERY_STATUS St)
 {
     MJB *x = (MJB *)C;
-    ULONG P[24], U[8], v, full;
+    ULONG P[BM_PROP_MAX], U[8], v, full;
     LONGLONG mw;
     Snap(x, P, U, &v);
     if (!v || Tag != x->Tag) return STATUS_NO_SUCH_DEVICE;
     RtlZeroMemory(St, sizeof(*St));
     if (U[0]) St->PowerState |= BATTERY_POWER_ON_LINE;
-    if (P[0] == 1 && !((LONG)P[9] < -30000)) St->PowerState |= BATTERY_CHARGING;
+    if (P[0] == 1) St->PowerState |= BATTERY_CHARGING;
     else if (!U[0]) St->PowerState |= BATTERY_DISCHARGING;
     full = MwhFromUah(P[17] ? P[17] : (P[16] ? P[16] : DEFAULT_UAH));
     St->Capacity = (ULONG)(((ULONGLONG)full * (P[4] > 10000 ? 10000 : P[4])) / 10000);
@@ -1059,6 +1098,108 @@ static BOOLEAN Ask(MJB *x, ULONG Op, ULONG Prop)
     return TRUE;
 }
 
+static BOOLEAN BmSetProp(MJB *x, ULONG Prop, ULONG Val)
+{
+    ULONG i, before = x->ReplySeq;
+    for (i = 0; i < 100 && !QueryOp(x, BM_BAT_PROP_SET, 0, Prop, Val); i++) {
+        Pump(x); if (Wait(x, 5) == STATUS_SUCCESS) return FALSE;
+    }
+    for (i = 0; i < 400 && x->ReplySeq == before; i++) {
+        Pump(x); if (x->ReplySeq != before) break; if (Wait(x, 1) == STATUS_SUCCESS) return FALSE;
+    }
+    return x->ReplySeq != before;
+}
+
+static void ApplyChargeConfig(MJB *x)
+{
+    ULONG en, end, start, delta, i, before, limMax, wantLim, cfgChanged = 0;
+    if (!x->RegKey) return;
+    en = RegGetD(x->RegKey, L"ChargeLimitEnable", 0xFFFFFFFFu);
+    if (en == 0xFFFFFFFFu) return;
+    if (en != 0) {
+        en = 1;
+        end = RegGetD(x->RegKey, L"ChargeLimitEnd", 80);
+        start = RegGetD(x->RegKey, L"ChargeLimitStart", 0);
+        if (end < BM_CHG_END_MIN || end > BM_CHG_END_MAX) end = 80;
+        if (start < BM_CHG_START_MIN || start > BM_CHG_START_MAX || start >= end)
+            start = (end > BM_CHG_START_MIN + BM_CHG_DELTA_DEF) ? end - BM_CHG_DELTA_DEF : BM_CHG_START_MIN;
+        if (start >= end) start = BM_CHG_START_MIN;
+    } else {
+        en = 0; end = 100; start = 95;
+    }
+    delta = end - start;
+    if (delta < 1) delta = BM_CHG_DELTA_DEF;
+    if (x->ChargeCfgEnable != en || x->ChargeCfgEnd != end || x->ChargeCfgDelta != delta) cfgChanged = 1;
+    if (!(x->ChargeLastValid == 1 && !cfgChanged)) {
+        if (x->ChargeLastValid == 2 && x->ChargeCfgEnable == en && x->ChargeCfgEnd == end && x->ChargeCfgDelta == delta) {
+            x->ChargeTries++;
+            if ((x->ChargeTries % 12) == 0) cfgChanged = 1; else cfgChanged = 0;
+        } else {
+            cfgChanged = 1;
+        }
+        if (cfgChanged) {
+            x->ChargeCfgEnable = en; x->ChargeCfgEnd = end; x->ChargeCfgDelta = delta; x->ChargeTries = 0;
+            x->ChgLimInit = 0;
+            before = x->ChargeAck;
+            for (i = 0; i < 100 && !ChargeQuery(x, 1, end, delta); i++) { Pump(x); if (Wait(x, 5) == STATUS_SUCCESS) return; }
+            for (i = 0; i < 400 && x->ChargeAck == before; i++) { Pump(x); if (x->ChargeAck != before) break; if (Wait(x, 1) == STATUS_SUCCESS) return; }
+            x->ChargeSent++;
+            if (x->ChargeAck != before) { x->ChargeLastValid = 1; x->ChargeFails = 0; }
+            else { x->ChargeLastValid = 2; x->ChargeFails++; }
+            RegDword(L"ChargeCmdTarget", end);
+            RegDword(L"ChargeCmdStart", start);
+            RegDword(L"ChargeCmdDelta", delta);
+            RegDword(L"ChargeCmdLimit", en);
+            RegDword(L"ChargeSent", x->ChargeSent);
+            RegDword(L"ChargeAck", x->ChargeAck);
+            RegDword(L"ChargeResult", x->ChargeResult);
+            RegDword(L"ChargeRspLen", x->ChargeRspLen);
+            RegDword(L"ChargeFails", x->ChargeFails);
+            RegDword(L"ChargeLastOk", x->ChargeLastValid == 1);
+        }
+    }
+    /* Physical charge stop/cut via BATT_CHG_CTRL_LIM (prop 10): 0 = stop,
+       prop 11 max = normal. Keep 0x48 only for ADSP threshold/status/readback. */
+    limMax = (x->PropSeen & (1u << 11)) && x->Prop[11] ? x->Prop[11] : 12400000u;
+    if (en) {
+        ULONG soc = x->Prop[4];
+        if (!x->ChgLimInit) {
+            x->ChgLimStopped = (soc >= end * 100u);
+            x->ChgLimInit = 1;
+        } else if (soc >= end * 100u) {
+            x->ChgLimStopped = 1;
+        } else if (soc <= start * 100u) {
+            x->ChgLimStopped = 0;
+        }
+        wantLim = x->ChgLimStopped ? 0 : limMax;
+    } else {
+        x->ChgLimStopped = 0;
+        wantLim = limMax;
+    }
+    {
+        ULONG ac = x->Usb[0] && (!(x->UsbSeen & 2) || x->Usb[1] >= 3500000);
+        LONG cur = (LONG)x->Prop[9];
+        ULONG need = (!x->ChgLimValid || x->ChgLimVal != wantLim);
+        /* If charging current is still substantial while stopped, the limit
+           write raced with ADSP's 0x48/charger state change: retry prop10=0
+           each round until the physical current actually falls. */
+        if (wantLim == 0 && ac && (cur > 400000 || cur < -400000)) need = 1;
+        if (need) {
+            if (BmSetProp(x, 10, wantLim)) {
+                x->ChgLimValid = 1; x->ChgLimVal = wantLim; x->ChgLimMaxUsed = limMax;
+                x->ChgLimAck++;
+            } else {
+                x->ChgLimFails++;
+                x->ChgLimValid = 0;
+            }
+            RegDword(L"ChargeLimitCmd", wantLim);
+            RegDword(L"ChargeLimitAck", x->ChgLimAck);
+            RegDword(L"ChargeLimitFails", x->ChgLimFails);
+            RegDword(L"ChargeLimitStopped", x->ChgLimStopped);
+        }
+    }
+}
+
 static void Session(MJB *x)
 {
     PART P;
@@ -1085,9 +1226,11 @@ static void Session(MJB *x)
     if (!(x->OpenAcked && x->RemoteOpen)) { Publish(x); return; }
     UcsiOpen(x);
     InterlockedExchange(&x->UcsiUp, 1);
+    RegDword(L"ChargeCtrlSeen", 0);
+    RegDword(L"ChargeLastOk", 0);
     for (n = 0;; n++) {
-        static const UCHAR Props[] = { 0, 1, 2, 3, 4, 5, 7, 9, 12, 15, 16, 17, 20, 22 };
-        static const UCHAR UProps[] = { 0, 1, 3, 4, 5, 6 };
+        static const UCHAR Props[] = { 0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 15, 16, 17, 20, 22, 24, 25, 26 };
+        static const UCHAR UProps[] = { 0, 1, 3, 4, 5, 6, 7 };
         static const UCHAR Quick[] = { 0, 4, 9 };
         ULONG k, on;
         if (!x->AOpenReqSent) {
@@ -1148,6 +1291,23 @@ static void Session(MJB *x)
             for (k = 0; k < sizeof(Props); k++) if (!Ask(x, BM_BAT_PROP_GET, Props[k])) return;
             for (k = 0; k < sizeof(UProps); k++) if (!Ask(x, BM_USB_PROP_GET, UProps[k])) return;
             Publish(x);
+            {
+                ULONG cs = x->PropSeen & ((1u << BM_CHG_PROP_EN) | (1u << BM_CHG_PROP_START) | (1u << BM_CHG_PROP_END));
+                ULONG sig;
+                RegDword(L"ChargeCtrlSeen", cs);
+                if (x->PropSeen & (1u << BM_CHG_PROP_EN)) RegDword(L"ChargeCtrlEn", x->Prop[BM_CHG_PROP_EN]);
+                if (x->PropSeen & (1u << BM_CHG_PROP_START)) RegDword(L"ChargeCtrlStart", x->Prop[BM_CHG_PROP_START]);
+                if (x->PropSeen & (1u << BM_CHG_PROP_END)) RegDword(L"ChargeCtrlEnd", x->Prop[BM_CHG_PROP_END]);
+                /* Persist physical-stop latch for UI / diagnostics */
+                RegDword(L"ChargeLimitStopped", x->ChgLimStopped);
+                /* Re-apply the 0x48 threshold after a charger/adapter change or
+                   battery status transition (PD negotiation can reset charger
+                   state while props 24..26 keep the requested values). */
+                sig = (x->Usb[0] ? 1u : 0u) | ((x->Usb[6] & 0xFFu) << 1) | ((x->Usb[7] & 0xFFu) << 9);
+                if (sig != x->ChargeUsbSig) { x->ChargeUsbSig = sig; x->ChargeLastValid = 0; x->ChargeTries = 0; }
+                if (x->Prop[0] != x->ChargeLastP0) { x->ChargeLastP0 = x->Prop[0]; x->ChargeLastValid = 0; x->ChargeTries = 0; }
+                ApplyChargeConfig(x);
+            }
         } else {
             if (!Ask(x, BM_USB_PROP_GET, 0) || !Ask(x, BM_USB_PROP_GET, 1)) return;
             on = x->Usb[0] && (!(x->UsbSeen & 2) || x->Usb[1] >= 3500000);

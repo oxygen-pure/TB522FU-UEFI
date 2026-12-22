@@ -51,9 +51,11 @@
 - Erhai 参考驱动包中的 `qcom_gpu` / `qcom_wlan` / `qcom_smmu` 及其证书、
   `qcom-gpu` GPU 固件；
 - 从本机 stock 固件提取的 WCN7861 Wi-Fi 七件套与 WCN7861 蓝牙固件；
-- 自写驱动 `mojito_keys` / `mojito_batt` 0.7.2.0 / `mojito_ucsi` 0.1.3.0 /
+- 自写驱动 `mojito_keys` / `mojito_batt` 0.8.5.0 / `mojito_ucsi` 0.1.3.0 /
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_bl` /
-  `mojito_pwr` / `mojito_refresh` 的构建产物。
+  `mojito_pwr` / `mojito_refresh` 的构建产物；
+- 充电阈值 UI（可选）：`repro/woa/battery/charge-limit/` 的
+  `install.ps1` / `MojitoChargeLimit.ps1` / `.vbs`。
 
 ## 2. 从官方 ISO 生成 WinPE 安装镜像
 
@@ -244,13 +246,17 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `Mode=3`、`FwDir=\??\C:\Windows\System32\drivers\wcn7861-bt\`、
   `BtEnCycle=1`、`StartDelayMs=3000`、`Baud=0`。
 - **按键**：`mojito_keys`（`ACPI\MJT4B59`）。
-- **电池/充电**：`mojito_batt` 0.7.2.0（`ACPI\MJTB0001`）；安装后需重启
-  让 ADSP GLINK 重新握手。
+- **电池/充电**：`mojito_batt` 0.8.5.0（`ACPI\MJTB0001`）；安装后需重启
+  让 ADSP GLINK 重新握手。0.8.5 含 PD 快充遥测修复与充电阈值/物理停充；
+  删除旧 `mojito_batt` oem 包防止回退，详见
+  [`../battery/README.md`](../battery/README.md) §3.3/§3.4。阈值 UI 用
+  [`../battery/charge-limit/install.ps1`](../battery/charge-limit/install.ps1)
+  安装（`充电阈值.lnk` + `MojitoChargeLimitUI` 任务）。
 - **USB-C/PD**：`mojito_ucsi` 0.1.3.0（`ACPI\MJTUC001`，依赖
   `mojito_batt`）。
 - **音频（不测声）**：`mojito_audio` 1.1.0.6（`ROOT\MojitoAudio`，INF
   声明硬编码 id，需用 `devcon.exe install ...\mojito_audio.inf
-  ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0。
+  ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0+（当前 0.8.5.0）。
 - **相机**：`mojito_cam` 1.0.0.3（`Root\MojitoCam`）；重新签名
   `mojito_cam_unsigned.sys` 并重签 catalog，再 `devcon.exe install
   ...\mojito_cam.inf Root\MojitoCam`。

@@ -1,14 +1,17 @@
 # Windows 电池（ADSP pmic_glink + `mojito_batt.sys`）
 
-**状态：2026-12-22 实机验证（acpi219 + `mojito_ucsi` 0.1.3.0；电池/UCSI 路径为 0.4.0.0 基线的延续）。
-2026-12-22 官方 26300 cleanroom（acpi220）已安装 0.7.2.0：`ACPI\MJTB0001\0`
-OK、`Win32_Battery` 75% 充电中、`BatteryStatus.Charging=True`。**
-当前源码/安装包为 **0.7.2.0**：在 0.7.1.0（0.4.0.0 电池 miniport + UCSI bridge
-+ AudioReach GPR 音频桥）之上只增加**音频桥开机重放修复**：启动时不再
-重放注册表里残留的 `GprTxData`/`PcmLoadSeq` 调试值（0.7.1.0 曾因残留
-408 B `kGraph40` 导致图 `0x4010` 重复、播放初始化失败/重启无声）。
-电池遥测、UCSI/PD 与 `mojito_audio` 接口行为不变，充电遥测字段修复与
-充电阈值功能仍挂起未修改。
+**状态：2026-12-22 实机验证（acpi220 + 官方 26300 cleanroom；`mojito_batt` 0.8.5.0）。
+当前源码/安装包为 0.8.5.0**：在 0.7.2.0（0.4.0.0 电池 miniport + UCSI bridge
++ AudioReach GPR 音频桥 + 0.7.2.0 开机重放修复）之上加入**PD 快充遥测修复**
+与**用户可调充电阈值/物理停充**，并移除 0.8.2–0.8.4 的调试寄存器与临时通道。
+`ACPI\MJTB0001\0` OK、`mojito_batt` Running；cleanroom 实测 0.8.5 绑定
+`oem22.inf`（`mojito_batt.sys` 40,472 B `1f86334f…`），阈值配置
+`ChargeLimitEnable/End/Start = 1/80/75`，ADSP 回读 `75/80`，
+`ChargeLimitStopped=1`、`ChargeLimitCmd=0`、`ChargeLimitAck=59`、
+`ChargeLimitFails=0`、`ChargeLastOk=1`；WMI `PowerOnline=True`、
+`Charging=False`、`ChargeRate=0`（当前电量高于停止阈值，物理停充保持）。
+桌面工具 `充电阈值.lnk` 与 `MojitoChargeLimitUI` 计划任务已安装，见
+[`charge-limit/`](charge-limit/)。
 0.4.0.0 在 0.3.0.0 基础上增加 UCSI bridge，供
 [`../usbc/`](../usbc/README.md) 的 `UcmUcsiCx` 标准 USB-C/PD 驱动使用；电池
 遥测链路不变。本机
@@ -26,11 +29,11 @@ OK、`Win32_Battery` 75% 充电中、`BatteryStatus.Charging=True`。**
   `BatteryLifePercent=37`；连续重启后保持，`qcom_gpu` 与 `mojito_bl`
   同时正常运行。
 
-> 边界：已验证充电态与重启后的遥测/状态；2026-12-22 完成一次 PD 快充
-> 基线测试（51%→100% 约 43.8 分钟，满充后稳定保持 100%，未出现过充）；
-> 未做拔掉 USB 线后的长期放电时长、任务栏图标逐像素截图验证；电池计/
-> 充电策略仍由 ADSP 固件决定，本驱动只提供 Windows 电池类接口与遥测。
-> 原厂 ADSP 固件二进制不随仓库分发，需从自己的设备/固件包提取。
+> 边界：已验证充电态、重启后遥测、PD 快充遥测，以及 0.8.4/0.8.5 充电阈值
+> 停充/恢复完整周期（见 3.4、4.1）；未做长期电池续航、任务栏图标逐像素
+> 截图验证。停充由 ADSP 的 `BATT_CHG_CTRL_LIM`（属性 10）执行，本驱动负责
+> 阈值下发与停/复充滞回；原厂 ADSP 固件二进制不随仓库分发，需从自己的
+> 设备/固件包提取。
 
 ## 1. 硬件与软件栈
 
@@ -182,7 +185,7 @@ status 24（`AR_EDUPLICATE`），播放驱动初始化失败并导致重启后�
 `GprTxSeq` 现值、`PcmLoadedSeq` 设为 `PcmLoadSeq` 现值，只接受之后新的 host
 写入；实测重启后 `Graph0Status=0`、`Graph40Status=0`、`GraphRsp=2`。
 
-## 3. Windows 驱动（`mojito_batt.sys` 0.7.2.0）
+## 3. Windows 驱动（`mojito_batt.sys` 0.8.5.0）
 
 源码：[`src/mojito_batt.c`](src/mojito_batt.c)，INF：
 [`src/mojito_batt.inf`](src/mojito_batt.inf)，构建脚本：
@@ -201,11 +204,12 @@ status 24（`AR_EDUPLICATE`），播放驱动初始化失败并导致重启后�
 | SMEM items | `478` descriptor、`479` fifo0(tx)、`480` fifo1(rx) |
 | Channel / LCID | `PMIC_RTR_ADSP_APPS` / 1 |
 | battmgr owner | `0x800A` |
-| battmgr opcodes | `0x30` BAT_PROP_GET、`0x32` USB_PROP_GET |
+| battmgr opcodes | `0x30` BAT_PROP_GET、`0x31` BAT_PROP_SET、`0x32` USB_PROP_GET、`0x48` `BATTMGR_CHG_CTRL_LIMIT_EN`（`enable,target_soc,delta_soc`） |
+| 充电控制属性 | 24 `BATT_CHG_CTRL_EN`、25 `START_THR`（50–95）、26 `END_THR`（55–100）；10 `BATT_CHG_CTRL_LIM`（0=物理停充，恢复用属性 11 `LIM_MAX`，本机 12,400,000 µA） |
 | UCSI owner / opcodes | `0x800B`；`0x11` READ_BUF、`0x12` WRITE_BUF、`0x13` NOTIFY |
 | UCSI bridge | `\Callback\MojitoUcsi`（`MOJITO_UCSI_SUBMIT` / `MOJITO_UCSI_NOTIFY`） |
-| 电池属性索引 | 0 状态、1 健康、2 在位、3 充电类型、4 容量、5 SOH、7 电压、9 电流、12 温度、15 循环、16 设计容量、17 满容量、20 预计时间、22 功率等 |
-| USB 属性索引 | 0 在线、1 电压、3 电流、4 最大电流、5 输入限流、6 类型 |
+| 电池属性索引 | 0 状态、1 健康、2 在位、3 充电类型、4 容量（%×100）、5 SOH、7 电压、9 电流（µA，快充负值）、10/11 充电限流、12 温度、15 循环、16 设计容量、17 满容量、20 预计时间、22 功率、24–26 充电阈值等 |
+| USB 属性索引 | 0 在线、1 电压、3 电流、4 最大电流、5 输入限流、6 类型、7 适配器类型 |
 
 GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/OPEN`
 握手 → 每 0.5 s 轮询；每 10 轮（约 5 s）做一次完整属性 sweep 并 `Publish`；
@@ -218,7 +222,10 @@ GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/O
 - 容量/满充使用 `NOMINAL_MV=3870` 做 `uAh→mWh` 换算；`FullChargedCapacity`
   优先用属性 17，缺失用 16/默认 12.7 Ah；
 - ADSP 拔线后有时仍报 USB online=1，驱动用 USB 电压 `<3.5 V` 强制在线=0；
-  弱充电源（状态=充电但净电流 `< -30 mA`）报“外接但未充电”；
+  0.8.0 起移除旧版“弱 USB 源负电流（`< -30 mA`）判成未充电”的保护：SM8750
+  ADSP 在 PD 快充时把电流上报为负值（与 Linux `qcom_battmgr.c` 注释一致），
+  `Publish`/`BQueryStatus0` 改为按状态属性/在线状态直接映射，PD 快充遥测
+  `Charging=True` 与约 32–37 W 功率恢复显示；
 - 首次注册电池类后做一次短暂“伪拔线→恢复”以触发任务栏重建图标
   （Explorer 启动后才出现的电池，Windows 只在 AC 线变化时刷新图标）；
 - `BatteryClassStatusNotify` 在首次有效、电源状态变化、容量百分比变化、
@@ -248,7 +255,7 @@ GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/O
 SDK_PKG=/path/to/sdk/pkg \
 CLANG_BIN=/path/to/clang-19/bin CERT=/path/mjt.crt KEY=/path/mjt.key \
   bash repro/woa/battery/src/build.sh /path/to/YARP /tmp/batt_out
-# -> mojito_batt.sys（37,328 B 签名后，0.7.2.0）、mojito_batt.inf
+# -> mojito_batt.sys（约 40,472 B 签名后，0.8.5.0）、mojito_batt.inf
 
 # 2) Windows 上生成可被 pnputil 接受的 catalog（离线 make_cat.py 布局会被拒：
 #    "hash for INF not present in catalog"）
@@ -264,22 +271,102 @@ pnputil /add-driver C:\Windows\Temp\batt\mojito_batt.inf /install
 # 安装/更新后重启 Windows（让 ADSP GLINK 重新握手）
 ```
 
-INF `DriverVer = 12/22/2026,0.7.2.0`；catalog 需要用本地测试证书重签，
+INF `DriverVer = 12/22/2026,0.8.5.0`；catalog 需要用本地测试证书重签，
 测试证书/私钥不随仓库分发。
 
-**源码/产物指纹（0.7.2.0，2026-12-22）**：`mojito_batt.c`
-`84c3d1d7eb93fcd6497222056ae74a99fbcbe66741a525ddb68a14d8de6e9967`；
-`mojito_batt.inf` `9e6a6a46a7c0de0a07092a26f692e5dae8f26b11abf40463aee4f6bd09976bfe`；
+**多版本并存/回退注意**：DriverStore 中保留旧 `mojito_batt.inf_arm64_*`
+包时，Windows 重启后可能仍选中旧绑定（实测 0.8.4/oem21 覆盖 0.8.5/oem22）。
+更新后先确认 PnP 绑定，再删除旧驱动包（旧包可先备份到私有目录）：
+
+```powershell
+pnputil /delete-driver oemXX.inf /force                 # 非活动旧版本
+pnputil /delete-driver oemYY.inf /uninstall /force       # 活动旧版本
+pnputil /scan-devices
+Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
+  -KeyName DEVPKEY_Device_DriverInfPath   # 应为 oem22.inf
+Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
+  -KeyName DEVPKEY_Device_DriverVersion   # 应为 0.8.5.0
+# 重启 Windows 完成旧包卸载/GLINK 重新握手
+```
+
+从 0.8.1–0.8.4 升级时，注册表 `Parameters` 下可能残留 `Dbg*` 调试值；
+0.8.5 已不再写入，但不会自动删除旧值，可手动清理。
+
+**源码/产物指纹（0.8.5.0，2026-12-22）**：`mojito_batt.c`
+`7bf5fe56a17f5193a9abdb11cd72ca530b3f2031638c58f5cf703260a41c0aa3`；
+`mojito_batt.inf` `7635424eaad5853c9184bc72252fda3b4686c9011ed861b92db19702f5bdb262`；
 `mojito_batt.cat`（签名）2,165 B
-`fe73285159696c35d2df2e0320c51977a5946bdd7f5e72d0d66aa5df14560aa3`；
+`c0e34966295d36d67f6df7c821b1cbf92f808c64be6d72e8ec2a4f7f0382afe4`；
 `graph_pkts.h` `df250a8a4035546b0dac63887858618b081dd6718608557e7f3d218fcea0d834`；
-作者机签名后 `mojito_batt.sys` 37,328 B
-`63b723cad3b8200d3b191ef15b4cd492f21b1037f9347509f3997f18acd68e86`
+作者机签名后 `mojito_batt.sys` 40,472 B
+`1f86334f0b0bdfacecd39719d9374f94c0522b9293e5d491ab68a4c23c65705f`
 （用 `src/build.sh` 重建时 PE TimeDateStamp/签名时刻会变，代码节一致；
-历史指纹 0.7.1.0：`mojito_batt.c` `afcdc75e…`，`mojito_batt.inf`
-`73520110…`，`mojito_batt.sys` 37,400 B `d423fbc2…`；0.4.0.0：
-`mojito_batt.c` `90065992…`，`mojito_batt.inf` `7334623e…`，
-`mojito_batt.sys` 25,624 B `5c42ef82…`）。
+历史指纹 0.7.2.0：`mojito_batt.c` `84c3d1d7…`，`mojito_batt.inf`
+`9e6a6a46…`，`mojito_batt.sys` 37,328 B `63b723ca…`；0.7.1.0：
+`mojito_batt.c` `afcdc75e…`，`mojito_batt.inf` `73520110…`，
+`mojito_batt.sys` 37,400 B `d423fbc2…`；0.4.0.0：`mojito_batt.c`
+`90065992…`，`mojito_batt.inf` `7334623e…`，`mojito_batt.sys` 25,624 B
+`5c42ef82…`）。
+
+### 3.4 用户充电阈值与物理停充（0.8.0–0.8.5）
+
+**参数**（`HKLM\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters`）：
+
+- `ChargeLimitEnable`（DWORD，1 启用 / 0 关闭；键不存在时驱动不做任何充电控制）；
+- `ChargeLimitEnd`（55–100，默认 80，停止充电电量）；
+- `ChargeLimitStart`（50–95，默认 75，恢复充电电量，必须小于 End；固件按 5% 步进量化）。
+- 驱动每 ~5 s sweep 读取一次，修改后无需重启；用户界面见
+  [`charge-limit/`](charge-limit/)。Windows 设置没有此设备的 OEM 充电上限页面。
+
+**两层机制（实测结论）**：
+
+1. **阈值上报层**：`BATTMGR_CHG_CTRL_LIMIT_EN (0x48)` 请求
+   `{enable=1, target_soc=End, delta_soc=End-Start}`，ADSP 接受并回读属性
+   24/25/26，达到阈值时也会把 battmgr 状态/`Charging` 翻成 `False`，但
+   **不会切断实际充电电流**。0.8.0/0.8.1 实测 79–80% 与 95–96% 状态已翻转，
+   电流仍保持 ~-4 A 并继续充到 100%；PD 切换/周期重发 0x48 也无效。
+   因此 0.8.4 起不再周期重发 0x48，只在配置变化、USB/适配器签名或电池
+   状态变化时重发，用于 ADSP 状态与 UI 回读一致。
+2. **物理停充层**：`BAT_PROP_SET (0x31)` 写属性 10
+   `BATT_CHG_CTRL_LIM`：`0` = 停充；写回属性 11 最大值（本机
+   `12,400,000 µA` = 12.4 A）恢复充电。0.8.2 用临时 raw battmgr 通道实测：
+   PD 快充中写 0 后原始电流 `-3.96 A → 0 mA`、电池电压回落约 100 mV、
+   PD 输入 `2990 → ~730 mA`、AC 仍在线、状态不充不放。
+
+**滞回逻辑（`ApplyChargeConfig`）**：
+
+- 用原始属性 4（SOC×100，如 9600 = 96%）；SOC ≥ End×100 置
+  `ChgLimStopped=1` → prop10=0；SOC ≤ Start×100 清 `ChgLimStopped=0` →
+  prop10=limMax。启动/重新初始化时若已 ≥End 也立即停充；
+- 停充态下若 AC 在线且 `|Prop[9]| > 400 mA`（0.8.3 曾出现 prop10=0 与
+  0x48 状态翻转的竞态），每轮重发 prop10=0，直到实际电流收敛到 0（0.8.4）；
+- 禁用限制时写回 limMax；诊断寄存器：`ChargeCtrlEn/Start/End`、
+  `ChargeCtrlSeen`、`ChargeCmdTarget/Start/Delta/Limit`、
+  `ChargeSent/Ack/Result/RspLen/Fails/LastOk`（0x48 回执）、
+  `ChargeLimitStopped`、`ChargeLimitCmd`（最近一次 prop10 目标值）、
+  `ChargeLimitAck`、`ChargeLimitFails`。
+
+**实机验证（2026-12-22，官方 26300 cleanroom）**：
+
+| 版本 | 测试 | 结果 |
+|---|---|---|
+| 0.8.0 / 0.8.1 | 80/75、95/90 仅 0x48 | ADSP 状态/回读翻转但电流继续充到 100% → 失败，定位需 prop10 |
+| 0.8.2 | 临时 raw battmgr 通道 SET prop10 | `SET(0x31) prop10=0` 物理停充，`12.4 A` 恢复；两者均被 ADSP 接受并回读 |
+| 0.8.3 | 95/90，97–98% 时设置限制 | 13:42:32 状态/电流开始下降，13:42:46 收敛 `I=0`、`usbI≈728 mA`、`usbV=8957 mV`、`rate=0` |
+| 0.8.4 | 96/95 完整周期 | 96% 停充 `I 1286→58→0 mA`、`V=4402 mV`、`usbI 600–970 mA`、`rate=0`；拔 PD 放电至 92–93%（≤95）自动恢复 prop10；14:24:36 重插 PD 恢复快充 `raw I=-5100 mA`；充回 96% 于 14:27:21 自动停充（`I=0`、`V=4421 mV`、`rem 46127 flat`） |
+| 0.8.5（最终） | 清理调试通道后，固定 80/75 | 绑定 `oem22.inf`、sys `1f86334f…`；`ChargeCtrl 75/80`、`ChargeLimitStopped=1`、`ChargeLimitCmd=0`、`ChargeLimitAck=59`、`Fails=0`、`LastOk=1`；电量 88% 高于 80 停止阈值时 WMI `PowerOnline=True/Charging=False/ChargeRate=0` |
+
+**桌面 UI / 复现安装**：[`charge-limit/MojitoChargeLimit.ps1`](charge-limit/MojitoChargeLimit.ps1)
+为 WinForms 工具（显示电量、`root\wmi BatteryStatus` 充放电与功率、设置值与
+ADSP 回读、Ack/失败计数；写入上述三个注册表值）；`MojitoChargeLimit.vbs`
+通过隐藏计划任务启动以避开 UAC 提示和控制台窗口；
+[`charge-limit/install.ps1`](charge-limit/install.ps1) 复制文件到
+`C:\ProgramData\MojitoChargeLimit\`、注册 `MojitoChargeLimitUI`（当前用户，
+Interactive，Highest，隐藏 PowerShell）并创建桌面/开始菜单 `充电阈值.lnk`。
+2026-12-22 在设备上实测安装成功，快捷方式/任务正常，UI 截图验证显示
+“设置 80/75 / ADSP 回报 80/75 / 已应用 Ack=1”；文件指纹：
+`MojitoChargeLimit.ps1` `fda4beaa…`（9,420 B）、`MojitoChargeLimit.vbs`
+`f3215329…`（104 B）、`install.ps1` `6f9c486d…`。
 
 ## 4. 验证
 
@@ -311,7 +398,7 @@ sc query mojito_batt     # STATE 4 RUNNING
 `mojito_ucsi` 提供 UCSI bridge（`UcsiBridge=1`、`UcsiFails=0`）；完整
 UCSI/PD 交换记录见 [`../usbc/README.md`](../usbc/README.md)。
 
-### 4.1 充电基线测试与已知限制（2026-12-22）
+### 4.1 充电基线测试与历史限制（2026-12-22，0.8.x 已解决）
 
 - **测试方法**：Windows 设备与记录主机接入同一 Wi‑Fi；设备侧后台脚本每 2 秒
   经 TCP 反向上报 `Win32_Battery`、root\wmi `BatteryStatus` 与
@@ -320,19 +407,19 @@ UCSI/PD 交换记录见 [`../usbc/README.md`](../usbc/README.md)。
   **43.8 分钟**，满容量 48,049 mWh，按容量增量折合平均约 31.7 W；90% 后
   恒压收尾（峰值约 4.557 V），100% 后 5.7 分钟保持 100%、电压稳定在
   4.53–4.54 V，无过充；当前无充电阈值，默认直接充满。
-- **已知限制（挂起）**：PD 快充切换后 `BatteryStatus.Charging=False`、
+- **历史限制（0.8.0 已修复）**：PD 快充切换后 `BatteryStatus.Charging=False`、
   `ChargeRate=0`，但电量/电压/容量正常上升；原因是 SM8750 ADSP 在快充时把
-  `BATT_CURR_NOW` 报成负值，驱动 `Publish`/`BQueryStatus0` 中“负电流视为
+  `BATT_CURR_NOW` 报成负值，旧版 `Publish`/`BQueryStatus0` 中“负电流视为
   未充电”的弱 USB 源保护误判。Linux 主线 `qcom_battmgr.c` 对同样现象有
-  注释和符号规范化处理。修复需更新并部署 `mojito_batt` 的遥测代码，当前
-  挂起；0.7.2.0 只加入 2.6 节的 GPR 开机重放修复，不含此遥测修改，充电
-  遥测仍保持 0.7.1.0 行为。
-- **充电阈值/停充（待实现）**：SM8750 battmgr 支持官方充电控制接口：
-  `BATT_CHG_CTRL_EN/START_THR/END_THR`（属性 24/25/26）与请求
-  `BATTMGR_CHG_CTRL_LIMIT_EN=0x48`（`enable,target_soc,delta_soc`；
-  停止 55–100%、恢复 50–95%，典型停充 80%/恢复 75%）。可在 `mojito_batt`
-  增加属性读取与 0x48 下发，并由本地脚本/托盘工具设置；当前挂起，未修改
-  驱动行为。
+  注释和符号规范化处理。0.8.0 移除该误判后实测 PD 快充
+  `Charging=True`、`ChargeRate≈32–33.5 W`、电量 15%→21%（约 1%/min）；
+  0.8.5 保留此修复。
+- **充电阈值/停充（0.8.0–0.8.5 已实现并验证）**：0x48 仅更新 ADSP 阈值
+  状态/回读，不切断实际电流；物理停充由 `0x31 SET prop10=0` 完成，
+  `prop10=12.4 A` 恢复，完整停充/恢复周期见 3.4。恢复滞回需要电量降到
+  恢复阈值以下：停充时 AC 保持在线、系统由外接电源供电，电池电量基本
+  不下降；若要自动恢复，需要拔掉外接电源让电量降至 `ChargeLimitStart`
+  以下（或调高阈值/关闭限制），再接入电源。
 
 ## 5. 排错
 
@@ -343,6 +430,14 @@ UCSI/PD 交换记录见 [`../usbc/README.md`](../usbc/README.md)。
 - **装/更新驱动后服务 Running 但无电池**：热替换时 ADSP 上仍保留旧 worker
   打开的 GLINK 通道/FIFO 状态；重启 Windows 后重新握手即可。作者机实测
   热装 oem10 后当次无电池，重启后正常。
+- **重启后仍加载旧驱动版本**：DriverStore 中残留多个 `mojito_batt` oem 包
+  时，PnP 可能回退旧绑定（实测 0.8.5 被 0.8.4 覆盖）。按 3.3 删除旧包
+  （活动旧包用 `/uninstall`）、确认 `DEVPKEY_Device_DriverInfPath` 与
+  `DEVPKEY_Device_DriverVersion` 后重启。
+- **限制已达停止阈值但没断电/仍充电**：检查 `ChargeLimitStopped=1`、
+  `ChargeLimitCmd=0`、`ChargeLimitAck` 是否增长、`ChargeLimitFails=0`；
+  若 0x48 回读正确但电流仍大，确认驱动是否为 0.8.3+（prop10 逻辑）。
+  若关闭限制，`ChargeLimitEnable=0` 后驱动应写回 12.4 A。
 - **`Publish` 后整机冻结、无 bugcheck**：旧版把
   `IOCTL_BATTERY_CHARGING_SOURCE_CHANGE (0x294050)` 等不支持的 IOCTL
   转发给 ACPI PDO 导致死锁/挂起；按 3.2 在 `Ioctl` 本地完成

@@ -34,9 +34,10 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
 安装到 UFS 21 号分区（acpi220 合体 BOOT，官方启动文件 + 官方 `boot.wim`
 注入 UFS/触摸/安装助手），OOBE 完成、触控正常、MojitoLink 正常；驱动栈
 （`qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
-`mojito_batt` 0.7.2.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
+`mojito_batt` 0.8.5.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
 `mojito_cam` 1.0.0.3、`mojito_bl`、`mojito_pwr`）重装后所有目标 PnP 设备
-OK，显示 3840×2560@144、电池充电、蓝牙 transport、音频端点加载（cleanroom
+OK，显示 3840×2560@144、Wi‑Fi/PD 快充、电池充电与充电阈值（80/75 物理
+停充/恢复，`充电阈值` 桌面 UI）、蓝牙 transport、音频端点加载（cleanroom
 未复测出声）。**屏幕刷新率切换视为待完善**：`mojito_refresh` 在 Windows
 26300 上导致登录时 `dwm.exe` 栈溢出（`0xc00000fd`），cleanroom 默认禁用；
 Windows 原生设置切换仍黑屏回滚；当前固定 144Hz。详见
@@ -659,15 +660,15 @@ EDID 取模式。
 - 当前状态与待完善项：[`../docs/status.md`](../docs/status.md)
   （**屏幕刷新率切换待完善**：`mojito_refresh` 在 26300 触发 DWM 栈溢出，
   已禁用；原生设置切换仍黑屏回滚；当前固定 144Hz；cleanroom 未复测音频
-  出声、Camera 应用、Wi-Fi 联网与 PD 插拔）。
+  出声与 Camera 应用；Wi‑Fi 联网、PD 快充与充电阈值已在 cleanroom 实测）。
 - 完整调试时间线与各阶段根因/指纹：[`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
 - 固件快照与补丁：[`uefi/README.md`](uefi/README.md)（当前 acpi220：
   EbsMarkerDxe 同时支持旧 winload 26100.6584 与官方 26300 的
   winload 26100.9444 / ntoskrnl 26300 布局，修复官方 WinPE 卡静态徽标）、
   [`uefi/stages/README.md`](uefi/stages/README.md)。
 - 驱动源码/构建说明索引：[`woa/README.md`](woa/README.md)。关键驱动指纹与
-  历史验证环境：`mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0、
-  `mojito_cam` 1.0.0.3、`mojito_ucsi` 0.1.3.0、`mojito_pwr`、
+  历史验证环境：`mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.5.0（音频桥
+  验证环境为 0.7.2.0）、`mojito_cam` 1.0.0.3、`mojito_ucsi` 0.1.3.0、`mojito_pwr`、
   `mojito_bl`、`mojito_touch` 1.2.0.0、`mojito_keys`、`nxbt`、
   `qcom_gpu` 144v14；早期 26200 实机细节保留在各 README 与
   [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。

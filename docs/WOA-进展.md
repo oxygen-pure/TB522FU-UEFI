@@ -10,6 +10,59 @@
 > [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) 为准；
 > 当前固件为 **acpi220**（2026-12-22），Windows 为官方 26300 ISO cleanroom。
 
+## 2026-12-22（下午）：PD 快充遥测修复 + 用户充电阈值（`mojito_batt` 0.8.5.0）
+
+**目标**：修复 PD 快充下 `Charging=False/ChargeRate=0` 误判；实现用户可调的
+停止/恢复充电阈值、物理停充与桌面 UI。
+
+**遥测修复**：移除 `Publish`/`BQueryStatus0` 中旧版“负电流（`< -30 mA`）
+视为未充电”的弱 USB 保护（SM8750 ADSP 快充上报负电流，Linux
+`qcom_battmgr.c` 同样规范化符号）；实测 PD 快充 `Charging=True`、
+`ChargeRate≈32–37 W`、电量 15%→21% 约 1%/min。
+
+**充电阈值机制（关键发现）**：
+- 仅用 `0x48 BATTMGR_CHG_CTRL_LIMIT_EN`（属性 24/25/26）时，ADSP 接受请求、
+  回读正确并在阈值翻转状态/`Charging=False`，但**不切断实际充电电流**：
+  0.8.0/0.8.1 两次实测（80/75、95/90）均继续充到 100%，周期重发与 PD
+  切换重发 0x48 都无效；
+- 真正物理停充是 `BAT_PROP_SET (0x31)` 写属性 10 `BATT_CHG_CTRL_LIM` = 0；
+  写回属性 11 最大值 `12,400,000 µA`（12.4 A）恢复。0.8.2 raw battmgr 通道
+  实测 PD 快充中写 0：raw 电流 `-3.96 A → 0 mA`、电池电压回落约 100 mV、
+  PD 输入 `2990 → ~730 mA`、AC 在线、不充不放；
+- 驱动滞回：原始 SOC（属性 4，×100）≥ End×100 置 `ChgLimStopped=1` →
+  prop10=0，≤ Start×100 清除 → prop10=limMax；启动时已 ≥End 也立即停充；
+  停充态且 AC 在线且 `|Prop[9]| > 400 mA` 时每轮重发 prop10=0（0.8.4），
+  并在配置/适配器签名/电池状态变化时重发 0x48（移除周期重发避免竞态）；
+- 参数 `HKLM\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters`
+  下 `ChargeLimitEnable/End/Start`（当前 1/80/75）；诊断 `ChargeCtrl*`、
+  `ChargeLimitStopped/Cmd/Ack/Fails`、`ChargeCmd*`、`ChargeLastOk`；
+- 桌面 UI：`repro/woa/battery/charge-limit/MojitoChargeLimit.ps1` +
+  `.vbs` + `install.ps1`，注册 `MojitoChargeLimitUI` 隐藏计划任务并创建
+  桌面/开始菜单 `充电阈值.lnk`（无 UAC/控制台，图标 `powercpl.dll`）。
+
+**实机验证（官方 26300 cleanroom，acpi220）**：
+- 0.8.3（95/90）：97–98% 时应用限制，13:42:46 电流收敛 0、`usbI≈728 mA`、
+  `usbV=8957 mV`、`rate=0`；0.8.3 设 96/95 后拔线放电到 ≤95% 再插 PD
+  于 14:04:06 恢复快充 `-6230 mA`；
+- 0.8.4（96/95 完整周期）：96% 停充 `I 1286→58→0 mA`、`V=4402 mV`、
+  `usbI 600–970 mA`、`rate=0`；拔 PD 放电至 92–93%（≤95）自动恢复 prop10；
+  14:24:36 重插 PD 恢复快充 `-5100 mA`；充回 96% 于 14:27:21 自动停充
+  （`I=0`、`V=4421 mV`、`rem 46127 flat`）；
+- 0.8.5 最终清理版：移除 `Dbg*`/`BmTest` 调试寄存器与临时通道，`oem22.inf`，
+  `mojito_batt.sys` 40,472 B `1f86334f…`、签名 cat `c0e34966…`；重启后
+  绑定确认；最终 80/75，`ChargeCtrl 75/80`、`ChargeLimitStopped=1`、
+  `ChargeLimitCmd=0`、`Ack=59`、`Fails=0`、`LastOk=1`，电量 88% 高于停止
+  阈值时 WMI `PowerOnline=True/Charging=False/ChargeRate=0`；UI 安装与
+  截图验证显示“设置 80/75 / ADSP 回报 80/75 / 已应用 Ack=1”。
+
+**踩坑**：DriverStore 残留多个 `mojito_batt` 包时，重启后 Windows 可能
+回退旧绑定（实测 0.8.4/oem21 覆盖 0.8.5/oem22）；删除旧 oem 包（活动旧包
+用 `/uninstall /force`）、确认 `DEVPKEY_Device_DriverInfPath` 为 `oem22.inf`
+后重启即可。热替换驱动瞬间旧 ADSP GLINK worker 未释放会暂时无电池，重启
+恢复。0.8.4 升级时残留的 `Dbg*` 寄存器值可手动清理。详见
+[`repro/woa/battery/README.md`](../repro/woa/battery/README.md) §3.4 与
+[`repro/woa/battery/charge-limit/`](../repro/woa/battery/charge-limit/README.md)。
+
 ## 2026-12-22（上午）：Windows 26300 开机 GPU 内存异常根因与修复
 
 **现象**：cleanroom 26300 开机内存占用 70%+；`qcom_gpu` 设备重启释放约
@@ -78,7 +131,8 @@ DWM 加载 UMD 失败、黑屏（背光）且 `dwmcore.dll 0x889800b0` 循环崩
   到 UFS 21 号分区的离线安装；helper 指纹 `ae21a1c1…`；OOBE 完成、
   触控正常、MojitoLink 正常。
 - cleanroom 重装驱动栈后（Erhai qcom_smmu/qcom_wlan/qcom_gpu 144v14、
-  nxbt、mojito_keys、mojito_batt 0.7.2.0、mojito_ucsi 0.1.3.0、
+  nxbt、mojito_keys、mojito_batt 0.7.2.0（后升级 0.8.5.0，见顶部
+  2026-12-22 下午节）、mojito_ucsi 0.1.3.0、
   mojito_audio 1.1.0.6、mojito_cam 1.0.0.3、mojito_bl、mojito_pwr）：
   `MJT3653`/`ROOT\CAMERA\0000`/`MJTUC001`/`MJT4B59`/`HMRB7861`/
   `HMRG0830`/`MJTB0001`/`HMRI8750`/`HMRW7861`/`ROOT\MEDIA\0000` 全部 OK，
@@ -135,7 +189,7 @@ DWM 加载 UMD 失败、黑屏（背光）且 `dwmcore.dll 0x889800b0` 循环崩
   [`repro/woa/audio/README.md`](../repro/woa/audio/README.md) 与
   [`repro/woa/battery/README.md`](../repro/woa/battery/README.md)。
 
-## 2026-12-22（凌晨）：Windows 充电基线测试（挂起项记录）
+## 2026-12-22（凌晨）：Windows 充电基线测试（历史记录；遥测与充电阈值已由 0.8.5 完成）
 
 **目的**：在 Windows 下实测原厂 PD 充电器充电曲线，为后续“充电阈值/停止充电”
 功能提供基线；同时用 Wi‑Fi 反向 TCP 遥测持续记录（Windows 主动出站连接主机监听端口，每 2 秒上报电量/电压/容量/充电状态，不依赖 USB 数据线）。
@@ -604,12 +658,14 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 
 ## 当前状态（2026-12-22 cleanroom 完成：acpi220 + Windows 11 Pro 26300 / Fedora 45）
 
-> **最新（2026-12-22）**：官方 26300 ISO cleanroom 已安装 Windows 11 专业版
-> 26300 到 UFS 21 号分区并重装完整 WOA 驱动栈，所有目标 PnP 设备 OK；
-> 屏幕刷新率切换视为**待完善**（`mojito_refresh` 在 26300 触发 `dwm.exe`
-> 0xC00000FD 栈溢出被禁用，Windows 原生设置切换仍黑屏回滚，当前固定
-> 3840×2560@144 Hz）；cleanroom 未复测音频出声/相机应用/Wi‑Fi 联网/PD
-> 插拔。详见 [项目状态](status.md) 与
+> **最新（2026-12-22 下午）**：官方 26300 ISO cleanroom 已安装 Windows 11
+> 专业版 26300 到 UFS 21 号分区并重装完整 WOA 驱动栈，所有目标 PnP 设备
+> OK；`mojito_batt` 0.8.5.0 修复 PD 快充遥测（`Charging=True`、32–37 W）并
+> 实现用户可调充电阈值/物理停充（80/75，完整停充/恢复周期与 UI 已验证）；
+> Wi‑Fi 联网与 PD 快充已在 cleanroom 实测；屏幕刷新率切换仍视为**待完善**
+> （`mojito_refresh` 在 26300 触发 `dwm.exe` 0xC00000FD 栈溢出被禁用，
+> Windows 原生设置切换仍黑屏回滚，当前固定 3840×2560@144 Hz）；
+> cleanroom 未复测音频出声/相机应用。详见 [项目状态](status.md) 与
 > [cleanroom 26300](../repro/woa/cleanroom-26300/README.md)。
 
 **以下为 2026-12-22 凌晨阶段总结（保留各驱动/固件细节）**
@@ -635,11 +691,13 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   用户确认方向；视频录制仍受 Media Foundation 视频编码/D3D 类型管线限制
   （`MF_E_UNSUPPORTED_D3D_TYPE`/0 字节 mp4，非麦克风问题）。详见
   [`repro/woa/camera-win/README.md`](../repro/woa/camera-win/README.md)。
-- **Windows 充电基线（2026-12-22，已验证）**：PD 快充 51%→100% 约
-  43.8 分钟、满充后稳定保持；未设充电阈值。已知 PD 快充下
-  `BatteryStatus.Charging/ChargeRate` 字段因 SM8750 负电流符号异常，
-  修复与充电阈值/停充功能挂起未部署；详见
-  [`repro/woa/battery/README.md`](../repro/woa/battery/README.md)。
+- **Windows 电池遥测与充电阈值（2026-12-22，已验证）：`mojito_batt` 0.8.5.0**：
+  PD 快充 51%→100% 基线约 43.8 分钟、满充后稳定保持；移除负电流误判后
+  PD 快充遥测 `Charging=True`、约 32–37 W；用户阈值（当前 80/75）经 ADSP
+  `0x48` 回读 + `BAT_PROP_SET(0x31)` 属性 10 `BATT_CHG_CTRL_LIM`=0 物理停充
+  （12.4 A 恢复），0.8.4 完整停充/恢复周期与 0.8.5 最终绑定均实测通过；
+  桌面 `充电阈值` UI（`repro/woa/battery/charge-limit/`）已安装。详见
+  [`repro/woa/battery/README.md`](../repro/woa/battery/README.md) §3.4。
 - **Windows 电源模式切换（2026-12-21 下午，已验证）：`mojito_pwr` SCMI CPU 驱动**：
   监听 Windows 11 Power mode overlay，经 CPUCP SCMI protocol 0x13 控制
   cpu0–5/cpu6–7 两个 cluster；平衡 3532 MHz、能效上限 2400 MHz、性能至少
@@ -951,7 +1009,7 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 | 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 相机预览/拍照可用；键盘/USB host/电源键待做；相机视频录制受 MF D3D 管线限制 |
 | Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；固定 3840×2560@144，D3D11 硬件 FL 11_0；144v14 + `mojito_refresh` + `Mojito Refresh.exe` 在 Windows 26200 已实测 30/60/90/120/144 硬件切换；**Windows 原生设置切换黑屏回滚未修复**；**Windows 26300 cleanroom 上 `mojito_refresh` 触发 DWM 栈溢出被禁用，刷新率切换待完善**；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
-| Windows 电池 / 充电遥测 | ✅ 基线已测（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.7.2.0 SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；已知限制：PD 快充下 `Charging/ChargeRate` 字段因 SM8750 负电流符号上报异常，修复与充电阈值功能挂起未部署；未测拔线续航/图标视觉） |
+| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.8.5.0 SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置，`充电阈值` 桌面 UI），完整停充/恢复周期通过；未测长期拔线续航/图标视觉） |
 | Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.7.2.0（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
 | Windows 音频（扬声器 + 麦克风） | ✅ 已通（2026-12-22：`mojito_batt` 0.7.2.0（0.7.1.0 AudioReach GPR 桥 + 0.7.2.0 开机重放修复）+ `mojito_audio` 1.1.0.6 纯 WDM PortCls WaveRT；扬声器经图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；WCD9390 SoundWire 采集经图 0x4009/0x4003 + SWR2/TX macro 输入 WASAPI，AAC 录音/并行播放实测；初始化偶发静音由重试规避；音量/静音由拓扑属性触发 16-bit PCM 软件缩放，440 Hz 回采验证 50% 与 mute 生效） |
 | Windows 相机（OV02B10） | ✅ 预览/拍照已通（2026-12-21：`mojito_cam` 1.0.0.3 AVStream，NV12 1600×1200，驱动内 180° 旋转；Windows Camera 应用预览与拍照正常，用户确认方向；视频录制仍失败，受 MF 视频编码/D3D 类型管线限制，非麦克风问题；无图像标定） |

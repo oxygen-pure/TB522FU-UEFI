@@ -1,27 +1,20 @@
 # Windows 硬件刷新率切换（mojito_refresh + Mojito Refresh UI）
 
 **状态：2026-12-22 实机验证（Windows 26200 与官方 26300 cleanroom）。
-独立 `Mojito Refresh.exe` 与 Windows 原生“设置 → 显示 → 高级显示”刷新率切换均已实现并验证。**
+独立 `Mojito Refresh.exe` 可用；Windows 原生“设置 → 显示 → 高级显示”
+刷新率切换仍黑屏后回滚，未修复（待完善）。**
 在 acpi217 固件、`qcom_gpu` 144v14 五模式补丁（见
 [`../gpu/README.md`](../gpu/README.md)）与 `mojito_refresh.sys` 下：
 - `Mojito Refresh.exe` 的 144/120/90/60/30 Hz 五个按钮可直接切换本机 MDSS
   DSI/INTF/PLL 硬件时序（Windows 自身保持 3840×2560@144 模式）；
-- Windows 原生“设置 → 显示 → 高级显示”选择 30/60/90/120/144 Hz 时，
-  `mojito_refresh` 的 `qcom_gpu` CommitVidPn 钩子应用同一套 MDSS 时序并
-  提前返回成功，画面保持可见、不再出现 15 秒黑屏回滚，Windows 报告的
-  刷新率与硬件时序一致。
-
-> **2026-12-22 最终方案（26300 DWM 栈溢出 + 原生切换黑屏均已解决）**：
-> 驱动自启动后台线程只在 `qcom_gpu` 的 `DxgkDdiCommitVidPn`
-> （`0x140029ec8`）内部 setter 调用点 `0x2a0d8` 安装钩子，**不再安装**
-> 旧 `0x2c34c` legacy-surface skip 补丁：跳板先调用原 setter
-> （`0x11dbc`），再以 `(ctx, rate)` 调用 `MjtRefreshHook` 直接重写 MDSS
-> DSI/INTF/PLL 时序，随后置 `w22=0`（成功）并跳到 CommitVidPn 清理路径
-> `0x2a114`，跳过 qcom_gpu 后续 legacy Blt Present/内部帧缓冲 scanout
-> 切换（此前黑屏根因）。旧版自动安装 hook+skip 且继续执行 CommitVidPn
-> 会在 26300 登录时触发 `dwm.exe` 0xc00000fd；新方案 26300 重启登录
-> DWM 稳定，原生模式切换 144→30/60/90/120→144 全部成功且切 120 保持
-> 17 秒不回滚（截图确认桌面可见）。
+- 当前部署的 `mojito_refresh.sys` 为 **hookless 版**（源
+  `59e297a3…`，签名产物 17,944 B `bdf4cd18…`）：`EnsureAutoPatched()`
+  默认直接返回，不安装任何 `qcom_gpu` 运行时补丁，只用 IOCTL 提供服务；
+- Windows 原生设置选择非 144 Hz 时，`qcom_gpu` 的 legacy Blt
+  Present/内部帧缓冲路径会把 SSPP 切到全黑缓冲，约 15 秒后 Windows
+  自动回滚。**已用无钩子对照测试确认原厂 `qcom_gpu` 自身也会黑屏**
+  （见 §6），因此这不是 `mojito_refresh` 钩子造成的，CommitVidPn 提前
+  返回也无法绕过该路径；原生设置切换仍需后续工作。
 
 ## 1. 组成与文件
 
@@ -29,7 +22,7 @@
 repro/woa/refresh/
 ├── README.md
 └── src/
-    ├── mojito_refresh.c   # 内核驱动：MDSS 时序切换 + qcom_gpu 运行时钩子
+    ├── mojito_refresh.c   # 内核驱动：MDSS 时序切换（qcom_gpu 钩子代码保留但默认关闭）
     ├── mojito_rate_ui.c   # 最小 Win32 前端：五个刷新率按钮 + 状态显示
     ├── build.sh           # 编译/签名 mojito_refresh.sys
     └── build_ui.sh        # 编译 Mojito Refresh.exe
@@ -41,13 +34,14 @@ repro/woa/refresh/
   （`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`）即可
   随登录启动；退出按钮关闭窗口，不影响驱动。
 - 作者机构建产物指纹（重建时间戳/签名时间不同会改变哈希）：
-  - `mojito_refresh.sys`（当前最终版，2026-12-22）18,456 B，sha256
-    `b757e6b14dd8226bb8e83ac67439f88cf0f1020a79a44befbaa6af3863feb7ce`；
-    历史版本：hookless `bdf4cd18…`（17,944 B）、旧 hook+skip
-    `c1353038…`（18,456 B）
+  - `mojito_refresh.sys`（当前部署的 hookless 版）17,944 B，sha256
+    `bdf4cd1885e97b5dcd55f02ad682af39ae416863807b0b45a8e218139a1d68e3`；
+    历史/研究版本：hook-only 尝试版 `b757e6b1…`（18,456 B，未修复原生
+    设置）、旧 hook+skip `c1353038…`（18,456 B，26300 登录可能触发 DWM
+    栈溢出）
   - `Mojito Refresh.exe` 9,728 B，sha256
     `e85134ff17acb0339fcdfa9b2ad4cd937358eaf97afdb0358b60749ae32f7a1b`；
-  - 源文件：`mojito_refresh.c` `2fd1ff47…`（最终版）、
+  - 源文件：`mojito_refresh.c` `59e297a3…`（hookless 当前版）、
     `mojito_rate_ui.c` `72c87d17…`。
 
 ## 2. 工作原理
@@ -79,25 +73,22 @@ repro/woa/refresh/
 `CMD_STATUS` 返回当前 DSI/INTF/PLL 寄存器值；UI 根据寄存器匹配表显示
 “当前硬件刷新率”。
 
-### 2.2 qcom_gpu 运行时钩子（最终版：CommitVidPn 提前返回）
+### 2.2 qcom_gpu 运行时钩子（研究代码，当前默认关闭）
 
-`qcom_gpu` 的 `DxgkDdiCommitVidPn`（RVA `0x29ec8`）在 `/proc` 解析 VidPn
-后调用速率 setter `0x140011dbc`（调用点 RVA `0x2a0d8`，原字
-`0x97ff9f39`）。驱动自启动后台线程把该调用点替换成 `qcom_gpu+0x301c0`
-的跳板（`EnsureAutoPatched()` 只安装此 hook，不安装旧 `0x2c34c` 补丁）：
+源码中保留了 `qcom_gpu` 的 `DxgkDdiCommitVidPn`（RVA `0x29ec8`）setter
+调用点 `0x2a0d8`（原字 `0x97ff9f39`）钩子研究代码：跳板先调用 setter
+`0x140011dbc`，再调用 `MjtRefreshHook(ctx, rate)` 重写 MDSS 时序并跳到
+清理路径 `0x2a114` 提前返回，另含旧 `0x2c34c` legacy-surface skip 代码。
+**当前 hookless 版 `EnsureAutoPatched()` 直接返回，不安装任何钩子/skip**；
+驱动只提供 IOCTL `0x222080` 的 `CMD_APPLY`/`CMD_STATUS` 服务。
 
-1. 保存原 `x0/x1`，先调用原 setter（`bl 0x140011dbc`）；
-2. 以原 `(ctx, rate)` 调用 `MjtRefreshHook(ctx, rate)`，按 §2.1 表重写
-   MDSS DSI0/1、INTF1/2 与 PHY PLL 时序（`HOOK_MODE_APPLY`）；
-3. 置 `w22=0`（`STATUS_SUCCESS`），恢复栈后跳到 CommitVidPn 的清理路径
-   `0x2a114`，跳过 qcom_gpu 后续 legacy Blt Present/内部帧缓冲更新。
-
-钩子安装前校验 `qcom_gpu` 版本特征（`0x11dbc` 入口 `0xd10243ff`、
-`0x11dc4` 字 `0x51007828`、`0x11dcc` 字 `0x7101f91f`，即 144v14 五模式
-补丁）；不匹配则拒绝打补丁并报告 `installed=0`。模块基址通过 `AuxKlib`
-按 `qcom_gpu` 名称查找（不依赖固定加载地址）；卸载时恢复原调用点。
-驱动自启动（`start=auto`），计划任务 `MojitoRefreshDriver`（开机触发
-`sc.exe start mojito_refresh`）确保服务运行态。
+原因：2026-12-22 晚在 26300 cleanroom 上先用 hook-only 版尝试修复原生
+Settings 切换，并用无钩子诊断版做了对照，结果两者都出现黑屏回滚（见
+§6）。钩子安装前会校验 `qcom_gpu` 144v14 五模式特征字（`0x11dbc` 入口
+`0xd10243ff`、`0x11dc4` 字 `0x51007828`、`0x11dcc` 字 `0x7101f91f`），
+不匹配则拒绝打补丁并报告 `installed=0`。驱动自启动（`start=auto`），
+计划任务 `MojitoRefreshDriver`（开机触发 `sc.exe start mojito_refresh`）
+确保服务运行态。
 
 ## 3. 构建
 
@@ -153,55 +144,58 @@ Register-ScheduledTask -TaskName 'MojitoRefreshDriver' -Action $act -Trigger $tr
 - 作者机实测：30/60/90/120/144 五个按钮均能切换，画面/触控正常；
   `Get-CimInstance Win32_VideoController | Select CurrentRefreshRate`
   在独立 UI 模式下保持 144；v14 `qcom_gpu` 向 Windows 枚举出 5 个模式
-  （3840×2560 @ 30/60/90/120/144），**原生 Windows 设置切换也已修复**
+  （3840×2560 @ 30/60/90/120/144），但 **原生 Windows 设置切换仍未修复**
   （见 §6）。
-- **26300 cleanroom 验证（2026-12-22，hookless 版历史）**：重启登录后
+- **26300 cleanroom 验证（2026-12-22，hookless 版）**：重启登录后
   `dwm.exe` 稳定（无 `0xc00000fd`），`Mojito Refresh.exe` 随启动目录运行；
   通过同一 IOCTL 路径依次切换 30/60/90/120/144 并回到 144，DSI/INTF/PLL
   寄存器与模式表逐项一致，DWM 无异常事件。
 - 检查服务：`sc query mojito_refresh` 应为 `RUNNING`；
   `C:\Windows\Temp\mojito_rate_ui.log` 记录窗口创建/按钮应用日志。
-- 回退：`sc stop mojito_refresh` 卸载会恢复 qcom_gpu 两处代码并解除
-  MDSS 映射；重启后硬件回到 UEFI 设定的 144 Hz。
+- 回退：`sc stop mojito_refresh` 卸载会解除 MDSS 映射；当前 hookless 版
+  不修改 qcom_gpu；重启后硬件回到 UEFI 设定的 144 Hz。
 
-## 6. Windows 原生刷新率切换（2026-12-22 已修复）
+## 6. Windows 原生刷新率切换（未修复，待完善）
 
-**历史现象（修复前）**：在 Windows“设置 → 显示 → 高级显示”选择 120 Hz
-（或其他非 144 模式）后，约 5–6 秒 SSPP 扫描切到 qcom_gpu 内部帧缓冲
-（PA 随启动变化，例如 `0xf0392000`）并全黑；约 15 秒后 Windows 自动
-回滚到 144 Hz。确认框不可见；锁屏/桌面背景有时仍短暂正常。
+**现状**：在 Windows“设置 → 显示 → 高级显示”选择 120 Hz（或其他
+非 144 模式）后，画面变黑，约 15 秒后 Windows 自动回滚到 144 Hz；
+“保留这些显示设置?”确认框在物理屏幕上不可见。当前可用方案是独立
+`Mojito Refresh.exe` 五档硬件时序切换。
 
-**根因**：qcom_gpu 的 CommitVidPn 在调用速率 setter 后继续走 legacy
-**Blt Present（Flags=0x1）**/内部帧缓冲路径：把源 allocation（segment 2
-VA `0x280000000`）CPU 拷贝到内部帧缓冲（segment 1 VA `0x70000000`）再
-切换 SSPP；该临时路径源 surface 的 CPU 映射采样全 0，目标帧缓冲也全黑，
-导致面板黑约 15 秒后被 Windows 确认超时回滚。旧调查还尝试修正
-`0x26d30` Present 解析、强制 GPU blit（导致提交 poll 超时 `0xC00000B5` /
-LiveKernelEvent 141），均未解决；旧版自动安装 hook+skip 且不提前返回，
-在 26300 上还会触发登录时 `dwm.exe` 的 `0xc00000fd` 栈溢出。
+**无钩子对照测试（2026-12-22 19:33，官方 26300 cleanroom）**：
+使用不安装任何 `qcom_gpu` 补丁的诊断驱动（`installed=0`、`mode=0`、
+`qcomBase=0`），在原生 Settings 里选择 120 Hz，并直接读 MDSS 寄存器
+（`INTF1 +0x0c`、`DSI0 +0x24`、PHY PLL）与 SSPP0（`0xAE05000`）：
+- 144 Hz 起始：SSPP S0=`e92fe000`，格式 `0x236ff`，像素采样
+  `ffeef5f9…`（有桌面内容）；INTF1 period=`0018d080`、DSI0 H=`02400040`、
+  PLL=`d5/b8`；
+- 选 120 后 T+1…T+15：Windows 报告 `3840x2560@120`，但 MDSS 时序寄存器
+  **始终未变**（仍是 144 的 `0018d080/02400040/d5/b8`）；SSPP 在 T+1
+  已切到 S0=`eddfe000`、格式 `0x237ff`，像素采样 `ff000000`（全不透明
+  黑）；
+- T+16：Windows 回滚 144，SSPP 回到桌面表面，像素恢复 `ffeef5f9…`。
+- 结论：**原厂 `qcom_gpu` 自己就无法完成原生 Settings 模式切换**，
+  黑屏不是 `mojito_refresh` 引入的。
 
-**最终修复**：在 CommitVidPn 内 setter 调用点挂钩，按 new rate 用
-`MjtRefreshHook` 直接重写 MDSS DSI/INTF/PLL 时序，然后置成功并跳到
-`0x2a114` 清理路径提前返回，**跳过 qcom_gpu 后续 legacy present/内部帧
-缓冲切换**；不再安装旧 `0x2c34c` skip 补丁。Windows 仍保持/更新自己的
-模式状态，硬件刷新率由 MDSS 时序决定；`Mojito Refresh.exe` IOCTL 路径
-继续独立可用。
+**hook-only 尝试（commit 17b0ce0，`b757e6b1…`）为何未成功**：
+CommitVidPn setter 钩子会把 MDSS 时序切到 120，且 T+1…T+5 期间 SSPP
+仍在 DWM 桌面表面、内容正常；但约 5–6 秒后 Windows 发出特殊
+**Blt Present（Flags=0x1）**（源 allocation segment 2 VA `0x280000000`，
+目标 segment 1 VA `0x70000000`，目标为内部/UEFI 帧缓冲），把 SSPP 切到
+内部帧缓冲后画面全黑，约 15 秒后自动回滚。源码分析显示该路径的源
+surface CPU 映射采样全 0、目标帧缓冲也被清零；此前尝试修正
+`0x26d30` Present 解析、强制 GPU blit（提交 poll 超时 `0xC00000B5` /
+LiveKernelEvent 141 / `dwm.exe` 崩溃）均无效。17b0ce0 的“原生设置已
+修复”验证主要依据 `ChangeDisplaySettingsExW` 返回值、UIA 对话框文本和
+GDI 截图，未以物理 SSPP 扫描内容为准，因此结论不成立。
 
-**验证（官方 26300 cleanroom，2026-12-22）**：
-- 重启登录：`dwm` 稳定、无 Application Error，`mojito_refresh`
-  Running/Automatic，`hookInstalled=1`/`hookMode=2`；
-- Windows 原生 `ChangeDisplaySettingsExW`（与“设置 → 高级显示”相同的
-  模式切换接口）完成 144→30→60→90→120→144 全五档，均返回成功、
-  `EnumDisplaySettings` 与选择一致；
-- 切 120 Hz 保持 17 秒未自动回滚，截图确认桌面保持可见，DWM 同一 PID
-  无异常；最终驱动重启后复测 144→120→144 仍正常；
-- Windows 原生设置会显示正常的“保留这些显示设置?”确认框（画面可见，
-  可点击保留）；`Mojito Refresh.exe` 仍保留为独立快捷工具。
-
-**注意**：该修复绑定 qcom_gpu 144v14 五模式补丁的上述特征字；如更换
-qcom_gpu 版本，驱动会拒绝打补丁（`installed=0`），原生设置切换会退回
-旧缺陷，请先确认/更新钩子偏移。使用旧 hook+skip 版驱动仍可能触发登录
-DWM 栈溢出；旧版驱动已备份在 `private/woa/refresh/backup_v1/`。
+**旧版 hook+skip 风险**：同时安装 `0x2a0d8` hook、`0x2c34c` skip 并
+继续执行 CommitVidPn，会在 26300 登录时触发 `dwm.exe` 0xc00000fd 栈
+溢出。当前设备已恢复 hookless 驱动（源 `59e297a3…`，签名 17,944 B
+`bdf4cd18…`），服务 Running，独立 UI 可用，显示固定 144 Hz。
+原生 Settings 切换仍未解决；在修复前请使用 `Mojito Refresh.exe`，避免
+在原生设置里切非 144 Hz 后 15 秒内断电，以免 Windows 把非 144 模式
+保存到下次启动配置。
 
 ## 7. 许可与来源
 

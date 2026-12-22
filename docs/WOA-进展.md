@@ -40,46 +40,60 @@ WinRE“选择键盘布局”页；`boot_a`/请求页仍为 acpi220/target=1，E
 
 详见 [`repro/uefi/stages/woa-acpi221-winload-10248.md`](../repro/uefi/stages/woa-acpi221-winload-10248.md)。
 
-## 2026-12-22（傍晚）：Windows 原生“设置 → 高级显示”刷新率切换修复
+## 2026-12-22（夜间）：原生 Settings 刷新率切换仍未修复 — 无钩子对照 + 回退 hookless
 
-**目标**：修复 Windows 原生 Settings/ChangeDisplaySettings 刷新率切换
-黑屏约 15 秒后回滚的问题（独立 `Mojito Refresh.exe` 此前已可用）。
+**结论**：2026-12-22 傍晚曾把只用 `CommitVidPn` setter 钩子的方案
+（17b0ce0，`b757e6b1…`）当作“原生设置切换已修复”，但随后用物理
+MDSS/SSPP 扫描内容复核发现：在“设置 → 显示 → 高级显示”选 120 Hz 后，
+约 5 秒 Windows 发出特殊 **Blt Present（Flags=0x1）**，把 SSPP 切到
+黑色内部帧缓冲（源 surface CPU 映射采样全 0、目标全黑），约 15 秒后
+自动回滚 144；确认框在物理屏幕上不可见。傍晚验证依据的
+`ChangeDisplaySettingsExW` 返回值、UIA 文本与 GDI 截图不能证明物理
+扫描内容，因此“已修复”结论不成立。
 
-**根因与修复**：
-- 旧版冷屏路径：`qcom_gpu` 的 `DxgkDdiCommitVidPn`（RVA `0x29ec8`）在
-  调用速率 setter（`0x11dbc`，调用点 `0x2a0d8`）后继续走 legacy Blt
-  Present/内部帧缓冲路径（源 segment 2 VA `0x280000000` → 目标 segment 1
-  VA `0x70000000`）；该临时路径源 CPU 映射为 0，SSPP 切到内部帧缓冲后
-  全黑，15 秒后 Windows 确认超时回滚。
-- `mojito_refresh` 最终版只在 `0x2a0d8` 安装钩子（不再安装旧 `0x2c34c`
-  skip 补丁）：跳板（`qcom_gpu+0x301c0`）先调用原 setter，再以
-  `(ctx, rate)` 调用 `MjtRefreshHook` 按 30/60/90/120/144 表重写 MDSS
-  DSI/INTF/PLL 时序，随后置 `w22=0` 并跳到 CommitVidPn 清理路径
-  `0x2a114` 提前返回，跳过 qcom_gpu 后续 legacy present/内部帧缓冲切换。
-- 旧版自动安装 hook+skip 且继续执行 CommitVidPn 导致的 26300 登录 DWM
-  栈溢出（`dwm.exe 0xc00000fd`）在新方案下不再出现：重启登录 DWM 稳定，
-  Hook 安装 `installed=1/mode=2`。
+**无钩子对照（2026-12-22 19:33，官方 26300 cleanroom）**：安装不修改
+qcom_gpu 的诊断驱动（`installed=0`、`mode=0`、`qcomBase=0`；源码
+`refresh_diag_nohook_sample.c` 保留在 `private/woa/refresh/diag/`），
+在原生 Settings 选择 120 Hz，直接读 MDSS 与 SSPP：
+- 144 Hz 起始：SSPP S0=`e92fe000`、格式 `0x236ff`、像素采样
+  `ffeef5f9…`（有桌面内容）；INTF1 period=`0018d080`、DSI0 H=`02400040`、
+  PLL=`d5/b8`；
+- T+1…T+15：Windows 报告 `3840x2560@120`，但 MDSS 时序寄存器**未变**
+  （仍为 144 的 `0018d080/02400040/d5/b8`）；SSPP 在 T+1 已切到
+  S0=`eddfe000`、格式 `0x237ff`，像素采样 `ff000000`（全不透明黑）；
+- T+16：Windows 回滚 144，SSPP 回到桌面表面，内容恢复 `ffeef5f9…`。
+- 结论：**原厂 `qcom_gpu` 自身同样无法完成原生 Settings 模式切换**，
+  黑屏不是 `mojito_refresh` 钩子造成的；`CommitVidPn` 钩子也无法绕过
+  Windows 确认流程的特殊 Blt Present/内部帧缓冲路径。此前尝试修正
+  `0x26d30` Present 解析、强制 GPU blit（`0xC00000B5`、LiveKernelEvent
+  141、`dwm.exe` 崩溃）均无效，已放弃该方向。
 
-**实机验证（官方 26300 cleanroom，2026-12-22）**：
-- 重启登录 `dwm` 无崩溃、无 Application Error；`mojito_refresh`
-  Running/Automatic，驱动 18,456 B `b757e6b1…`（源 `2fd1ff47…`）；
-- Windows 原生 `ChangeDisplaySettingsExW`（Settings 同接口）完成
-  144→30→60→90→120→144 全五档，全部返回成功且系统报告一致；
-- 切 120 Hz 保持 17 秒未回滚，截图确认桌面正常可见，DWM 同一 PID 无异常；
-  重启后复测 144→120→144 仍正常；
-- 独立 `Mojito Refresh.exe` 五档切换保持可用；原生设置会显示正常的
-  “保留这些显示设置”确认框（画面可见）。
-
-**说明**：旧 hook+skip 版备份在 `private/woa/refresh/backup_v1/`；新
-钩子绑定 qcom_gpu 144v14 五模式特征字，不匹配会拒绝打补丁；详见
+**最终状态**：回退并部署 hookless 驱动（源 `59e297a3…`，签名 17,944 B
+`bdf4cd18…`）：`EnsureAutoPatched()` 直接返回、不安装 qcom_gpu 补丁；
+服务 Running，DWM 稳定，设备 3840×2560@144；独立
+`Mojito Refresh.exe` 30/60/90/120/144 五档硬件时序切换可用。原生
+Settings 刷新率切换仍未修复（待完善）；详见
 [`repro/woa/refresh/README.md`](../repro/woa/refresh/README.md) §6。
+
+## 2026-12-22（傍晚，历史尝试，结论已被夜间对照推翻）：CommitVidPn 钩子版
+
+曾尝试只在 `qcom_gpu` `CommitVidPn` setter 调用点 `0x2a0d8` 安装钩子
+（17b0ce0，`b757e6b1…`，源 `2fd1ff47…`）：先调用原 setter，再以
+`MjtRefreshHook(ctx, rate)` 重写 MDSS DSI/INTF/PLL 时序，置 `w22=0`
+并跳到清理路径 `0x2a114` 提前返回，不再安装旧 `0x2c34c` skip 补丁。
+当时以 `ChangeDisplaySettingsExW` 全五档返回成功、切 120 保持 17 秒、
+GDI 截图/UIA 确认框作为“修复”依据；后续物理 SSPP 复核证明这些验证
+不充分（原生 Settings 仍黑屏回滚，见上一节）。该版本的正面结论仅是：
+相比旧 hook+skip 版，26300 重启登录不再出现 `dwm.exe 0xc00000fd` 栈
+溢出。最终以 hookless 版为准；旧 hook+skip 驱动备份在
+`private/woa/refresh/backup_v1/`。
 
 ## 2026-12-22（下午二）：刷新率工具 26300 恢复（hookless `mojito_refresh`）+ Wi-Fi 自动取证
 
 **背景**：官方 26300 cleanroom 上启用旧版 `mojito_refresh.sys` 后登录时
 `dwm.exe` 栈溢出（`0xc00000fd`，`ntdll.dll`）；旧版驱动启动时自动安装
 `qcom_gpu` 运行时补丁（`0x2a0d8` setter hook + `0x2c34c` legacy surface
-skip），原生 Settings 切换也仍黑屏回滚（原生切换已由傍晚最终版修复，见上）。
+skip），原生 Settings 切换也仍黑屏回滚（后续夜间无钩子对照确认仍未修复，见上）。
 
 **修复**：`mojito_refresh.c` 的 `EnsureAutoPatched()` 默认直接返回，不再
 自动安装 qcom_gpu hook/skip 补丁；保留原代码供后续研究原生设置切换。
@@ -98,8 +112,9 @@ DSI/INTF/PLL 时序。构建产物：`mojito_refresh.sys` 17,944 B
   `0x025A005A/0x025A005A/0x02EA00EA/0x025A005A/0x02400040`、
   INTF period 与 PLL 寄存器逐项匹配模式表，`hookInstalled=0`，
   DWM 全程保持同一 PID、无异常事件；
-- **Windows 原生“设置 → 显示 → 高级显示”切换当时仍黑屏回滚**（已由
-  傍晚最终版修复）；独立 UI 切换（Windows 模式保持 144）为可用方案。
+- **Windows 原生“设置 → 显示 → 高级显示”切换仍黑屏回滚**（2026-12-22
+  夜间无钩子对照确认原厂 `qcom_gpu` 自身也会失败）；独立 UI 切换
+  （Windows 模式保持 144）为当前可用方案。
 
 **Wi‑Fi 掉线持续观测**：2026-12-22 下午多次复现 `qcom_wlan`
 （26.12.1.100）掉线：主接口在 15:02、15:23、15:53 等时间固定出现
@@ -268,7 +283,7 @@ DWM 加载 UMD 失败、黑屏（背光）且 `dwmcore.dll 0x889800b0` 循环崩
   版本已修复该崩溃（见顶部 2026-12-22 下午二节）。
 - **屏幕刷新率状态**：独立 `Mojito Refresh.exe` 在 26300 已恢复可用
   （30/60/90/120/144 硬件时序切换，Windows 模式固定 144）；
-  Windows 原生设置切换当时仍黑屏回滚（已由傍晚最终版修复）。
+  Windows 原生设置切换仍黑屏回滚（待完善，见顶部夜间对照）。
 - 复现脚本与详细步骤见
   [`repro/woa/cleanroom-26300/README.md`](../repro/woa/cleanroom-26300/README.md)
   （含 helper 构建、官方 boot.wim/BCD 处理、GPT/win_install、ESP 组装、
@@ -691,7 +706,7 @@ Windows 路径分支（`IsWinPath || !IsLinuxPath`）首次执行两者（静态
 完整复现见
 [`repro/uefi/stages/woa-acpi218-firmware-prepareboot.md`](../repro/uefi/stages/woa-acpi218-firmware-prepareboot.md)。
 
-## 2026-12-21：Windows 刷新率切换（独立工具可用；原生设置当时未修复，2026-12-22 已修复）
+## 2026-12-21：Windows 刷新率切换（独立工具可用；原生设置仍未修复）
 
 **交付状态**：在 acpi217（UEFI/MDSS 144Hz 时序）之上新增 Windows 侧
 多刷新率方案：
@@ -702,23 +717,26 @@ Windows 路径分支（`IsWinPath || !IsLinuxPath`）首次执行两者（静态
   补丁脚本与哈希；
 - `mojito_refresh.sys`（[`repro/woa/refresh/`](../repro/woa/refresh/README.md)）
   直接重写 MDSS DSI0/1、INTF1/2 与 PHY PLL 寄存器，完成 30/60/90/120/144
-  五档硬件时序切换；同时以运行时钩子接管 qcom_gpu 的 rate setter 调用点
-  并跳过旧 legacy surface 更新；
+  五档硬件时序切换；早期版本曾自动安装 qcom_gpu hook/skip，因 26300 登录
+  DWM 栈溢出及原生设置未修复，当前已回退为 hookless（钩子代码保留默认关闭）；
 - `Mojito Refresh.exe` 独立 Win32 小工具（桌面 + 用户启动目录）提供五个
   刷新率按钮和当前硬件刷新率显示；切换时 Windows 自身保持
   3840×2560@144 模式不变，触控与显示正常；作者机人工验证
   30/60/90/120/144 全部可用。
 
-**历史状态（2026-12-22 傍晚已被最终版修复）**：Windows“设置 → 显示 → 高级显示”的原生刷新率切换
-仍会黑屏。选 120 Hz 后约 5–6 秒 qcom_gpu 走 legacy Blt Present
+**原生设置状态（2026-12-22 夜仍为未修复缺陷）**：Windows“设置 → 显示 → 高级显示”的
+原生刷新率切换仍会黑屏。选 120 Hz 后约 5–6 秒 qcom_gpu 走 legacy Blt Present
 （Flags=0x1，源 segment 2 VA `0x280000000`、目标 segment 1 VA
 `0x70000000`）并把 SSPP 切到内部帧缓冲（PA 随启动变化）；即使修正
 Present 的 allocation-list 解析（私有字段已正确、resolver 成功、CPU copy
 `0x1b78c` 实际执行 11 次），源 surface 的 CPU 映射采样仍全 0、目标帧缓冲
 全黑，约 15 秒后 Windows 自动回滚到 144。尝试强制 GPU blit 会在内部
 submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
-`dwm.exe` 崩溃，故已放弃该方向。原生设置切换属于未解决缺陷；工作区
-`repro/woa/refresh/README.md` 第 6 节记录了现象、已排除项与恢复注意。
+`dwm.exe` 崩溃，故已放弃该方向。2026-12-22 晚进一步用无钩子诊断驱动
+做对照：原厂 `qcom_gpu` 自身也会让 Windows 报 120 而 MDSS 时序不变、
+SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩子；
+原生设置切换属于未解决缺陷。工作区 `repro/woa/refresh/README.md` 第 6
+节记录了现象、无钩子对照、已排除项与恢复注意。
 
 **复现素材与构建指纹**：
 - 驱动：`mojito_refresh.c`（`a0b91979…`）、`build.sh`；签名后
@@ -784,7 +802,8 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 > 实现用户可调充电阈值/物理停充（80/75，完整停充/恢复周期与 UI 已验证）；
 > Wi‑Fi 联网与 PD 快充已在 cleanroom 实测；独立 `Mojito Refresh.exe`
 > 已恢复 26300 五档硬件刷新率切换（hookless `mojito_refresh`），
-> Windows 原生设置切换已由最终版修复；cleanroom 未复测音频
+> Windows 原生设置切换仍黑屏回滚（无钩子对照确认原厂 `qcom_gpu` 自身
+> 也会失败，待完善）；cleanroom 未复测音频
 > 出声/相机应用。详见 [项目状态](status.md) 与
 > [cleanroom 26300](../repro/woa/cleanroom-26300/README.md)。
 
@@ -1102,11 +1121,12 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
   启动时自动补齐三个 overlay 的 EPP 设置，原生设置页 Power Mode 卡片可见
   （Recommended / Better Performance / Best Performance，AC/DC 两行）并
   实点生效、重启保持；不改 UEFI/DSDT；
-- **刷新率切换（2026-12-22 更新）**：`qcom_gpu` 144v14 五模式补丁 +
-  `mojito_refresh` 最终版完成独立 `Mojito Refresh.exe` 与 Windows 原生
-  “设置 → 高级显示”30/60/90/120/144 切换（原生切换不再黑屏回滚，
-  切 120 保持 17s 可见；独立 UI 保持 Windows 144 模式）；详见上方
-  2026-12-22 傍晚小节与 `repro/woa/refresh/README.md` §6。
+- **刷新率切换（2026-12-22 夜更新）**：`qcom_gpu` 144v14 五模式补丁 +
+  `mojito_refresh`（hookless）完成独立 `Mojito Refresh.exe`
+  30/60/90/120/144 硬件时序切换（Windows 保持 144）；Windows 原生
+  “设置 → 高级显示”切换仍黑屏约 15 秒后回滚，无钩子对照确认原厂
+  `qcom_gpu` 自身同样失败（待完善）；详见上方 2026-12-22 夜间小节与
+  `repro/woa/refresh/README.md` §6。
 - USB host 鼠标（用户暂不需要，可蓝牙过渡键鼠）尚未适配；Windows 麦克风
   （WCD9390）已通（`mojito_audio` 1.1.0.5，WASAPI/AAC 录音与并行播放实测）；
   Windows 相机已在 Camera 应用中预览/拍照可用（`mojito_cam` 1.0.0.3），
@@ -1128,7 +1148,7 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
 | 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 相机预览/拍照可用；键盘/USB host/电源键待做；相机视频录制受 MF D3D 管线限制 |
-| Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；3840×2560，D3D11 硬件 FL 11_0；`mojito_refresh` 最终版在 Windows 26200/26300 cleanroom 均实测原生“设置 → 高级显示”与独立 `Mojito Refresh.exe` 30/60/90/120/144 切换、切 120 保持 17s 可见、登录 DWM 稳定；HDR/基准未测） |
+| Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；3840×2560，D3D11 硬件 FL 11_0；`mojito_refresh` hookless + 独立 `Mojito Refresh.exe` 在 26200/26300 实测 30/60/90/120/144 硬件时序切换、登录 DWM 稳定；Windows 原生“设置 → 高级显示”切换仍黑屏回滚（无钩子对照确认原厂 `qcom_gpu` 自身也会失败，待完善）；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
 | Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.8.6.0 SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置，`充电阈值` 桌面 UI），完整停充/恢复周期通过；0.8.6 加固启动期电源管理器通知，修复偶发任务栏电池图标消失/`GetSystemPowerStatus` 128/255；未测长期拔线续航） |
 | Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.7.2.0（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
@@ -1314,8 +1334,9 @@ Windows 原生 UCSI/PD 栈，`mojito_pwr` 接通 Windows 电源模式。下一�
    完成 UEFI PAS/PIL ZAP 标准收口与 GPU0 动态 SSDT，acpi217 完成 UEFI
    144Hz 时序 + Windows 固定 144Hz 补丁）；2026-12-21 已交付
    144v14 + `mojito_refresh` + `Mojito Refresh.exe` 实现 30/60/90/120/144
-   刷新率切换；2026-12-22 傍晚最终版已修复原生 Windows 设置切换黑屏回滚
-   （见 2026-12-22 傍晚小节）；HDR/视频硬解与游戏性能、
+   刷新率切换；Windows 原生设置切换仍黑屏回滚（2026-12-22 夜无钩子对照
+   确认原厂 `qcom_gpu` 自身也会失败，待完善，见 2026-12-22 夜间小节）；
+   HDR/视频硬解与游戏性能、
    驱动安装纳入维护 helper/离线包待做。
 4. ~~电池/充电~~：已完成（acpi216 标准 UEFI PAS/PIL 启动 ADSP + 自写
    `mojito_batt` 真实电池遥测/充电状态）；仍待做电源键上报/睡眠策略验证，
@@ -1413,13 +1434,15 @@ Windows 原生 UCSI/PD 栈，`mojito_pwr` 接通 Windows 电源模式。下一�
   acpi218 实机 Windows GPU/电池/144Hz 正常，Fedora 恢复进入 KDE 桌面
   （`remoteproc0 adsp running`）；Windows 侧独立刷新率工具（144v14 +
   `mojito_refresh` + UI）30/60/90/120/144 硬件切换人工验证，Windows 原生
-  设置切换当时仍黑屏回滚（2026-12-22 傍晚已修复）。
+  设置切换仍黑屏回滚（2026-12-22 夜间无钩子对照确认原厂 `qcom_gpu`
+  自身也会失败，未修复）。
 - 历史阶段指纹保留在各自 `stages/` 文档；acpi175 FD 曾逐字节重建复验。
 - 不声称 bit-reproducible：构建绝对路径/时间戳、作者 acpi201 树早于
   branding 提交的字符串差异会影响 FD 哈希；功能行为一致。
 - 未验证：蓝牙键鼠配对、高速波特率、Wi‑Fi 6 GHz/Wi‑Fi 7 速率、音频/
   USB host、电池拔线放电时长/充满截止/任务栏图标视觉确认；Windows
-  原生刷新率设置切换已于 2026-12-22 傍晚修复；
+  原生刷新率设置切换仍未修复（2026-12-22 夜无钩子对照确认原厂
+  `qcom_gpu` 自身也会失败）；
   acpi216/acpi217 补丁顺序在临时树 dry-run 与实际构建树验证，未重跑从零
   clean-room 全链路。
 

@@ -31,7 +31,8 @@ Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包 `qcom_gpu.sys`
   PAS/PIL：必须把**本机原厂** `gen80000_zap.mbn` 放到 ESP 的
   `\fw\gen80000_zap.mbn`，`GPU0` 只在 `AUTH_AND_RESET` 成功后出现。
 
-> 未验证/边界：未运行游戏/3DMark 性能基准；30/60/90/120/144 已由
+> 未验证/边界：未运行游戏/3DMark 性能基准（2026-12-22 已完成 WebGL 极端压力
+> 测试，见 §0）；30/60/90/120/144 已由
 > 144v14 + `Mojito Refresh` 独立工具验证硬件切换，但 **Windows 原生
 > 设置切换不可用（黑屏约 15 秒后回滚，见 `../refresh/README.md` 第 6 节）**；
 > 未专项复测 HDR/WCG、视频硬解（Iris）与续航/温度；本目录不包含
@@ -53,8 +54,19 @@ pool 缩为 **512 sets**（各 descriptor 数量按比例缩放，保持每 set 
 （上限 8 MiB 的单次请求仍满足，后续按需申请新 slab）。空 `D3D11CreateDevice`
 固定占用降到 **约 27 MiB**；cleanroom 26300 开机 Commit
 **8.27 GB → 5.18 GB**（可用 6.4 → 9.2 GB，3840×2560@144）。DWM、Explorer、
-Notepad 已实机验证；复杂 3D/游戏负载未做压力测试，若遇到 descriptor 池不足
-可用 `--sets 1024/2048` 重新生成补丁。
+Notepad 已实机验证。
+
+**重负载压力测试（2026-12-22，TubaWinUi3 2.0.0 内置 WebView2「毒蘑菇测试」）**：
+3200×1800（720p ×2.5）最高压设置连续运行，帧间截图确认动画正常。唯一 GPU
+消耗进程为 WebView2 GPU 进程；原始 GPU Engine 3D 计数多帧峰值 **120–134%**
+（任务管理器平滑显示 45–76%），GPU 温度 **82°C**，CPU 仅 2–13%；单帧耗时约
+2.3–3.0 s（覆盖层取整显示 0 FPS，平均 1、最低 0）。期间系统内存
+**7.0/14.7 GB（48%）**、可用约 **8.0 GB**、Commit 6.9–7.1 GB 稳定，非分页池
+221 MB 稳定；DWM 单实例无重启，无 TDR/WHEA 事件；停止后 Commit 回落至
+5.72 GB、可用 9.11 GB。结论：512-set descriptor pool + 8 MiB slab 足以承受该
+重载，瓶颈在 GPU 执行而非内存容量；若遇到 descriptor 池不足仍可用
+`--sets 1024/2048` 重新生成补丁。Windows 侧驱动未暴露 Adreno 频率/功耗读数，
+无法直接确认是否满频；大型游戏/3DMark 基准仍未测试。
 
 > **部署关键**：替换 DriverStore 的 `a830_umd_arm64.dll` 前必须确保文件
 > ACL 允许 `BUILTIN\Users` 与 `ALL APPLICATION PACKAGES` 读取执行

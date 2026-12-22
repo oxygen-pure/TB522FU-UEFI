@@ -85,6 +85,7 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 | --- | --- | --- |
 | 系统版本 | ✅ | Windows 11 专业版 `10.0.26300` ARM64，cleanroom 来源仅官方 ISO 26300.9457；账户 `mojito` |
 | 显示 / GPU | ✅（144Hz） | Adreno 830 `qcom_gpu` 26.12.4.137（144v14 补丁），3840×2560@144，WDDM 3.1，D3D11 硬件 FL 11_0；`dwm`/`explorer` 正常 |
+| 内存 / GPU 固定占用 | ✅ 已修复 | 2026-12-22：`a830_umd_arm64.dll` descriptor pool 8192→512 sets + slab 32→8 MiB（`patch_a830_umd_memory.py`）；空 D3D11 设备固定占用 216→~27 MiB，开机 Commit 8.27→5.18 GB（可用 9.2 GB），3840×2560@144、DWM/Explorer/Notepad 正常；复杂 3D 未压测 |
 | 刷新率切换 | ⚠️ **待完善** | `mojito_refresh` 在 Windows 26300 触发登录时 `dwm.exe` 栈溢出（`0xc00000fd`），cleanroom 默认禁用；Windows 原生设置切换仍黑屏回滚；当前固定 144Hz |
 | 背光 | ✅ | `mojito_bl` Running/System，KTZ8869A/B `PrimaryOk=1`/`SecondaryOk=1`；通过 Windows WMI 亮度接口调节 |
 | 触摸 / 按键 | ✅ | `mojito_touch` 1.2.0.0（GPIO162 IRQ，TB522FU 110 字节报告）；`mojito_keys` 音量键；电源键默认不上报（`PowerEnable=0`） |

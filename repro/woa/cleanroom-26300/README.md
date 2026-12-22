@@ -233,7 +233,11 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 - **GPU/显示**：Erhai `pkg_gpu` 全部文件 + `qcom_gpu.sys` 替换为 144v14
   已签名版本（220,696 B `ce0a6c08…`）+ 上述 3 个 GPU 固件 + 重签 catalog；
   安装后应出现 `ACPI\HMRG0830\0` OK、`qcom_gpu` Running、
-  `3840x2560@144`。
+  `3840x2560@144`。**内存修复（2026-12-22）**：可用
+  [`../gpu/patch_a830_umd_memory.py`](../gpu/patch_a830_umd_memory.py) 修改
+  `a830_umd_arm64.dll`（descriptor pool 8192→512、slab 32→8 MiB），重签并
+  保持 ACL 可被 `Users`/`ALL APPLICATION PACKAGES` 读取，再重签 catalog；
+  开机 Commit 约 8.27→5.18 GB（详见 [`../gpu/README.md`](../gpu/README.md) §0）。
 - **蓝牙**：`nxbt`（`ACPI\HMRB7861`），注册表
   `HKLM\SYSTEM\CurrentControlSet\Services\nxbt\Parameters`：
   `Mode=3`、`FwDir=\??\C:\Windows\System32\drivers\wcn7861-bt\`、

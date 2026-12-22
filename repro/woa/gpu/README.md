@@ -38,6 +38,32 @@ Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包 `qcom_gpu.sys`
 > `qcom_gpu.sys`、D3D/Vulkan UMD 或 GPU 固件二进制（来自
 > Erhai/OnePlus Pad 2 Pro WOA 参考包，需自行取得合法副本）。
 
+## 0. 26300 cleanroom 内存修复（2026-12-22，可选但推荐）
+
+Erhai `.137` UMD/KMD 在 Windows 11 26300 上每个 D3D11 设备会预分配约
+**216 MiB** 不可换页 GPU 内存（与上游 issue #2 一致）：`a830_umd_arm64.dll`
+创建两个 `maxSets=8192`、约 124 万 descriptor 的 Vulkan descriptor pool
+（2×0x4B80000 = 151 MiB），以及一个内部 slab 分配器为小块 buffer/image 各
+申请 32 MiB 的 `VkDeviceMemory`（2×0x2000000 = 64 MiB）。全量 Windows 11
+开机有十余个进程创建 D3D11 设备，叠加后开机 Commit 约 8.27 GB。
+
+`patch_a830_umd_memory.py`（仅含偏移/指令，不含厂商二进制）把 descriptor
+pool 缩为 **512 sets**（各 descriptor 数量按比例缩放，保持每 set 容量不变：
+2×0x4B8000 = 9.4 MiB），并把 slab 分配器从 **32 MiB 改为 8 MiB**
+（上限 8 MiB 的单次请求仍满足，后续按需申请新 slab）。空 `D3D11CreateDevice`
+固定占用降到 **约 27 MiB**；cleanroom 26300 开机 Commit
+**8.27 GB → 5.18 GB**（可用 6.4 → 9.2 GB，3840×2560@144）。DWM、Explorer、
+Notepad 已实机验证；复杂 3D/游戏负载未做压力测试，若遇到 descriptor 池不足
+可用 `--sets 1024/2048` 重新生成补丁。
+
+> **部署关键**：替换 DriverStore 的 `a830_umd_arm64.dll` 前必须确保文件
+> ACL 允许 `BUILTIN\Users` 与 `ALL APPLICATION PACKAGES` 读取执行
+> （例如 `icacls <dll> /grant *S-1-5-32-545:(RX) *S-1-15-2-1:(RX)`）。
+> DWM 不在交互用户令牌下运行，若 ACL 只剩 SYSTEM/Administrators，DWM
+> 无法加载 UMD，会黑屏（背光）并在 `dwmcore.dll` 异常 `0x889800b0`
+> 循环崩溃。改 DLL 后还需重新生成并签名驱动包 catalog（本机测试签名可用
+> `repro/woa/wcn/src/sign_windows_cat.py`）。
+
 ## 1. 前置：acpi208 固件 + 本机原厂 ZAP
 
 `repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl` 不再包含 `GPU0`；UEFI

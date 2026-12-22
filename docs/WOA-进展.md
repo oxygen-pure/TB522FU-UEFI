@@ -10,6 +10,29 @@
 > [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) 为准；
 > 当前固件为 **acpi220**（2026-12-22），Windows 为官方 26300 ISO cleanroom。
 
+## 2026-12-22（上午）：Windows 26300 开机 GPU 内存异常根因与修复
+
+**现象**：cleanroom 26300 开机内存占用 70%+；`qcom_gpu` 设备重启释放约
+7.8 GB；空 `D3D11CreateDevice` 每个设备固定占约 216 MiB。
+
+**根因**：Erhai 自研 `a830_umd_arm64.dll` + Turnip/WDDM 栈：每个 D3D11 设备
+创建两个 `maxSets=8192` 的 Vulkan descriptor pool（2×0x4B80000 = 151 MiB），
+且内部 slab 分配器为小块 buffer/image 各预申请 32 MiB `VkDeviceMemory`
+（2×0x2000000 = 64 MiB）；`qcom_gpu.sys` 把这些页都用 MDL 锁成不可换页系统
+内存。全量 Windows 开机十几个进程各建 D3D11 设备 → 约 6 GB 锁死。上游
+OnePlus Pad 2 Pro issue #2 同样报告 220 MiB/空设备。
+
+**修复**：`repro/woa/gpu/patch_a830_umd_memory.py` 把两个 descriptor pool
+缩为 512 sets（计数同比例，保持每 set 容量），slab 32 MiB→8 MiB（按需再扩）；
+配套重新生成并签名 `qcom_gpu.cat`（含 144v14 `qcom_gpu.sys`）。
+结果：空设备固定占用 **216→~27 MiB**；cleanroom 26300 开机 Commit
+**8.27→5.18 GB**，可用 **6.4→9.2 GB**，3840×2560@144、DWM/Explorer/Notepad
+正常；复杂 3D 未压测（必要时 `--sets 1024/2048`）。
+**踩坑**：替换 DriverStore DLL 时 ACL 只允许 SYSTEM/Administrators 会导致
+DWM 加载 UMD 失败、黑屏（背光）且 `dwmcore.dll 0x889800b0` 循环崩溃；必须
+先 `icacls ... /grant *S-1-5-32-545:(RX) *S-1-15-2-1:(RX)`。
+详见 [`repro/woa/gpu/README.md`](../repro/woa/gpu/README.md) §0。
+
 ## 2026-12-22（凌晨三）：官方 26300 ISO cleanroom 完成 + acpi220（EbsMarker 双 winload 布局）
 
 **目标**：只用官方 Windows 11 ARM64 26300.9457 ISO 做一次 WOA cleanroom

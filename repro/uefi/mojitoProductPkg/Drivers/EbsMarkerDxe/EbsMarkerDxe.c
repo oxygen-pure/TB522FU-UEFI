@@ -70,8 +70,9 @@ STATIC UINT64 mEbsTtbr1;
 STATIC UINT64 mVbar;
 
 // Version-specific winload/ntoskrnl locations.  Windows 11 26100.6584 (old
-// WinPE) and 26300 (official Setup media, winload 26100.9444) have different
-// PE layouts; all addresses below were verified against both binaries.
+// WinPE), 26300 (official Setup media, winload 26100.9444) and the
+// 2026-12 update (winload/kernel 26100.10248) have different PE layouts;
+// all addresses below were verified against the respective binaries.
 typedef struct {
   CONST CHAR8  *Name;
   UINT32       RetRva;        // EBS return site (cmp w19,#1)
@@ -106,6 +107,12 @@ STATIC WL_LAYOUT  mLayoutNew = {
   0x17B78, 0x609C8, 0, 0x2166C, 0x9406C6C7U,
   0x338B80, 0x338E98, 0x338CD8, 0,
   0xAA2B90, 0x487DE4, 0x49A770, FALSE
+};
+STATIC WL_LAYOUT  mLayoutNew10248 = {
+  "new10248", 0x177F4, 0x17804, 0x9400C87BU, 0x177D4, 0x9400C887U, 0x499F0,
+  0x17E38, 0x612B0, 0, 0x226AC, 0x9406D3D3U,
+  0x33C600, 0x33C8F8, 0x33C758, 0,
+  0xAB6F20, 0x48CD94, 0x4A0DA0, FALSE
 };
 STATIC WL_LAYOUT *mWlLayout;
 STATIC UINT64     mWlBase;
@@ -142,7 +149,7 @@ DetectWinloadLayout (
   IN UINT64  Lr
   )
 {
-  WL_LAYOUT  *Trials[2];
+  WL_LAYOUT  *Trials[3];
   UINTN      Index;
 
   if (mWlLayout != NULL) {
@@ -150,7 +157,8 @@ DetectWinloadLayout (
   }
   Trials[0] = &mLayoutOld;
   Trials[1] = &mLayoutNew;
-  for (Index = 0; Index < 2; Index++) {
+  Trials[2] = &mLayoutNew10248;
+  for (Index = 0; Index < 3; Index++) {
     WL_LAYOUT  *Lay = Trials[Index];
     UINT64     Wl;
 
@@ -2800,7 +2808,7 @@ STATIC VOID TryInstallSwitchTrap (UINT64 Lr) {
   UINTN   N = 0;
   INT64   Bdisp;
   WL_LAYOUT  *Lay = NULL;
-  WL_LAYOUT  *Trials[2];
+  WL_LAYOUT  *Trials[3];
   UINTN   Ti;
 
   if (mSwPatched) {
@@ -2812,7 +2820,8 @@ STATIC VOID TryInstallSwitchTrap (UINT64 Lr) {
   }
   Trials[0] = &mLayoutOld;
   Trials[1] = &mLayoutNew;
-  for (Ti = 0; Ti < 2; Ti++) {
+  Trials[2] = &mLayoutNew10248;
+  for (Ti = 0; Ti < 3; Ti++) {
     UINT64  TrySite = Base + Trials[Ti]->PreSwitchRva;
     if (*(volatile UINT32 *)(UINTN)TrySite == Trials[Ti]->PreSwitchWord) {
       Lay = Trials[Ti];

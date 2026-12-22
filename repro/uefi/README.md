@@ -41,6 +41,14 @@
 > `mojito_touch` 1.2.0.0：GPIO162 IRQ 触发读取 + TB522FU 110 字节报告）。
 > UEFI FD/APP 不需要重建。
 >
+> **2026-12-22 夜间 acpi221 更新（Windows 更新 26100.10248/10251 卡徽标修复）**：
+> Windows Update 把 cleanroom 的 `winload.efi`/`ntoskrnl.exe` 升到
+> `26100.10248`（UBR 10251）后，acpi220 只认 6584/9444 布局导致卡 Windows
+> 徽标；acpi221 新增 `mLayoutNew10248` 第三套布局。指纹：FD `c16a7b9b…`、
+> 合体 target=1 `1c3441f6…`（seq=221）、zero `455f6bb0…`；详见
+> [`stages/woa-acpi221-winload-10248.md`](stages/woa-acpi221-winload-10248.md)
+> （含 Windows 更新中断/卡徽标的处置流程）。
+>
 > **2026-12-22 acpi220 更新（官方 26300 WinPE / cleanroom）**：
 > `EbsMarkerDxe` 增加对 Windows 11 26300（winload 26100.9444 / ntoskrnl
 > 26300）PE 布局的支持，同时保留旧 26100.6584 布局；修复官方 26300 ISO
@@ -90,7 +98,7 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 阶段固件与源码快照（acpi220）
+## WOA 阶段固件与源码快照（acpi221）
 
 Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上，**不会**
 改 `mojitoProbePkg` 骨架。当前 `repro/uefi/mojitoProductPkg/` 是产品 overlay
@@ -117,9 +125,9 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   接入 `ProductCore.inf`/`PianoProductCore.c` 并在 `MemoryMapLib.c` 加
   `MDSS 0xAE00000/0xA0000` 映射；详见
   [`stages/woa-acpi217-display-144.md`](stages/woa-acpi217-display-144.md)）；
-- `Drivers/EbsMarkerDxe/`（EBS/SVAM 诊断驱动；acpi220 起同时支持旧
-  winload 26100.6584 与新 winload 26100.9444 / ntoskrnl 26300 的
-  `WL_LAYOUT` 双布局）。
+- `Drivers/EbsMarkerDxe/`（EBS/SVAM 诊断驱动；acpi221 起支持三套 `WL_LAYOUT`：
+  旧 winload 26100.6584、winload 26100.9444 / ntoskrnl 26300，以及 Windows
+  更新 26100.10248 / UBR 10251）。
 
 当前 `patches/` 全量补丁与顺序（均在生成产品包之后应用；`product-bringup`
 在产品目录，其余在 Mu-Silicium 根目录）：
@@ -152,7 +160,14 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   取代，当前不要应用。
 - 历史阶段文档中出现的旧 `Dsdt.asl` 覆盖步骤仅适用于当时快照；当前统一复制
   整个 `repro/uefi/mojitoProductPkg/.` overlay。各阶段指纹保留为当时作者机记录。
-- 当前 acpi220 指纹：FD（3,145,728 B）
+- 当前 acpi221 指纹：FD（3,145,728 B）
+  `c16a7b9b183b0ca0d9bfc6f23e70f14407fd6b530407850b06743679fb9c49e6`；
+  合体 BOOT target=1（seq=221）
+  `1c3441f6c5bd5be1d513407665a459878ebe6ee1733e770d1e1f740eff3e241c`；
+  零请求页 `455f6bb0841235927fc03ce5bd67b6e879d6274f97a32f19c6ba9c13c1294095`；
+  `EbsMarkerDxe.c` `11d422ff8364538ad0a9c6e2141362dc4ecf17ee314df3a36f83b05a6b59f386`。
+  详见 [`stages/woa-acpi221-winload-10248.md`](stages/woa-acpi221-winload-10248.md)。
+  历史 acpi220 指纹：FD（3,145,728 B）
   `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e`；
   合体 BOOT target=1（seq=220）
   `151fea1c211a27a0ed24b78da6861a458d31293df65863460698fa303121a834`；
@@ -373,7 +388,7 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
      与最终树一致的 `UFS_HCI`/`PCIE_0_WRAPPER`/`PCIE_0_ECAM_MEM` 行（旧版
      输出 `PianoProductExitLib` 与重复 USB PHY 行，和 acpi201 作者树不一致）。
 - **已验证**：在干净生成的产品树上复制本目录 overlay 并依序应用补丁
-  （acpi201 当时为上表前 10 个；当前 acpi220 仍为 13 个补丁（ACPI/产品补丁沿用 acpi219，EbsMarker 为双布局）：acpi217 新增
+  （acpi201 当时为上表前 10 个；当前 acpi221 仍为 13 个补丁（ACPI/产品补丁沿用 acpi219，EbsMarker 为三布局）：acpi217 新增
   `woa-display-144.patch`，acpi218 新增 `woa-win-firmware-prepareboot.patch`，
   acpi219 仅更新 Dsdt overlay 的 UCSI 节点；另加 SunUEFI 与 SimpleInit 侧
   补丁）后，

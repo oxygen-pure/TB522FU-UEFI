@@ -1,6 +1,6 @@
 # WOA 阶段存档索引
 
-按时间列出 WOA 线的 UEFI 阶段记录。**当前快照为 acpi220**；下文标注
+按时间列出 WOA 线的 UEFI 阶段记录。**当前快照为 acpi221**；下文标注
 “当前”的页面仍为现行能力说明，其余均为历史阶段存档（保留当时结论与
 作者机指纹，逐字节复刻需从 git 历史取当时的 overlay/补丁）。完整时间线
 与最新状态见 [docs/WOA-进展.md](../../../docs/WOA-进展.md) 与
@@ -8,7 +8,8 @@
 
 | 阶段 | 主题 | 状态 |
 | --- | --- | --- |
-| [woa-acpi220-winload-26300.md](woa-acpi220-winload-26300.md) | EbsMarkerDxe 双 winload/ntoskrnl 布局；官方 26300 WinPE 卡徽标修复 | **当前**（2026-12-22） |
+| [woa-acpi221-winload-10248.md](woa-acpi221-winload-10248.md) | EbsMarkerDxe 第三套 winload/ntoskrnl 布局；Windows 更新 26100.10248/10251 卡徽标修复 | **当前**（2026-12-22 夜间） |
+| [woa-acpi220-winload-26300.md](woa-acpi220-winload-26300.md) | EbsMarkerDxe 双 winload/ntoskrnl 布局；官方 26300 WinPE 卡徽标修复 | 沿用（2026-12-22） |
 | [woa-acpi219-ucsi.md](woa-acpi219-ucsi.md) | ACPI UCSI 节点 + Windows 原生 UCM/PD 栈（`mojito_ucsi`） | 沿用 |
 | [woa-acpi218-firmware-prepareboot.md](woa-acpi218-firmware-prepareboot.md) | GPU ZAP/ADSP 初始化移到 Windows `PrepareBoot`，修复 Fedora 启动 | 沿用 |
 | [woa-acpi217-display-144.md](woa-acpi217-display-144.md) | UEFI 144Hz MDSS 时序 + Windows 固定 144Hz（`qcom_gpu` 补丁） | 沿用 |

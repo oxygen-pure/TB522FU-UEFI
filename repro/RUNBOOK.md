@@ -8,8 +8,9 @@ UEFI，手上有一份可运行的 Fedora root 作为“构建宿主”。本流
 与重建 Fedora root 开始；从 9008 救砖包 + f2fs 缩分区的完整路径见附录 A。
 **Windows 11（WOA）线的安装、驱动与状态见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md) 与
-[`../docs/status.md`](../docs/status.md)（当前固件 acpi220，官方 26300 ISO
-cleanroom；`Mojito Refresh.exe` 与 Windows 原生刷新率设置均已修复可用）。**_
+[`../docs/status.md`](../docs/status.md)（当前固件 acpi221，官方 26300 ISO
+cleanroom；`Mojito Refresh.exe` 五档硬件刷新率切换可用，Windows 原生
+“设置 → 高级显示”刷新率切换仍黑屏回滚，待完善）。**_
 
 细节原理见 `REPRODUCE.md`、`fedora/README.md`、`sensors/README.md`、
 `camera/README.md`。

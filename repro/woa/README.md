@@ -10,7 +10,8 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 
 详见 [docs/status.md](../../docs/status.md#windows-11-arm64woa-线)。
 
-- 当前固件 **acpi220**（EbdMarkerDxe 双 winload 布局）；cleanroom 26300
+- 当前固件 **acpi221**（EbsMarkerDxe 三套 winload 布局，支持 Windows
+  更新 26100.10248/10251）；cleanroom 26300
   已部署 `qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
   `mojito_batt` 0.8.6.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
   `mojito_cam` 1.0.0.3、`mojito_bl`、`mojito_pwr`、`mojito_refresh`
@@ -23,9 +24,11 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
   驱动安装/设备状态/显示 144Hz/DWM/电池/蓝牙状态、Wi‑Fi 联网、PD 快充与
   充电阈值；**音频出声、相机应用预览未在 cleanroom 重新实测**（以各
   README 为准，不重复宣称）。
-- **刷新率切换已修复**：`mojito_refresh` 最终版在 26300 通过 CommitVidPn
-  钩子提前返回绕过 legacy present 黑屏路径，独立 `Mojito Refresh.exe`
-  与 Windows 原生“设置 → 高级显示”均实测 30/60/90/120/144 正常。
+- **刷新率切换（原生设置待完善）**：`mojito_refresh`（hookless）+
+  `Mojito Refresh.exe` 支持 30/60/90/120/144 Hz 硬件时序切换并通过
+  26300 登录稳定性验证；Windows 原生“设置 → 高级显示”切换仍会黑屏约
+  15 秒后回滚，无钩子对照测试确认原厂 `qcom_gpu` 自身也会失败，详见
+  [`refresh/README.md`](refresh/README.md) §6。
 
 ## 目录
 

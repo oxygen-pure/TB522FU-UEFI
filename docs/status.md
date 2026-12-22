@@ -38,7 +38,7 @@ _最后同步：2026-12-22（官方 26300 ISO cleanroom 完成、Windows 更新 
 | 合体 BOOT | ✅ 可用 | 原厂 Android 内核保留，只改 code1 入口跳转；3 秒选择页；`boot_a` 经 EDL LUN 4 写入并回读校验 |
 | Android 直通 | ✅ 可用 | 请求页清零或在选择页选 Android 进入原厂系统；2026-12-16 acpi181 修复 Windows 分区导致的 SPSS 早期 panic（GPT BIT1 + `PartitionDxe` 放行），之后固件未重测 Android |
 | UEFI / SimpleInit | ✅ 可用 | 中文菜单、触屏/音量/电源键、USB fastboot、UFS/GPT、`ramlog` + `get_staged` |
-| Fedora 45 启动 | ✅ 可用 | ESP 标准 UKI direct entry → 主线 7.3 内核 → btrfs root；最近在 acpi218 实机验证进入 KDE 桌面，acpi219/acpi220 后未重测 |
+| Fedora 45 启动 | ✅ 可用 | ESP 标准 UKI direct entry → 主线 7.3 内核 → btrfs root；最近在 acpi218 实机验证进入 KDE 桌面，acpi219–acpi221 后未重测 |
 | Windows 11 安装 | ✅ 可用 | 2026-12-22 官方 26300 ISO cleanroom：官方启动文件 + 官方 `boot.wim` 注入 UFS/触摸/安装助手；Windows 11 Pro Index 3 → UFS 21 号分区；OOBE 完成、触控正常、MojitoLink 正常 |
 | Windows 启动 | ✅ 可用 | 合体 BOOT → UEFI acpi221 → SimpleInit → Windows Boot Manager（Windows 更新 26100.10248/10251 已适配） |
 | WinPE 触屏输入 | ✅ 历史可用 | acpi175/ufs28 阶段的 WDM+`SendInput` relay；cleanroom 26300 的 WinPE 改为注入正式 KMDF/VHF 触摸驱动到离线系统，不依赖 WinPE 触屏 |
@@ -60,7 +60,7 @@ _最后同步：2026-12-22（官方 26300 ISO cleanroom 完成、Windows 更新 
 ## Fedora 45（Linux 主线）
 
 _详细证据见 [硬件能力矩阵](硬件能力矩阵.md)。最近整机验证在 acpi218
-（2026-12-21），之后 acpi220/cleanroom 未重新启动 Fedora 验证。_
+（2026-12-21），之后 acpi219–acpi221/cleanroom 未重新启动 Fedora 验证。_
 
 | 功能 | 状态 | 说明 |
 | --- | --- | --- |
@@ -88,7 +88,7 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 | 系统版本 | ✅ | Windows 11 专业版 `10.0.26300` ARM64，cleanroom 来源仅官方 ISO 26300.9457；账户 `mojito` |
 | 显示 / GPU | ✅（144Hz） | Adreno 830 `qcom_gpu` 26.12.4.137（144v14 补丁），3840×2560@144，WDDM 3.1，D3D11 硬件 FL 11_0；`dwm`/`explorer` 正常 |
 | 内存 / GPU 固定占用 | ✅ 已修复（重负载通过） | 2026-12-22：`a830_umd_arm64.dll` descriptor pool 8192→512 sets + slab 32→8 MiB（`patch_a830_umd_memory.py`）；空 D3D11 设备固定占用 216→~27 MiB，开机 Commit 8.27→5.18 GB（可用 9.2 GB），3840×2560@144、DWM/Explorer/Notepad 正常；WebGL 3200×1800「毒蘑菇」压力测试通过：GPU 3D 峰值 120–134%（82°C），CPU 2–13%，内存 7.0/14.7 GB（48%）稳定无泄漏，无 TDR/WHEA/DWM 重启；大型游戏/3DMark 未测，轻量 KMD 无 GPU 频率/功耗读数 |
-| 刷新率切换 | ✅ | `mojito_refresh` 最终版（`b757e6b1…`）只在 qcom_gpu CommitVidPn setter 调用点挂钩并提前返回，跳过 legacy present 黑屏路径；26300 重启登录 DWM 稳定，独立 `Mojito Refresh.exe` 与 Windows 原生“设置 → 高级显示”均实测 30/60/90/120/144 切换正常（切 120 保持 17s 可见、无回滚） |
+| 刷新率切换 | ⚠️ 待完善 | 独立 `Mojito Refresh.exe` + `mojito_refresh`（hookless `bdf4cd18…`，17,944 B）支持 30/60/90/120/144 硬件时序切换，Windows 保持 144，26300 登录 DWM 稳定；Windows 原生“设置 → 高级显示”刷新率切换仍黑屏约 15 秒后回滚。2026-12-22 无钩子对照测试确认原厂 `qcom_gpu` 自身也会失败（Windows 报 120 但 MDSS 时序未变、SSPP 切黑色缓冲）；CommitVidPn 钩子尝试（17b0ce0 `b757e6b1…`）未解决特殊 Blt Present 路径，已回退 hookless。详见 `repro/woa/refresh/README.md` §6 |
 | 背光 | ✅ | `mojito_bl` Running/System，KTZ8869A/B `PrimaryOk=1`/`SecondaryOk=1`；通过 Windows WMI 亮度接口调节 |
 | 触摸 / 按键 | ✅ | `mojito_touch` 1.2.0.0（GPIO162 IRQ，TB522FU 110 字节报告）；`mojito_keys` 音量键；电源键默认不上报（`PowerEnable=0`） |
 | USB 设备直连 | ✅ | `MojitoLink`（`1209:8752`）提供 SYSTEM shell 与分块文件读写 |
@@ -100,7 +100,7 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 | 音频 | ✅ 驱动就绪 | `mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.6.0（音频桥不变）；扬声器与麦克风端点已枚举（`AudStage=11`、`AudAmpMask=63`）；**cleanroom 当次未做播放/录音测试** |
 | 相机 | ✅ 驱动就绪 | `mojito_cam` 1.0.0.3，`ROOT\CAMERA\0000` OK；cleanroom 当次未打开 Camera 应用复测；视频录制仍失败（MF 编码/D3D 管线） |
 | 网络/远程管理 | ✅ | `WlanSvc` Automatic、定位权限 Allow；`MojitoLink` 认证证书为自签测试证书，系统开启 testsigning |
-| Android 共存 | ✅ 结构保持 | GPT 19/21 BIT1 + `PartitionDxe` 放行；cleanroom 重排 GPT/格式化 21 号分区未动 Android 分区，acpi220 后未重测 Android |
+| Android 共存 | ✅ 结构保持 | GPT 19/21 BIT1 + `PartitionDxe` 放行；cleanroom 重排 GPT/格式化 21 号分区未动 Android 分区，acpi221 后未重测 Android |
 | Fedora 共存 | ✅ 结构保持 | 17 root、18 ESP 的 Fedora UKI 与 `/FW` 保留；cleanroom 后未启动 Fedora 复测 |
 
 ## 待完善 / 挂起
@@ -109,9 +109,12 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 - **Windows 电源键/睡眠**：`PowerEnable=0`；休眠未做。
 - **Windows 蓝牙键鼠配对、`Baud=0x11` 高速**：未验证/失败。
 - **Windows 相机视频录制**：Media Foundation 视频编码/D3D 类型管线限制。
+- **Windows 原生刷新率设置切换**：仍黑屏约 15 秒后回滚（待完善）；目前
+  使用独立 `Mojito Refresh.exe` 五档硬件时序切换，详见
+  `repro/woa/refresh/README.md` §6。
 - **清理/复测项**：cleanroom 26300 未复测音频出声、Camera 预览/拍照、
   USB-C PD 插拔（充电与 PD 快充已在电池阈值测试中验证）、Android/Fedora
-  启动；`mojito_refresh` 最终版已在 26300 实测（独立 UI + 原生设置）。
+  启动；`mojito_refresh` hookless + 独立 UI 已在 26300 实测。
 - **Linux/硬件**：suspend、NPU、USB host/DP alt、相机/传感器标定、
   RTC 持久化、磁吸键盘、microSD、HDR/游戏基准等见
   [硬件能力矩阵](硬件能力矩阵.md)。

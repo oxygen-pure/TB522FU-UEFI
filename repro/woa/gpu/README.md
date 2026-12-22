@@ -1,10 +1,11 @@
 # Windows Adreno 830 GPU（acpi208/acpi217 + qcom_gpu.sys）
 
 **状态：2026-12-21 更新（Windows 11 Pro 26200 实机验证）；2026-12-22
-官方 26300 cleanroom（acpi220）安装 144v14 后 `ACPI\HMRG0830\0` OK、
-`qcom_gpu` Running、3840×2560@144、DWM 正常；**`mojito_refresh` 最终版
-（CommitVidPn 钩子提前返回）已修复 26300 登录 DWM 崩溃、支持独立
-`Mojito Refresh.exe` 与 Windows 原生设置五档刷新率切换**。**
+官方 26300 cleanroom（acpi221/acpi220）安装 144v14 后 `ACPI\HMRG0830\0`
+OK、`qcom_gpu` Running、3840×2560@144、DWM 正常；`mojito_refresh`
+hookless 版支持独立 `Mojito Refresh.exe` 五档硬件时序切换、26300 登录
+DWM 稳定；**Windows 原生设置刷新率切换仍黑屏回滚（无钩子对照确认原厂
+`qcom_gpu` 自身也会失败，见 `../refresh/README.md` §6）**。**
 acpi217 固件 + 下方 144v8
 `qcom_gpu.sys` 补丁可把 Windows 固定到 **3840×2560@144**
 （`Win32_VideoController` Current/Min/MaxRefreshRate=144，用户会话
@@ -14,7 +15,8 @@ acpi217 固件 + 下方 144v8
 3840×2560 模式，但真正可用的切换方式是独立工具
 [`../refresh/README.md`](../refresh/README.md)（`mojito_refresh.sys` +
 `Mojito Refresh.exe`，Windows 保持 144，仅切换 MDSS 硬件时序）；
-Windows 原生设置里的刷新率切换已修复（2026-12-22，见 `../refresh/README.md` §6）。acpi208
+Windows 原生设置里的刷新率切换仍黑屏回滚（2026-12-22 无钩子对照确认
+原厂 `qcom_gpu` 自身也会失败，见 `../refresh/README.md` §6）。acpi208
 固件在 UEFI 侧按标准 PAS/PIL 流程认证加载本机原厂
 `gen80000_zap.mbn`，成功后才动态安装 `GPU0`（`_HID="HMRG0830"`）SSDT；
 Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包 `qcom_gpu.sys`
@@ -256,10 +258,10 @@ python3 repro/woa/gpu/patch_qcom_gpu_multimode.py qcom_gpu.sys \
 144；`Win32_VideoController` 当前 144。**原生 Windows 设置切换不使用**：
 它走 legacy Blt Present/内部帧缓冲路径会黑屏约 15 秒后回滚。
 配套的驱动程序与 UI 见 [`../refresh/README.md`](../refresh/README.md)：
-`mojito_refresh.sys` 的 qcom_gpu 版本特征校验按 v14 写死（`0x11dc4`
-`0x51007828`、`0x11dcc` `0x7101f91f`），必须使用本节的 v14 补丁才能
-安装 timing setter 钩子；UI 通过驱动直接切换 MDSS 时序，Windows 保持
-144。
+当前部署的 `mojito_refresh.sys` 为 hookless 版，不修改 qcom_gpu；源码中
+保留的 timing setter 钩子研究代码按 v14 特征字校验（`0x11dc4`
+`0x51007828`、`0x11dcc` `0x7101f91f`）但默认关闭；UI 通过驱动 IOCTL
+直接切换 MDSS 时序，Windows 保持 144。
 
 ## 4. 验证
 

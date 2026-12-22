@@ -273,30 +273,27 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 - **触摸/UFS**：已由 helper 离线注入（`mojito_touch` 应为 1.2.0.0；
   `mojito_ufs` 为启动必需）。
 - 运行 `src/configure_cleanroom.ps1` 完成 nxbt/WLAN/定位配置；加
-  `-EnableRefresh` 可启用已修复的 `mojito_refresh` / `Mojito Refresh.exe`
+  `-EnableRefresh` 可启用 `mojito_refresh`（hookless）/`Mojito Refresh.exe`
   （见 6.3）。
 
-### 6.3 Windows 26300 刷新率切换：独立工具与原生设置均已修复
+### 6.3 Windows 26300 刷新率切换：独立工具可用，原生设置待完善
 
 2026-12-22 上午旧版 `mojito_refresh.sys` 在 26300 登录时因自动安装
-qcom_gpu hook+skip 补丁触发 `dwm.exe` 栈溢出（`0xc00000fd`）。最终版
-驱动改为只在 `qcom_gpu` 的 `CommitVidPn` 内部 setter 调用点（`0x2a0d8`）
-挂钩：先调原 setter，再调用 `MjtRefreshHook(ctx, rate)` 重写 MDSS
-DSI/INTF/PLL 时序，随后置成功并跳到 `CommitVidPn` 清理路径 `0x2a114`
-提前返回，跳过 qcom_gpu 后续 legacy Blt Present/内部帧缓冲 scanout 切换
-（原生设置黑屏根因）；不再安装旧 `0x2c34c` skip 补丁。
-
-实机验证（官方 26300 cleanroom，2026-12-22）：
-- 重启登录 `dwm` 稳定、无 Application Error；`mojito_refresh`
-  Running/Automatic，`hookInstalled=1`、`hookMode=2`；
-- 独立 `Mojito Refresh.exe` 随启动目录运行，IOCTL 30/60/90/120/144
-  五档切换正常；
-- Windows 原生 `ChangeDisplaySettingsExW`（“设置 → 显示 → 高级显示”
-  同接口）完成 144→30/60/90/120→144 全部成功，切 120 保持 17 秒未回滚、
-  桌面可见，DWM 无异常；
-- 最终签名驱动：`mojito_refresh.sys` 18,456 B sha256 `b757e6b1…`，源
-  `2fd1ff47…`；细节与注意事项见
-  [`../refresh/README.md`](../refresh/README.md)。
+qcom_gpu hook+skip 补丁触发 `dwm.exe` 栈溢出（`0xc00000fd`），随后改为
+hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当前设备
+部署 hookless 版：`mojito_refresh.sys` 17,944 B sha256 `bdf4cd18…`，源
+`59e297a3…`；重启登录 `dwm` 稳定、无 Application Error。
+- 独立 `Mojito Refresh.exe` 随启动目录运行，IOCTL 30/60/90/120/144 五档
+  硬件时序切换正常（Windows 保持 3840×2560@144）。
+- **Windows 原生“设置 → 显示 → 高级显示”切换仍未修复**：2026-12-22 傍晚
+  曾尝试只用 CommitVidPn setter 钩子（17b0ce0，`b757e6b1…`）提前返回，
+  但 19:33 的无钩子对照测试（诊断驱动 `installed=0 mode=0 qcomBase=0`）
+  证明原厂 `qcom_gpu` 自身也会失败：Windows 报告 120 Hz 时 MDSS
+  INTF/DSI/PLL 仍停在 144，SSPP 切到黑色缓冲（`ff000000`），约 16 秒后
+  回滚 144。hook-only 版则在切到 120 后约 5 秒被 Windows 特殊 Blt
+  Present 切到黑色内部帧缓冲，约 15 秒后回滚。结论：原生设置确认流程
+  走 qcom_gpu legacy Blt/内部帧缓冲路径，CommitVidPn 钩子无法绕过；
+  详见 [`../refresh/README.md`](../refresh/README.md) §6。
 
 ## 7. 作者机 cleanroom 实测结果（2026-12-22）
 
@@ -349,10 +346,11 @@ DSI/INTF/PLL 时序，随后置成功并跳到 `CommitVidPn` 清理路径 `0x2a1
 - 官方 WinPE 本身不含 UFS 驱动，所以纯官方 ESP 会停在 Setup“缺少媒体
   驱动程序”页；这是预期诊断步骤，正式安装必须使用本目录的 helper ESP。
 - 本次 cleanroom 未重测扬声器/麦克风出声、相机应用预览/拍照、蓝牙键鼠
-  配对、Wi-Fi 上网、USB-C PD 插拔与刷新率切换工具；驱动/服务/设备状态
-  已确认，出声与相机验证留待白天/后续按需进行。
-- `mojito_refresh` 在 Windows 26300 上的 DWM 栈溢出与原生设置黑屏
-  均已修复（见 6.3）；独立 UI 与 Windows 原生“设置 → 高级显示”
-  30/60/90/120/144 切换均可用。
+  配对、Wi-Fi 上网、USB-C PD 插拔；驱动/服务/设备状态已确认，出声与
+  相机验证留待后续按需进行。
+- `mojito_refresh` 在 Windows 26300 上的登录 DWM 栈溢出已通过 hookless
+  版解决（见 6.3）；独立 `Mojito Refresh.exe` 30/60/90/120/144 硬件时序
+  切换可用，**Windows 原生“设置 → 高级显示”刷新率切换仍会黑屏回滚
+  （待完善）**。
 - 仍不随仓库分发任何 Windows 镜像、厂商固件、Erhai 驱动二进制或测试签名
   私钥。

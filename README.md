@@ -74,7 +74,7 @@ flowchart LR
 | 功能 | Fedora 45 | Windows 11（WOA） | 说明 |
 | --- | --- | --- | --- |
 | 启动 | ✅ | ✅ | 合体 BOOT 选择页；Android 保留；Fedora 最近验证于 acpi218，Windows 于 acpi221 cleanroom |
-| 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：`mojito_refresh` 支持独立 `Mojito Refresh.exe` 与原生“设置 → 高级显示”切换 30/60/90/120/144 Hz（144v14 五模式，DWM 稳定） |
+| 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：`mojito_refresh` + 独立 `Mojito Refresh.exe` 支持 30/60/90/120/144 Hz 硬件时序切换（144v14 五模式）；原生“设置 → 高级显示”刷新率切换仍黑屏回滚（待完善） |
 | GPU | ✅ | ✅ | Adreno 830；Windows `qcom_gpu` 26.12.4.137（144v14 补丁）、WDDM 3.1、D3D11 FL 11_0 |
 | 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 含触控笔（精度未标定）；Windows HID 触摸 1.2.0.0、音量键（电源键未上报） |
 | 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.6.0（音频桥不变；cleanroom 已加载端点，未复测出声） |

@@ -148,6 +148,7 @@ typedef struct {
     ULONG LastPowerState, LastUsbOnline, LastPercent, NotifyPulse;
     ULONG NotifyActive, NotifyPowerState, NotifyLow, NotifyHigh;
     ULONG Flip;
+    ULONG BattInitSt, BattNotifySt, BattUpdateSt, BattNotifyCnt, BattUpdateCnt;
     /* UCSI PPM bridge for mojito_ucsi (owner 0x800B) */
     UCHAR Ucsi[300]; ULONG UcsiLen, UcsiResp, UcsiWResp, UcsiWRet;
     ULONG UcsiNotify, UcsiLastNotify, UcsiOther;
@@ -770,7 +771,21 @@ static BOOLEAN ChargeQuery(MJB *x, ULONG Enable, ULONG End, ULONG Delta)
     return QueryOp(x, BM_CHG_CTRL_LIMIT, Enable, End, Delta);
 }
 
-static void ClassInit(MJB *x);
+static NTSTATUS ClassInit(MJB *x);
+
+static void SendChargingUpdate(MJB *x, ULONG usb0)
+{
+    BATTERY_MINIPORT_UPDATE_DATA upd;
+    NTSTATUS st;
+    RtlZeroMemory(&upd, sizeof(upd));
+    upd.Version = BATTERY_MINIPORT_UPDATE_DATA_VER_1;
+    upd.NotifyEvent.BatteryChargingState = usb0 ? BatteryAdequatePowerSupply : BatteryNoPowerSupply;
+    st = BatteryClassUpdateData(x->Class, &upd);
+    x->BattUpdateSt = (ULONG)st;
+    x->BattUpdateCnt++;
+    RegDword(L"BattUpdateSt", x->BattUpdateSt);
+    RegDword(L"BattUpdateCnt", x->BattUpdateCnt);
+}
 
 static void Publish(MJB *x)
 {
@@ -809,20 +824,31 @@ static void Publish(MJB *x)
         x->LastPercent = pct;
         KeReleaseSpinLock(&x->Lock, q);
         if (!x->Class && x->Valid && x->Prop[2]) {
-            ClassInit(x);
+            x->BattInitSt = (ULONG)ClassInit(x);
+            RegDword(L"BattInitSt", x->BattInitSt);
             notify = 1;
-            if (x->Class) x->NotifyPulse = 6;
+            if (x->Class) x->NotifyPulse = 60;
             if (x->Class && x->Usb[0]) x->Flip = 1;
         }
-        if (x->Class && x->NotifyPulse) { x->NotifyPulse--; notify = 1; }
-        if (notify && x->Class) BatteryClassStatusNotify(x->Class);
-        if (usbChange && x->Class) {
-            BATTERY_MINIPORT_UPDATE_DATA upd;
-            RtlZeroMemory(&upd, sizeof(upd));
-            upd.Version = BATTERY_MINIPORT_UPDATE_DATA_VER_1;
-            upd.NotifyEvent.BatteryChargingState = usb0 ? BatteryAdequatePowerSupply : BatteryNoPowerSupply;
-            (void)BatteryClassUpdateData(x->Class, &upd);
+        if (x->Class && x->NotifyPulse) {
+            x->NotifyPulse--;
+            notify = 1;
+            /* Power Manager/Power service can initialize after the first boot
+               burst; repeat AC/DC transitions and BatteryClassUpdateData for
+               ~5 minutes so at least one lands after it is ready. */
+            if (x->Usb[0] && (x->NotifyPulse == 48 || x->NotifyPulse == 36 ||
+                              x->NotifyPulse == 24 || x->NotifyPulse == 12))
+                x->Flip = 1;
+            if ((x->NotifyPulse % 6) == 0) SendChargingUpdate(x, usb0);
         }
+        if (notify && x->Class) {
+            NTSTATUS ns = BatteryClassStatusNotify(x->Class);
+            x->BattNotifySt = (ULONG)ns;
+            x->BattNotifyCnt++;
+            RegDword(L"BattNotifySt", x->BattNotifySt);
+            RegDword(L"BattNotifyCnt", x->BattNotifyCnt);
+        }
+        if (usbChange && x->Class) SendChargingUpdate(x, usb0);
     }
 }
 
@@ -1366,7 +1392,7 @@ static VOID Worker(PVOID Ctx)
 /* ---------- WDM plumbing (ACPI-enumerated FDO) ---------- */
 static WMI_QUERY_REGINFO_CALLBACK BQueryWmiRegInfo;
 static WMI_QUERY_DATABLOCK_CALLBACK BQueryWmiDataBlock;
-static void ClassInit(MJB *x)
+static NTSTATUS ClassInit(MJB *x)
 {
     BATTERY_MINIPORT_INFO_V1_1 mi;
     NTSTATUS bSt;
@@ -1393,6 +1419,7 @@ static void ClassInit(MJB *x)
         InterlockedExchangePointer(&x->Class, cls);
         (void)IoWMIRegistrationControl(x->Self, WMIREG_ACTION_REGISTER);
     }
+    return bSt;
 }
 
 static NTSTATUS Pass(PDEVICE_OBJECT D, PIRP I)

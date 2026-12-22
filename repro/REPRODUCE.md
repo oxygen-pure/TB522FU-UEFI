@@ -34,7 +34,7 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
 安装到 UFS 21 号分区（acpi220 合体 BOOT，官方启动文件 + 官方 `boot.wim`
 注入 UFS/触摸/安装助手），OOBE 完成、触控正常、MojitoLink 正常；驱动栈
 （`qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
-`mojito_batt` 0.8.5.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
+`mojito_batt` 0.8.6.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
 `mojito_cam` 1.0.0.3、`mojito_bl`、`mojito_pwr`）重装后所有目标 PnP 设备
 OK，显示 3840×2560@144、Wi‑Fi/PD 快充、电池充电与充电阈值（80/75 物理
 停充/恢复，`充电阈值` 桌面 UI）、蓝牙 transport、音频端点加载（cleanroom

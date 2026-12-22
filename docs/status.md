@@ -91,11 +91,11 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 | 触摸 / 按键 | ✅ | `mojito_touch` 1.2.0.0（GPIO162 IRQ，TB522FU 110 字节报告）；`mojito_keys` 音量键；电源键默认不上报（`PowerEnable=0`） |
 | USB 设备直连 | ✅ | `MojitoLink`（`1209:8752`）提供 SYSTEM shell 与分块文件读写 |
 | 蓝牙 | ✅ 驱动/协议栈 | `nxbt` `Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`；`Baud=0`（115200）；键鼠配对未验证 |
-| Wi‑Fi | ✅ 驱动就绪 | `qcom_smmu`/`qcom_wlan` Running；cleanroom 26300 实测连接 `ImmortalWrt`（WLAN Up/Connected，173 Mbps），QCNCM865 多 WLAN 接口正常；已设 WlanSvc 断连恢复抑制标志，长期稳定性未复测；蓝牙未配对 |
-| 电池 / 充电 | ✅ | `mojito_batt` 0.8.5.0 + `BAT0`（oem22）；cleanroom 实测 PD 快充遥测修复（`Charging=True`、约 32–37 W）、充电阈值 0.8.4/0.8.5 完整停充/恢复周期通过（`BATT_CHG_CTRL_LIM` prop10=0 物理停充，12.4 A 恢复）；最终 80/75 阈值 `ChargeLimitStopped=1`/`ChargeLimitCmd=0`/`ChargeLastOk=1`；桌面 `充电阈值` UI + `MojitoChargeLimitUI` 任务已装 |
+| Wi‑Fi | ⚠️ 可用但会间歇掉线 | `qcom_smmu`/`qcom_wlan` Running；26300 可连接 `ImmortalWrt`，但 `qcom_wlan` 26.12.1.100 会出现“驱动断开→无可见 AP”后需重启恢复（15:02/15:23/15:53/16:37 复现）；已设 WlanSvc 断连抑制标志、关闭 PCIe ASPM、无线节能最高性能、`MojitoWiFiWatch` 自动取证；根因待驱动/固件层定位 |
+| 电池 / 充电 | ✅ | `mojito_batt` 0.8.6.0 + `BAT0`（`oem6.inf`）；PD 快充遥测修复（`Charging=True`、约 32–37 W）、充电阈值 0.8.4–0.8.6 完整停充/恢复周期通过（`BATT_CHG_CTRL_LIM` prop10=0 物理停充，12.4 A 恢复，最终 80/75）；0.8.6 增加启动期通知加固，解决偶发 `GetSystemPowerStatus` 128/255 与任务栏电池图标消失（重启后实测 `Flag=8/LifePct=57`、`BattInitSt/NotifySt/UpdateSt=0`）；桌面 `充电阈值` UI + `MojitoChargeLimitUI` 任务已装 |
 | USB-C / PD | ✅ | `mojito_ucsi` 0.1.3.0 + `mojito_batt` UCSI bridge；26300 cleanroom 设备 OK/UCM 加载，PD 插拔未在 cleanroom 复测 |
 | 电源模式 | ✅ | `mojito_pwr` Running/Auto，`SetErrors=0`；原生设置页 Power Mode 三档可用 |
-| 音频 | ✅ 驱动就绪 | `mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.5.0（音频桥不变）；扬声器与麦克风端点已枚举（`AudStage=11`、`AudAmpMask=63`）；**cleanroom 当次未做播放/录音测试** |
+| 音频 | ✅ 驱动就绪 | `mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.6.0（音频桥不变）；扬声器与麦克风端点已枚举（`AudStage=11`、`AudAmpMask=63`）；**cleanroom 当次未做播放/录音测试** |
 | 相机 | ✅ 驱动就绪 | `mojito_cam` 1.0.0.3，`ROOT\CAMERA\0000` OK；cleanroom 当次未打开 Camera 应用复测；视频录制仍失败（MF 编码/D3D 管线） |
 | 网络/远程管理 | ✅ | `WlanSvc` Automatic、定位权限 Allow；`MojitoLink` 认证证书为自签测试证书，系统开启 testsigning |
 | Android 共存 | ✅ 结构保持 | GPT 19/21 BIT1 + `PartitionDxe` 放行；cleanroom 重排 GPT/格式化 21 号分区未动 Android 分区，acpi220 后未重测 Android |

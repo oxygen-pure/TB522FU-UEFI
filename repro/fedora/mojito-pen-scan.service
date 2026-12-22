@@ -1,0 +1,11 @@
+[Unit]
+Description=Enable NT36536 pen scanning
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c "echo 1 > /sys/bus/spi/devices/spi0.0/pen_scan"
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

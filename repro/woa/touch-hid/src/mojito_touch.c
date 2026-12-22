@@ -26,6 +26,15 @@
 
 #define NVT_EVENT_BUF   0x130900UL
 #define NVT_EVENT_FWINFO (NVT_EVENT_BUF + 0x78UL)
+#define NVT_EVENT_HOST_CMD 0x50U
+#define NVT_CMD_EXT      0x7FU
+#define NVT_EXT_PEN_SCAN_ON 0x10U
+#define NVT_EXT_PEN_SCAN_OFF 0x11U
+#define NVT_HOST_PEN_ENABLE 0x7BU
+#define NVT_PEN_COORD_SCALE 10U
+#define NVT_PEN_X_MAX_RAW 25599U
+#define NVT_PEN_Y_MAX_RAW 38399U
+#define NVT_PEN_PRESSURE_MAX 4095U
 #define MOJITO_ENG_RST_ADDR 0x7FFF80UL
 #define NVT_MAX_PARTITIONS 32U
 
@@ -170,6 +179,23 @@ typedef struct _MOJITO_DEV {
     ULONG VhfReports;
     ULONG LastX;
     ULONG LastY;
+
+    ULONG PenScanStatus;
+    ULONG PenEnableStatus;
+    ULONG PenDeferredDone;
+    ULONG PenFrames;
+    ULONG PenReports;
+    ULONG PenFormatByte;
+    ULONG PenRawX;
+    ULONG PenRawY;
+    ULONG PenX;
+    ULONG PenY;
+    ULONG PenPressure;
+    ULONG PenDistance;
+    ULONG PenButtons;
+    LONG  PenTiltX;
+    LONG  PenTiltY;
+    BOOLEAN PenWasActive;
 } MOJITO_DEV;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(MOJITO_DEV, MojitoGetDev)
@@ -315,9 +341,60 @@ static VOID NvtReadAddr(MOJITO_DEV *d, ULONG Addr, UCHAR *Out, ULONG Len)
     }
 }
 
-// ---- NT36536 firmware download (ported from Mojito UEFI TouchProbe) ------
-
 static UCHAR g_fwBuf[1100];
+
+static VOID NvtStallMs(ULONG Ms);
+static VOID NvtWriteBuf(MOJITO_DEV *d, const UCHAR *Buf, ULONG Len);
+
+static NTSTATUS MojitoPenScanOn(MOJITO_DEV *d)
+{
+    UCHAR buf[3];
+    UCHAR status[2];
+    ULONG i;
+
+    NvtSetPage(d, NVT_EVENT_BUF);
+    for (i = 0; i < 8; i++) {
+        buf[0] = NVT_EVENT_HOST_CMD;
+        buf[1] = NVT_CMD_EXT;
+        buf[2] = NVT_EXT_PEN_SCAN_ON;
+        NvtWriteBuf(d, buf, sizeof(buf));
+        NvtStallMs(20);
+        status[0] = 0xFF;
+        status[1] = 0xFF;
+        NvtReadAddr(d, NVT_EVENT_BUF | NVT_EVENT_HOST_CMD, status, 2);
+        if (status[0] == 0x00) {
+            d->PenScanStatus = 0x100UL | i;
+            return STATUS_SUCCESS;
+        }
+    }
+    d->PenScanStatus = 0xEEUL;
+    return STATUS_IO_TIMEOUT;
+}
+
+static VOID MojitoPenEnable(MOJITO_DEV *d)
+{
+    UCHAR buf[3];
+    UCHAR status[2];
+    ULONG i;
+
+    NvtStallMs(35);
+    NvtSetPage(d, NVT_EVENT_BUF | NVT_EVENT_HOST_CMD);
+    for (i = 0; i < 8; i++) {
+        buf[0] = NVT_EVENT_HOST_CMD;
+        buf[1] = NVT_HOST_PEN_ENABLE;
+        buf[2] = 0x01;
+        NvtWriteBuf(d, buf, sizeof(buf));
+        NvtStallMs(20);
+        status[0] = 0xFF;
+        status[1] = 0xFF;
+        NvtReadAddr(d, NVT_EVENT_BUF | NVT_EVENT_HOST_CMD, status, 2);
+        if (status[0] == 0x00) {
+            d->PenEnableStatus = 0x100UL | i;
+            return;
+        }
+    }
+    d->PenEnableStatus = 0xEEUL;
+}
 
 static VOID NvtStallMs(ULONG Ms)
 {
@@ -729,6 +806,7 @@ static ULONG ParseContacts(MOJITO_DEV *d, const UCHAR *PointData,
 #define REPORT_ID_TOUCH      1
 #define REPORT_ID_MAX_COUNT  2
 #define REPORT_ID_THQA       3
+#define REPORT_ID_PEN        4
 #define MAX_CONTACTS         10
 
 #define FINGER_BLOCK_DEF \
@@ -812,7 +890,50 @@ static UCHAR gTouchReportDesc[] = {
     0x75, 0x08,
     0x96, 0x00, 0x01,       //   Report Count (256)
     0xB1, 0x02,             //   Feature (Data,Var,Abs)
-    0xC0                    // End Collection
+    0xC0,                   // End Collection (Touch Screen)
+    0x05, 0x0D,             // Usage Page (Digitizers)
+    0x09, 0x02,             // Usage (Pen)
+    0xA1, 0x01,             // Collection (Application)
+    0x85, REPORT_ID_PEN,    //   Report ID (4)
+    0x09, 0x42,             //   Usage (Tip Switch)
+    0x15, 0x00,             //   Logical Minimum (0)
+    0x25, 0x01,             //   Logical Maximum (1)
+    0x75, 0x01,             //   Report Size (1)
+    0x95, 0x01,             //   Report Count (1)
+    0x81, 0x02,             //   Input (Data,Var,Abs)
+    0x09, 0x32,             //   Usage (In Range)
+    0x95, 0x01,
+    0x81, 0x02,
+    0x09, 0x44,             //   Usage (Barrel Switch)
+    0x95, 0x01,
+    0x81, 0x02,
+    0x09, 0x5A,             //   Usage (Secondary Barrel Switch)
+    0x95, 0x01,
+    0x81, 0x02,
+    0x95, 0x04,             //   Report Count (4) - padding
+    0x81, 0x03,             //   Input (Const,Var,Abs)
+    0x05, 0x01,             //   Usage Page (Generic Desktop)
+    0x09, 0x30,             //   Usage (X)
+    0x26, 0xFF, 0x0E,       //   Logical Maximum (3839)
+    0x75, 0x10,             //   Report Size (16)
+    0x95, 0x01,             //   Report Count (1)
+    0x81, 0x02,             //   Input (Data,Var,Abs)
+    0x09, 0x31,             //   Usage (Y)
+    0x26, 0xFF, 0x09,       //   Logical Maximum (2559)
+    0x81, 0x02,             //   Input (Data,Var,Abs)
+    0x05, 0x0D,             //   Usage Page (Digitizers)
+    0x09, 0x30,             //   Usage (Tip Pressure)
+    0x26, 0xFF, 0x0F,       //   Logical Maximum (4095)
+    0x75, 0x10,             //   Report Size (16)
+    0x81, 0x02,             //   Input (Data,Var,Abs)
+    0x09, 0x3D,             //   Usage (X Tilt)
+    0x15, 0xC4,             //   Logical Minimum (-60)
+    0x25, 0x3C,             //   Logical Maximum (60)
+    0x75, 0x08,             //   Report Size (8)
+    0x81, 0x02,             //   Input (Data,Var,Abs)
+    0x09, 0x3E,             //   Usage (Y Tilt)
+    0x81, 0x02,             //   Input (Data,Var,Abs)
+    0xC0                    // End Collection (Pen)
 };
 
 #pragma pack(push, 1)
@@ -833,6 +954,20 @@ typedef struct _HID_TOUCH_REPORT {
 #pragma pack(pop)
 
 C_ASSERT(sizeof(HID_TOUCH_REPORT) == 84);
+
+#pragma pack(push, 1)
+typedef struct _HID_PEN_REPORT {
+    UCHAR ReportId;
+    UCHAR Flags;
+    USHORT X;
+    USHORT Y;
+    USHORT Pressure;
+    signed char TiltX;
+    signed char TiltY;
+} HID_PEN_REPORT;
+#pragma pack(pop)
+
+C_ASSERT(sizeof(HID_PEN_REPORT) == 10);
 
 static VOID EvtVhfGetFeature(
     PVOID VhfClientContext,
@@ -968,6 +1103,41 @@ static NTSTATUS MojitoVhfSubmit(MOJITO_DEV *d,
     return st;
 }
 
+static NTSTATUS MojitoVhfSubmitPen(MOJITO_DEV *d, UCHAR Flags,
+                                    USHORT X, USHORT Y, USHORT Pressure,
+                                    signed char TiltX, signed char TiltY)
+{
+    HID_PEN_REPORT rep;
+    HID_XFER_PACKET pkt;
+    NTSTATUS st;
+
+    if (!d->VhfStarted) {
+        return STATUS_DEVICE_NOT_READY;
+    }
+    RtlZeroMemory(&rep, sizeof(rep));
+    rep.ReportId = REPORT_ID_PEN;
+    rep.Flags = Flags;
+    rep.X = X;
+    rep.Y = Y;
+    rep.Pressure = Pressure;
+    rep.TiltX = TiltX;
+    rep.TiltY = TiltY;
+    pkt.reportBuffer = (PUCHAR)&rep;
+    pkt.reportBufferLen = sizeof(rep);
+    pkt.reportId = REPORT_ID_PEN;
+    st = VhfReadReportSubmit(d->Vhf, &pkt);
+    if (NT_SUCCESS(st)) {
+        d->PenReports++;
+        d->PenX = X;
+        d->PenY = Y;
+        d->PenPressure = Pressure;
+        d->PenTiltX = TiltX;
+        d->PenTiltY = TiltY;
+        d->PenButtons = Flags & 0x0C;
+    }
+    return st;
+}
+
 // ---- hardware map / pin setup -------------------------------------------
 
 static VOID UnmapAll(MOJITO_DEV *d)
@@ -1070,6 +1240,9 @@ static VOID MojitoWorker(PVOID Context)
     ULONG zeroFrames = 0;
     ULONG wdtCount = 0;
     ULONG lastRecoverFrame = 0;
+    ULONG penDelayTicks = 0;
+    ULONG penKeepTicks = 0;
+    BOOLEAN penDeferred = FALSE;
 
 
     RegWriteStr(L"Phase", L"worker-start");
@@ -1079,7 +1252,9 @@ static VOID MojitoWorker(PVOID Context)
         PsTerminateSystemThread(STATUS_DEVICE_NOT_READY);
         return;
     }
-    MojitoResetPulse(d);
+    /* Linux has no host-wired touch reset: GPIO161 is shared with the panel
+       and toggling it here may wipe TDDI pen state.  Let the SPI bootloader
+       reset (0x69) enter download mode instead. */
     MojitoDownloadFirmware(d);
     RegWriteDword(L"FwRecoveryCount", 0);
 
@@ -1098,6 +1273,7 @@ static VOID MojitoWorker(PVOID Context)
         RegWriteDword(L"FwByte13", d->FwByte13);
         RegWriteDword(L"Format16", d->Format16 ? 1 : 0);
     }
+    MojitoPenEnable(d);
     NvtSetPage(d, NVT_EVENT_BUF);
     Wr32(d->Pin[PIN_IRQ], TLMM_INTR_STATUS, 0);
     RegWriteDword(L"IrqEdges", 0);
@@ -1114,6 +1290,18 @@ static VOID MojitoWorker(PVOID Context)
             break;
         }
 
+        if (!penDeferred && ++penDelayTicks >= 250) {
+            penDeferred = TRUE;
+            MojitoPenEnable(d);
+            NvtStallMs(200);
+            (void)MojitoPenScanOn(d);
+            d->PenDeferredDone = 1;
+            RegWriteDword(L"PenDeferredDone", 1);
+        }
+        if (penDeferred && ++penKeepTicks >= 375) {
+            penKeepTicks = 0;
+            (void)MojitoPenScanOn(d);
+        }
         idleTicks++;
         if ((idleTicks & 63) == 0) {
             RedrawMarkers(d);
@@ -1174,12 +1362,15 @@ static VOID MojitoWorker(PVOID Context)
                     RtlZeroMemory(none, sizeof(none));
                     (void)MojitoVhfSubmit(d, none, 0);
                 }
-                MojitoResetPulse(d);
                 MojitoDownloadFirmware(d);
+                MojitoPenEnable(d);
                 NvtSetPage(d, NVT_EVENT_BUF);
                 Wr32(d->Pin[PIN_IRQ], TLMM_INTR_STATUS, 0);
                 d->LatestCount = 0;
                 zeroFrames = 0;
+                penDeferred = FALSE;
+                penDelayTicks = 0;
+                penKeepTicks = 0;
                 continue;
             }
         }
@@ -1271,6 +1462,60 @@ static VOID MojitoWorker(PVOID Context)
             }
         }
 
+        /* Pen block: point_data[66..79], present when pen scanning is on. */
+        {
+            UCHAR fmt = point[66];
+            d->PenFormatByte = fmt;
+            if (fmt == 0x01) {
+                ULONG px = ((ULONG)point[67] << 8) | point[68];
+                ULONG py = ((ULONG)point[69] << 8) | point[70];
+                ULONG pres = ((ULONG)point[71] << 8) | point[72];
+                signed char tx = (signed char)point[73];
+                signed char ty = (signed char)point[74];
+                ULONG dist = ((ULONG)point[75] << 8) | point[76];
+                UCHAR btn1 = point[77] & 0x01;
+                UCHAR btn2 = (point[77] >> 1) & 0x01;
+                ULONG dispX, dispY;
+                UCHAR flags = 0;
+
+                d->PenFrames++;
+                d->PenRawX = px;
+                d->PenRawY = py;
+                d->PenDistance = dist;
+                d->PenButtons = (ULONG)(btn1 | (btn2 << 1));
+                if (pres > NVT_PEN_PRESSURE_MAX) pres = NVT_PEN_PRESSURE_MAX;
+                if (tx > 60) tx = 60;
+                if (tx < -60) tx = -60;
+                if (ty > 60) ty = 60;
+                if (ty < -60) ty = -60;
+                /* Pen coordinates use the same controller frame as touch on a
+                   10x finer grid: swap X/Y and invert controller X. */
+                if (py > NVT_PEN_Y_MAX_RAW) py = NVT_PEN_Y_MAX_RAW;
+                if (px > NVT_PEN_X_MAX_RAW) px = NVT_PEN_X_MAX_RAW;
+                dispX = py / NVT_PEN_COORD_SCALE;
+                dispY = (NVT_PEN_X_MAX_RAW - px) / NVT_PEN_COORD_SCALE;
+                if (dispX >= MOJITO_DISP_W) dispX = MOJITO_DISP_W - 1;
+                if (dispY >= MOJITO_DISP_H) dispY = MOJITO_DISP_H - 1;
+                if (pres > 0) flags |= 0x01;             /* Tip Switch */
+                if (dist > 0 || pres > 0) flags |= 0x02; /* In Range */
+                if (btn1) flags |= 0x04;                 /* Barrel Switch */
+                if (btn2) flags |= 0x08;                 /* Secondary Barrel */
+                if (d->VhfStarted) {
+                    (void)MojitoVhfSubmitPen(d, flags,
+                                             (USHORT)dispX, (USHORT)dispY,
+                                             (USHORT)pres, tx, ty);
+                }
+                d->PenWasActive = (flags != 0);
+            } else if (fmt == 0xFF && d->PenWasActive) {
+                if (d->VhfStarted) {
+                    (void)MojitoVhfSubmitPen(d, 0,
+                                             (USHORT)d->PenX, (USHORT)d->PenY,
+                                             0, 0, 0);
+                }
+                d->PenWasActive = FALSE;
+            }
+        }
+
         if ((d->FrameCount & 31) == 0) {
             RegWriteDword(L"FrameCount", d->FrameCount);
             RegWriteDword(L"FrameOk", d->FrameOk);
@@ -1287,6 +1532,21 @@ static VOID MojitoWorker(PVOID Context)
             RegWriteDword(L"LastF1", d->LastFrame1);
             RegWriteDword(L"LastF2", d->LastFrame2);
             RegWriteDword(L"LastF3", d->LastFrame3);
+            RegWriteDword(L"PenScanStatus", d->PenScanStatus);
+            RegWriteDword(L"PenEnableStatus", d->PenEnableStatus);
+            RegWriteDword(L"PenDeferredDone", d->PenDeferredDone);
+            RegWriteDword(L"PenFrames", d->PenFrames);
+            RegWriteDword(L"PenReports", d->PenReports);
+            RegWriteDword(L"PenFormatByte", d->PenFormatByte);
+            RegWriteDword(L"PenRawX", d->PenRawX);
+            RegWriteDword(L"PenRawY", d->PenRawY);
+            RegWriteDword(L"PenX", d->PenX);
+            RegWriteDword(L"PenY", d->PenY);
+            RegWriteDword(L"PenPressure", d->PenPressure);
+            RegWriteDword(L"PenDistance", d->PenDistance);
+            RegWriteDword(L"PenButtons", d->PenButtons);
+            RegWriteDword(L"PenTiltX", (ULONG)d->PenTiltX);
+            RegWriteDword(L"PenTiltY", (ULONG)d->PenTiltY);
         }
     }
 

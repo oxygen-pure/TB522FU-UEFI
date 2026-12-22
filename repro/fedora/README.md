@@ -545,6 +545,37 @@ Linux 侧的坏状态特征：`nt36536` 中断 **~700–800 次/秒但没有触�
   journalctl -b -k | grep 'follower resume'   # 登录后应有 resume + 固件成功
   ```
 
+### 手写笔（2026-12-22/23 cleanroom 修复）
+
+NT36536 的笔扫描在每次固件下载后默认关闭；主线 `nt36536` 驱动把它暴露为
+`/sys/bus/spi/devices/spi0.0/pen_scan`（写 1 即发送 Host Cmd
+`0x7F 0x10` / `NVT_EXT_PEN_SCAN_ON`）。cleanroom 若只装驱动不会自动打开，
+表现为笔悬停/书写无反应。持久化配置：
+
+- `/etc/systemd/system/mojito-pen-scan.service`（oneshot）：
+  `ExecStart=/bin/sh -c "echo 1 > /sys/bus/spi/devices/spi0.0/pen_scan"`，
+  启用在 `multi-user.target`；对应仓库文件
+  [`mojito-pen-scan.service`](mojito-pen-scan.service)。
+- `/etc/udev/rules.d/99-mojito-pen-scan.rules`：`spi0.0` probe 时重写 1；
+  对应仓库文件 [`99-mojito-pen-scan.rules`](99-mojito-pen-scan.rules)。
+- 两个文件都已打进 `fedora-configs.tar.gz`，`finish-root-on-device.sh`
+  也会显式安装并建立 `multi-user.target.wants` 链接。
+
+**全局 user unit 与 root SSH 的坑**：`/etc/systemd/user/` 下的
+`mojito-touch-init.service` / `mojito-touch-watchdog.service` 对每个有
+user manager 的用户都会实例化（包括 root SSH 登录）。旧版没有限制，
+root 登录会运行 `mojito-touch-init.sh` 的 `kscreen-doctor 120↔144`
+循环，导致面板闪屏/TDDI 反复重下固件/笔间歇失效。现两个 unit 都加了
+`ConditionUser=mojito`（桌面 `~/.config/systemd/user` 里的 init 仍 mask）；
+`finish-root-on-device.sh` 与配置包同步保留该条件。若手工改 unit，请勿
+删除 `ConditionUser=mojito`。
+
+验证：Fedora 下 `event4` 抓到 742 个 pen 事件（压力 0–2921、tilt、
+distance、`BTN_TOOL_PEN`/`BTN_TOUCH`），libinput 将 `NVTCapacitivePen`
+识别为 tablet（184×275 mm）；用户确认悬停/书写正常。注意 Windows 侧
+手写笔也要求 120Hz 硬件时序（OEM Android 说明：全局手写笔会降到
+120Hz），144Hz 下 TDDI 不产生笔帧。
+
 ### 屏幕锁屏也会“睡死”（2026-12-13 实机）
 
 `kscreenlocker` 的默认空闲自动锁屏会在十几分钟后锁屏并关掉面板；面板 off

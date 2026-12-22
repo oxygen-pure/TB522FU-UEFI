@@ -11,6 +11,52 @@
 > 当前固件为 **acpi221**（2026-12-22 夜间），Windows 为官方 26300 ISO cleanroom
 > （Windows Update 已升到 26100.10248 / UBR 10251）。
 
+## 2026-12-23：Windows 手写笔支持（120Hz 限制确认）与 Fedora cleanroom 手写笔修复
+
+**Windows 手写笔（`mojito_touch` 1.3.11.0）**：
+- 在 VHF HID 描述符中增加第二个 Digitizers/Pen 集合（Report ID 4，10 字节：
+  Flags TipSwitch/InRange/Barrel/SecondaryBarrel、X/Y、TipPressure、
+  X/Y Tilt）；解析 NT36536 报告 `point_data[66..79]` 的笔块（format 0x01：
+  rawX=67<<8|68、rawY=69<<8|70、pressure=71<<8|72、tilt=73/74、
+  distance=75<<8|76、btn=77），映射
+  `displayX=rawY/10`、`displayY=(25599-rawX)/10`，压力上限 4095、tilt ±60°，
+  Windows 枚举为 `HID-compliant pen`。侧键/蓝牙私有功能暂不处理（用户决定，
+  OEM 耦合复杂）。
+- 启动/固件重下后发 `0x7B=0x01` 使能笔邮箱，约 2 s 后再发一次并延迟
+  200 ms 发 `0x7F 0x10`（EXT PEN_SCAN_ON）；工作线程约每 3 s 重发扫描
+  命令，WDT 恢复后重新走延迟使能；移除 GPIO161 reset 脉冲（避免扰动共享
+  TDDI/面板状态）。去掉诊断期每帧写 `Status` 注册表与临时 PenEcho/PenPost
+  字段，恢复每 32 帧写状态（1.3.11.0，2026-12-23 实机安装并重启绑定；
+  笔逻辑沿用 1.3.10.0 已验证代码，仅去掉诊断写入）。
+- **刷新率限制**：120Hz 硬件时序下手写笔正常（记录到 PenFrames/PenReports
+  及坐标/悬停 distance/压力）；144Hz 下命令确认被固件消费但无任何笔帧。
+  **OEM 在 Android 系统说明中明确写明：开启全局手写笔功能时刷新率会下调到
+  120Hz**，这是 TDDI/固件设计约束。尝试在 144Hz 下增加垂直消隐（80→300 行）
+  并通过改 PLL 或压缩水平消隐（104→56 行）维持 144Hz，均导致面板花屏、
+  TDDI 失效（切回 120 恢复），已放弃。当前 Windows 默认 UEFI 继承 144Hz，
+  用笔前需用 `Mojito Refresh.exe` 点 120Hz（Windows 模式仍保持 144）；
+  重启后需重新切 120Hz。
+- 本次 144 实验确认了 C-PHY 3nm PHY 的时钟时序表（bitclk 1.024Gbps：
+  `TIMING_CTRL_5=43`、`_6=10`；1.110Gbps 为 46/11），但该改动不进入正式
+  refresh 驱动；设备最终部署 hookless `mojito_refresh`（`bdf4cd18…`）+
+  `mojito_touch` 1.3.11.0。
+
+**Fedora cleanroom 手写笔配置（已写入并持久化，仓库 repro 已同步）**：
+- 主线 `nt36536` 的笔扫描在每次固件下载后默认关闭，sysfs
+  `/sys/bus/spi/devices/spi0.0/pen_scan` 写 1 → `0x7F 0x10`；原 cleanroom
+  未配置该开关导致笔无反应。已在设备安装并随仓库提供：
+  `mojito-pen-scan.service`（oneshot 写 `pen_scan=1`，multi-user.target 启用）
+  与 `99-mojito-pen-scan.rules`（spi0.0 reprobe 时重写）。
+- `/etc/systemd/user/mojito-touch-init.service` 与
+  `mojito-touch-watchdog.service` 是全局 user unit，root SSH 登录也会实例化
+  用户管理器并触发 `kscreen-doctor 120↔144` 循环（面板闪屏、触摸固件反复
+  重下/WDT）。已给两 unit 增加 `ConditionUser=mojito`（桌面用户的 home
+  unit 仍 mask）；`finish-root-on-device.sh` 与 `fedora-configs.tar.gz`
+  同步更新（含上述 service/udev 规则）。
+- 验证：Fedora `event4` 记录到 742 个 pen 事件（压力 0–2921、tilt、
+  distance、BTN_TOOL_PEN/BTN_TOUCH），libinput 将 `NVTCapacitivePen`
+  识别为 tablet（184×275 mm）；用户确认手写笔悬停/书写正常。
+
 ## 2026-12-22（夜间）：acpi221 适配 Windows 更新 26100.10248（卡 Windows 徽标修复）
 
 **现象**：Windows Update 重启后停在 Windows 徽标、无转圈，强制断电后进入

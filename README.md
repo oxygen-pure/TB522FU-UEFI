@@ -74,7 +74,7 @@ flowchart LR
 | 功能 | Fedora 45 | Windows 11（WOA） | 说明 |
 | --- | --- | --- | --- |
 | 启动 | ✅ | ✅ | 合体 BOOT 选择页；Android 保留；Fedora 最近验证于 acpi218，Windows 于 acpi220 cleanroom |
-| 显示 | ✅ | ⚠️ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：3840×2560，`Mojito Refresh.exe` 可切 30/60/90/120/144 硬件时序（Windows 模式保持 144）；**原生设置切换待完善** |
+| 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：`mojito_refresh` 支持独立 `Mojito Refresh.exe` 与原生“设置 → 高级显示”切换 30/60/90/120/144 Hz（144v14 五模式，DWM 稳定） |
 | GPU | ✅ | ✅ | Adreno 830；Windows `qcom_gpu` 26.12.4.137（144v14 补丁）、WDDM 3.1、D3D11 FL 11_0 |
 | 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 含触控笔（精度未标定）；Windows HID 触摸 1.2.0.0、音量键（电源键未上报） |
 | 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.6.0（音频桥不变；cleanroom 已加载端点，未复测出声） |
@@ -90,9 +90,6 @@ flowchart LR
 
 ### 尚未完成 / 待完善
 
-- **Windows 原生刷新率切换**：独立 `Mojito Refresh.exe` 可用（26300 登录
-  DWM 栈溢出已由 hookless `mojito_refresh` 修复）；Windows“设置 → 显示 →
-  高级显示”的原生切换仍黑屏回滚，待完善。
 - **suspend**：Linux s2idle 走不完挂起，RTC/电源键唤不醒；deep 不可行
   （面板无 Linux 可用复位）。Windows 睡眠未做。
 - **NPU**：CDSP 在 DTS 中 `disabled`，只有 Android QNN/HTP。

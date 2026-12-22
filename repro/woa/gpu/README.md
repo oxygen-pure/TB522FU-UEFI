@@ -2,9 +2,9 @@
 
 **状态：2026-12-21 更新（Windows 11 Pro 26200 实机验证）；2026-12-22
 官方 26300 cleanroom（acpi220）安装 144v14 后 `ACPI\HMRG0830\0` OK、
-`qcom_gpu` Running、3840×2560@144、DWM 正常；**26300 上 `mojito_refresh`
-已改为 hookless（不再自动打 qcom_gpu hook/skip 补丁），独立 `Mojito
-Refresh.exe` 五档硬件切换恢复可用；Windows 原生设置切换仍待完善**。**
+`qcom_gpu` Running、3840×2560@144、DWM 正常；**`mojito_refresh` 最终版
+（CommitVidPn 钩子提前返回）已修复 26300 登录 DWM 崩溃、支持独立
+`Mojito Refresh.exe` 与 Windows 原生设置五档刷新率切换**。**
 acpi217 固件 + 下方 144v8
 `qcom_gpu.sys` 补丁可把 Windows 固定到 **3840×2560@144**
 （`Win32_VideoController` Current/Min/MaxRefreshRate=144，用户会话
@@ -14,7 +14,7 @@ acpi217 固件 + 下方 144v8
 3840×2560 模式，但真正可用的切换方式是独立工具
 [`../refresh/README.md`](../refresh/README.md)（`mojito_refresh.sys` +
 `Mojito Refresh.exe`，Windows 保持 144，仅切换 MDSS 硬件时序）；
-**Windows 原生设置里的刷新率下拉框仍会黑屏回滚，未修复**。acpi208
+Windows 原生设置里的刷新率切换已修复（2026-12-22，见 `../refresh/README.md` §6）。acpi208
 固件在 UEFI 侧按标准 PAS/PIL 流程认证加载本机原厂
 `gen80000_zap.mbn`，成功后才动态安装 `GPU0`（`_HID="HMRG0830"`）SSDT；
 Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包 `qcom_gpu.sys`

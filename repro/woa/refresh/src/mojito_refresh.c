@@ -35,7 +35,6 @@
 #define QCOM_CAVE_RVA        0x301c0
 #define QCOM_CHECK_RANGE_VA_OFF 0x11dc4
 #define QCOM_CHECK_CMP_OFF      0x11dcc
-#define QCOM_SKIP_RVA         0x2c34c
 
 typedef struct {
   UINT32 Cmd;
@@ -145,8 +144,6 @@ static volatile UINT32 g_hook_d1008;
 static volatile UINT32 g_hook_d1244;
 static volatile UINT32 g_hook_d1248;
 static volatile UINT32 g_hook_d3e0;
-static volatile UINT32 g_skip_patched;
-static UINT32 g_skip_orig[2];
 static volatile LONG g_stop_thread;
 static PVOID g_thread_obj;
 
@@ -425,23 +422,32 @@ static UINT32 InstallHook(UINT64 *BaseOut) {
   }
 
   cave = base + QCOM_CAVE_RVA;
-  RtlZeroMemory(stub, sizeof(stub));
-  stub[0] = 0xa9be07e0u; /* stp x0, x1, [sp, #-32]! */
-  stub[1] = 0xf9000bfeu; /* str x30, [sp, #16] */
-  stub[2] = 0x94000000u | (UINT32)((((INT64)(base + QCOM_SETTER_RVA) - (INT64)(cave + 8)) >> 2) & 0x03ffffffu); /* bl setter */
-  stub[3] = 0xb9001be0u; /* str w0, [sp, #24] */
-  stub[4] = 0xf94003e0u; /* ldr x0, [sp] */
-  stub[5] = 0xb9400be1u; /* ldr w1, [sp, #8] */
-  stub[6] = 0x58000110u; /* ldr x16, literal at +0x38 */
-  stub[7] = 0xd63f0200u; /* blr x16 */
-  stub[8] = 0xb9401be0u; /* ldr w0, [sp, #24] */
-  stub[9] = 0xf9400bfeu; /* ldr x30, [sp, #16] */
-  stub[10] = 0x910083ffu; /* add sp, sp, #32 */
-  stub[11] = 0xd65f03c0u; /* ret */
-  stub[12] = 0xd503201fu;
-  stub[13] = 0xd503201fu;
-  stub[14] = (UINT32)(hook_addr & 0xffffffffu);
-  stub[15] = (UINT32)(hook_addr >> 32);
+  {
+    /* Hook qcom_gpu DxgkDdiCommitVidPn after its refresh setter:
+       apply MDSS timing from MjtRefreshHook(ctx, rate), force success
+       (w22=0) and jump to the function's cleanup path at 0x2a114.
+       This skips qcom_gpu's legacy Blt Present/internal framebuffer
+       scanout switch, which otherwise leaves the panel black for ~15 s
+       during a native Windows refresh-rate change. */
+    UINT64 epi_addr = base + 0x2a114ULL;
+    RtlZeroMemory(stub, sizeof(stub));
+    stub[0] = 0xa9be07e0u; /* stp x0, x1, [sp, #-32]! */
+    stub[1] = 0xf9000bfeu; /* str x30, [sp, #16] */
+    stub[2] = 0x94000000u | (UINT32)((((INT64)(base + QCOM_SETTER_RVA) - (INT64)(cave + 8)) >> 2) & 0x03ffffffu); /* bl setter */
+    stub[3] = 0xd503201fu; /* nop */
+    stub[4] = 0xf94003e0u; /* ldr x0, [sp] */
+    stub[5] = 0xb9400be1u; /* ldr w1, [sp, #8] */
+    stub[6] = 0x580000d0u; /* ldr x16, literal at cave+48 */
+    stub[7] = 0xd63f0200u; /* blr x16 -> MjtRefreshHook(ctx, rate) */
+    stub[8] = 0x2a1f03f6u; /* mov w22, wzr (success result before release path) */
+    stub[9] = 0x580000b0u; /* ldr x16, literal at cave+56 */
+    stub[10] = 0x910083ffu; /* add sp, sp, #32 */
+    stub[11] = 0xd61f0200u; /* br x16 -> CommitVidPn cleanup/return */
+    stub[12] = (UINT32)(hook_addr & 0xffffffffu);
+    stub[13] = (UINT32)(hook_addr >> 32);
+    stub[14] = (UINT32)(epi_addr & 0xffffffffu);
+    stub[15] = (UINT32)(epi_addr >> 32);
+  }
 
   st = PatchVA(cave, (const UINT8 *)stub, sizeof(stub));
   if (!NT_SUCCESS(st)) return MJTR_ERR_PATCH;
@@ -469,48 +475,19 @@ static UINT32 RemoveHook(void) {
   return MJTR_OK;
 }
 
-static UINT32 PatchSkipLegacySurfaceUpdate(VOID) {
-  UINT64 base = g_qcom_base;
-  UINT32 patch[2] = { 0x52800020u, 0xd65f03c0u }; /* mov w0,#1 ; ret */
-  NTSTATUS st;
-  if (g_skip_patched) return MJTR_OK;
-  if (!base) base = FindQcomBase(NULL);
-  if (!base) return MJTR_ERR_NOMOD;
-  {
-    volatile UINT32 *p = (volatile UINT32 *)(ULONG_PTR)(base + QCOM_SKIP_RVA);
-    if (p[0] == patch[0] && p[1] == patch[1]) {
-      g_skip_patched = 1;
-      return MJTR_OK;
-    }
-    if (p[0] != 0xa9bf4ffeu || p[1] != 0xaa0003f3u) return MJTR_ERR_PATTERN;
-    g_skip_orig[0] = p[0];
-    g_skip_orig[1] = p[1];
-  }
-  st = PatchVA(base + QCOM_SKIP_RVA, (const UINT8 *)patch, sizeof(patch));
-  if (!NT_SUCCESS(st)) return MJTR_ERR_PATCH;
-  g_qcom_base = base;
-  g_skip_patched = 1;
-  return MJTR_OK;
-}
+
 
 static VOID EnsureAutoPatched(VOID) {
-  /* Disabled: installing the qcom_gpu setter hook / legacy-surface skip on
-     Windows 11 26300 triggers a dwm.exe stack overflow (0xc00000fd) at login.
-     Direct MDSS timing switching through CMD_APPLY works without the patches. */
-  return;
   UINT64 base;
-  if (g_hook_installed && g_skip_patched) return;
+  if (g_hook_installed) return;
   base = FindQcomBase(NULL);
   if (!base) return;
-  if (!g_hook_installed) {
+  {
     UINT64 b = 0;
     UINT32 r = InstallHook(&b);
     if (r == MJTR_OK) {
       g_hook_mode = HOOK_MODE_APPLY;
     }
-  }
-  if (!g_skip_patched) {
-    (VOID)PatchSkipLegacySurfaceUpdate();
   }
 }
 
@@ -649,10 +626,6 @@ static VOID MjtUnload(PDRIVER_OBJECT DriverObject) {
   }
   if (g_hook_installed) {
     (VOID)RemoveHook();
-  }
-  if (g_skip_patched && g_qcom_base) {
-    (VOID)PatchVA(g_qcom_base + QCOM_SKIP_RVA, (const UINT8 *)g_skip_orig, sizeof(g_skip_orig));
-    g_skip_patched = 0;
   }
   if (g_intf_map) {
     PHYSICAL_ADDRESS pa;

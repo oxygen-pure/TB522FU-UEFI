@@ -8,7 +8,37 @@
 > **阅读提示**：本文按时间倒序记录（最新在上），保留各阶段当时的结论与
 > 指纹。当前状态以 [项目状态](status.md) 和
 > [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) 为准；
-> 当前固件为 **acpi220**（2026-12-22），Windows 为官方 26300 ISO cleanroom。
+> 当前固件为 **acpi221**（2026-12-22 夜间），Windows 为官方 26300 ISO cleanroom
+> （Windows Update 已升到 26100.10248 / UBR 10251）。
+
+## 2026-12-22（夜间）：acpi221 适配 Windows 更新 26100.10248（卡 Windows 徽标修复）
+
+**现象**：Windows Update 重启后停在 Windows 徽标、无转圈，强制断电后进入
+WinRE“选择键盘布局”页；`boot_a`/请求页仍为 acpi220/target=1，ESP 启动文件
+与 BCD 被更新；WinSxS 出现 `winload/ntoskrnl 10.0.26100.10248` 新组件
+（系统 UBR 10251）。
+
+**根因**：acpi220 的 `EbsMarkerDxe` 仅识别旧 winload 26100.6584 与
+26100.9444 两套布局；10248 新布局匹配失败，EBS/AMU/SVAM 补丁未装 → 卡徽标。
+
+**修复与验证**：`EbsMarkerDxe.c` 新增 `mLayoutNew10248` 第三套布局
+（`Trials` 2→3；`RetRva 0x177F4` 等 17 项偏移已与 10248 二进制逐项核对，
+源码 sha `11d422ff…`）；重编 FD `c16a7b9b…`、合体 target1（seq=221）
+`1c3441f6…`，经 EDL 写 `boot_a`（LUN4）并回读校验。刷入后选 Windows，系统
+继续转圈完成先前在 30% 被关机中断的剩余更新，随后正常进入桌面（Windows 11
+专业版 26300 UBR 10251，3840×2560@144，DWM 正常）。
+
+**Windows 更新处置流程（已记录）**：
+1. 更新前备份 `boot_a` 与当前可用固件镜像指纹，确认 9008 EDL 可用；
+2. 更新重启卡 Windows 徽标时先查 WinSxS 的 `winload`/`ntoskrnl` 新版本目录；
+3. 若布局未支持：进 9008 EDL，写入已含该布局的合体 BOOT 到 `boot_a`（LUN4），
+   回读哈希一致后重启，在 SimpleInit 选“启动 Windows”；
+4. 更新在 30%/中途被断电：同一流程即可让 Windows 继续完成更新，不要清 ESP
+   或重装；误入 WinRE 键盘布局页（无触摸）则强制断电，改从 SimpleInit 进
+   Fedora/EDL 处理；
+5. 后续更新若出现更新布局，按 stage 文档 §2/§4 定位偏移并新增 `WL_LAYOUT`。
+
+详见 [`repro/uefi/stages/woa-acpi221-winload-10248.md`](../repro/uefi/stages/woa-acpi221-winload-10248.md)。
 
 ## 2026-12-22（傍晚）：Windows 原生“设置 → 高级显示”刷新率切换修复
 

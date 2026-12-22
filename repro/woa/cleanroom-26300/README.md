@@ -14,11 +14,13 @@
 - OOBE 完成、进入桌面、触屏正常、MojitoLink (`1209:8752`) 正常；
 - 重装 WOA 驱动栈后所有目标设备 OK（详见“驱动栈部署”与“实测结果”）。
 
-> **关键前提：UEFI 固件必须为 acpi220 或更高。** 官方 26300 的
+> **关键前提：UEFI 固件必须为 acpi221 或更高（Windows 更新 26100.10248/10251 需要第三套
+> winload/ntoskrnl 布局；acpi220 仅支持 6584/9444）。** 官方 26300 的
 > `winload.efi`（10.0.26100.9444）布局与旧 WinPE（26100.6584）不同；
 > acpi219 的 `EbsMarkerDxe` 只硬编码旧布局，导致官方 WinPE 卡在静态徽标。
-> acpi220 同时支持新旧两套 winload/ntoskrnl 布局，详见
-> [`../../uefi/stages/woa-acpi220-winload-26300.md`](../../uefi/stages/woa-acpi220-winload-26300.md)。
+> acpi221 同时支持三套 winload/ntoskrnl 布局，详见
+> [`../../uefi/stages/woa-acpi221-winload-10248.md`](../../uefi/stages/woa-acpi221-winload-10248.md)
+> 与 [`woa-acpi220-winload-26300.md`](../../uefi/stages/woa-acpi220-winload-26300.md)。
 
 ## 1. 文件与工具
 
@@ -167,7 +169,7 @@ python3 repro/woa/cleanroom-26300/src/fat32_replace_first.py \
 
 ## 5. 刷写与首次安装
 
-先用 acpi220 合体 BOOT 刷写 `boot_a`（LUN4，EDL），再刷 GPT/ESP/
+先用 acpi221 合体 BOOT 刷写 `boot_a`（LUN4，EDL），再刷 GPT/ESP/
 `win_install`（LUN0，EDL）。所有写入都必须回读校验；`edl_flash_cleanroom.sh`
 按 4Kn LBA 写 GPT 主/备表、ESP、`win_install`（起始 LBA `102393856`）并
 reset。
@@ -337,8 +339,10 @@ DSI/INTF/PLL 时序，随后置成功并跳到 `CommitVidPn` 清理路径 `0x2a1
 | cleanroom WinPE WIM (v2) | 702,852,938 | `b044b86ad481499ebe16e0c4191e4b2377efeb7dcffcf22c2d85426a026418f8` |
 | helper ESP (`esp_install_26300_v2.img`) | 1,073,741,824 | `0b05e22d29ab667bf28e38919bc4fadcc1012ec22d5fc25c0f218976ce3996c2` |
 | `win_install_9g.img` | 9,663,676,416 | `ab2f963f34b1c9a2c440907a0fd87e2edf9e780ac3319c30e8a944df8ab2ed93` |
-| acpi220 FD | 3,145,728 | `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e` |
-| acpi220 合体 target1 (seq=220) | 100,663,296 | `151fea1c211a27a0ed24b78da6861a458d31293df65863460698fa303121a834` |
+| acpi221 FD | 3,145,728 | `c16a7b9b183b0ca0d9bfc6f23e70f14407fd6b530407850b06743679fb9c49e6` |
+| acpi221 合体 target1 (seq=221) | 100,663,296 | `1c3441f6c5bd5be1d513407665a459878ebe6ee1733e770d1e1f740eff3e241c` |
+| acpi220 FD（历史） | 3,145,728 | `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e` |
+| acpi220 合体 target1（历史） | 100,663,296 | `151fea1c211a27a0ed24b78da6861a458d31293df65863460698fa303121a834` |
 
 ## 9. 边界与后续
 

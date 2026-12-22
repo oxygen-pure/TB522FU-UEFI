@@ -37,8 +37,8 @@ Recovery 路径不被替换，Fedora 与 Windows 各自使用独立分区。
   相机预览/拍照均有实机验证。详见
   [WOA cleanroom 文档](repro/woa/cleanroom-26300/README.md)。
 - **统一 UEFI 核心**：同一份产品 FD 同时用于合体 BOOT、SimpleInit 菜单
-  与 Windows/WinPE 交接，当前快照为 acpi220（EbsMarkerDxe 同时支持旧
-  winload 26100.6584 和官方 26300 的 26100.9444 布局）。
+  与 Windows/WinPE 交接，当前快照为 acpi221（EbsMarkerDxe 支持旧
+  winload 26100.6584、官方 26300 的 26100.9444 与 Windows 更新 26100.10248 三套布局）。
 
 ## 开机时发生什么
 
@@ -73,7 +73,7 @@ flowchart LR
 
 | 功能 | Fedora 45 | Windows 11（WOA） | 说明 |
 | --- | --- | --- | --- |
-| 启动 | ✅ | ✅ | 合体 BOOT 选择页；Android 保留；Fedora 最近验证于 acpi218，Windows 于 acpi220 cleanroom |
+| 启动 | ✅ | ✅ | 合体 BOOT 选择页；Android 保留；Fedora 最近验证于 acpi218，Windows 于 acpi221 cleanroom |
 | 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：`mojito_refresh` 支持独立 `Mojito Refresh.exe` 与原生“设置 → 高级显示”切换 30/60/90/120/144 Hz（144v14 五模式，DWM 稳定） |
 | GPU | ✅ | ✅ | Adreno 830；Windows `qcom_gpu` 26.12.4.137（144v14 补丁）、WDDM 3.1、D3D11 FL 11_0 |
 | 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 含触控笔（精度未标定）；Windows HID 触摸 1.2.0.0、音量键（电源键未上报） |

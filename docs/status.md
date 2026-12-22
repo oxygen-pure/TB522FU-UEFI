@@ -1,6 +1,6 @@
 # 项目状态
 
-_最后同步：2026-12-22（官方 26300 ISO cleanroom 完成、acpi220 固件）。_
+_最后同步：2026-12-22（官方 26300 ISO cleanroom 完成、Windows 更新 26100.10248 适配、acpi221 固件）。_
 
 本页是 [README](../README.md) 状态表的完整版，按系统与功能列出当前状态。
 逐项硬件证据、未标定/未验证项见 [硬件能力矩阵](硬件能力矩阵.md)；Windows
@@ -16,18 +16,20 @@ _最后同步：2026-12-22（官方 26300 ISO cleanroom 完成、acpi220 固件�
   Windows 启动文件、`\FW` 固件）、19 `win_install`（9 GiB NTFS）、
   20 MSR、21 `Windows`（约 71 GiB NTFS）。19/21 置 GPT BIT1 以便 Android
   与 Windows 共存。
-- 固件快照：**acpi220**（`EbsMarkerDxe` 同时支持旧 winload 26100.6584 与
-  官方 Windows 26300 的 winload 26100.9444 / ntoskrnl 26300 布局）。
-  作者机指纹：FD `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e`；
-  合体 BOOT target=1（seq=220）
-  `151fea1c211a27a0ed24b78da6861a458d31293df65863460698fa303121a834`；
-  零请求页 `82a06515309b32908ff4549787a74a839a28dc58774bb32f448177e356bd3f86`。
-  详见 [acpi220 阶段说明](../repro/uefi/stages/woa-acpi220-winload-26300.md)。
+- 固件快照：**acpi221**（`EbsMarkerDxe` 三套 winload 布局：旧 winload
+  26100.6584、官方 26300 的 winload 26100.9444 / ntoskrnl 26300，以及
+  Windows 更新 26100.10248 / UBR 10251 的 winload/ntoskrnl）。
+  作者机指纹：FD `c16a7b9b183b0ca0d9bfc6f23e70f14407fd6b530407850b06743679fb9c49e6`；
+  合体 BOOT target=1（seq=221）
+  `1c3441f6c5bd5be1d513407665a459878ebe6ee1733e770d1e1f740eff3e241c`；
+  零请求页 `455f6bb0841235927fc03ce5bd67b6e879d6274f97a32f19c6ba9c13c1294095`。
+  详见 [acpi221 阶段说明](../repro/uefi/stages/woa-acpi221-winload-10248.md)。
 - 请求页：`boot_a` 偏移 37,556,224（16 字节 `MOJREQ1\0` + target + seq）；
   当前设备写入 `target=1`（默认 UEFI），清零则默认 Android。
 - 设备当前系统：**Windows 11 专业版 26300**（官方
   `Windows11_Client_arm64_zh-cn_26300_9457.iso` cleanroom 安装，
-  2026-12-22）；Fedora 45 分区与 ESP UKI 保留。
+  2026-12-22；Windows Update 已升级到 26100.10248 / UBR 10251，需 acpi221）；
+  Fedora 45 分区与 ESP UKI 保留。
 
 ## 启动与安装
 
@@ -38,7 +40,7 @@ _最后同步：2026-12-22（官方 26300 ISO cleanroom 完成、acpi220 固件�
 | UEFI / SimpleInit | ✅ 可用 | 中文菜单、触屏/音量/电源键、USB fastboot、UFS/GPT、`ramlog` + `get_staged` |
 | Fedora 45 启动 | ✅ 可用 | ESP 标准 UKI direct entry → 主线 7.3 内核 → btrfs root；最近在 acpi218 实机验证进入 KDE 桌面，acpi219/acpi220 后未重测 |
 | Windows 11 安装 | ✅ 可用 | 2026-12-22 官方 26300 ISO cleanroom：官方启动文件 + 官方 `boot.wim` 注入 UFS/触摸/安装助手；Windows 11 Pro Index 3 → UFS 21 号分区；OOBE 完成、触控正常、MojitoLink 正常 |
-| Windows 启动 | ✅ 可用 | 合体 BOOT → UEFI acpi220 → SimpleInit → Windows Boot Manager |
+| Windows 启动 | ✅ 可用 | 合体 BOOT → UEFI acpi221 → SimpleInit → Windows Boot Manager（Windows 更新 26100.10248/10251 已适配） |
 | WinPE 触屏输入 | ✅ 历史可用 | acpi175/ufs28 阶段的 WDM+`SendInput` relay；cleanroom 26300 的 WinPE 改为注入正式 KMDF/VHF 触摸驱动到离线系统，不依赖 WinPE 触屏 |
 | 9008 EDL 恢复 | ✅ 可用 | 备份 `boot_a` 经 EDL 写回；Linux `dd` 写 UFS boot LUN 会被静默丢弃 |
 

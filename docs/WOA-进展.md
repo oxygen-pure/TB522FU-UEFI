@@ -51,6 +51,21 @@ DSI/INTF/PLL 时序。构建产物：`mojito_refresh.sys` 17,944 B
 它成功捕获到 `20261222-155439`。根因仍待驱动层/固件进一步定位；恢复
 手段为重启 Windows（重启后连接恢复）。
 
+**0.8.6.0 电池状态通知加固（2026-12-22 傍晚）**：0.8.5 及更早偶发启动后
+Windows 电源管理器未收到电池状态：`GetSystemPowerStatus` 返回 `AC=1
+Flag=128 LifePct=255`，任务栏电池图标消失、Settings 电源页显示 100% 假值，
+而 `Win32_Battery`/root\wmi `BatteryStatus` 正常（实际约 57% 充电中）。
+0.8.6.0（`oem6.inf`，sys 41,496 B `21e67c55…`，源 `f0d877eb…`，cat
+`cbc30bb8…`）在 `ClassInit` 后把通知窗口延长到 60 个 sweep（约 5 分钟），
+每 sweep 调用 `BatteryClassStatusNotify`、每 6 个 sweep 调用
+`BatteryClassUpdateData`（当前真实 AC 状态），并在 pulse 48/36/24/12
+重放伪拔线/恢复脉冲，以覆盖 Explorer/电源服务晚初始化窗口；诊断寄存器
+`BattInitSt/BattNotifySt/BattUpdateSt=0`、`BattNotifyCnt/BattUpdateCnt`
+增长。重启后实测 `GetSystemPowerStatus=AC=1 Flag=8 LifePct=57`，任务栏
+电池图标恢复。Wi‑Fi 妥协措施：PCIe ASPM 关闭（AC/DC=0）、无线适配器
+节能最高性能（AC/DC=0）、`MojitoWiFiWatch` 继续捕获下一次掉线；
+`qcom_wlan` 26.12.1.100 掉线根因仍待驱动/固件层定位。
+
 ## 2026-12-22（下午）：PD 快充遥测修复 + 用户充电阈值（`mojito_batt` 0.8.5.0）
 
 **目标**：修复 PD 快充下 `Charging=False/ChargeRate=0` 误判；实现用户可调的
@@ -701,7 +716,7 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 
 > **最新（2026-12-22 下午）**：官方 26300 ISO cleanroom 已安装 Windows 11
 > 专业版 26300 到 UFS 21 号分区并重装完整 WOA 驱动栈，所有目标 PnP 设备
-> OK；`mojito_batt` 0.8.5.0 修复 PD 快充遥测（`Charging=True`、32–37 W）并
+> OK；`mojito_batt` 0.8.6.0 修复 PD 快充遥测（`Charging=True`、32–37 W）并
 > 实现用户可调充电阈值/物理停充（80/75，完整停充/恢复周期与 UI 已验证）；
 > Wi‑Fi 联网与 PD 快充已在 cleanroom 实测；独立 `Mojito Refresh.exe`
 > 已恢复 26300 五档硬件刷新率切换（hookless `mojito_refresh`），
@@ -1050,7 +1065,7 @@ submit 轮询超时（`0xC00000B5`），并曾触发 `LiveKernelEvent 141` /
 | 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 相机预览/拍照可用；键盘/USB host/电源键待做；相机视频录制受 MF D3D 管线限制 |
 | Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；3840×2560，D3D11 硬件 FL 11_0；`mojito_refresh` hookless 版 + `Mojito Refresh.exe` 在 Windows 26200/26300 cleanroom 均实测 30/60/90/120/144 硬件切换，Windows 模式保持 144，26300 登录 DWM 栈溢出已修复；**Windows 原生设置切换仍黑屏回滚待完善**；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
-| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.8.5.0 SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置，`充电阈值` 桌面 UI），完整停充/恢复周期通过；未测长期拔线续航/图标视觉） |
+| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.8.6.0 SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置，`充电阈值` 桌面 UI），完整停充/恢复周期通过；0.8.6 加固启动期电源管理器通知，修复偶发任务栏电池图标消失/`GetSystemPowerStatus` 128/255；未测长期拔线续航） |
 | Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.7.2.0（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
 | Windows 音频（扬声器 + 麦克风） | ✅ 已通（2026-12-22：`mojito_batt` 0.7.2.0（0.7.1.0 AudioReach GPR 桥 + 0.7.2.0 开机重放修复）+ `mojito_audio` 1.1.0.6 纯 WDM PortCls WaveRT；扬声器经图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；WCD9390 SoundWire 采集经图 0x4009/0x4003 + SWR2/TX macro 输入 WASAPI，AAC 录音/并行播放实测；初始化偶发静音由重试规避；音量/静音由拓扑属性触发 16-bit PCM 软件缩放，440 Hz 回采验证 50% 与 mute 生效） |
 | Windows 相机（OV02B10） | ✅ 预览/拍照已通（2026-12-21：`mojito_cam` 1.0.0.3 AVStream，NV12 1600×1200，驱动内 180° 旋转；Windows Camera 应用预览与拍照正常，用户确认方向；视频录制仍失败，受 MF 视频编码/D3D 类型管线限制，非麦克风问题；无图像标定） |

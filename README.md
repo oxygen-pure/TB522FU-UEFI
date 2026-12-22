@@ -77,10 +77,10 @@ flowchart LR
 | 显示 | ✅ | ⚠️ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：3840×2560，`Mojito Refresh.exe` 可切 30/60/90/120/144 硬件时序（Windows 模式保持 144）；**原生设置切换待完善** |
 | GPU | ✅ | ✅ | Adreno 830；Windows `qcom_gpu` 26.12.4.137（144v14 补丁）、WDDM 3.1、D3D11 FL 11_0 |
 | 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 含触控笔（精度未标定）；Windows HID 触摸 1.2.0.0、音量键（电源键未上报） |
-| 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.5.0（音频桥不变；cleanroom 已加载端点，未复测出声） |
+| 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.6.0（音频桥不变；cleanroom 已加载端点，未复测出声） |
 | 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows `mojito_cam` 1.0.0.3 预览/拍照，视频录制受 MF 管线限制 |
 | Wi‑Fi / 蓝牙 | ✅ | ✅ | WCN7861；Windows 驱动/协议栈已装，cleanroom 可连接 Wi‑Fi（QCNCM865 多接口正常）；蓝牙 `nxbt` transport（`Baud=0`） |
-| 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.8.5.0，原生 UCSI/PD；PD 快充遥测修复，`充电阈值` 桌面 UI 可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证） |
+| 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.8.6.0，原生 UCSI/PD；PD 快充遥测修复，`充电阈值` 桌面 UI 可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证） |
 | USB | ✅ 设备模式 | ✅ 设备模式 | Linux NCM + SSH；Windows `MojitoLink`（`1209:8752`，SYSTEM shell/文件读写）；host/DP alt 未验证 |
 | 电源模式 | ✅ | ✅ | Linux tuned-ppd；Windows `mojito_pwr` SCMI 三档 CPU 频率 + 原生设置卡片 |
 

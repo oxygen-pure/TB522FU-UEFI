@@ -23,9 +23,9 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
   驱动安装/设备状态/显示 144Hz/DWM/电池/蓝牙状态、Wi‑Fi 联网、PD 快充与
   充电阈值；**音频出声、相机应用预览未在 cleanroom 重新实测**（以各
   README 为准，不重复宣称）。
-- **Windows 原生刷新率切换待完善**：独立 `Mojito Refresh.exe` 在 26300
-  已恢复（hookless `mojito_refresh`，不再自动打 qcom_gpu hook/skip 补丁，
-  30/60/90/120/144 硬件时序切换正常）；Windows 原生设置切换仍黑屏回滚。
+- **刷新率切换已修复**：`mojito_refresh` 最终版在 26300 通过 CommitVidPn
+  钩子提前返回绕过 legacy present 黑屏路径，独立 `Mojito Refresh.exe`
+  与 Windows 原生“设置 → 高级显示”均实测 30/60/90/120/144 正常。
 
 ## 目录
 

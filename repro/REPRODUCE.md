@@ -38,9 +38,9 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
 `mojito_cam` 1.0.0.3、`mojito_bl`、`mojito_pwr`）重装后所有目标 PnP 设备
 OK，显示 3840×2560@144、Wi‑Fi/PD 快充、电池充电与充电阈值（80/75 物理
 停充/恢复，`充电阈值` 桌面 UI）、蓝牙 transport、音频端点加载（cleanroom
-未复测出声）。`mojito_refresh` hookless 版已在 26300 恢复独立刷新率工具
-（30/60/90/120/144 硬件时序切换，Windows 模式保持 144）；**Windows 原生
-设置切换仍黑屏回滚，属待完善**。详见
+未复测出声）。`mojito_refresh` 最终版已在 26300 修复原生设置黑屏与登录
+DWM 崩溃（独立工具与 Windows 原生 30/60/90/120/144 切换均实测通过）。
+详见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)、
 [`../docs/status.md`](../docs/status.md) 与 [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
 2026-12-07 的 clean-room 进展：
@@ -658,9 +658,9 @@ EDID 取模式。
   EDL 刷写、驱动部署与验证；2026-12-22 完成，Windows 11 Pro 26300，
   OOBE/触控/MojitoLink 正常，所有目标 PnP 设备 OK）。
 - 当前状态与待完善项：[`../docs/status.md`](../docs/status.md)
-  （`mojito_refresh` hookless 版已在 26300 恢复独立五档刷新率切换；
-  **Windows 原生设置切换仍黑屏回滚，属待完善**；cleanroom 未复测音频
-  出声与 Camera 应用；Wi‑Fi 联网、PD 快充与充电阈值已在 cleanroom 实测）。
+  （`mojito_refresh` 最终版已修复 26300 原生设置刷新率切换与登录 DWM
+  稳定性，独立 UI 与原生设置均实测；cleanroom 未复测音频出声与 Camera
+  应用；Wi‑Fi 联网、PD 快充与充电阈值已在 cleanroom 实测）。
 - 完整调试时间线与各阶段根因/指纹：[`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
 - 固件快照与补丁：[`uefi/README.md`](uefi/README.md)（当前 acpi220：
   EbsMarkerDxe 同时支持旧 winload 26100.6584 与官方 26300 的

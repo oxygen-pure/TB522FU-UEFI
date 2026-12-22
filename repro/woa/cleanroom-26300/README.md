@@ -274,26 +274,27 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `-EnableRefresh` 可启用已修复的 `mojito_refresh` / `Mojito Refresh.exe`
   （见 6.3）。
 
-### 6.3 Windows 26300 刷新率工具：DWM 栈溢出已解决，原生设置仍待完善
+### 6.3 Windows 26300 刷新率切换：独立工具与原生设置均已修复
 
-2026-12-22 上午在 26300 cleanroom 上首次启用旧版 `mojito_refresh.sys`
-后，登录时 `dwm.exe` 以栈溢出 `0xc00000fd`（`ntdll.dll`）连续崩溃、桌面
-有背光黑屏；下午定位到自动安装的 `qcom_gpu` setter hook
-（`0x2a0d8`）与 legacy-surface skip 补丁（`0x2c34c`）触发该问题。
-新版驱动默认不再自动安装这些补丁（`EnsureAutoPatched()` 直接返回），
-`Mojito Refresh.exe` 改为完全通过 IOCTL 直接重写 MDSS DSI/INTF/PLL 时序：
+2026-12-22 上午旧版 `mojito_refresh.sys` 在 26300 登录时因自动安装
+qcom_gpu hook+skip 补丁触发 `dwm.exe` 栈溢出（`0xc00000fd`）。最终版
+驱动改为只在 `qcom_gpu` 的 `CommitVidPn` 内部 setter 调用点（`0x2a0d8`）
+挂钩：先调原 setter，再调用 `MjtRefreshHook(ctx, rate)` 重写 MDSS
+DSI/INTF/PLL 时序，随后置成功并跳到 `CommitVidPn` 清理路径 `0x2a114`
+提前返回，跳过 qcom_gpu 后续 legacy Blt Present/内部帧缓冲 scanout 切换
+（原生设置黑屏根因）；不再安装旧 `0x2c34c` skip 补丁。
 
-- 26300 cleanroom 重启登录后 `dwm` 稳定，无 `dwm.exe` 应用错误；
-- `Mojito Refresh.exe` 随用户启动目录运行，服务 `mojito_refresh`
-  Running/Automatic；
-- IOCTL 依次切换 30/60/90/120/144 Hz 并回到 144，寄存器/时序匹配，
-  DWM 无崩溃；
-- **Windows 原生“设置 → 显示 → 高级显示”的刷新率切换仍黑屏回滚**
-  （见 `repro/woa/refresh/README.md` §6），仍属待完善；请使用
-  `Mojito Refresh.exe`。
-
-旧版驱动的 hook/skip 代码保留在源码中供后续原生设置切换研究，但默认
-禁用；如需复现旧问题可在旧指纹版 driver（`c1353038…`）中观察。
+实机验证（官方 26300 cleanroom，2026-12-22）：
+- 重启登录 `dwm` 稳定、无 Application Error；`mojito_refresh`
+  Running/Automatic，`hookInstalled=1`、`hookMode=2`；
+- 独立 `Mojito Refresh.exe` 随启动目录运行，IOCTL 30/60/90/120/144
+  五档切换正常；
+- Windows 原生 `ChangeDisplaySettingsExW`（“设置 → 显示 → 高级显示”
+  同接口）完成 144→30/60/90/120→144 全部成功，切 120 保持 17 秒未回滚、
+  桌面可见，DWM 无异常；
+- 最终签名驱动：`mojito_refresh.sys` 18,456 B sha256 `b757e6b1…`，源
+  `2fd1ff47…`；细节与注意事项见
+  [`../refresh/README.md`](../refresh/README.md)。
 
 ## 7. 作者机 cleanroom 实测结果（2026-12-22）
 
@@ -346,8 +347,8 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 - 本次 cleanroom 未重测扬声器/麦克风出声、相机应用预览/拍照、蓝牙键鼠
   配对、Wi-Fi 上网、USB-C PD 插拔与刷新率切换工具；驱动/服务/设备状态
   已确认，出声与相机验证留待白天/后续按需进行。
-- `mojito_refresh` 在 Windows 26300 上的 DWM 栈溢出已由 hookless 版本
-  修复（见 6.3）；**Windows 原生刷新率设置仍黑屏回滚**，独立
-  `Mojito Refresh.exe` 五档硬件切换可用（Windows 模式固定 144）。
+- `mojito_refresh` 在 Windows 26300 上的 DWM 栈溢出与原生设置黑屏
+  均已修复（见 6.3）；独立 UI 与 Windows 原生“设置 → 高级显示”
+  30/60/90/120/144 切换均可用。
 - 仍不随仓库分发任何 Windows 镜像、厂商固件、Erhai 驱动二进制或测试签名
   私钥。

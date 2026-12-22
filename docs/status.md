@@ -86,7 +86,7 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 | 系统版本 | ✅ | Windows 11 专业版 `10.0.26300` ARM64，cleanroom 来源仅官方 ISO 26300.9457；账户 `mojito` |
 | 显示 / GPU | ✅（144Hz） | Adreno 830 `qcom_gpu` 26.12.4.137（144v14 补丁），3840×2560@144，WDDM 3.1，D3D11 硬件 FL 11_0；`dwm`/`explorer` 正常 |
 | 内存 / GPU 固定占用 | ✅ 已修复（重负载通过） | 2026-12-22：`a830_umd_arm64.dll` descriptor pool 8192→512 sets + slab 32→8 MiB（`patch_a830_umd_memory.py`）；空 D3D11 设备固定占用 216→~27 MiB，开机 Commit 8.27→5.18 GB（可用 9.2 GB），3840×2560@144、DWM/Explorer/Notepad 正常；WebGL 3200×1800「毒蘑菇」压力测试通过：GPU 3D 峰值 120–134%（82°C），CPU 2–13%，内存 7.0/14.7 GB（48%）稳定无泄漏，无 TDR/WHEA/DWM 重启；大型游戏/3DMark 未测，轻量 KMD 无 GPU 频率/功耗读数 |
-| 刷新率切换 | ✅ 独立工具 | 26300 cleanroom 登录时 DWM 栈溢出已通过 hookless `mojito_refresh` 修复（不再自动打 qcom_gpu hook/skip 补丁）；登录稳定，`Mojito Refresh.exe` 实测 30/60/90/120/144 硬件时序切换正常、Windows 模式保持 144；**Windows 原生设置切换仍黑屏回滚**（待完善） |
+| 刷新率切换 | ✅ | `mojito_refresh` 最终版（`b757e6b1…`）只在 qcom_gpu CommitVidPn setter 调用点挂钩并提前返回，跳过 legacy present 黑屏路径；26300 重启登录 DWM 稳定，独立 `Mojito Refresh.exe` 与 Windows 原生“设置 → 高级显示”均实测 30/60/90/120/144 切换正常（切 120 保持 17s 可见、无回滚） |
 | 背光 | ✅ | `mojito_bl` Running/System，KTZ8869A/B `PrimaryOk=1`/`SecondaryOk=1`；通过 Windows WMI 亮度接口调节 |
 | 触摸 / 按键 | ✅ | `mojito_touch` 1.2.0.0（GPIO162 IRQ，TB522FU 110 字节报告）；`mojito_keys` 音量键；电源键默认不上报（`PowerEnable=0`） |
 | USB 设备直连 | ✅ | `MojitoLink`（`1209:8752`）提供 SYSTEM shell 与分块文件读写 |
@@ -103,15 +103,13 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 
 ## 待完善 / 挂起
 
-- **Windows 原生刷新率切换**：独立 `Mojito Refresh.exe` 已可用（26300
-  DWM 崩溃已修复，见上表）；Windows 原生设置切换黑屏回滚的根因未修，
-  请使用独立工具。
+
 - **Windows 电源键/睡眠**：`PowerEnable=0`；休眠未做。
 - **Windows 蓝牙键鼠配对、`Baud=0x11` 高速**：未验证/失败。
 - **Windows 相机视频录制**：Media Foundation 视频编码/D3D 类型管线限制。
 - **清理/复测项**：cleanroom 26300 未复测音频出声、Camera 预览/拍照、
   USB-C PD 插拔（充电与 PD 快充已在电池阈值测试中验证）、Android/Fedora
-  启动；`mojito_refresh` hookless 版已在 26300 实测。
+  启动；`mojito_refresh` 最终版已在 26300 实测（独立 UI + 原生设置）。
 - **Linux/硬件**：suspend、NPU、USB host/DP alt、相机/传感器标定、
   RTC 持久化、磁吸键盘、microSD、HDR/游戏基准等见
   [硬件能力矩阵](硬件能力矩阵.md)。

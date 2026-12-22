@@ -9,7 +9,7 @@ UEFI，手上有一份可运行的 Fedora root 作为“构建宿主”。本流
 **Windows 11（WOA）线的安装、驱动与状态见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md) 与
 [`../docs/status.md`](../docs/status.md)（当前固件 acpi220，官方 26300 ISO
-cleanroom；屏幕刷新率切换待完善）。**_
+cleanroom；独立 `Mojito Refresh.exe` 可用，Windows 原生刷新率设置待完善）。**_
 
 细节原理见 `REPRODUCE.md`、`fedora/README.md`、`sensors/README.md`、
 `camera/README.md`。

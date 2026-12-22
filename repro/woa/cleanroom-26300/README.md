@@ -269,23 +269,30 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   C:\Windows\System32\drivers\mojito_pwr.sys`。
 - **触摸/UFS**：已由 helper 离线注入（`mojito_touch` 应为 1.2.0.0；
   `mojito_ufs` 为启动必需）。
-- 运行 `src/configure_cleanroom.ps1` 完成 nxbt/WLAN/定位配置；它默认禁用
-  `mojito_refresh`（见下）。
+- 运行 `src/configure_cleanroom.ps1` 完成 nxbt/WLAN/定位配置；加
+  `-EnableRefresh` 可启用已修复的 `mojito_refresh` / `Mojito Refresh.exe`
+  （见 6.3）。
 
-### 6.3 Windows 26300 已知问题：`mojito_refresh` 导致 DWM 崩溃
+### 6.3 Windows 26300 刷新率工具：DWM 栈溢出已解决，原生设置仍待完善
 
-在 Windows 11 **26300** cleanroom 上启用 `mojito_refresh.sys`（即使 QCOM
-hook 特征校验通过、服务 Running）后，登录时 `dwm.exe` 会以栈溢出
-`0xc00000fd`（`ntdll.dll`，DWM `10.0.26100.9278` / ntdll
-`10.0.26100.9457`）连续崩溃，表现为锁屏正常、登录后桌面有背光黑屏；
-`Dwminit` 记录显示设备 ID 为 Qualcomm Adreno 830。停止并禁用
-`mojito_refresh`（同时移除计划任务和启动项）后桌面恢复，GPU 仍固定
-`3840x2560@144`（UEFI acpi217+ 与 `qcom_gpu` 144v14 提供）。
+2026-12-22 上午在 26300 cleanroom 上首次启用旧版 `mojito_refresh.sys`
+后，登录时 `dwm.exe` 以栈溢出 `0xc00000fd`（`ntdll.dll`）连续崩溃、桌面
+有背光黑屏；下午定位到自动安装的 `qcom_gpu` setter hook
+（`0x2a0d8`）与 legacy-surface skip 补丁（`0x2c34c`）触发该问题。
+新版驱动默认不再自动安装这些补丁（`EnsureAutoPatched()` 直接返回），
+`Mojito Refresh.exe` 改为完全通过 IOCTL 直接重写 MDSS DSI/INTF/PLL 时序：
 
-因此在 26300 cleanroom 中**不要启用** `mojito_refresh` /
-`Mojito Refresh.exe`（脚本默认跳过）；Windows 26200 上该工具原已验证，
-26300 上的修复留待后续（优先排查 `QCOM_SKIP_RVA 0x2c34c` legacy surface
-stub 与 `QCOM_SETTER_CALL_RVA 0x2a0d8` hook 哪一个触发 DWM 栈溢出）。
+- 26300 cleanroom 重启登录后 `dwm` 稳定，无 `dwm.exe` 应用错误；
+- `Mojito Refresh.exe` 随用户启动目录运行，服务 `mojito_refresh`
+  Running/Automatic；
+- IOCTL 依次切换 30/60/90/120/144 Hz 并回到 144，寄存器/时序匹配，
+  DWM 无崩溃；
+- **Windows 原生“设置 → 显示 → 高级显示”的刷新率切换仍黑屏回滚**
+  （见 `repro/woa/refresh/README.md` §6），仍属待完善；请使用
+  `Mojito Refresh.exe`。
+
+旧版驱动的 hook/skip 代码保留在源码中供后续原生设置切换研究，但默认
+禁用；如需复现旧问题可在旧指纹版 driver（`c1353038…`）中观察。
 
 ## 7. 作者机 cleanroom 实测结果（2026-12-22）
 
@@ -297,8 +304,8 @@ stub 与 `QCOM_SETTER_CALL_RVA 0x2a0d8` hook 哪一个触发 DWM 栈溢出）。
   `ROOT\MEDIA\0000`（音频）全部 `OK / CM_PROB_NONE`，无异常设备。
 - 服务：`qcom_smmu` Boot、`qcom_wlan`/`qcom_gpu`/`mojito_touch`/
   `mojito_batt`/`mojito_ucsi`/`mojito_audio`/`mojito_cam`/`nxbt`/
-  `mojito_keys` Running；`mojito_bl` Running/System、`mojito_pwr`
-  Running/Automatic；`mojito_refresh` Stopped/Manual（见 6.3）。
+  `mojito_keys`、`mojito_refresh` Running；`mojito_bl` Running/System、
+  `mojito_pwr` Running/Automatic（`mojito_refresh` 为 hookless 版，见 6.3）。
 - 显示/GPU：`Win32_VideoController` = Qualcomm Adreno 830，
   `3840 x 2560`，`144`；`dwm` 与 `explorer` 正常运行。
 - 背光：`mojito_bl\Status` `Stage=259`、`PrimaryOk=1`、`SecondaryOk=1`、
@@ -338,9 +345,8 @@ stub 与 `QCOM_SETTER_CALL_RVA 0x2a0d8` hook 哪一个触发 DWM 栈溢出）。
 - 本次 cleanroom 未重测扬声器/麦克风出声、相机应用预览/拍照、蓝牙键鼠
   配对、Wi-Fi 上网、USB-C PD 插拔与刷新率切换工具；驱动/服务/设备状态
   已确认，出声与相机验证留待白天/后续按需进行。
-- `mojito_refresh` 在 Windows 26300 上的 DWM 栈溢出未修复（见 6.3）。
-- **屏幕刷新率待完善**：基于当前 cleanroom 26300 情况，Windows 原生刷新率
-  设置仍黑屏回滚，独立 `mojito_refresh`/`Mojito Refresh` 因上述 DWM 崩溃
-  被禁用；目前仅固定 3840×2560@144 Hz。
+- `mojito_refresh` 在 Windows 26300 上的 DWM 栈溢出已由 hookless 版本
+  修复（见 6.3）；**Windows 原生刷新率设置仍黑屏回滚**，独立
+  `Mojito Refresh.exe` 五档硬件切换可用（Windows 模式固定 144）。
 - 仍不随仓库分发任何 Windows 镜像、厂商固件、Erhai 驱动二进制或测试签名
   私钥。

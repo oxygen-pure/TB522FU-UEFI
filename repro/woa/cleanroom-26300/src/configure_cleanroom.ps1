@@ -28,8 +28,9 @@ New-Item -Path $lfs -Force | Out-Null
 Set-ItemProperty -Path $lfs -Name Status -Value 1 -Type DWord
 try { Start-Service lfsvc -ErrorAction SilentlyContinue } catch {}
 
-# Refresh-rate tool: disabled by default on Windows 11 26300 (see README:
-# mojito_refresh causes dwm.exe stack overflow on this build).
+# Refresh-rate tool: optional; with the hookless mojito_refresh build the
+# standalone UI works on Windows 11 26300 (native Settings switching is still
+# broken). Pass -EnableRefresh to install the UI/task and enable the service.
 if ($EnableRefresh) {
   $ui = 'C:\Windows\Temp\deploy\services\mojito_rate_ui.exe'
   $desk = 'C:\Users\mojito\Desktop'

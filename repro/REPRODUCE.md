@@ -38,9 +38,9 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
 `mojito_cam` 1.0.0.3、`mojito_bl`、`mojito_pwr`）重装后所有目标 PnP 设备
 OK，显示 3840×2560@144、Wi‑Fi/PD 快充、电池充电与充电阈值（80/75 物理
 停充/恢复，`充电阈值` 桌面 UI）、蓝牙 transport、音频端点加载（cleanroom
-未复测出声）。**屏幕刷新率切换视为待完善**：`mojito_refresh` 在 Windows
-26300 上导致登录时 `dwm.exe` 栈溢出（`0xc00000fd`），cleanroom 默认禁用；
-Windows 原生设置切换仍黑屏回滚；当前固定 144Hz。详见
+未复测出声）。`mojito_refresh` hookless 版已在 26300 恢复独立刷新率工具
+（30/60/90/120/144 硬件时序切换，Windows 模式保持 144）；**Windows 原生
+设置切换仍黑屏回滚，属待完善**。详见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)、
 [`../docs/status.md`](../docs/status.md) 与 [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
 2026-12-07 的 clean-room 进展：
@@ -658,8 +658,8 @@ EDID 取模式。
   EDL 刷写、驱动部署与验证；2026-12-22 完成，Windows 11 Pro 26300，
   OOBE/触控/MojitoLink 正常，所有目标 PnP 设备 OK）。
 - 当前状态与待完善项：[`../docs/status.md`](../docs/status.md)
-  （**屏幕刷新率切换待完善**：`mojito_refresh` 在 26300 触发 DWM 栈溢出，
-  已禁用；原生设置切换仍黑屏回滚；当前固定 144Hz；cleanroom 未复测音频
+  （`mojito_refresh` hookless 版已在 26300 恢复独立五档刷新率切换；
+  **Windows 原生设置切换仍黑屏回滚，属待完善**；cleanroom 未复测音频
   出声与 Camera 应用；Wi‑Fi 联网、PD 快充与充电阈值已在 cleanroom 实测）。
 - 完整调试时间线与各阶段根因/指纹：[`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
 - 固件快照与补丁：[`uefi/README.md`](uefi/README.md)（当前 acpi220：

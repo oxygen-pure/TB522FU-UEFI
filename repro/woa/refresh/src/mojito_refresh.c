@@ -494,6 +494,10 @@ static UINT32 PatchSkipLegacySurfaceUpdate(VOID) {
 }
 
 static VOID EnsureAutoPatched(VOID) {
+  /* Disabled: installing the qcom_gpu setter hook / legacy-surface skip on
+     Windows 11 26300 triggers a dwm.exe stack overflow (0xc00000fd) at login.
+     Direct MDSS timing switching through CMD_APPLY works without the patches. */
+  return;
   UINT64 base;
   if (g_hook_installed && g_skip_patched) return;
   base = FindQcomBase(NULL);

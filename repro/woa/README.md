@@ -12,14 +12,15 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 
 - 当前固件 **acpi220**（EbdMarkerDxe 双 winload 布局）；cleanroom 26300
   已部署 `qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
-  `mojito_batt` 0.7.2.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
+  `mojito_batt` 0.8.5.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
   `mojito_cam` 1.0.0.3、`mojito_bl`、`mojito_pwr`、`mojito_refresh`
-  （禁用）并验证设备/服务状态。
+  （禁用）并验证设备/服务状态；Wi‑Fi 连接、PD 快充遥测与 `mojito_batt`
+  充电阈值（80/75）在 cleanroom 实测通过，桌面 `充电阈值` UI 已安装。
 - 2026-12-21 前各驱动 README 中的“Windows 11 Pro 26200”实机验证记录仍是
-  其功能和哈希的原始验证环境；2026-12-22 cleanroom 26300 只重新验证了
-  驱动安装/设备状态/显示 144Hz/DWM/电池/蓝牙等状态项，**音频出声、相机
-  应用预览、Wi‑Fi 联网、PD 插拔等未在 cleanroom 重新实测**（以各 README
-  为准，不重复宣称）。
+  其功能和哈希的原始验证环境；2026-12-22 cleanroom 26300 重新验证了
+  驱动安装/设备状态/显示 144Hz/DWM/电池/蓝牙状态、Wi‑Fi 联网、PD 快充与
+  充电阈值；**音频出声、相机应用预览未在 cleanroom 重新实测**（以各
+  README 为准，不重复宣称）。
 - **屏幕刷新率切换待完善**：`mojito_refresh` 在 Windows 26300 上导致
   登录时 `dwm.exe` 栈溢出（`0xc00000fd`），cleanroom 已禁用它；原生
   Windows 设置切换仍黑屏回滚；当前固定 3840×2560@144Hz。
@@ -38,7 +39,7 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 | [gpu/](gpu/README.md) | `qcom_gpu` 26.12.4.137、144v8/144v14 补丁脚本与 D3D 验证 |
 | [backlight/](backlight/README.md) | KTZ8869A/B 背光驱动 `mojito_bl` |
 | [refresh/](refresh/README.md) | 刷新率工具 `mojito_refresh` + `Mojito Refresh.exe` 与 26300 已知问题 |
-| [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt`（UCSI bridge + AudioReach GPR 桥） |
+| [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.8.5.0（UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充）与 `charge-limit/` 桌面 UI |
 | [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（UcmUcsiCx） |
 | [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |
 | [audio/](audio/README.md) | `mojito_audio` 扬声器 + WCD9390 麦克风（WaveRT）与 ACF/拓扑生成 |

@@ -11,6 +11,37 @@
 > 当前固件为 **acpi221**（2026-12-22 夜间），Windows 为官方 26300 ISO cleanroom
 > （Windows Update 已升到 26100.10248 / UBR 10251）。
 
+## 2026-12-23（下午）：Windows 更新 10253 布局未变、`mojito_batt` 0.8.7.0 修复启动电池 Abandoned、Wi‑Fi Bad L3 断线链定位
+
+- **Windows 更新**：cleanroom 26300 从 UBR 10251 升到 **10253**；`winload.efi`
+  `697baba4…`（10.0.26100.9949）、`ntoskrnl.exe` `c1ef6094…`（10248）与
+  `bootmgfw.efi` `ba41dcd7…` 的哈希均未变化，**acpi221 直接正常过徽标**，
+  不需要新增 `EbsMarkerDxe` 布局。更新前已通过 EDL 读回备份 `boot_a`
+  （acpi221 target1 `1c3441f6…`，与本地镜像一致）。
+- **电池启动竞态修复 `mojito_batt` 0.8.7.0（oem59.inf）**：多次启动后
+  `GetSystemPowerStatus` 返回 `AC=1 Flag=128 Pct=255`，任务栏电池图标/百分比
+  消失，但 `Win32_Battery`/`mojito_batt` 正常；`Kernel-Power` 事件 521 显示
+  正常启动为 `ValidBatteryCount=1/AbandonedBatteryCount=0`，故障启动为
+  `0/1`。根因是 0.8.6 及更早在 ADSP worker 就绪后才调用
+  `BatteryClassInitializeDevice`，电源管理器在启动早期先枚举并把电池标为
+  Abandoned，之后 60 次 status notify 无法恢复。0.8.7 改为在
+  `IRP_MN_START_DEVICE` 成功后立即以有效占位数据注册电池类（50.00%、
+  12.7 Ah、Tag=1/Valid=1），再启动 worker，ADSP 真数据由 `Publish()` 刷新。
+  实机重启验证：`ValidBatteryCount=1/AbandonedBatteryCount=0`、
+  `GetSystemPowerStatus=AC=1 Flag=8 Pct=52`、`Win32_Battery=53%`、
+  `ACPI\MJTB0001\0` OK、`BattInitSt/BattNotifySt/BattUpdateSt=0`；驱动
+  版本 0.8.7.0，sys sha256 `a1c77c08…`，cat `e3c67d94…`。
+- **Wi‑Fi 掉线分析**：WLAN trace（`C:\Windows\System32\LogFiles\WMI\Wifi.etl`）
+  与 WLAN AutoConfig 日志显示掉线前出现 `Bad L3 connectivity reported`，
+  随后恢复状态机请求 `Roam`/`Reset`/`DisconnectAndBlock`，最终
+  `Upcall_Disconnect` 使主接口断开；之后 `qcom_wlan` 重连出现
+  `WLAN_REASON_CODE_ASSOCIATION_FAILURE` / `NO_VISIBLE_AP`（RSSI 255）。
+  注册表 `HKLM\SOFTWARE\Microsoft\Wlansvc` 已有
+  `NoDisconnectForLimitDetection=1`、`NoDisableEnableForLimitDetection=1`，
+  本次新增 `NoWdiRoamForLimitDetection=1`、`NoWdiRoamForGatewayUnreachable=1`
+  以阻止 WDI Roam 路径；重启后 WLAN 当前连接稳定，长期效果仍待观察。
+  `MojitoWiFiWatch` 计划任务持续每 5 s 记录并抓取掉线现场。
+
 ## 2026-12-23：前摄 SC820ACS 驱动（`mojito_cam_front` 1.0.6.0）
 
 - **目标**：补齐 Windows 线最后缺失的前摄（SmartSens SC820ACS，I2C 0x36，
@@ -1224,7 +1255,7 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
 | 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 相机预览/拍照可用；键盘/USB host/电源键待做；相机视频录制受 MF D3D 管线限制 |
 | Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；3840×2560，D3D11 硬件 FL 11_0；`mojito_refresh` hookless + 独立 `Mojito Refresh.exe` 在 26200/26300 实测 30/60/90/120/144 硬件时序切换、登录 DWM 稳定；Windows 原生“设置 → 高级显示”切换仍黑屏回滚（无钩子对照确认原厂 `qcom_gpu` 自身也会失败，待完善）；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
-| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.8.6.0 SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置，`充电阈值` 桌面 UI），完整停充/恢复周期通过；0.8.6 加固启动期电源管理器通知，修复偶发任务栏电池图标消失/`GetSystemPowerStatus` 128/255；未测长期拔线续航） |
+| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.8.7.0 SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置，`充电阈值` 桌面 UI），完整停充/恢复周期通过；0.8.6 加固启动期电源管理器通知，修复偶发任务栏电池图标消失/`GetSystemPowerStatus` 128/255；未测长期拔线续航） |
 | Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.7.2.0（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
 | Windows 音频（扬声器 + 麦克风） | ✅ 已通（2026-12-22：`mojito_batt` 0.7.2.0（0.7.1.0 AudioReach GPR 桥 + 0.7.2.0 开机重放修复）+ `mojito_audio` 1.1.0.6 纯 WDM PortCls WaveRT；扬声器经图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；WCD9390 SoundWire 采集经图 0x4009/0x4003 + SWR2/TX macro 输入 WASAPI，AAC 录音/并行播放实测；初始化偶发静音由重试规避；音量/静音由拓扑属性触发 16-bit PCM 软件缩放，440 Hz 回采验证 50% 与 mute 生效） |
 | Windows 相机（OV02B10） | ✅ 预览/拍照已通（2026-12-21：`mojito_cam` 1.0.0.3 AVStream，NV12 1600×1200，驱动内 180° 旋转；Windows Camera 应用预览与拍照正常，用户确认方向；视频录制仍失败，受 MF 视频编码/D3D 类型管线限制，非麦克风问题；无图像标定） |

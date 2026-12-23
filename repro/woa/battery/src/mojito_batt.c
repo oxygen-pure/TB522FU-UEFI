@@ -1511,6 +1511,7 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
     case IRP_MN_START_DEVICE: {
         KEVENT e;
         HANDLE h;
+        KIRQL q;
         KeInitializeEvent(&e, NotificationEvent, FALSE);
         IoCopyCurrentIrpStackLocationToNext(I);
         IoSetCompletionRoutine(I, OnDone, &e, TRUE, TRUE, TRUE);
@@ -1518,6 +1519,38 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
         if (st == STATUS_PENDING) KeWaitForSingleObject(&e, Executive, KernelMode, FALSE, NULL);
         st = I->IoStatus.Status;
         if (NT_SUCCESS(st) && x->Thread == NULL) {
+            /* Register a valid battery before the ADSP worker blocks on GLINK.
+               Power Manager enumerates early at boot and marks a battery that
+               is absent/unknown at that point as Abandoned (Kernel-Power 521:
+               ValidBatteryCount=0/AbandonedBatteryCount=1), which later status
+               notifications cannot undo.  Real ADSP data replaces these
+               placeholders in Publish(). */
+            if (!x->Class) {
+                RtlZeroMemory(x->Prop, sizeof(x->Prop));
+                x->Prop[0] = 2;              /* discharging placeholder */
+                x->Prop[2] = DEFAULT_UAH;    /* design capacity */
+                x->Prop[4] = 5000;           /* 50.00% placeholder */
+                x->Prop[7] = 3900000;        /* voltage, uV (3900 mV) */
+                x->Prop[9] = 0;              /* current */
+                x->Prop[12] = 2500;          /* temperature */
+                x->Prop[15] = 0;             /* cycle count */
+                x->Prop[16] = DEFAULT_UAH;   /* full charge */
+                x->Prop[17] = DEFAULT_UAH;   /* design charge */
+                x->Usb[0] = 0;
+                x->Usb[1] = 0;
+                KeAcquireSpinLock(&x->Lock, &q);
+                RtlCopyMemory(x->SProp, x->Prop, sizeof(x->SProp));
+                RtlCopyMemory(x->SUsb, x->Usb, sizeof(x->SUsb));
+                x->Valid = 1;
+                x->Tag = 1;
+                x->LastPowerState = 0;
+                x->LastPercent = 0xFFFFFFFFU;
+                x->LastUsbOnline = 0;
+                KeReleaseSpinLock(&x->Lock, q);
+                x->BattInitSt = (ULONG)ClassInit(x);
+                RegDword(L"BattInitSt", x->BattInitSt);
+                if (x->Class) x->NotifyPulse = 60;
+            }
             KeClearEvent(&x->Stop);
             if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Worker, x))) {
                 ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, (PVOID *)&x->Thread, NULL);

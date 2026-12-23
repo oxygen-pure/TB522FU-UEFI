@@ -14,7 +14,7 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
   更新 26100.10248/10251）；cleanroom 26300
   已部署 `qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
   `mojito_batt` 0.8.6.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
-  `mojito_cam` 1.0.0.3、`mojito_bl`、`mojito_pwr`、`mojito_refresh`
+  `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_bl`、`mojito_pwr`、`mojito_refresh`
   （hookless 修复版）并验证设备/服务状态；Wi‑Fi 连接、PD 快充遥测与
   `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过，桌面 `充电阈值`
   UI 已安装；`Mojito Refresh.exe` 五档硬件刷新率切换与 26300 登录稳定性
@@ -22,8 +22,9 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 - 2026-12-21 前各驱动 README 中的“Windows 11 Pro 26200”实机验证记录仍是
   其功能和哈希的原始验证环境；2026-12-22 cleanroom 26300 重新验证了
   驱动安装/设备状态/显示 144Hz/DWM/电池/蓝牙状态、Wi‑Fi 联网、PD 快充与
-  充电阈值；**音频出声、相机应用预览未在 cleanroom 重新实测**（以各
-  README 为准，不重复宣称）。
+  充电阈值；2026-12-23 在 cleanroom 26300 复测了前后摄 Camera 应用
+  预览/拍照/切换（后摄 1.0.0.3、前摄 1.0.6.0）；**音频出声未在 cleanroom
+  重新实测**（以各 README 为准，不重复宣称）。
 - **刷新率切换（原生设置待完善）**：`mojito_refresh`（hookless）+
   `Mojito Refresh.exe` 支持 30/60/90/120/144 Hz 硬件时序切换并通过
   26300 登录稳定性验证；Windows 原生“设置 → 高级显示”切换仍会黑屏约
@@ -48,4 +49,4 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 | [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（UcmUcsiCx） |
 | [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |
 | [audio/](audio/README.md) | `mojito_audio` 扬声器 + WCD9390 麦克风（WaveRT）与 ACF/拓扑生成 |
-| [camera-win/](camera-win/README.md) | OV02B10 AVStream 相机驱动 `mojito_cam` |
+| [camera-win/](camera-win/README.md) | 后摄 OV02B10 `mojito_cam` + 前摄 SC820ACS `mojito_cam_front` AVStream 相机驱动 |

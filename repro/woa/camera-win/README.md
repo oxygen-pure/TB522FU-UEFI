@@ -1,8 +1,10 @@
-# Windows 相机（`mojito_cam.sys`，OV02B10 → NV12 AVStream）
+# Windows 相机（`mojito_cam.sys` 后摄 OV02B10 + `mojito_cam_front.sys` 前摄 SC820ACS → NV12 AVStream）
 
-**状态：2026-12-21 实机验证（Windows 11 ARM64；`ROOT\CAMERA\0000`）。
-2026-12-22 官方 26300 cleanroom 已安装 1.0.0.3：`ROOT\CAMERA\0000` OK、
-`mojito_cam` Running；cleanroom 当次未打开 Camera 应用复测预览/拍照。**
+**状态：2026-12-21 后摄实机验证（Windows 11 ARM64；`ROOT\CAMERA\0000`）；
+2026-12-23 前摄 `mojito_cam_front` 1.0.6.0 实机验证（`Root\MojitoCamFront`）。
+2026-12-22 官方 26300 cleanroom 已安装后摄 1.0.0.3：`ROOT\CAMERA\0000` OK、
+`mojito_cam` Running；2026-12-23 在 cleanroom 26300 上验证前后摄 Camera
+应用预览/拍照/切换正常（前摄细节见第 9 节）。**
 Windows Camera 应用可以实时预览 OV02B10（1600×1200）并拍照（保存到
 `C:\Users\<user>\Pictures\Camera Roll\WIN_*.jpg`）。预览方向已修正，用户
 确认方向正确。麦克风（WCD9390）已由 `mojito_audio` 1.1.0.6 打通（WASAPI /
@@ -16,11 +18,17 @@ WinRT AAC 录音与扬声器同时采集实测正常）；Camera 应用视频录
 
 | 路径 | 说明 |
 |---|---|
-| `src/mojito_cam.c` | 驱动源码（AVStream 相机驱动，含 OV02B10/CSIPHY5/CSID0/VFE0 初始化、NV12 转换、AE、180° 旋转） |
-| `src/cam2_tables.h` | DPHY5 103 项与 OV02B10 102 项寄存器初始化表（由 Linux 驱动表生成，见第 8 节） |
-| `src/mojito_cam.inf` | 设备 INF（Class Camera，`Root\MojitoCam`，DriverVer 1.0.0.3） |
-| `src/build.sh` | 主机构建脚本（clang-19 + lld-link + WDK 10.0.26100.0 ARM64 库） |
-| `tools/mftest.cpp` | Media Foundation `IMFSourceReader` 取帧测试（请求 NV12，保存 frame 和 frame30） |
+| `src/mojito_cam.c` | 后摄驱动源码（AVStream 相机驱动，OV02B10/CSIPHY5/CSID0/VFE0、NV12 转换、AE、180° 旋转） |
+| `src/cam2_tables.h` | 后摄 DPHY5 与 OV02B10 寄存器初始化表（见第 8 节） |
+| `src/mojito_cam.inf` | 后摄 INF（Class Camera，`Root\MojitoCam`，DriverVer 1.0.0.3） |
+| `src/build.sh` | 后摄主机构建脚本（clang-19 + lld-link + WDK 10.0.26100.0 ARM64 库） |
+| `src/mojito_cam_front.c` | 前摄驱动源码（SC820ACS/CSIPHY3/CSID0/VFE0、RGGB demosaic、AE/白平衡/LUT） |
+| `src/cam_front_tables.h` | 前摄 DPHY3 与 SC820ACS mode2 寄存器表 |
+| `src/cam_front_gamma.h` | 前摄显示 gamma 查找表 |
+| `src/mojito_cam_front.inf` | 前摄 INF（Class Camera，`Root\MojitoCamFront`，DriverVer 1.0.6.0） |
+| `src/build_front.sh` | 前摄主机构建脚本 |
+| `tools/mftest.cpp` | 后摄 Media Foundation `IMFSourceReader` 取帧测试 |
+| `tools/mftest_front.cpp` | 前摄取帧测试（NV12 1600×1200，保存第 1/8/20 帧） |
 
 ## 2. 硬件链路（SM8750P / mojito）
 
@@ -215,7 +223,79 @@ $LD /subsystem:console /machine:arm64 /entry:mainCRTStartup /nodefaultlib \
   `drivers/media/i2c/ov02b10.c` 的寄存器表整理生成（**GPL-2.0**），保留
   文件头注释。驱动中的 CSIPHY/CSID/VFE/CAMCC 序列同样参考了上述 Linux
   驱动与 `camcc-sun` 的寄存器操作顺序。
+- `src/cam_front_tables.h`：前摄 DPHY3 表参考 Linux
+  `phy-qcom-mipi-csi2-sm8750.c`（**GPL-2.0**）；SC820ACS mode2 表来自
+  vendor 驱动源码（**GPL-2.0**）。`src/cam_front_gamma.h` 为本地生成的
+  1024 项显示 gamma 表。
 - AVStream 框架结构参考 Microsoft Windows-driver-samples 的 `avshws` /
   `avscamera` 样例（MIT），仅作为 API/描述符写法参考；驱动实现为本地编写。
 - 本目录随 TB522FU UEFI/WOA 复现包提供；若对外分发请遵守上述许可并保留
   本说明。
+
+
+## 9. 前摄（SC820ACS，`mojito_cam_front.sys` 1.0.6.0）
+
+**状态：2026-12-23 实机验证（Windows 11 ARM64 cleanroom 26300，设备
+`Root\MojitoCamFront`）。** Windows Camera 应用可预览/拍照前摄（NV12
+1600×1200，保存为 `WIN_*.jpg`），前后摄切换正常；色彩已从不可辨识的
+错乱画面修到可正常辨认（肤色/衣物/白墙自然）。固定白平衡 + 简单 gamma，
+颜色与手机相机相比仍有硬件/调校差距，未做完整 CCM/AWB/降噪标定。
+
+### 9.1 硬件链路
+
+- **传感器**：SmartSens SC820ACS，CCI0 i2c0 地址 `0x36`（7-bit），
+  chip ID `0x3107 = 0xD154`；复位 GPIO15，MCLK1 GPIO90，
+  CCI0 SDA/SCL = GPIO115/116；电源 rails `ldo3` 1.84 V、`ldo1` 1.2 V、
+  `ldo5` 2.8 V。
+- **CSI/VFE**：4-lane D-PHY 340 MHz，CSIPHY3 → CSID0 → VFE0；RGB10
+  mode2 输出 1632×1224，VFE 行 stride **2048 B**（2040 packed + 8 pad），
+  裁切 X=16/Y=12 得 1600×1200；3 个低 4 GB 缓冲槽 stride `0x280000`，
+  FRAME_INCR 9792。
+- **RAW10 解包**：标准 MIPI 5 B/4 px。曾验证其他 bit 排列均产生更高
+  roughness，确认标准排列正确。
+
+### 9.2 驱动实现与修复记录
+
+1. **Bayer/通道顺序**：mode2 为 **RGGB**（偶行 R/G、奇行 G/B），
+   双线性 demosaic 后得到 R/G/B。
+2. **粗增益寄存器**：`0x3E08` 必须用标准档 `0x08`（来自 vendor 增益表）；
+   早期硬编码 `0x23` 会把 R/G/B 通道响应比例严重扭曲（实测 R/G≈1.29、
+   B/G≈1.03 且亮度反常），是画面绿发/红脸、无法靠白平衡修正的根因。
+   精细增益用 `0x3E07`；曝光 lines 写 `0x3E20/0x3E00/0x3E01/0x3E02`，
+   VTS 写 `0x320E/0x320F`。
+3. **白平衡**：线性域先乘 `WbR/WbB` 再查 gamma LUT（不要把白平衡乘在
+   gamma 之后）；默认 `WbR=132`、`WbB=150`、`Sat=150`、`ToneWhite=550`、
+   `ToneBlack=0`（均可在服务注册表覆盖后重启流试验）。
+4. **自动曝光**：早期按全画面平均导致暗背景把增益推到 0xFF 并过曝；
+   现在只统计中央 400..1200×300..900 且 raw pair>320 的亮区，
+   `AeTargetB=360`，优先加积分时间/VTS（上限 `AeVtsMax=5000`），
+   再加 fine gain；每 3 个转换帧更新一次。
+5. **CSID 中断与采集**：BUF_DONE 时清 core `0xA4/0xAC`、top
+   `0x84/0x8C`、wrapper `0x114/0x11C` 并写 `0x14=1`，避免中断残留
+   导致自由跑/旧帧撕裂；同时确认帧时间随 VTS 变化。
+6. **停止/重开流**：`CamSignalStop` + 有界 `CamReapThread`（pin STOP
+   只等 50 ms，下一次 ACQUIRE 回收最多 1000 ms，DeviceStop 等 2000 ms），
+   避免 `KsPinAttemptProcessing` 锁死；Camera 应用切换/重开流正常。
+7. **权限**：WindowsCamera 的 webcam 与 microphone 每应用授权需在
+   “设置 → 隐私和安全性”里打开（直接写 ConsentStore 无效）；两项打开后
+   Camera 应用预览/拍照才可用。
+
+### 9.3 构建与安装
+
+```bash
+bash repro/woa/camera-win/src/build_front.sh "$PWD" /tmp/mojito_cam_front_out
+# 产物: mojito_cam_front_unsigned.sys + mojito_cam_front.inf
+```
+
+签名/新签 catalog 流程同后摄（第 5 节），INF 设备节点为
+`Root\MojitoCamFront`，服务名 `mojito_cam_front`。安装/更新后可用
+`devcon.exe update ...\mojito_cam_front.inf Root\MojitoCamFront` 或
+`pnputil /add-driver ... /install`；旧流缓存需关闭 WindowsCamera 后重开。
+
+### 9.4 已知限制
+
+- 固定白平衡 + gamma，未做完整 AWB/CCM/降噪；室内混合光源下与手机
+  相机仍有差距，弱光噪声明显，高光可能偏软。
+- 与后摄相同的 Media Foundation 视频录制限制仍存在（见第 7 节）。
+- 驱动仍会写 `Cam*` 诊断注册表值；`Cam*` 键仅用于调试，不属于稳定接口。
+- 仅适用于 SM8750P/mojito 前摄链路（SC820ACS + 本机 CCI/GPIO/PHY）。

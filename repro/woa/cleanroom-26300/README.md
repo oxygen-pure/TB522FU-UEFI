@@ -14,8 +14,9 @@
 - OOBE 完成、进入桌面、触屏正常、MojitoLink (`1209:8752`) 正常；
 - 重装 WOA 驱动栈后所有目标设备 OK（详见“驱动栈部署”与“实测结果”）。
 
-> **关键前提：UEFI 固件必须为 acpi221 或更高（Windows 更新 26100.10248/10251 需要第三套
-> winload/ntoskrnl 布局；acpi220 仅支持 6584/9444）。** 官方 26300 的
+> **关键前提：UEFI 固件必须为 acpi221 或更高（Windows 更新 26100.10248/10251，
+> 以及现网 26100.10253，需要第三套 winload/ntoskrnl 布局；acpi220 仅支持
+> 6584/9444）。** 官方 26300 的
 > `winload.efi`（10.0.26100.9444）布局与旧 WinPE（26100.6584）不同；
 > acpi219 的 `EbsMarkerDxe` 只硬编码旧布局，导致官方 WinPE 卡在静态徽标。
 > acpi221 同时支持三套 winload/ntoskrnl 布局，详见
@@ -53,8 +54,9 @@
 - Erhai 参考驱动包中的 `qcom_gpu` / `qcom_wlan` / `qcom_smmu` 及其证书、
   `qcom-gpu` GPU 固件；
 - 从本机 stock 固件提取的 WCN7861 Wi-Fi 七件套与 WCN7861 蓝牙固件；
-- 自写驱动 `mojito_keys` / `mojito_batt` 0.8.6.0 / `mojito_ucsi` 0.1.3.0 /
-  `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_bl` /
+- 自写驱动 `mojito_keys` / `mojito_batt` 0.9.0.8 / `mojito_ucsi` 0.1.3.0 /
+  `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
+  `mojito_sensors` 1.0.0.6 + `mojito_sensors_live.exe` / `mojito_bl` /
   `mojito_pwr` / `mojito_refresh` 的构建产物；
 - 充电阈值 UI（可选）：`repro/woa/battery/charge-limit/` 的
   `install.ps1` / `MojitoChargeLimit.ps1` / `.vbs`。
@@ -248,21 +250,29 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `Mode=3`、`FwDir=\??\C:\Windows\System32\drivers\wcn7861-bt\`、
   `BtEnCycle=1`、`StartDelayMs=3000`、`Baud=0`。
 - **按键**：`mojito_keys`（`ACPI\MJT4B59`）。
-- **电池/充电**：`mojito_batt` 0.8.6.0（`ACPI\MJTB0001`，当前 `oem6.inf`）；
-  安装后需重启让 ADSP GLINK 重新握手。0.8.6 含 PD 快充遥测修复、充电阈值/
-  物理停充与电源管理器通知加固（修复启动后偶发任务栏电池图标消失/
-  `GetSystemPowerStatus` 128/255）；删除旧 `mojito_batt` oem 包防止回退，详见
-  [`../battery/README.md`](../battery/README.md) §3.3/§3.4。阈值 UI 用
+- **电池/充电**：`mojito_batt` 0.9.0.8（`ACPI\MJTB0001`；电池类行为为
+  0.8.7.0 的 Placeholder ClassInit + PD 快充/充电阈值/电源通知修复，0.9.0.8
+  增加 ADSP GLINK IPCRTR + FastRPC 传感器传输）；现网以
+  `C:\Windows\System32\drivers\mojito_batt_098.sys` 暂存加载，安装后需重启
+  让 ADSP GLINK 重新握手。删除旧 `mojito_batt` 包/暂存文件防止回退，详见
+  [`../battery/README.md`](../battery/README.md) §3.3/§3.4/§3.5。阈值 UI 用
   [`../battery/charge-limit/install.ps1`](../battery/charge-limit/install.ps1)
   安装（`充电阈值.lnk` + `MojitoChargeLimitUI` 任务）。
 - **USB-C/PD**：`mojito_ucsi` 0.1.3.0（`ACPI\MJTUC001`，依赖
   `mojito_batt`）。
 - **音频（不测声）**：`mojito_audio` 1.1.0.6（`ROOT\MojitoAudio`，INF
   声明硬编码 id，需用 `devcon.exe install ...\mojito_audio.inf
-  ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0+（当前 0.8.6.0）。
-- **相机**：`mojito_cam` 1.0.0.3（`Root\MojitoCam`）；重新签名
-  `mojito_cam_unsigned.sys` 并重签 catalog，再 `devcon.exe install
-  ...\mojito_cam.inf Root\MojitoCam`。
+  ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0+（当前 0.9.0.8）。
+- **相机**：后摄 `mojito_cam` 1.0.0.3（`Root\MojitoCam`）、前摄
+  `mojito_cam_front` 1.0.6.0（`Root\MojitoCamFront`）；重新签名
+  `mojito_cam*_unsigned.sys` 并重签 catalog，再 `devcon.exe install
+  ...\mojito_cam.inf Root\MojitoCam` / `...\mojito_cam_front.inf Root\MojitoCamFront`。
+- **传感器**：`mojito_sensors` 1.0.0.6（`Root\MojitoSensors`，VHF HID）+
+  `C:\Windows\System32\mojito_sensors_live.exe`（计划任务
+  `MojitoSensorsLive`，SYSTEM、开机延迟 15 s）+ `QcomSensors` 服务
+  （`C:\Windows\System32\qcom_sensors.exe`，使用精简配置归档，依赖
+  `mojito_batt`）；需先部署 `mojito_batt` 0.9.0.8。安装/验证步骤见
+  [`../sensors-win/README.md`](../sensors-win/README.md)。
 - **背光**：`mojito_bl` 为无 INF 内核服务：
   `copy mojito_bl.sys C:\Windows\System32\drivers\` +
   `sc create mojito_bl type= kernel start= system binPath=
@@ -270,8 +280,8 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 - **CPU 电源模式**：`mojito_pwr.sys` 无 INF：
   `sc create mojito_pwr type= kernel start= auto binPath=
   C:\Windows\System32\drivers\mojito_pwr.sys`。
-- **触摸/UFS**：已由 helper 离线注入（`mojito_touch` 应为 1.2.0.0；
-  `mojito_ufs` 为启动必需）。2026-12-23 设备上已升级到
+- **触摸/UFS**：已由 helper 离线注入（cleanroom WIM 内为 `mojito_touch`
+  1.2.0.0；`mojito_ufs` 为启动必需）。2026-12-23 设备上已升级到
   `mojito_touch` 1.3.11.0（增加手写笔 HID Report ID 4；120Hz 可用、144Hz
   受 OEM/TDDI 限制，见 [`../touch-hid/README.md`](../touch-hid/README.md)）。
 - 运行 `src/configure_cleanroom.ps1` 完成 nxbt/WLAN/定位配置；加
@@ -297,7 +307,14 @@ hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当�
   走 qcom_gpu legacy Blt/内部帧缓冲路径，CommitVidPn 钩子无法绕过；
   详见 [`../refresh/README.md`](../refresh/README.md) §6。
 
-## 7. 作者机 cleanroom 实测结果（2026-12-22）
+## 7. 作者机 cleanroom 实测结果（2026-12-22，含 2026-12-24 更新）
+
+> **2026-12-24 补充**：设备升级 `mojito_batt` 0.9.0.8 + `mojito_sensors`
+> 1.0.0.6 + `mojito_cam_front` 1.0.6.0 后，PnP Sensor 类新增
+> `HID Ambient Light Sensor` / `HID 3D Gyrometer Sensor` /
+> `HID 3D Accelerometer Sensor` 与系统派生的 `Simple Device Orientation
+> Sensor`，WinRT 实测 accel/gyro/light 读数与自动旋转正常；前后摄 Camera
+> 应用预览/拍照/切换正常；`Win32_Battery`/`QcomSensors` 正常。
 
 - 系统：Windows 11 专业版，`Version 10.0.26300` / `BuildNumber 26300`，
   ARM64，用户 `MOJITO\mojito`；OOBE 完成、触控正常。
@@ -322,10 +339,15 @@ hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当�
 - 音频：端点 `Speakers (Mojito TB522FU Speakers (AW88461))` 与麦克风数组
   已枚举，`mojito_audio` Running，`AudStage=11`、`AudAmpMask=63`；
   **本次 cleanroom 按要求未做任何播放/录音测试**。
-- 相机：`ROOT\CAMERA\0000` OK、`mojito_cam` Running；本次 cleanroom 未
-  重新打开 Camera 应用验证预览/拍照。
-- Wi-Fi：`qcom_wlan` Running，适配器 `WLAN` 为 `Disconnected`（cleanroom
-  未配置无线连接；驱动与定位服务已就绪）。
+- 相机：`ROOT\CAMERA\0000` OK、`mojito_cam` Running；2026-12-22 cleanroom
+  当次未打开 Camera 应用，2026-12-23 复测前后摄预览/拍照/切换正常（`mojito_cam_front` 1.0.6.0）。
+- Wi-Fi：`qcom_wlan` Running；2026-12-22 当次 cleanroom 未配置无线连接，
+  后续已连接 `ImmortalWrt` 并联网，但 `qcom_wlan` 存在间歇掉线
+  （NCSI Bad L3 → WLAN AutoConfig → 重连失败 RSSI 255，已加抑制标志与
+  `MojitoWiFiWatch` 取证，长期稳定性待验证）。
+- 传感器：2026-12-24 部署 `mojito_sensors` 1.0.0.6 后新增 HID Ambient Light /
+  3D Gyrometer / 3D Accelerometer 与 Simple Device Orientation，WinRT
+  读数与自动旋转正常（详见 [`../sensors-win/README.md`](../sensors-win/README.md)）。
 
 ## 8. 复现指纹
 
@@ -347,9 +369,11 @@ hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当�
 
 - 官方 WinPE 本身不含 UFS 驱动，所以纯官方 ESP 会停在 Setup“缺少媒体
   驱动程序”页；这是预期诊断步骤，正式安装必须使用本目录的 helper ESP。
-- 本次 cleanroom 未重测扬声器/麦克风出声、相机应用预览/拍照、蓝牙键鼠
-  配对、Wi-Fi 上网、USB-C PD 插拔；驱动/服务/设备状态已确认，出声与
-  相机验证留待后续按需进行。
+- 2026-12-22 cleanroom 当次未重测扬声器/麦克风出声、相机应用预览/拍照、
+  蓝牙键鼠配对、Wi-Fi 上网、USB-C PD 插拔；后续 2026-12-23 已复测前后摄
+  Camera 应用预览/拍照/切换、已配置 Wi-Fi 联网（但 `qcom_wlan` 间歇掉线
+  待解），2026-12-24 已实测传感器与自动旋转；音频出声与蓝牙键鼠配对、
+  USB-C PD 插拔仍待复测，驱动/服务/设备状态已确认。
 - `mojito_refresh` 在 Windows 26300 上的登录 DWM 栈溢出已通过 hookless
   版解决（见 6.3）；独立 `Mojito Refresh.exe` 30/60/90/120/144 硬件时序
   切换可用，**Windows 原生“设置 → 高级显示”刷新率切换仍会黑屏回滚

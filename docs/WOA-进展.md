@@ -8,8 +8,9 @@
 > **阅读提示**：本文按时间倒序记录（最新在上），保留各阶段当时的结论与
 > 指纹。当前状态以 [项目状态](status.md) 和
 > [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) 为准；
-> 当前固件为 **acpi221**（2026-12-22 夜间），Windows 为官方 26300 ISO cleanroom
-> （Windows Update 已升到 26100.10248 / UBR 10251）。
+> 当前固件为 **acpi221**（2026-12-22 夜间；UBR 10253 沿用 10248 布局），
+> Windows 为官方 26300 ISO cleanroom（Windows Update 已升到 26100.10253 /
+> UBR 10253），传感器/手写笔/前后摄已接入。
 
 ## 2026-12-24：Windows 原生传感器（环境光 / 陀螺仪 / 加速度计 + 自动旋转）
 
@@ -950,20 +951,25 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
   与 `repro/woa/touch-hid/src/mojito_touch.c`（`792b473e…`）、
   `mojito_touch.inf`（`fdbcb595…`）。
 
-## 当前状态（2026-12-22 cleanroom 完成：acpi220 + Windows 11 Pro 26300 / Fedora 45）
+## 当前状态（2026-12-24：acpi221 + Windows 11 Pro 26300 UBR 10253 / Fedora 45）
 
-> **最新（2026-12-22 下午）**：官方 26300 ISO cleanroom 已安装 Windows 11
-> 专业版 26300 到 UFS 21 号分区并重装完整 WOA 驱动栈，所有目标 PnP 设备
-> OK；`mojito_batt` 0.8.6.0 修复 PD 快充遥测（`Charging=True`、32–37 W）并
-> 实现用户可调充电阈值/物理停充（80/75，完整停充/恢复周期与 UI 已验证）；
-> Wi‑Fi 联网与 PD 快充已在 cleanroom 实测；独立 `Mojito Refresh.exe`
-> 已恢复 26300 五档硬件刷新率切换（hookless `mojito_refresh`），
-> Windows 原生设置切换仍黑屏回滚（无钩子对照确认原厂 `qcom_gpu` 自身
-> 也会失败，待完善）；cleanroom 未复测音频
-> 出声/相机应用。详见 [项目状态](status.md) 与
+> **最新（2026-12-24）**：官方 26300 ISO cleanroom 的 Windows 11 专业版
+> 26300（UFS 21 号分区，UBR 10253，acpi221）所有目标 PnP 设备 OK；驱动栈为
+> `mojito_batt` 0.9.0.8（电池类沿用 0.8.7.0 修复，新增 GLINK IPCRTR/FastRPC
+> 传感器传输）、`mojito_sensors` 1.0.0.6 VHF HID 传感器驱动（环境光/陀螺仪/
+> 加速度计 + Simple Device Orientation，WinRT 实测读数正常）、`mojito_touch`
+> 1.3.11.0（120Hz 手写笔可用、144Hz 不支持）、`mojito_cam` 1.0.0.3 +
+> `mojito_cam_front` 1.0.6.0（前后摄预览/拍照）、`mojito_audio` 1.1.0.6、
+> `mojito_ucsi` 0.1.3.0、`mojito_pwr`、`mojito_bl`、`mojito_refresh` hookless、
+> `qcom_gpu` 144v14、`qcom_wlan`/`qcom_smmu`、`nxbt`；Wi‑Fi 可用但 `qcom_wlan`
+> 偶发掉线（NCSI Bad L3→WLAN AutoConfig→重连失败 RSSI 255，已加抑制标志与
+> `MojitoWiFiWatch` 取证，长期稳定性待验证）；独立 `Mojito Refresh.exe` 五档
+> 硬件时序切换可用，Windows 原生设置切换仍黑屏回滚（待完善）；相机视频录制、
+> Windows 电源键/睡眠、蓝牙键鼠配对、ADS610X0 ToF 未完成；cleanroom 未复测
+> 音频出声。详见 [项目状态](status.md) 与
 > [cleanroom 26300](../repro/woa/cleanroom-26300/README.md)。
 
-**以下为 2026-12-22 凌晨阶段总结（保留各驱动/固件细节）**
+**以下为 2026-12-22 凌晨阶段总结（历史版本/细节，保留作过程记录）**
 
 **已完成里程碑**
 
@@ -1001,7 +1007,7 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
   卡片可见并可实点切换（Recommended / Better Performance / Best Performance，
   AC/DC 两行），重启保持；不改 UEFI。详见
   [`repro/woa/power/README.md`](../repro/woa/power/README.md)。
-- **acpi219（在 acpi220 中沿用，已验证）：ACPI UCSI 设备 + Windows 原生 UCSI/PD 栈接管**：
+- **acpi219（在 acpi221 中沿用，已验证）：ACPI UCSI 设备 + Windows 原生 UCSI/PD 栈接管**：
   DSDT 新增 `\_SB.UCSI`（`_HID MJTUC001`）+ `CON0`；Windows `mojito_batt`
   0.4.0.0（UCSI owner 0x800B bridge）与 `mojito_ucsi` 0.1.3.0（`UcmUcsiCx`
   PPM client，含 D0Entry 预热 PPM_RESET）让原生栈识别 DefaultUsb/PD、读取
@@ -1303,15 +1309,16 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
 | 把 Windows 装到 UFS 分区 | ✅ 已通（2026-12-16 ufs27 离线 DISM 安装 26200；2026-12-22 官方 26300 ISO cleanroom 装 26300 Pro） |
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
-| 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机） | ⚠️ 显示/GPU + 触摸 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 相机预览/拍照可用；键盘/USB host/电源键待做；相机视频录制受 MF D3D 管线限制 |
+| 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机/传感器） | ⚠️ 显示/GPU + 触摸/手写笔 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 前后摄预览/拍照 + 环境光/陀螺仪/加速度计与自动旋转可用；键盘/USB host/电源键/ToF 待做；相机视频录制受 MF D3D 管线限制 |
 | Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；3840×2560，D3D11 硬件 FL 11_0；`mojito_refresh` hookless + 独立 `Mojito Refresh.exe` 在 26200/26300 实测 30/60/90/120/144 硬件时序切换、登录 DWM 稳定；Windows 原生“设置 → 高级显示”切换仍黑屏回滚（无钩子对照确认原厂 `qcom_gpu` 自身也会失败，待完善）；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
-| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.8.7.0 SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置，`充电阈值` 桌面 UI），完整停充/恢复周期通过；0.8.6 加固启动期电源管理器通知，修复偶发任务栏电池图标消失/`GetSystemPowerStatus` 128/255；未测长期拔线续航） |
-| Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.7.2.0（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
-| Windows 音频（扬声器 + 麦克风） | ✅ 已通（2026-12-22：`mojito_batt` 0.7.2.0（0.7.1.0 AudioReach GPR 桥 + 0.7.2.0 开机重放修复）+ `mojito_audio` 1.1.0.6 纯 WDM PortCls WaveRT；扬声器经图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；WCD9390 SoundWire 采集经图 0x4009/0x4003 + SWR2/TX macro 输入 WASAPI，AAC 录音/并行播放实测；初始化偶发静音由重试规避；音量/静音由拓扑属性触发 16-bit PCM 软件缩放，440 Hz 回采验证 50% 与 mute 生效） |
-| Windows 相机（OV02B10） | ✅ 预览/拍照已通（2026-12-21：`mojito_cam` 1.0.0.3 AVStream，NV12 1600×1200，驱动内 180° 旋转；Windows Camera 应用预览与拍照正常，用户确认方向；视频录制仍失败，受 MF 视频编码/D3D 类型管线限制，非麦克风问题；无图像标定） |
+| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复）SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置，`充电阈值` 桌面 UI），完整停充/恢复周期通过；0.8.6 加固启动期电源管理器通知，修复偶发任务栏电池图标消失/`GetSystemPowerStatus` 128/255；未测长期拔线续航） |
+| Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.9.0.8（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
+| Windows 音频（扬声器 + 麦克风） | ✅ 已通（2026-12-22：`mojito_batt` 0.9.0.8（AudioReach GPR 桥与开机重放修复保留）+ `mojito_audio` 1.1.0.6 纯 WDM PortCls WaveRT；扬声器经图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；WCD9390 SoundWire 采集经图 0x4009/0x4003 + SWR2/TX macro 输入 WASAPI，AAC 录音/并行播放实测；初始化偶发静音由重试规避；音量/静音由拓扑属性触发 16-bit PCM 软件缩放，440 Hz 回采验证 50% 与 mute 生效） |
+| Windows 相机（OV02B10 + SC820ACS） | ✅ 预览/拍照已通（后摄 `mojito_cam` 1.0.0.3，1600×1200 NV12，驱动内 180° 旋转；前摄 `mojito_cam_front` 1.0.6.0，1600×1200 NV12 RGGB；2026-12-23 cleanroom 26300 Camera 应用预览/拍照/切换正常，用户确认方向；视频录制仍失败，受 MF 视频编码/D3D 类型管线限制，非麦克风问题；无图像标定） |
+| Windows 传感器（SSC/VHF HID） | ✅ 已通（2026-12-24：`mojito_batt` 0.9.0.8 GLINK IPCRTR/FastRPC 传输 + `mojito_sensors_live.exe` 开机任务 + `mojito_sensors` 1.0.0.6 VHF HID；Windows 识别 HID Ambient Light / 3D Gyrometer / 3D Accelerometer + Simple Device Orientation；WinRT 实测 accel/gyro/light 读数与自动旋转正常；ALS 色温固定 6500K，ADS610X0 ToF 未接入） |
 | Windows 电源模式（CPU DVFS） | ✅ 已通（`mojito_pwr` SCMI CPU 驱动；最佳能效/平衡/最佳性能实际改变 CPU 频率并空闲回落；驱动补 overlay EPP 设置使原生设置页 Power Mode 可见并可实点切换，重启保持；不改 UEFI/DSDT） |
-| Windows Wi‑Fi（WCN7861/PCIe0） | ✅ 已通（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；主适配器 `Up/Connected`；6 GHz/Wi‑Fi 7 未专项测） |
+| Windows Wi‑Fi（WCN7861/PCIe0） | ⚠️ 可用但会间歇掉线（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；可连接并联网；2026-12-23 trace 定位 NCSI Bad L3 → WLAN AutoConfig 恢复 → `qcom_wlan` 重连失败 RSSI 255，已加 WlanSvc 抑制标志与 `MojitoWiFiWatch` 取证，长期稳定性待验证；6 GHz/Wi‑Fi 7 未专项测） |
 | Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`，`Phase=transport`、`Bluetooth Radio`/LE/BTHBRB 等 OK；`Baud=0` 115200 workaround；键鼠配对未验证） |
 | 完整日用手感（音频/电池/休眠等） | ⬜ 长期工作 |
 
@@ -1474,7 +1481,7 @@ tools/edl.sh reset
 winload；真正卡点（EBS 后 SVAM/页表上下文切换）已在 2026-12-15 下午
 acpi173–175 解决。历史细节见下方按时间排序章节与 `repro/uefi/stages/`。
 
-## 下一步（2026-12-17 记录，历史）
+## 下一步（2026-12-17 记录，历史；音频/相机/传感器/Wi‑Fi 诊断等后续已完成）
 
 当前已通：WinPE、Windows 安装与桌面、触摸 HID、音量按键、USB 设备模式
 PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真实电池
@@ -1499,15 +1506,16 @@ Windows 原生 UCSI/PD 栈，`mojito_pwr` 接通 Windows 电源模式。下一�
    以及拔线放电/充满截止/任务栏视觉确认。
 5. **Wi‑Fi/蓝牙深入**：6 GHz/Wi‑Fi 7、吞吐、省电/休眠恢复；蓝牙键鼠
    配对与 `Baud=0x11` 高速切换；继续用维护 helper / MojitoLink 增量更新。
-6. 其他：传感器/相机、USB host（等扩展坞）等；若需重刷 boot_a 再走
-   EDL（先用 `tools/edl.sh r boot_a --lun=4` 备份并回读校验）。
+6. 其他：传感器（2026-12-24 已完成 Windows 侧；Linux 仍待标定/ToF）、
+   USB host（等扩展坞）等；若需重刷 boot_a 再走 EDL（先用
+   `tools/edl.sh r boot_a --lun=4` 备份并回读校验）。
 
 ## 本仓库内的复现素材
 
 - `repro/uefi/mojitoProductPkg/Drivers/EbsMarkerDxe/`：EBS/SVAM 诊断驱动
   源码（`EbsMarkerDxe.c/.inf`）：阶段色块、`EBS/RET/ARM/TST/GIC/H/E`
-  文本、内存图 dump 与定时器中断采样；acpi220 起用 `WL_LAYOUT` 双布局表同时支持旧 winload 26100.6584 与官方 26300 的 winload 26100.9444 / ntoskrnl 26300。
-- `repro/uefi/mojitoProductPkg/AcpiTables/`：当前 **acpi219 沿用（acpi220 未改）**
+  文本、内存图 dump 与定时器中断采样；acpi220 引入双布局表，acpi221 扩展为三套 `WL_LAYOUT`，同时支持旧 winload 26100.6584、官方 26300 的 winload 26100.9444 / ntoskrnl 26300，以及 Windows 更新 26100.10248/10253 布局。
+- `repro/uefi/mojitoProductPkg/AcpiTables/`：当前 **acpi219 沿用（acpi220/221 未改）**
   ACPI 表（`Dsdt.asl` 含 `UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0`/`BAT0` + `UCSI`/`CON0`、
   `UUPC`/`URS0`/`USB0`/`UFN0`，`GPU0` 由动态 SSDT 提供；`Fadt`/`Gtdt`/`Madt`/
   `Pptt`/`PianoAcpi.h`/`AcpiTables.inf`）。
@@ -1552,20 +1560,21 @@ Windows 原生 UCSI/PD 栈，`mojito_pwr` 接通 Windows 电源模式。下一�
 - `repro/woa/link/`：`MojitoLink` 服务/客户端源码；`repro/woa/touch-winpe/`、
   `repro/woa/touch-hid/`、`repro/woa/keys-hid/`、`repro/woa/ufs-winpe/`。
 - `repro/uefi/stages/`：各阶段文档索引见
-  [`README.md`](../repro/uefi/stages/README.md)（当前最新 `woa-acpi220-winload-26300.md`；
-  acpi175/177/178/179/180/181/182/183/187-190/191-201/202/208/216/217/218/219 保留）。
+  [`README.md`](../repro/uefi/stages/README.md)（当前最新
+  `woa-acpi221-winload-10248.md`；acpi175/177/178/179/180/181/182/183/187-190/
+  191-201/202/208/216/217/218/219/220 保留）。
 - `tools/mojito_boot_combined.py`：合体镜像装配（原厂 BOOT + 选择器 +
   BootShim + FD + APP），母本在 `private/`，不进仓库。
 
-产品侧改动（当前 acpi220：EbsMarkerDxe 支持双 winload 布局；ACPI/产品补丁
-沿用 acpi219，acpi218/217/216/208 为基底；均由 `mojito_product_prepare.py`
-生成后叠加）：
+产品侧改动（当前 acpi221：EbsMarkerDxe 支持三套 winload/ntoskrnl 布局；
+ACPI/产品补丁沿用 acpi219，acpi218/217/216/208 为基底；均由
+`mojito_product_prepare.py` 生成后叠加）：
 
 | 路径 | 改动 |
 |---|---|
 | `mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c` | `UFS_HCI`、`PCIE_0_WRAPPER 0x01C00000/0x100000`、`PCIE_0_ECAM_MEM 0x40000000/0x04000000`、`MDSS 0xAE00000/0xA0000`（acpi217）；`LLCC_LPI 0xFF800000/0x800000`；完整 DRAM 行 |
 | `mojitoProductPkg/Library/ConfigurationMapLib/ConfigurationMapLib.c` | `EnableACPIFallback=1`、`SmcInvokeConfig=0x20040100` |
-| `mojitoProductPkg/AcpiTables/` | 当前 acpi220 沿用 acpi219（acpi216 DSDT 基底 + acpi219 `UCSI`/`CON0`）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、`UCSI`=`MJTUC001`+`CON0`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
+| `mojitoProductPkg/AcpiTables/` | 当前 acpi221 沿用 acpi219（acpi216 DSDT 基底 + acpi219 `UCSI`/`CON0`）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、`UCSI`=`MJTUC001`+`CON0`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
 | `mojitoProductPkg/Applications/AcpiProbe/` | ACPI 探测应用（DSC/FDF 引用） |
 | `mojitoProductPkg/Applications/ProductCore/` | `MojitoPcie*`、`MojitoGpu*`、`MojitoAdsp*`、`MojitoDisplayTiming*` + `ProductCore.inf`（`gEfiAcpiTableProtocolGuid`/`gQcomScmProtocolGuid`）+ `PianoProductCore.c`/`PianoUsbController.c` 调用（acpi218：GPU/ADSP 移至 PrepareBoot 的 Windows 路径）；`NativeProbe.c`/`PianoNativeImages.h` 原生模块结果追踪；`woa-ufs-smmu-identity`、`woa-touch-ebs-release`、`woa-usb-ufn-handoff`、`woa-gpu-zap`、`woa-adsp-battery`、`woa-display-144`、`woa-win-firmware-prepareboot`、`product-bringup` |
 | `mojitoProductPkg/mojitoProduct.dsc` + `.fdf` | `PianoProductExitLibNull`、`AcpiTables/AcpiProbe/EbsMarkerDxe` 与 `AcpiTableDxe`/`AcpiPlatformDxe`/`ACPITABLE` |

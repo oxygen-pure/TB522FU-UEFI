@@ -260,7 +260,7 @@ GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/O
 SDK_PKG=/path/to/sdk/pkg \
 CLANG_BIN=/path/to/clang-19/bin CERT=/path/mjt.crt KEY=/path/mjt.key \
   bash repro/woa/battery/src/build.sh /path/to/YARP /tmp/batt_out
-# -> mojito_batt.sys（约 42,008 B 签名后，0.8.7.0）、mojito_batt.inf
+# -> mojito_batt.sys（约 63,000 B 签名后，0.9.0.8）、mojito_batt.inf
 
 # 2) Windows 上生成可被 pnputil 接受的 catalog（离线 make_cat.py 布局会被拒：
 #    "hash for INF not present in catalog"）
@@ -276,8 +276,8 @@ pnputil /add-driver C:\Windows\Temp\batt\mojito_batt.inf /install
 # 安装/更新后重启 Windows（让 ADSP GLINK 重新握手）
 ```
 
-INF `DriverVer = 12/23/2026,0.8.7.0`；catalog 需要用本地测试证书重签，
-测试证书/私钥不随仓库分发。
+INF `DriverVer = 12/23/2026,0.9.0.8`（电池类行为保持 0.8.7.0 修复）；
+catalog 需要用本地测试证书重签，测试证书/私钥不随仓库分发。
 
 **多版本并存/回退注意**：DriverStore 中保留旧 `mojito_batt.inf_arm64_*`
 包时，Windows 重启后可能仍选中旧绑定（实测 0.8.4/oem21 覆盖 0.8.5/oem22）。
@@ -288,9 +288,11 @@ pnputil /delete-driver oemXX.inf /force                 # 非活动旧版本
 pnputil /delete-driver oemYY.inf /uninstall /force       # 活动旧版本
 pnputil /scan-devices
 Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
-  -KeyName DEVPKEY_Device_DriverInfPath   # 应为 oem59.inf
+  -KeyName DEVPKEY_Device_DriverInfPath   # 以实际发布的 oemXX.inf 为准
 Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
-  -KeyName DEVPKEY_Device_DriverVersion   # 应为 0.8.7.0
+  -KeyName DEVPKEY_Device_DriverVersion   # 应为 0.9.0.8
+# 现网也可用暂存方式：C:\Windows\System32\drivers\mojito_batt_098.sys
+# （service ImagePath 指向该文件），升级后确认 sc qc mojito_batt。
 # 重启 Windows 完成旧包卸载/GLINK 重新握手
 ```
 

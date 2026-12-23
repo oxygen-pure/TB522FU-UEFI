@@ -2,7 +2,7 @@
 
 **状态：2026-12-16 深夜实机验证（Windows 11 Pro 26200）；2026-12-22
 官方 26300 cleanroom 上仍然正常（`1209:8752` 枚举、`ping`/SYSTEM exec
-可用），当前固件 acpi220。** 在 acpi190 固件 + Windows 11 Pro 26200
+可用），当前固件 acpi221（2026-12-24 复核）。** 在 acpi190 固件 + Windows 11 Pro 26200
 ARM64 上，`MojitoLink` 服务把 DWC3 切到 USB function 模式，Windows 以
 `1209:8752`（`Generic mojito Windows link`）枚举为一个 vendor-specific
 批量接口；宿主机 Linux 通过 `mojitolink.py` 获得 **SYSTEM 权限远程 shell**

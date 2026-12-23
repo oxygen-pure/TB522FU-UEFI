@@ -27,10 +27,11 @@ cleanroom；`Mojito Refresh.exe` 五档硬件刷新率切换可用，Windows 原
   启动在 `qcom_spss auth_and_reset` panic。必须给 19/21 号分区设置 GPT 属性
   BIT1，并在产品固件中应用
   `repro/uefi/patches/woa-partitiond-bit1-expose.patch`（acpi181），详见
-  `repro/uefi/stages/woa-android-spss-gpt-bit1.md`。WOA 当前固件为 **acpi220**
-  （EbsMarkerDxe 双 winload 布局；ACPI/产品补丁沿用 acpi219），Windows 11 Pro
-  26300 官方 ISO cleanroom 见 `repro/woa/cleanroom-26300/README.md`；
-  历史阶段索引见 `repro/uefi/stages/README.md`。
+  `repro/uefi/stages/woa-android-spss-gpt-bit1.md`。WOA 当前固件为 **acpi221**
+  （EbsMarkerDxe 三套 winload/ntoskrnl 布局；ACPI/产品补丁沿用 acpi219），
+  Windows 11 Pro 26300 官方 ISO cleanroom（现网 UBR 10253）见
+  `repro/woa/cleanroom-26300/README.md`；历史阶段索引见
+  `repro/uefi/stages/README.md`。
 - boot_a 在 UFS boot LUN（EDL LUN4 / Linux `/dev/sde12`）；已有 stock
   `boot_a` 备份（基线 `5cc96eae…`）；9008 EDL 救砖通道可用。
 - bootloader 已解锁；私有数据（WiFi 密码、蓝牙地址、序列号）不进仓。

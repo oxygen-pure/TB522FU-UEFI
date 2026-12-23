@@ -1,6 +1,6 @@
 # 项目状态
 
-_最后同步：2026-12-23（Windows 手写笔支持与 OEM 120Hz 限制、Fedora 手写笔持久化配置、acpi221 固件）。_
+_最后同步：2026-12-24（Windows 传感器全链路 + `mojito_batt` 0.9.0.8、Windows 手写笔/OEM 120Hz 限制、Fedora 手写笔持久化配置、acpi221 固件、UBR 10253）。_
 
 本页是 [README](../README.md) 状态表的完整版，按系统与功能列出当前状态。
 逐项硬件证据、未标定/未验证项见 [硬件能力矩阵](硬件能力矩阵.md)；Windows
@@ -18,7 +18,8 @@ _最后同步：2026-12-23（Windows 手写笔支持与 OEM 120Hz 限制、Fedor
   与 Windows 共存。
 - 固件快照：**acpi221**（`EbsMarkerDxe` 三套 winload 布局：旧 winload
   26100.6584、官方 26300 的 winload 26100.9444 / ntoskrnl 26300，以及
-  Windows 更新 26100.10248 / UBR 10251 的 winload/ntoskrnl）。
+  Windows 更新 26100.10248 / UBR 10251 及 UBR 10253（与 10248 同一布局）的
+  winload/ntoskrnl）。
   作者机指纹：FD `c16a7b9b183b0ca0d9bfc6f23e70f14407fd6b530407850b06743679fb9c49e6`；
   合体 BOOT target=1（seq=221）
   `1c3441f6c5bd5be1d513407665a459878ebe6ee1733e770d1e1f740eff3e241c`；
@@ -28,8 +29,8 @@ _最后同步：2026-12-23（Windows 手写笔支持与 OEM 120Hz 限制、Fedor
   当前设备写入 `target=1`（默认 UEFI），清零则默认 Android。
 - 设备当前系统：**Windows 11 专业版 26300**（官方
   `Windows11_Client_arm64_zh-cn_26300_9457.iso` cleanroom 安装，
-  2026-12-22；Windows Update 已升级到 26100.10248 / UBR 10251，需 acpi221）；
-  Fedora 45 分区与 ESP UKI 保留。
+  2026-12-22；Windows Update 已升级到 26100.10253 / UBR 10253，沿用 acpi221
+  第三套布局）；Fedora 45 分区与 ESP UKI 保留。
 
 ## 启动与安装
 
@@ -40,7 +41,7 @@ _最后同步：2026-12-23（Windows 手写笔支持与 OEM 120Hz 限制、Fedor
 | UEFI / SimpleInit | ✅ 可用 | 中文菜单、触屏/音量/电源键、USB fastboot、UFS/GPT、`ramlog` + `get_staged` |
 | Fedora 45 启动 | ✅ 可用 | ESP 标准 UKI direct entry → 主线 7.3 内核 → btrfs root；最近在 acpi218 实机验证进入 KDE 桌面，acpi219–acpi221 后未重测 |
 | Windows 11 安装 | ✅ 可用 | 2026-12-22 官方 26300 ISO cleanroom：官方启动文件 + 官方 `boot.wim` 注入 UFS/触摸/安装助手；Windows 11 Pro Index 3 → UFS 21 号分区；OOBE 完成、触控正常、MojitoLink 正常 |
-| Windows 启动 | ✅ 可用 | 合体 BOOT → UEFI acpi221 → SimpleInit → Windows Boot Manager（Windows 更新 26100.10248/10251 已适配） |
+| Windows 启动 | ✅ 可用 | 合体 BOOT → UEFI acpi221 → SimpleInit → Windows Boot Manager（Windows 更新 26100.10248/10251 及 10253 已适配） |
 | WinPE 触屏输入 | ✅ 历史可用 | acpi175/ufs28 阶段的 WDM+`SendInput` relay；cleanroom 26300 的 WinPE 改为注入正式 KMDF/VHF 触摸驱动到离线系统，不依赖 WinPE 触屏 |
 | 9008 EDL 恢复 | ✅ 可用 | 备份 `boot_a` 经 EDL 写回；Linux `dd` 写 UFS boot LUN 会被静默丢弃 |
 
@@ -80,7 +81,9 @@ _详细证据见 [硬件能力矩阵](硬件能力矩阵.md)。最近整机验�
 ## Windows 11 ARM64（WOA 线）
 
 _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设备
-`OK / CM_PROB_NONE`；下列“cleanroom 状态”为当次重启后实测/加载状态。
+`OK / CM_PROB_NONE`；2026-12-24 部署 `mojito_batt` 0.9.0.8 与
+`mojito_sensors` 1.0.0.6 后，新增 HID 传感器设备与 Simple Device Orientation
+Sensor 均为 `OK`。下列状态为 2026-12-24 复核后的结果。
 详细流程与版本见 [cleanroom 文档](../repro/woa/cleanroom-26300/README.md)。_
 
 | 功能 | 当前状态 | 说明 |
@@ -94,10 +97,10 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 | USB 设备直连 | ✅ | `MojitoLink`（`1209:8752`）提供 SYSTEM shell 与分块文件读写 |
 | 蓝牙 | ✅ 驱动/协议栈 | `nxbt` `Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`；`Baud=0`（115200）；键鼠配对未验证 |
 | Wi‑Fi | ⚠️ 可用但会间歇掉线 | `qcom_smmu`/`qcom_wlan` Running；26300 可连接 `ImmortalWrt`，但 `qcom_wlan` 26.12.1.100 仍会“驱动断开→无可见 AP/关联失败 RSSI 255”；2026-12-23 trace 定位到 Windows 侧链路：NCSI 报 Bad L3 → WLAN AutoConfig 恢复动作（Roam/DisconnectAndBlock）→ `Upcall_Disconnect` → 驱动重连失败；已设 WlanSvc 断连抑制标志、`NoWdiRoamForLimitDetection=1`、`NoWdiRoamForGatewayUnreachable=1`，关闭 PCIe ASPM、无线节能最高性能、`MojitoWiFiWatch` 自动取证；长期稳定性仍待验证 |
-| 电池 / 充电 | ✅ | `mojito_batt` 0.8.7.0 电池类修复（现网运行 0.9.0.8，增加传感器 FastRPC/GLINK 传输，电池类行为不变）+ `BAT0`；PD 快充遥测修复（`Charging=True`、约 32–37 W）、充电阈值 0.8.4–0.8.7 完整停充/恢复周期通过（`BATT_CHG_CTRL_LIM` prop10=0 物理停充，12.4 A 恢复，最终 80/75）；0.8.6 增加启动期通知加固；**0.8.7 将 BatteryClassInitializeDevice 提前到 StartDevice（占位注册）修复启动早期被电源管理器标记 Abandoned 的竞态**（2026-12-23 实测重启后 `ValidBatteryCount=1/AbandonedBatteryCount=0`、`AC=1 Flag=8 Pct=52`、`Win32_Battery 53%`，任务栏电池显示恢复）；桌面 `充电阈值` UI + `MojitoChargeLimitUI` 任务已装 |
+| 电池 / 充电 | ✅ | `mojito_batt` 0.9.0.8（电池类行为为 0.8.7.0 修复，新增 ADSP GLINK IPCRTR/FastRPC 传感器传输；现网暂存 `mojito_batt_098.sys`）+ `BAT0`；PD 快充遥测修复（`Charging=True`、约 32–37 W）、充电阈值 0.8.4–0.8.7 完整停充/恢复周期通过（`BATT_CHG_CTRL_LIM` prop10=0 物理停充，12.4 A 恢复，最终 80/75）；0.8.6 增加启动期通知加固；**0.8.7 将 BatteryClassInitializeDevice 提前到 StartDevice（占位注册）修复启动早期被电源管理器标记 Abandoned 的竞态**（2026-12-23 实测重启后 `ValidBatteryCount=1/AbandonedBatteryCount=0`、`AC=1 Flag=8 Pct=52`、`Win32_Battery 53%`，任务栏电池显示恢复）；桌面 `充电阈值` UI + `MojitoChargeLimitUI` 任务已装 |
 | USB-C / PD | ✅ | `mojito_ucsi` 0.1.3.0 + `mojito_batt` UCSI bridge；26300 cleanroom 设备 OK/UCM 加载，PD 插拔未在 cleanroom 复测 |
 | 电源模式 | ✅ | `mojito_pwr` Running/Auto，`SetErrors=0`；原生设置页 Power Mode 三档可用 |
-| 音频 | ✅ 驱动就绪 | `mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.7.0（音频桥不变）；扬声器与麦克风端点已枚举（`AudStage=11`、`AudAmpMask=63`）；**cleanroom 当次未做播放/录音测试** |
+| 音频 | ✅ 驱动就绪 | `mojito_audio` 1.1.0.6 + `mojito_batt` 0.9.0.8（音频桥不变）；扬声器与麦克风端点已枚举（`AudStage=11`、`AudAmpMask=63`）；**cleanroom 当次未做播放/录音测试** |
 | 相机 | ✅ 前后摄可用 | 后摄 `mojito_cam` 1.0.0.3（`ROOT\CAMERA\0000`）；前摄 `mojito_cam_front` 1.0.6.0（`Root\MojitoCamFront`，SC820ACS）；2026-12-23 在 cleanroom 26300 实测 Camera 应用预览/拍照/前后摄切换正常；前摄色彩已可用但为固定 WB/gamma，与手机相机有差距；视频录制仍失败（MF 编码/D3D 管线） |
 | 传感器 | ✅ | 加速度计/陀螺仪/环境光：`mojito_batt` 0.9.0.8 ADSP GLINK IPCRTR+FastRPC 传输 + `mojito_sensors_live.exe` 开机任务（QRTR `RESUME_TX` 流控修复，记录连续更新）+ VHF HID 驱动 `mojito_sensors` 1.0.0.6（`Root\MojitoSensors`）；Windows 识别为 HID Ambient Light / 3D Gyrometer / 3D Accelerometer Sensor 并自动派生 Simple Device Orientation Sensor；2026-12-24 WinRT 实测 accel/gyro/light 读数与自动旋转正常（加速度计按 Windows 重力向量符号：FaceUp Z=-1G）；ALS 色温固定 6500K，ADS610X0 ToF 未接入 |
 | 网络/远程管理 | ✅ | `WlanSvc` Automatic、定位权限 Allow；`MojitoLink` 认证证书为自签测试证书，系统开启 testsigning |
@@ -109,7 +112,12 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 
 - **Windows 电源键/睡眠**：`PowerEnable=0`；休眠未做。
 - **Windows 蓝牙键鼠配对、`Baud=0x11` 高速**：未验证/失败。
+- **Windows Wi‑Fi 间歇掉线**：NCSI Bad L3 → WLAN AutoConfig 恢复动作 →
+  `qcom_wlan` 重连失败（RSSI 255）；已加 WlanSvc 抑制标志与
+  `MojitoWiFiWatch` 取证，长期稳定性待验证。
 - **Windows 相机视频录制**：Media Foundation 视频编码/D3D 类型管线限制。
+- **Windows ADS610X0 ToF 距离传感器**：尚未接入 SSC 客户端与 HID；
+  ALS 色温固定 6500 K。
 - **Windows 原生刷新率设置切换**：仍黑屏约 15 秒后回滚（待完善）；目前
   使用独立 `Mojito Refresh.exe` 五档硬件时序切换，详见
   `repro/woa/refresh/README.md` §6。手写笔在 120Hz 下可用；144Hz 手写笔

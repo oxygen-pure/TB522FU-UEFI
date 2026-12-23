@@ -8,8 +8,8 @@
 | [REPRODUCE.md](REPRODUCE.md) | 构建、刷写、验证总清单（含版本、哈希、历史 clean-room 记录） |
 | [RUNBOOK.md](RUNBOOK.md) | 从缩分区后起点安装合体 BOOT + Fedora 的线性流程 |
 | [verify/README.md](verify/README.md) | 逐项打勾的验证清单与作者机期望哈希 |
-| [uefi/README.md](uefi/README.md) | UEFI 产品 FD/SimpleInit 构建顺序、补丁列表与 acpi220 指纹 |
-| [uefi/stages/README.md](uefi/stages/README.md) | acpi160–acpi220 各阶段说明与存档索引 |
+| [uefi/README.md](uefi/README.md) | UEFI 产品 FD/SimpleInit 构建顺序、补丁列表与 acpi221 指纹 |
+| [uefi/stages/README.md](uefi/stages/README.md) | acpi160–acpi221 各阶段说明与存档索引 |
 | [woa/README.md](woa/README.md) | WOA 驱动源码、cleanroom 26300、编译与安装说明的总入口 |
 | [kernel/README.md](kernel/README.md) | 主线内核补丁清单与说明 |
 | [configs/](configs/) | 内核 fragment、内核构建脚本、initramfs 生成器 |

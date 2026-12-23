@@ -16,10 +16,14 @@
 > `/home` 等条目针对 2026-12-16 之前的 128G clean-room 目标，复现当前设备时
 > 以 48 GiB root + Windows 分区为准。
 >
-> **2026-12-22 cleanroom 更新**：官方 Windows 11 ARM64 26300 ISO cleanroom
-> 已完成（acpi220，Windows 11 Pro 26300 安装到 21 号分区，驱动栈重装，所有
-> 目标 PnP 设备 OK）；当前状态见 [`../../docs/status.md`](../../docs/status.md)
-> 与 [`../woa/cleanroom-26300/README.md`](../woa/cleanroom-26300/README.md)。
+> **2026-12-22 cleanroom / 2026-12-24 更新**：官方 Windows 11 ARM64 26300
+> ISO cleanroom 已完成（现固件 acpi221，Windows 11 Pro 26300 安装到 21 号
+> 分区，现网 UBR 10253；驱动栈重装，所有目标 PnP 设备 OK；`mojito_batt`
+> 0.9.0.8 + `mojito_sensors` 1.0.0.6 已接入环境光/陀螺仪/加速度计与自动
+> 旋转）；当前状态见 [`../../docs/status.md`](../../docs/status.md) 与
+> [`../woa/cleanroom-26300/README.md`](../woa/cleanroom-26300/README.md)；
+> Windows 传感器验证脚本见
+> [`../woa/sensors-win/scripts/verify_sensors.ps1`](../woa/sensors-win/scripts/verify_sensors.ps1)。
 > 本页的 WOA/Windows 哈希为历史阶段记录。
 
 ## 作者机镜像哈希

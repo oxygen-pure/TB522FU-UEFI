@@ -31,7 +31,7 @@ Fedora 45 与 Windows 11（WOA）当前可用范围与未完成项。
 | [UEFI 复现说明](../repro/uefi/README.md) | 产品 FD/SimpleInit 构建顺序、补丁列表与指纹 |
 | [WOA 复现索引](../repro/woa/README.md) | Windows 驱动、cleanroom、固件与编译说明的总入口 |
 | [验证清单](../repro/verify/README.md) | 逐项打勾的验证命令与作者机期望哈希 |
-| [阶段存档索引](../repro/uefi/stages/README.md) | acpi160–acpi220 各阶段记录与状态 |
+| [阶段存档索引](../repro/uefi/stages/README.md) | acpi160–acpi221 各阶段记录与状态 |
 | [工具说明](../tools/README.md) | 合体镜像、UKI、GPT、内存图等脚本及环境变量 |
 | [第三方来源](../THIRD_PARTY.md) | 上游仓库、提交与许可 |
 

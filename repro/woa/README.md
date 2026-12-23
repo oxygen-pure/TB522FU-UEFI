@@ -11,9 +11,9 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 详见 [docs/status.md](../../docs/status.md#windows-11-arm64woa-线)。
 
 - 当前固件 **acpi221**（EbsMarkerDxe 三套 winload 布局，支持 Windows
-  更新 26100.10248/10251）；cleanroom 26300
+  更新 26100.10248/10251/10253）；cleanroom 26300
   已部署 `qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
-  `mojito_batt` 0.8.7.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
+  `mojito_batt` 0.9.0.8、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
   `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_bl`、`mojito_pwr`、`mojito_refresh`
   （hookless 修复版）并验证设备/服务状态；Wi‑Fi 连接、PD 快充遥测与
   `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过，桌面 `充电阈值`
@@ -40,7 +40,7 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 | --- | --- |
 | [cleanroom-26300/](cleanroom-26300/README.md) | 官方 Windows 11 ARM64 26300 ISO cleanroom 全流程与脚本（helper、WIM/BCD、GPT/install、ESP、EDL、驱动部署） |
 | [ufs-winpe/](ufs-winpe/README.md) | UFS Storport 驱动 `mojito_ufs`、旧 WinPE 离线安装与维护型 helper 源码/历史流程（旧 ufs22–ufs28 方法已由 cleanroom 取代，仍为驱动源码归档） |
-| [touch-hid/](touch-hid/README.md) | 已安装 Windows 的 NT36536 KMDF/VHF HID 驱动 `mojito_touch`（1.2.0.0） |
+| [touch-hid/](touch-hid/README.md) | 已安装 Windows 的 NT36536 KMDF/VHF HID 驱动 `mojito_touch`（1.3.11.0，含 120Hz 手写笔 HID） |
 | [touch-winpe/](touch-winpe/README.md) | 历史 WinPE Setup 触屏 WDM + `SendInput` relay |
 | [keys-hid/](keys-hid/README.md) | 实体音量/电源键 KMDF+VHF 驱动 `mojito_keys` |
 | [link/](link/README.md) | USB 设备模式 PC 直连 `MojitoLink`（SYSTEM shell + 文件读写） |
@@ -48,7 +48,7 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 | [gpu/](gpu/README.md) | `qcom_gpu` 26.12.4.137、144v8/144v14 补丁脚本与 D3D 验证 |
 | [backlight/](backlight/README.md) | KTZ8869A/B 背光驱动 `mojito_bl` |
 | [refresh/](refresh/README.md) | 刷新率工具 `mojito_refresh` + `Mojito Refresh.exe` 与 26300 已知问题 |
-| [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.8.7.0（UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充 + 电源管理器通知加固）与 `charge-limit/` 桌面 UI |
+| [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复 + UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充 + GLINK IPCRTR/FastRPC 传感器传输）与 `charge-limit/` 桌面 UI |
 | [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（UcmUcsiCx） |
 | [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |
 | [audio/](audio/README.md) | `mojito_audio` 扬声器 + WCD9390 麦克风（WaveRT）与 ACF/拓扑生成 |

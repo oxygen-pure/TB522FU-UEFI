@@ -2,7 +2,7 @@
 
 > **2026-12-22 更新**：Windows 安装的当前标准流程已改为**官方 26300 ISO
 > cleanroom**，见 [`../cleanroom-26300/README.md`](../cleanroom-26300/README.md)
-> （acpi220 + 官方启动文件/BCD + 官方 `boot.wim` 注入 helper；不再使用
+> （当时 acpi220，现网 acpi221 + 官方启动文件/BCD + 官方 `boot.wim` 注入 helper；不再使用
 > Tiny11/旧 ufs28 WinPE）。本目录继续作为 `mojito_ufs`、旧 helper 维护路径
 > 与历史阶段的源码/档案；下列“状态”为 2026-12-17 当时记录。
 

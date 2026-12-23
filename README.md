@@ -32,13 +32,14 @@ Recovery 路径不被替换，Fedora 与 Windows 各自使用独立分区。
   相机、传感器、电池/PD 充电与电源模式。
 - **Windows 11 ARM64（WOA 线）**：2026-12-22 使用**官方** Windows 11 ARM64
   26300 ISO 完成 cleanroom 安装（Windows 11 专业版，UFS 21 号分区），
-  同一条合体 BOOT 启动链进入 Windows 桌面；触摸/音量键、Adreno 830 @144Hz、
-  亮度、Wi‑Fi/蓝牙、真实电池、原生 USB-C/PD、电源模式、扬声器/麦克风、
-  相机预览/拍照均有实机验证。详见
+  同一条合体 BOOT 启动链进入 Windows 桌面；触摸/音量键/手写笔、Adreno 830
+  @144Hz、亮度、Wi‑Fi/蓝牙、真实电池、原生 USB-C/PD、电源模式、扬声器/
+  麦克风、前后摄预览/拍照、环境光/陀螺仪/加速度计与自动旋转均有实机验证。详见
   [WOA cleanroom 文档](repro/woa/cleanroom-26300/README.md)。
 - **统一 UEFI 核心**：同一份产品 FD 同时用于合体 BOOT、SimpleInit 菜单
   与 Windows/WinPE 交接，当前快照为 acpi221（EbsMarkerDxe 支持旧
-  winload 26100.6584、官方 26300 的 26100.9444 与 Windows 更新 26100.10248 三套布局）。
+  winload 26100.6584、官方 26300 的 26100.9444 与 Windows 更新
+  26100.10248/10253（UBR 10253）三套布局）。
 
 ## 开机时发生什么
 
@@ -77,10 +78,11 @@ flowchart LR
 | 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：`mojito_refresh` + 独立 `Mojito Refresh.exe` 支持 30/60/90/120/144 Hz 硬件时序切换（144v14 五模式）；原生“设置 → 高级显示”刷新率切换仍黑屏回滚（待完善） |
 | GPU | ✅ | ✅ | Adreno 830；Windows `qcom_gpu` 26.12.4.137（144v14 补丁）、WDDM 3.1、D3D11 FL 11_0 |
 | 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 触控笔已配置 `pen_scan` 持久化；Windows `mojito_touch` 1.3.11.0（HID 触摸 + 手写笔 Report ID 4，**120Hz 下可用**；144Hz 手写笔受 OEM/TDDI 限制不可用）、音量键（电源键未上报） |
-| 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.6.0（音频桥不变；cleanroom 已加载端点，未复测出声） |
-| 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows `mojito_cam` 1.0.0.3 预览/拍照，视频录制受 MF 管线限制 |
-| Wi‑Fi / 蓝牙 | ✅ | ✅ | WCN7861；Windows 驱动/协议栈已装，cleanroom 可连接 Wi‑Fi（QCNCM865 多接口正常）；蓝牙 `nxbt` transport（`Baud=0`） |
-| 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.8.6.0，原生 UCSI/PD；PD 快充遥测修复，`充电阈值` 桌面 UI 可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证） |
+| 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.9.0.8（音频桥不变；cleanroom 已加载端点，未复测出声） |
+| 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows 后摄 `mojito_cam` 1.0.0.3 + 前摄 `mojito_cam_front` 1.0.6.0 预览/拍照，视频录制受 MF 管线限制 |
+| 传感器 | ⚠️ | ✅ | Linux accel/环境光/proximity 走 iio、gyro/计步走 D-Bus，未标定；Windows `mojito_sensors` 1.0.0.6 VHF HID + 开机 SSC 客户端：环境光/陀螺仪/加速度计 + Simple Device Orientation 自动旋转，ADS610X0 ToF 未接入 |
+| Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；Windows 驱动/协议栈已装并可连接 Wi‑Fi，但 `qcom_wlan` 仍会间歇掉线（NCSI Bad L3→WLAN AutoConfig→重连失败，已加抑制标志）；蓝牙 `nxbt` transport（`Baud=0`，键鼠配对未验证） |
+| 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复），原生 UCSI/PD；PD 快充遥测修复，`充电阈值` 桌面 UI 可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证） |
 | USB | ✅ 设备模式 | ✅ 设备模式 | Linux NCM + SSH；Windows `MojitoLink`（`1209:8752`，SYSTEM shell/文件读写）；host/DP alt 未验证 |
 | 电源模式 | ✅ | ✅ | Linux tuned-ppd；Windows `mojito_pwr` SCMI 三档 CPU 频率 + 原生设置卡片 |
 
@@ -92,11 +94,15 @@ flowchart LR
 
 - **suspend**：Linux s2idle 走不完挂起，RTC/电源键唤不醒；deep 不可行
   （面板无 Linux 可用复位）。Windows 睡眠未做。
-- **NPU**：CDSP 在 DTS 中 `disabled`，只有 Android QNN/HTP。
+- **NPU**：Linux CDSP 在 DTS 中 `disabled`，缺少 Linux QNN 运行时；Windows
+  侧没有 CDSP/QNN/HTP 驱动栈与 ARM64 QNN 运行时，基本不可行，暂挂。
 - **USB host / DP alt / microSD / 磁吸键盘**：端口/驱动在位，缺外设验证。
+- **Windows Wi‑Fi 间歇掉线**：NCSI Bad L3 → WLAN AutoConfig 恢复 → `qcom_wlan`
+  重连失败；已设 WlanSvc 断连抑制标志与 `MojitoWiFiWatch` 取证，长期稳定待验证。
 - **Windows 相机视频录制**：受 Media Foundation 编码/D3D 类型管线限制。
 - **Windows 电源键、蓝牙键鼠配对/Baud=0x11**：未完成。
-- **相机/传感器标定**、**HDR/游戏基准**、**任务栏电池图标视觉**：未完成。
+- **Windows ADS610X0 ToF 距离传感器**：尚未接入 SSC 客户端与 HID。
+- **相机标定、Linux 传感器标定、HDR/游戏基准、任务栏电池图标视觉**：未完成。
 - 128G f2fs shrink 为 WIP；当前设备 root 已为 48 GiB。
 
 ## 快速开始

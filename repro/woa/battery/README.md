@@ -1,17 +1,18 @@
 # Windows 电池（ADSP pmic_glink + `mojito_batt.sys`）
 
-**状态：2026-12-22 实机验证（acpi220 + 官方 26300 cleanroom；`mojito_batt` 0.8.6.0）。
-当前源码/安装包为 0.8.6.0**：在 0.8.5.0（PD 快充遥测修复 + 用户可调充电阈值/
-物理停充 + 音频桥/UCSI bridge，清理调试通道）之上加入**Windows 电源管理器
-电池状态通知加固**：启动注册电池类后约 5 分钟内延长重复
-`BatteryClassStatusNotify`/周期 `BatteryClassUpdateData` 与 AC/DC 通知脉冲，
-避免 Explorer/电源服务晚初始化导致任务栏电池图标消失、
-`GetSystemPowerStatus` 返回 128/255（无电池/未知）而 WMI 仍正常的启动竞争。
-cleanroom 实测 0.8.6 绑定 `oem6.inf`（`mojito_batt.sys` 41,496 B
-`21e67c55…`），重启后 `GetSystemPowerStatus = AC=1 Flag=8 LifePct=57`、
-WMI `Charging=True/PowerOnline=True`、电量约 56–57% 充电中；诊断寄存器
-`BattInitSt/BattNotifySt/BattUpdateSt=0`、`BattNotifyCnt/BattUpdateCnt`
-增长。阈值配置 `ChargeLimitEnable/End/Start = 1/80/75`，ADSP 回读 `75/80`；
+**状态：2026-12-23 实机验证（26300 / UBR 10253；`mojito_batt` 0.8.7.0，绑定
+`oem59.inf`）。当前源码/安装包为 0.8.7.0**：在 0.8.6.0 的电源管理器通知加固
+之上修复启动期电池被 Windows 电源管理器标记为 **Abandoned** 的问题
+（`Kernel-Power` 521 `ValidBatteryCount=0 / AbandonedBatteryCount=1`，
+`GetSystemPowerStatus` 返回 128/255，任务栏电池图标/百分比消失而
+`Win32_Battery` 仍正常）。0.8.6 的 60 次 post-boot 通知脉冲无法恢复已 Abandoned
+的电池；0.8.7.0 在 `StartDevice` 阶段先以安全占位数据调用
+`BatteryClassInitializeDevice` 注册有效电池，再在 ADSP worker 拿到真实属性后
+由 `Publish()` 刷新。重启实测 `ValidBatteryCount=1 / AbandonedBatteryCount=0`、
+`GetSystemPowerStatus = AC=1 Flag=8 Pct=52`、`Win32_Battery 53%`、
+`BattInitSt/BattNotifySt/BattUpdateSt=0`，任务栏电池显示恢复。0.8.6.0
+（`oem6.inf`，`mojito_batt.sys` 41,496 B `21e67c55…`）保留为历史回退包。
+阈值配置 `ChargeLimitEnable/End/Start = 1/80/75`，ADSP 回读 `75/80`；
 桌面工具 `充电阈值.lnk` 与 `MojitoChargeLimitUI` 计划任务见
 [`charge-limit/`](charge-limit/)。
 0.4.0.0 在 0.3.0.0 基础上增加 UCSI bridge，供
@@ -187,7 +188,7 @@ status 24（`AR_EDUPLICATE`），播放驱动初始化失败并导致重启后�
 `GprTxSeq` 现值、`PcmLoadedSeq` 设为 `PcmLoadSeq` 现值，只接受之后新的 host
 写入；实测重启后 `Graph0Status=0`、`Graph40Status=0`、`GraphRsp=2`。
 
-## 3. Windows 驱动（`mojito_batt.sys` 0.8.6.0）
+## 3. Windows 驱动（`mojito_batt.sys` 0.8.7.0）
 
 源码：[`src/mojito_batt.c`](src/mojito_batt.c)，INF：
 [`src/mojito_batt.inf`](src/mojito_batt.inf)，构建脚本：
@@ -257,7 +258,7 @@ GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/O
 SDK_PKG=/path/to/sdk/pkg \
 CLANG_BIN=/path/to/clang-19/bin CERT=/path/mjt.crt KEY=/path/mjt.key \
   bash repro/woa/battery/src/build.sh /path/to/YARP /tmp/batt_out
-# -> mojito_batt.sys（约 41,496 B 签名后，0.8.6.0）、mojito_batt.inf
+# -> mojito_batt.sys（约 42,008 B 签名后，0.8.7.0）、mojito_batt.inf
 
 # 2) Windows 上生成可被 pnputil 接受的 catalog（离线 make_cat.py 布局会被拒：
 #    "hash for INF not present in catalog"）
@@ -273,7 +274,7 @@ pnputil /add-driver C:\Windows\Temp\batt\mojito_batt.inf /install
 # 安装/更新后重启 Windows（让 ADSP GLINK 重新握手）
 ```
 
-INF `DriverVer = 12/22/2026,0.8.6.0`；catalog 需要用本地测试证书重签，
+INF `DriverVer = 12/23/2026,0.8.7.0`；catalog 需要用本地测试证书重签，
 测试证书/私钥不随仓库分发。
 
 **多版本并存/回退注意**：DriverStore 中保留旧 `mojito_batt.inf_arm64_*`
@@ -285,31 +286,32 @@ pnputil /delete-driver oemXX.inf /force                 # 非活动旧版本
 pnputil /delete-driver oemYY.inf /uninstall /force       # 活动旧版本
 pnputil /scan-devices
 Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
-  -KeyName DEVPKEY_Device_DriverInfPath   # 应为 oem22.inf
+  -KeyName DEVPKEY_Device_DriverInfPath   # 应为 oem59.inf
 Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
-  -KeyName DEVPKEY_Device_DriverVersion   # 应为 0.8.6.0
+  -KeyName DEVPKEY_Device_DriverVersion   # 应为 0.8.7.0
 # 重启 Windows 完成旧包卸载/GLINK 重新握手
 ```
 
 从 0.8.1–0.8.4 升级时，注册表 `Parameters` 下可能残留 `Dbg*` 调试值；
 0.8.5 已不再写入，但不会自动删除旧值，可手动清理。
 
-**源码/产物指纹（0.8.6.0，2026-12-22）**：`mojito_batt.c`
-`f0d877eb6e484daa207b0a2d4786ff0febb76e0a36fce590d384aea14cdb99d2`；
-`mojito_batt.inf` `abbfcb184e3a68a4a73db09cd05c9198b5a33db38e1de11f2f3ae1deed692f41`；
+**源码/产物指纹（0.8.7.0，2026-12-23）**：`mojito_batt.c`
+`a8c80489392fbf9d0bff777fc44c94519a16286fcc7cd7f65dcb80b7a673f103`；
+`mojito_batt.inf` `227846675d5068683f7f780e0679baf4da1cb9aa7583fe815a2358023fdd18ff`；
 `mojito_batt.cat`（签名）2,165 B
-`cbc30bb8fd6dc6d98dd3f632a69cd6f8b9ce4770503071fb4d9f9e2da8f5ef0f`；
+`e3c67d945d0dada40f1524a148e6d6e02d380f9e07bd66cd83a8ffd3203cdf80`；
 `graph_pkts.h` `df250a8a4035546b0dac63887858618b081dd6718608557e7f3d218fcea0d834`；
-作者机签名后 `mojito_batt.sys` 41,496 B
-`21e67c554cb850394f8cd6aabe52259c2199cc6f050cdda770d532bcc60e8b1c`
+作者机签名后 `mojito_batt.sys` 42,008 B
+`a1c77c08242ae5313de740328039e974a34aa9a731cb4305ce500e6c42695294`
 （用 `src/build.sh` 重建时 PE TimeDateStamp/签名时刻会变，代码节一致；
-历史指纹 0.8.5.0：`mojito_batt.c` `7bf5fe56…`、INF `7635424e…`、
-sys 40,472 B `1f86334f…`、cat `c0e34966…`；0.7.2.0：`mojito_batt.c` `84c3d1d7…`，`mojito_batt.inf`
-`9e6a6a46…`，`mojito_batt.sys` 37,328 B `63b723ca…`；0.7.1.0：
-`mojito_batt.c` `afcdc75e…`，`mojito_batt.inf` `73520110…`，
-`mojito_batt.sys` 37,400 B `d423fbc2…`；0.4.0.0：`mojito_batt.c`
-`90065992…`，`mojito_batt.inf` `7334623e…`，`mojito_batt.sys` 25,624 B
-`5c42ef82…`）。
+历史指纹 0.8.6.0：`mojito_batt.c` `f0d877eb…`、INF `abbfcb18…`、
+cat `cbc30bb8…`、sys 41,496 B `21e67c55…`；0.8.5.0：`mojito_batt.c`
+`7bf5fe56…`、INF `7635424e…`、sys 40,472 B `1f86334f…`、cat `c0e34966…`；
+0.7.2.0：`mojito_batt.c` `84c3d1d7…`，`mojito_batt.inf` `9e6a6a46…`，
+`mojito_batt.sys` 37,328 B `63b723ca…`；0.7.1.0：`mojito_batt.c`
+`afcdc75e…`，`mojito_batt.inf` `73520110…`，`mojito_batt.sys` 37,400 B
+`d423fbc2…`；0.4.0.0：`mojito_batt.c` `90065992…`，`mojito_batt.inf`
+`7334623e…`，`mojito_batt.sys` 25,624 B `5c42ef82…`）。
 
 ### 3.4 用户充电阈值与物理停充（0.8.0–0.8.6）
 
@@ -382,6 +384,20 @@ pulse 48/36/24/12 时重放伪拔线/恢复脉冲，确保至少一次通知在�
 就绪之后到达。诊断寄存器 `BattInitSt`、`BattNotifySt`、`BattUpdateSt`
 （均为 0=STATUS_SUCCESS）、`BattNotifyCnt`、`BattUpdateCnt`；实测重启后
 `GetSystemPowerStatus=AC=1 Flag=8 LifePct=57`、WMI `Charging=True`。
+
+**0.8.7.0 启动期电池 Abandoned 修复（2026-12-23）**：0.8.6.0 仍偶发在启动早期
+被电源管理器判为 Abandoned：`Kernel-Power` 事件 521 记录
+`ValidBatteryCount=0 / AbandonedBatteryCount=1`（对比正常启动为 `1/0`），
+此时 `GetSystemPowerStatus` 固定为 `AC=1 Flag=128 Pct=255`，后续即使
+`BattNotifyCnt=60`、USB 重插/AC 状态变化也无法恢复。根因是
+`BatteryClassInitializeDevice` 仍在 worker 中等待 ADSP 属性就绪后才调用；
+启动很快时电源管理器先完成枚举并把该电池标为 Abandoned。0.8.7.0 把
+`BatteryClassInitializeDevice` 移到 `IRP_MN_START_DEVICE` 成功之后，在
+启动 worker 之前用有效占位值（50.00%、默认容量 12.7 Ah）设置 `Tag=1`/
+`Valid=1` 并注册电池类，ADSP 真数据到达后在 `Publish()` 中替换并发送通知。
+实测重启后 `ValidBatteryCount=1 / AbandonedBatteryCount=0`、
+`GetSystemPowerStatus=AC=1 Flag=8 Pct=52`、`Win32_Battery` 53%，
+任务栏电池图标与百分比恢复。诊断寄存器仍为 `BattInitSt/BattNotifySt/BattUpdateSt=0`。
 
 ## 4. 验证
 
@@ -460,10 +476,12 @@ UCSI/PD 交换记录见 [`../usbc/README.md`](../usbc/README.md)。
 - **`pnputil` 报 “hash for INF not present in catalog”**：不要在 Linux 用
   `make_cat.py` 生成最终 catalog；在 Windows 用 `New-FileCatalog
   -CatalogVersion 2.0` 生成未签名 catalog，再用本地证书重签。
-- **`GetSystemPowerStatus` 暂时显示 `Flag=128 / LifePct=255`**：电池类设备
-  注册晚于 Explorer/电源管理初始化时可能缓存旧状态；本驱动注册后做
-  6 个 sweep 的重复 `BatteryClassStatusNotify` + 伪拔插刷新，一般数秒内
-  恢复；若仍不更新，重新插拔一次外部 USB 电源或重启。
+- **`GetSystemPowerStatus` 显示 `Flag=128 / LifePct=255`**：若
+  `Kernel-Power` 事件 521 为 `ValidBatteryCount=0 / AbandonedBatteryCount=1`，
+  说明电源管理器已在启动早期把电池标为 Abandoned（0.8.6.0 及更早的延迟注册
+  竞态）；状态通知脉冲、USB 重插都不能撤销，需 0.8.7.0 的 `StartDevice`
+  提前注册修复并重启。若只是 Explorer 缓存晚刷新（Valid=1 但图标未出现），
+  再尝试伪 AC 翻转或重启 Explorer。
 - **ADSP 认证失败/超时**：确认 SMC 重试上限足够大（100000）且保留 x6
   token；确认主 ADSP 固定使用 `0x9EE00000`（不能换成 `0x89E00000`）。
 - **SimpleInit 红屏 `FAR A3500000`**：ADSP 认证后 carveout 被 XPU 保护，

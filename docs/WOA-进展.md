@@ -11,6 +11,34 @@
 > 当前固件为 **acpi221**（2026-12-22 夜间），Windows 为官方 26300 ISO cleanroom
 > （Windows Update 已升到 26100.10248 / UBR 10251）。
 
+## 2026-12-23：前摄 SC820ACS 驱动（`mojito_cam_front` 1.0.6.0）
+
+- **目标**：补齐 Windows 线最后缺失的前摄（SmartSens SC820ACS，I2C 0x36，
+  ID 0x3107=0xD154；CSIPHY3→CSID0→VFE0，mode2 1632×1224 RAW10，2048 B
+  行 stride，裁切 16/12 输出 1600×1200；NV12 写入 AVStream，服务名
+  `mojito_cam_front`，设备 `Root\MojitoCamFront`，INF DriverVer 1.0.6.0）。
+- **根因修复记录**：
+  1. 粗增益寄存器 `0x3E08` 早期取 `0x23` 会把 R/G/B 通道响应比例扭歪，
+     是绿发/红脸、无法靠白平衡补救的主因；改用标准增益档 `0x08` +
+     精细增益 `0x3E07`。mode2 Bayer 确认为 **RGGB**。
+  2. 白平衡改为在线性域先乘 `WbR/WbB` 再查 gamma LUT；修正自动曝光为
+     中央亮区（raw pair>320）统计、目标 360、优先积分/VTS（上限 5000）
+     再加 gain，消除高光过曝；最终默认 `WbR=132/WbB=150/Sat=150/
+     ToneWhite=550/ToneBlack=0`。
+  3. 补齐 CSID BUF_DONE 中断清除（core `0xA4/0xAC`、top `0x84/0x8C`、
+     wrapper `0x114/0x11C`、`0x14=1`），修复自由跑/旧帧撕裂；把 pin STOP
+     改为有界等待/延迟回收，修复 `KsPinAttemptProcessing` 卡死；关闭
+     WindowsCamera 再重开切换正常。
+  4. WindowsCamera 的 webcam 与 microphone 每应用授权需在“设置 → 隐私”
+     打开（直接改 ConsentStore 无效）；两项打开后预览/拍照可用。
+- **验证**：2026-12-23 在 cleanroom 26300 上实机验证前摄预览/拍照、
+  与后摄切换、关闭重开；与用户真实场景对比后确认画面可正常辨认，颜色
+  与手机相机仍有硬件/调校差距（固定 WB/gamma、无完整 CCM/AWB/降噪）。
+  repro 源码/构建脚本/说明已加入 `repro/woa/camera-win/`（第 9 节）。
+- 当前设备已清理实验脚本/截图/测试照片与调试注册表覆盖值，恢复原有
+  `MojitoChargeLimitUI` / `MojitoRefreshDriver` / `MojitoWiFiWatch` 任务；
+  驱动最终默认值已写入 1.0.6.0，无原始帧 dump。
+
 ## 2026-12-23：Windows 手写笔支持（120Hz 限制确认）与 Fedora cleanroom 手写笔修复
 
 **Windows 手写笔（`mojito_touch` 1.3.11.0）**：

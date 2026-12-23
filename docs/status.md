@@ -98,7 +98,7 @@ _2026-12-22 cleanroom 26300 安装并重装驱动栈后，所有目标 PnP 设�
 | USB-C / PD | ✅ | `mojito_ucsi` 0.1.3.0 + `mojito_batt` UCSI bridge；26300 cleanroom 设备 OK/UCM 加载，PD 插拔未在 cleanroom 复测 |
 | 电源模式 | ✅ | `mojito_pwr` Running/Auto，`SetErrors=0`；原生设置页 Power Mode 三档可用 |
 | 音频 | ✅ 驱动就绪 | `mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.6.0（音频桥不变）；扬声器与麦克风端点已枚举（`AudStage=11`、`AudAmpMask=63`）；**cleanroom 当次未做播放/录音测试** |
-| 相机 | ✅ 驱动就绪 | `mojito_cam` 1.0.0.3，`ROOT\CAMERA\0000` OK；cleanroom 当次未打开 Camera 应用复测；视频录制仍失败（MF 编码/D3D 管线） |
+| 相机 | ✅ 前后摄可用 | 后摄 `mojito_cam` 1.0.0.3（`ROOT\CAMERA\0000`）；前摄 `mojito_cam_front` 1.0.6.0（`Root\MojitoCamFront`，SC820ACS）；2026-12-23 在 cleanroom 26300 实测 Camera 应用预览/拍照/前后摄切换正常；前摄色彩已可用但为固定 WB/gamma，与手机相机有差距；视频录制仍失败（MF 编码/D3D 管线） |
 | 网络/远程管理 | ✅ | `WlanSvc` Automatic、定位权限 Allow；`MojitoLink` 认证证书为自签测试证书，系统开启 testsigning |
 | Android 共存 | ✅ 结构保持 | GPT 19/21 BIT1 + `PartitionDxe` 放行；cleanroom 重排 GPT/格式化 21 号分区未动 Android 分区，acpi221 后未重测 Android |
 | Fedora 共存 | ✅ 结构保持 | 17 root、18 ESP 的 Fedora UKI 与 `/FW` 保留；cleanroom 后未启动 Fedora 复测 |

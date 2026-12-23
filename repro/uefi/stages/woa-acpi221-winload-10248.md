@@ -2,7 +2,9 @@
 
 > 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
 
-**状态：2026-12-22 夜间实机验证。** Windows Update 把 cleanroom 26300 的
+**状态：2026-12-22 夜间实机验证；2026-12-23 更新到 UBR 10253 后
+`winload.efi`/`ntoskrnl.exe`/`bootmgfw.efi` 哈希未变，acpi221 直接正常过
+徽标，无需新布局。** Windows Update 把 cleanroom 26300 的
 `winload.efi` / `ntoskrnl.exe` 从 `26100.9444` / `26100.9457` 升到
 `26100.10248`（系统 UBR 10251）后，acpi220 因 `EbsMarkerDxe` 不认识新
 布局而卡在 Windows 徽标（无转圈）。acpi221 增加第三套 `WL_LAYOUT`

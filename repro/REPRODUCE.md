@@ -1,6 +1,6 @@
 # TB522FU（mojito）完整复现指南
 
-_最后同步：2026-12-22。这是本项目 Fedora/Linux 线的构建/刷写/验证总清单；
+_最后同步：2026-12-24。这是本项目 Fedora/Linux 线的构建/刷写/验证总清单；
 **从缩分区之后（合体 BOOT + Fedora）的线性标准流程见
 [`RUNBOOK.md`](RUNBOOK.md)**（9008/缩分区路径见其附录 A）。**Windows 11
 ARM64（WOA）的当前标准流程已改为官方 26300 ISO cleanroom，见
@@ -31,14 +31,17 @@ root（btrfs，当前单分区 `sda17`；2026-12-16 为 WOA 缩至 48 GiB，原
 128G 容量与旧 sda17+sda19 两设备方案为历史，见 §6）、
 Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版 26300**
 于 2026-12-22 用**官方 Windows 11 ARM64 26300.9457 ISO** 完成 cleanroom
-安装到 UFS 21 号分区（acpi220 合体 BOOT，官方启动文件 + 官方 `boot.wim`
+安装到 UFS 21 号分区（acpi221 合体 BOOT，官方启动文件 + 官方 `boot.wim`
 注入 UFS/触摸/安装助手），OOBE 完成、触控正常、MojitoLink 正常；驱动栈
 （`qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
-`mojito_batt` 0.8.6.0、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
-`mojito_cam` 1.0.0.3、`mojito_bl`、`mojito_pwr`）重装后所有目标 PnP 设备
-OK，显示 3840×2560@144、Wi‑Fi/PD 快充、电池充电与充电阈值（80/75 物理
-停充/恢复，`充电阈值` 桌面 UI）、蓝牙 transport、音频端点加载（cleanroom
-未复测出声）。`mojito_refresh` hookless 版已解决 26300 登录 DWM 崩溃，
+`mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复 + 传感器 GLINK/FastRPC 传输）、
+`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、`mojito_cam` 1.0.0.3、
+`mojito_cam_front` 1.0.6.0、`mojito_sensors` 1.0.0.6、`mojito_bl`、
+`mojito_pwr`、`mojito_refresh` hookless）重装后所有目标 PnP 设备 OK，
+显示 3840×2560@144、Wi‑Fi/PD 快充、电池充电与充电阈值（80/75 物理停充/
+恢复，`充电阈值` 桌面 UI）、蓝牙 transport、音频端点加载（cleanroom 未
+复测出声）、前后摄预览/拍照、环境光/陀螺仪/加速度计 + Simple Device
+Orientation 自动旋转已实测。Wi‑Fi 仍偶发掉线，详见 `docs/status.md`。`mojito_refresh` hookless 版已解决 26300 登录 DWM 崩溃，
 独立 `Mojito Refresh.exe` 支持 30/60/90/120/144 硬件时序切换；Windows
 原生“设置 → 高级显示”刷新率切换仍黑屏回滚（无钩子对照确认原厂
 `qcom_gpu` 自身也会失败，待完善）。
@@ -662,17 +665,19 @@ EDID 取模式。
 - 当前状态与待完善项：[`../docs/status.md`](../docs/status.md)
   （`mojito_refresh` hookless + 独立 `Mojito Refresh.exe` 五档硬件时序
   切换可用、26300 登录 DWM 稳定；Windows 原生“设置 → 高级显示”刷新率
-  切换仍黑屏回滚，待完善；cleanroom 未复测音频出声与 Camera 应用；
-  Wi‑Fi 联网、PD 快充与充电阈值已在 cleanroom 实测）。
+  切换仍黑屏回滚，待完善；cleanroom 未复测音频出声；Camera 前后摄预览/
+  拍照/切换已于 2026-12-23 复测，传感器于 2026-12-24 实测；Wi‑Fi 仍偶发
+  掉线，PD 快充与充电阈值已在 cleanroom 实测）。
 - 完整调试时间线与各阶段根因/指纹：[`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
 - 固件快照与补丁：[`uefi/README.md`](uefi/README.md)（当前 acpi221：
   EbsMarkerDxe 支持旧 winload 26100.6584、官方 26300 的 winload
-  26100.9444 / ntoskrnl 26300、以及 Windows 更新 26100.10248 三套布局）、
-  [`uefi/stages/README.md`](uefi/stages/README.md)。
+  26100.9444 / ntoskrnl 26300、以及 Windows 更新 26100.10248/10253 三套
+  布局）、[`uefi/stages/README.md`](uefi/stages/README.md)。
 - 驱动源码/构建说明索引：[`woa/README.md`](woa/README.md)。关键驱动指纹与
-  历史验证环境：`mojito_audio` 1.1.0.6 + `mojito_batt` 0.8.5.0（音频桥
-  验证环境为 0.7.2.0）、`mojito_cam` 1.0.0.3、`mojito_ucsi` 0.1.3.0、`mojito_pwr`、
-  `mojito_bl`、`mojito_touch` 1.2.0.0、`mojito_keys`、`nxbt`、
-  `qcom_gpu` 144v14；早期 26200 实机细节保留在各 README 与
-  [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
-- 阶段存档：[`uefi/stages/`](uefi/stages/)（acpi160–acpi220）。
+  历史验证环境：`mojito_audio` 1.1.0.6、`mojito_batt` 0.9.0.8（电池类
+  0.8.7.0 修复；音频/相机历史验证环境 0.7.2.0/0.8.5.0）、`mojito_cam`
+  1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_sensors` 1.0.0.6、
+  `mojito_ucsi` 0.1.3.0、`mojito_pwr`、`mojito_bl`、`mojito_touch` 1.3.11.0、
+  `mojito_keys`、`nxbt`、`qcom_gpu` 144v14；早期 26200 实机细节保留在各
+  README 与 [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
+- 阶段存档：[`uefi/stages/`](uefi/stages/)（acpi160–acpi221）。

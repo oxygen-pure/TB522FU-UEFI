@@ -1,8 +1,8 @@
 # Mojito 背光驱动（KTZ8869A/B → `\Device\ErhaiBacklight`）
 
 **状态：2026-12-17 上午实机验证（Windows 11 Pro 26200）；2026-12-22
-官方 26300 cleanroom（acpi220）上 `mojito_bl` Running/System，`Stage=259`、
-`PrimaryOk=1`/`SecondaryOk=1`、错误计数 0。** Windows 11 Pro 26200 ARM64 在
+官方 26300 cleanroom（acpi220，现网 acpi221）上 `mojito_bl` Running/System，
+`Stage=259`、`PrimaryOk=1`/`SecondaryOk=1`、错误计数 0。** Windows 11 Pro 26200 ARM64 在
 acpi208（UEFI PAS/PIL ZAP + 动态 `GPU0`）+ `qcom_gpu.sys` 下，亮度滑块/WMI 可控制本机双 KTZ8869 背光：
 
 - 驱动服务 `mojito_bl`（System 启动）加载成功，`PrimaryOk=1`、

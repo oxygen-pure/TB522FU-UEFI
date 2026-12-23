@@ -1,6 +1,7 @@
 # Mojito 充电阈值 UI（Windows）
 
-配套 [`../src/mojito_batt.c`](../src/mojito_batt.c) **0.8.6.0** 的桌面工具，
+配套 [`../src/mojito_batt.c`](../src/mojito_batt.c) **0.8.6.0+（当前 0.9.0.8）**
+的桌面工具，
 用于设置停止/恢复充电电量（默认 80% / 75%），并显示电池状态、ADSP 回读、
 下发结果。机制与实机验证见 [`../README.md`](../README.md) §3.4。
 

@@ -1,8 +1,12 @@
 # Windows WCN7861 Wi‑Fi 与蓝牙（qcom_smmu/qcom_wlan + nxbt）
 
 **状态：2026-12-17 凌晨实机验证（acpi201，Windows 11 Pro 26200）；
-2026-12-22 官方 26300 cleanroom（acpi220）重装 `qcom_smmu`/`qcom_wlan`/`nxbt`
-后驱动均 Running、`nxbt` `Phase=transport`；cleanroom 未配置 Wi‑Fi 联网。**
+2026-12-22 官方 26300 cleanroom（acpi220，现网 acpi221）重装
+`qcom_smmu`/`qcom_wlan`/`nxbt` 后驱动均 Running、`nxbt` `Phase=transport`；
+后续 cleanroom 已配置 Wi‑Fi 连接 `ImmortalWrt`，但 `qcom_wlan` 存在间歇
+掉线（2026-12-23 trace：NCSI Bad L3 → WLAN AutoConfig 恢复 → 重连失败
+RSSI 255，已加 WlanSvc 抑制标志与 `MojitoWiFiWatch` 取证，长期稳定性待
+验证）；蓝牙键鼠配对未验证。**
 本目录保存本仓库自有的
 Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys` /
 `qcom_wlan.sys` 及其测试证书）**不随仓库分发**，需从自己的设备提取固件

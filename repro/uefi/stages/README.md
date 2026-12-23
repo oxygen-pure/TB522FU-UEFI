@@ -8,7 +8,7 @@
 
 | 阶段 | 主题 | 状态 |
 | --- | --- | --- |
-| [woa-acpi221-winload-10248.md](woa-acpi221-winload-10248.md) | EbsMarkerDxe 第三套 winload/ntoskrnl 布局；Windows 更新 26100.10248/10251 卡徽标修复 | **当前**（2026-12-22 夜间） |
+| [woa-acpi221-winload-10248.md](woa-acpi221-winload-10248.md) | EbsMarkerDxe 第三套 winload/ntoskrnl 布局；Windows 更新 26100.10248/10251 卡徽标修复（现网 UBR 10253 沿用） | **当前**（2026-12-22 夜间，2026-12-24 复核） |
 | [woa-acpi220-winload-26300.md](woa-acpi220-winload-26300.md) | EbsMarkerDxe 双 winload/ntoskrnl 布局；官方 26300 WinPE 卡徽标修复 | 沿用（2026-12-22） |
 | [woa-acpi219-ucsi.md](woa-acpi219-ucsi.md) | ACPI UCSI 节点 + Windows 原生 UCM/PD 栈（`mojito_ucsi`） | 沿用 |
 | [woa-acpi218-firmware-prepareboot.md](woa-acpi218-firmware-prepareboot.md) | GPU ZAP/ADSP 初始化移到 Windows `PrepareBoot`，修复 Fedora 启动 | 沿用 |

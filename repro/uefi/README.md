@@ -5,6 +5,14 @@
 没有它 `tools/mojito_product_prepare.py` 无法从 probe 生成 product，FD 也
 无法重建。2026-12-07 clean-room 时发现并打包。
 
+> **当前快照：acpi221（2026-12-22 夜间；2026-12-24 复核）**：`EbsMarkerDxe`
+> 三套 `WL_LAYOUT`（旧 winload 26100.6584、官方 26300 winload 26100.9444 /
+> ntoskrnl 26300、Windows 更新 26100.10248/UBR 10251 及 10253）。指纹：
+> FD `c16a7b9b…`、合体 target=1 `1c3441f6…`（seq=221）、零请求页
+> `455f6bb0…`；详见下方 `2026-12-22 夜间 acpi221 更新` 与
+> [`stages/woa-acpi221-winload-10248.md`](stages/woa-acpi221-winload-10248.md)。
+> 以下保留 acpi217–acpi220 的同步记录。
+
 > **2026-12-17 下午同步**：`mojitoProductPkg/` 快照与补丁已更新到
 > **acpi217（在 acpi216 ADSP/电池基础上，UEFI 144Hz MDSS 时序 +
 > Windows `qcom_gpu` 144v8 固定 3840×2560@144）**；此前快照为 acpi216。
@@ -128,7 +136,7 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   [`stages/woa-acpi217-display-144.md`](stages/woa-acpi217-display-144.md)）；
 - `Drivers/EbsMarkerDxe/`（EBS/SVAM 诊断驱动；acpi221 起支持三套 `WL_LAYOUT`：
   旧 winload 26100.6584、winload 26100.9444 / ntoskrnl 26300，以及 Windows
-  更新 26100.10248 / UBR 10251）。
+  更新 26100.10248 / UBR 10251（10253 沿用同一布局））。
 
 当前 `patches/` 全量补丁与顺序（均在生成产品包之后应用；`product-bringup`
 在产品目录，其余在 Mu-Silicium 根目录）：
@@ -228,7 +236,8 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   维护 helper、acpi187–190 USB 直连/管理员修复、acpi191–201 WCN7861、
   acpi202 Adreno 830 GPU/显示/背光、acpi208 UEFI PAS/PIL ZAP 标准收口、
   acpi216 UEFI PAS/PIL 启动 ADSP + Windows 真实电池、acpi220 官方 26300
-  WinPE/cleanroom（winload 新布局）。
+  WinPE/cleanroom（winload 新布局）、acpi221 Windows 更新 26100.10248/10253
+  布局。
   完整逐阶段文档见 [`stages/`](stages/)、
   [`stages/woa-acpi191-201-wcn-pcie.md`](stages/woa-acpi191-201-wcn-pcie.md)、
   [`stages/woa-acpi202-gpu-display.md`](stages/woa-acpi202-gpu-display.md)、

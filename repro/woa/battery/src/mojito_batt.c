@@ -41,6 +41,46 @@
 #define A_RX_SIZE       2048
 #define PCM_BYTES       (64 * 1024)
 
+/* Sensor transport channels on the same GLINK edge:
+   IPCRTR carries QRTR/QMI to the ADSP SSC service; fastrpcglink-apps-dsp
+   carries FastRPC invokes for the sensor PD (and the audio PD listener). */
+#define SSC_NAME        "IPCRTR"
+#define SLCID           3
+#define S_N_INTENTS     8
+#define S_INTENT_SIZE   4096
+#define S_RX_SIZE       8192
+#define S_MAX_INTENTS   64
+
+#define FRPC_NAME       "fastrpcglink-apps-dsp"
+#define FLCID           4
+#define F_N_INTENTS     8
+#define F_INTENT_SIZE   1024
+#define F_RX_SIZE       2048
+#define FRPC_MAX_PENDING 8
+#define FRPC_MAX_IOV    16
+#define FRPC_MAX_PD     2
+#define FRPC_TX_SCRATCH 8192
+
+/* Sensor device kinds (shared extension header for FILE_DEVICE_UNKNOWN nodes) */
+#define DEVK_AUX        1
+#define DEVK_ALS        2
+#define DEVK_QSD        3
+#define DEVK_HAP        4
+#define DEVK_SSC        5
+
+/* Custom IOCTLs for the user-mode SSC service (device type 0x8300) */
+#define MJT_SSC_SEND        CTL_CODE(0x8300, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define MJT_SSC_RECV        CTL_CODE(0x8300, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define MJT_SSC_STATUS      CTL_CODE(0x8300, 0x902, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define MJT_SSC_SET_RECORD  CTL_CODE(0x8300, 0x903, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+/* Erhai sensor stack IOCTL codes used by qcom_sensors.exe/.sys */
+#define MJT_IOCTL_ALS_READY  0x226090
+#define MJT_IOCTL_ALS_FRPC   0x22608c
+#define MJT_IOCTL_HAP_STATUS 0x226094
+#define MJT_IOCTL_HAP_CTRL   0x2260cc
+#define MJT_IOCTL_SENSOR_REC 0x226098
+
 #define GPR_DOMAIN_ADSP 2
 #define GPR_DOMAIN_APPS 3
 #define GPR_APM_SRC_PORT 1
@@ -97,12 +137,14 @@ typedef struct {
     volatile UCHAR *TxFifo, *RxFifo;
     ULONG TxLen, RxLen;
     ULONG Features, VersionOk, OpenAcked, RemoteOpen, Rcid;
+    ULONG LIntAdvertised;
     ULONG RIntentId[8], RIntentSize[8], RIntentBusy[8], RIntents;
     ULONG LIntentNext;
     UCHAR Rx[INTENT_SIZE];
     ULONG RxGot, RxLenTotal;
     /* second channel: ADSP AudioReach GPR (adsp_apps) */
     ULONG AOpenReqSent, AOpenAcked, ARemoteOpen, ARcid;
+    ULONG AIntAdvertised;
     ULONG ARIntentId[128], ARIntentSize[128], ARIntentBusy[128], ARIntents;
     ULONG ALIntentNext;
     ULONG AReqPending, AReqCount, AReqAck, AReqGranted, AIntMax, AIntBig;
@@ -137,6 +179,66 @@ typedef struct {
     UCHAR GprRing[16][512];
     ULONG GprRingLen[16];
     ULONG GprRingHead, GprRingTail, GprRingDrops;
+    UCHAR TxScratch[FRPC_TX_SCRATCH];
+    /* IPCRTR (SSC/QRTR) channel */
+    ULONG SOpenReqSent, SOpenAcked, SRemoteOpen, SRcid;
+    ULONG SIntAdvertised;
+    ULONG SRIntentId[S_MAX_INTENTS], SRIntentSize[S_MAX_INTENTS], SRIntentBusy[S_MAX_INTENTS], SRIntents;
+    ULONG SReqPending, SReqCount, SReqAck;
+    ULONG SLLIntentNext;
+    UCHAR SRx[S_RX_SIZE];
+    ULONG SRxGot, SRxLenTotal;
+    KSPIN_LOCK SscLock;
+    KEVENT SscEvt;
+    UCHAR SscRing[16][S_RX_SIZE];
+    ULONG SscRingLen[16];
+    ULONG SscRingHead, SscRingTail;
+    ULONG SscRxCount, SscTxCount, SscRingDrops, SscBad;
+    /* fastrpcglink-apps-dsp channel */
+    ULONG FOpenReqSent, FOpenAcked, FRemoteOpen, FRcid;
+    ULONG FIntAdvertised;
+    ULONG FRIntentId[8], FRIntentSize[8], FRIntentBusy[8], FRIntents;
+    ULONG FReqPending, FReqCount, FReqAck;
+    ULONG FLLIntentNext;
+    UCHAR FRx[F_RX_SIZE];
+    ULONG FRxGot, FRxLenTotal;
+    ULONG FrpcRxCount, FrpcTxCount, FrpcBad, FrpcTimeouts;
+    LONG FrpcLastRetval; ULONG FrpcLastHandle, FrpcLastSc;
+    struct FRPEND {
+        ULONG InUse;
+        ULONGLONG Ctx;
+        PIRP Irp;
+        PUCHAR Flat;
+        ULONG FlatOutLen;
+        ULONG Handle, Sc;
+        ULONG ClientId;
+        ULONG InBufs, NSc;
+        ULONG Off[FRPC_MAX_IOV];
+        ULONG Len[FRPC_MAX_IOV];
+        ULONG FlatOff[FRPC_MAX_IOV];
+        ULONG FlatLen[FRPC_MAX_IOV];
+        ULONG Pd;
+        PVOID Buf;
+        PHYSICAL_ADDRESS Phys;
+        ULONG BufSize;
+    } FrpcPend[FRPC_MAX_PENDING];
+    KSPIN_LOCK FrpcLock;
+    KMUTEX FrpcMutex;
+    ULONG FrpcSeq;
+    PVOID FrpcBuf[FRPC_MAX_PD];
+    PHYSICAL_ADDRESS FrpcPhys[FRPC_MAX_PD];
+    ULONG FrpcBufSize[FRPC_MAX_PD];
+    ULONG FrpcPid[FRPC_MAX_PD];
+    ULONG FrpcBusy[FRPC_MAX_PD];
+    KEVENT FrpcPdEvt[FRPC_MAX_PD];
+    ULONG FrpcSmmuDone, FrpcSmmuSt, FrpcSmmuOut[8];
+    /* sensor record cache (0x20-byte records read by qcom_sensors.sys) */
+    UCHAR SensorRec[16][0x20];
+    KSPIN_LOCK SensorLock;
+    ULONG SensorRecSeq[16];
+    /* sensor device objects */
+    PDEVICE_OBJECT AlsDev, QsdDev, HapDev, SscDev;
+    ULONG AlsOpenCount;
     /* battery class */
     PDEVICE_OBJECT Pdo;
     PVOID Class;
@@ -157,11 +259,27 @@ typedef struct {
     volatile LONG UcsiUp;
     ULONG UcsiNotifySent, UcsiOps, UcsiFails;
     KEVENT Kick;
+    ULONG FrpcLogHead;
+    struct {
+        ULONG Handle, Sc, Pd, ClientId, NSc, InBufs;
+        LONG Retval;
+        ULONG Pad;
+        ULONGLONG Ctx;
+        UCHAR Out0[16];
+        UCHAR Out1[16];
+    } FrpcLog[24];
 } MJB;
+
+typedef struct { ULONG PdType; ULONG ClientId; } ALSCTX;
 
 static void RegDword(PCWSTR Name, ULONG V)
 {
     RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"mojito_batt\\Parameters", Name, REG_DWORD, &V, sizeof(V));
+}
+static void DiagMark(MJB *x, PCWSTR Name, ULONG V)
+{
+    RegDword(Name, V);
+    if (x && x->RegKey) { (VOID)ZwFlushKey(x->RegKey); }
 }
 
 static ULONG RegGetD(HANDLE h, PCWSTR Name, ULONG def)
@@ -183,6 +301,8 @@ static BOOLEAN SendGprBuf(MJB *x, const UCHAR *Data, ULONG Len);
 static PDRIVER_OBJECT gDrv;
 static UNICODE_STRING gRegPath;
 static WCHAR gRegBuf[260];
+static ULONGLONG gDiagLoadTick;
+static ULONGLONG DiagNow(VOID) { LARGE_INTEGER t; KeQuerySystemTimePrecise(&t); return (ULONGLONG)t.QuadPart; }
 
 /* uncached copies (device-ish memory: aligned 32-bit accesses only) */
 static ULONG Rd32(volatile UCHAR *p) { return *(volatile ULONG *)p; }
@@ -310,8 +430,8 @@ static void Kick(MJB *x) { KeMemoryBarrier(); Wr32(x->Ipcc + IPCC_SEND_ID, IPCC_
 static BOOLEAN TxRaw(MJB *x, const void *Hdr, ULONG HLen, const void *Data, ULONG DLen)
 {
     ULONG total = ((HLen + DLen) + 7) & ~7u, h, i, w;
-    UCHAR buf[INTENT_SIZE + 32];
-    if (total > sizeof(buf) || TxFree(x) < total) return FALSE;
+    UCHAR *buf = x->TxScratch;
+    if (total > sizeof(x->TxScratch) || TxFree(x) < total) return FALSE;
     RtlZeroMemory(buf, total);
     RtlCopyMemory(buf, Hdr, HLen);
     if (DLen) RtlCopyMemory(buf + HLen, Data, DLen);
@@ -358,6 +478,80 @@ static void AdvertiseAudioIntents(MJB *x, ULONG Count)
     m[0] = G_INTENT | ((ULONG)ALCID << 16); m[1] = Count;
     for (i = 0; i < Count; i++) { m[2 + 2 * i] = A_INTENT_SIZE; m[3 + 2 * i] = ++x->ALIntentNext; }
     Tx(x, m, 8 + 8 * Count, NULL, 0);
+}
+static void AdvertiseSscIntents(MJB *x, ULONG Count)
+{
+    ULONG m[2 + 2 * S_N_INTENTS], i;
+    if (Count > S_N_INTENTS) Count = S_N_INTENTS;
+    m[0] = G_INTENT | ((ULONG)SLCID << 16); m[1] = Count;
+    for (i = 0; i < Count; i++) { m[2 + 2 * i] = S_INTENT_SIZE; m[3 + 2 * i] = ++x->SLLIntentNext; }
+    Tx(x, m, 8 + 8 * Count, NULL, 0);
+}
+static void AdvertiseFrpcIntents(MJB *x, ULONG Count)
+{
+    ULONG m[2 + 2 * F_N_INTENTS], i;
+    if (Count > F_N_INTENTS) Count = F_N_INTENTS;
+    m[0] = G_INTENT | ((ULONG)FLCID << 16); m[1] = Count;
+    for (i = 0; i < Count; i++) { m[2 + 2 * i] = F_INTENT_SIZE; m[3 + 2 * i] = ++x->FLLIntentNext; }
+    Tx(x, m, 8 + 8 * Count, NULL, 0);
+}
+static BOOLEAN SendSscPacket(MJB *x, const UCHAR *Data, ULONG Len)
+{
+    ULONG hd[4], k, m[2];
+    KIRQL irql;
+    BOOLEAN ok = FALSE;
+    if (Len == 0 || Len > S_INTENT_SIZE) return FALSE;
+    KeAcquireSpinLock(&x->GprLock, &irql);
+    for (k = 0; k < x->SRIntents; k++)
+        if (!x->SRIntentBusy[k] && x->SRIntentSize[k] >= Len) break;
+    if (k == x->SRIntents) {
+        if (!x->SReqPending && x->SReqCount < 16) {
+            m[0] = G_RX_INTENT_REQ | ((ULONG)SLCID << 16); m[1] = Len;
+            if (TxRaw(x, m, 8, NULL, 0)) { x->SReqPending = 1; x->SReqCount++; }
+        }
+        KeReleaseSpinLock(&x->GprLock, irql);
+        return FALSE;
+    }
+    hd[0] = G_TX_DATA | ((ULONG)SLCID << 16);
+    hd[1] = x->SRIntentId[k];
+    hd[2] = Len;
+    hd[3] = 0;
+    if (TxRaw(x, hd, 16, Data, Len)) {
+        x->SRIntentBusy[k] = 1;
+        x->SscTxCount++;
+        ok = TRUE;
+    }
+    KeReleaseSpinLock(&x->GprLock, irql);
+    return ok;
+}
+static BOOLEAN SendFrpcMsg(MJB *x, const UCHAR *Data, ULONG Len)
+{
+    ULONG hd[4], k, m[2];
+    KIRQL irql;
+    BOOLEAN ok = FALSE;
+    if (Len == 0 || Len > F_INTENT_SIZE) return FALSE;
+    KeAcquireSpinLock(&x->GprLock, &irql);
+    for (k = 0; k < x->FRIntents; k++)
+        if (!x->FRIntentBusy[k] && x->FRIntentSize[k] >= Len) break;
+    if (k == x->FRIntents) {
+        if (!x->FReqPending && x->FReqCount < 16) {
+            m[0] = G_RX_INTENT_REQ | ((ULONG)FLCID << 16); m[1] = Len;
+            if (TxRaw(x, m, 8, NULL, 0)) { x->FReqPending = 1; x->FReqCount++; }
+        }
+        KeReleaseSpinLock(&x->GprLock, irql);
+        return FALSE;
+    }
+    hd[0] = G_TX_DATA | ((ULONG)FLCID << 16);
+    hd[1] = x->FRIntentId[k];
+    hd[2] = Len;
+    hd[3] = 0;
+    if (TxRaw(x, hd, 16, Data, Len)) {
+        x->FRIntentBusy[k] = 1;
+        x->FrpcTxCount++;
+        ok = TRUE;
+    }
+    KeReleaseSpinLock(&x->GprLock, irql);
+    return ok;
 }
 static BOOLEAN SendOpenChan(MJB *x, USHORT Lcid, const CHAR *Name)
 {
@@ -579,6 +773,9 @@ static void OnData(MJB *x, const UCHAR *D, ULONG Len)
     else if (op == BM_USB_PROP_GET && prop < 8 && res == 0) { x->Usb[prop] = val; x->UsbSeen |= 1u << prop; }
 }
 
+static void OnSscPacket(MJB *x, const UCHAR *D, ULONG Len);
+static void OnFrpcPacket(MJB *x, const UCHAR *D, ULONG Len);
+
 /* process everything in the RX FIFO; returns FALSE on a protocol error */
 static BOOLEAN Pump(MJB *x)
 {
@@ -607,24 +804,47 @@ static BOOLEAN Pump(MJB *x)
             RtlZeroMemory(name, sizeof(name));
             RxPeek(x, name, 8, (nl + 3) & ~3u);
             RxAdvance(x, 8 + nl);
+            /* Do not advertise RX intents here: the remote peer has not yet
+               processed our own G_OPEN for this channel, so its rcids[] has no
+               entry for our local cid and it silently drops G_INTENT with our
+               cid. Intents are advertised from G_OPEN_ACK below. */
             if (NameIs(name, CHAN_NAME)) {
                 x->Rcid = p1; x->RemoteOpen = 1;
-                TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0); AdvertiseIntents(x, N_INTENTS);
+                TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0);
             } else if (NameIs(name, ACHAN_NAME)) {
                 x->ARcid = p1; x->ARemoteOpen = 1;
-                TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0); AdvertiseAudioIntents(x, A_N_INTENTS);
+                TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0);
+            } else if (NameIs(name, SSC_NAME)) {
+                x->SRcid = p1; x->SRemoteOpen = 1;
+                TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0);
+            } else if (NameIs(name, FRPC_NAME)) {
+                x->FRcid = p1; x->FRemoteOpen = 1;
+                TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0);
             } else TxCmd(x, G_OPEN_ACK, (USHORT)p1, 0);
             break; }
         case G_OPEN_ACK:
             RxAdvance(x, 8);
-            if (p1 == LCID) x->OpenAcked = 1;
-            else if (p1 == ALCID) x->AOpenAcked = 1;
+            if (p1 == LCID) {
+                x->OpenAcked = 1;
+                if (!x->LIntAdvertised) { x->LIntAdvertised = 1; AdvertiseIntents(x, N_INTENTS); }
+            } else if (p1 == ALCID) {
+                x->AOpenAcked = 1;
+                if (!x->AIntAdvertised) { x->AIntAdvertised = 1; AdvertiseAudioIntents(x, A_N_INTENTS); }
+            } else if (p1 == SLCID) {
+                x->SOpenAcked = 1;
+                if (!x->SIntAdvertised) { x->SIntAdvertised = 1; AdvertiseSscIntents(x, S_N_INTENTS); }
+            } else if (p1 == FLCID) {
+                x->FOpenAcked = 1;
+                if (!x->FIntAdvertised) { x->FIntAdvertised = 1; AdvertiseFrpcIntents(x, F_N_INTENTS); }
+            }
             break;
         case G_CLOSE:
             RxAdvance(x, 8);
             TxCmd(x, G_CLOSE_ACK, (USHORT)p1, 0);
-            if (p1 == x->Rcid) { x->RemoteOpen = 0; x->OpenAcked = 0; x->RIntents = 0; }
-            else if (p1 == x->ARcid) { KIRQL q; x->ARemoteOpen = 0; x->AOpenAcked = 0; KeAcquireSpinLock(&x->GprLock,&q); x->ARIntents = 0; KeReleaseSpinLock(&x->GprLock,q); }
+            if (p1 == x->Rcid) { x->RemoteOpen = 0; x->OpenAcked = 0; x->RIntents = 0; x->LIntAdvertised = 0; }
+            else if (p1 == x->ARcid) { KIRQL q; x->ARemoteOpen = 0; x->AOpenAcked = 0; x->AIntAdvertised = 0; KeAcquireSpinLock(&x->GprLock,&q); x->ARIntents = 0; KeReleaseSpinLock(&x->GprLock,q); }
+            else if (x->SRcid && p1 == x->SRcid) { KIRQL q; x->SRemoteOpen = 0; x->SOpenAcked = 0; x->SIntAdvertised = 0; KeAcquireSpinLock(&x->GprLock,&q); x->SRIntents = 0; KeReleaseSpinLock(&x->GprLock,q); }
+            else if (x->FRcid && p1 == x->FRcid) { KIRQL q; x->FRemoteOpen = 0; x->FOpenAcked = 0; x->FIntAdvertised = 0; KeAcquireSpinLock(&x->GprLock,&q); x->FRIntents = 0; KeReleaseSpinLock(&x->GprLock,q); }
             break;
         case G_CLOSE_ACK:
         case G_SIGNALS:
@@ -636,6 +856,12 @@ static BOOLEAN Pump(MJB *x)
                 x->AReqPending = 0;
                 x->AReqAck++;
                 x->AReqGranted = p2;
+            } else if (x->SRcid && p1 == x->SRcid) {
+                x->SReqPending = 0;
+                x->SReqAck++;
+            } else if (x->FRcid && p1 == x->FRcid) {
+                x->FReqPending = 0;
+                x->FReqAck++;
             }
             break;
         case G_READ_NOTIF:
@@ -661,6 +887,24 @@ static BOOLEAN Pump(MJB *x)
                     KeReleaseSpinLock(&x->GprLock,q);
                     if (pair[0] > x->AIntMax) x->AIntMax = pair[0];
                     if (pair[0] >= 440) x->AIntBig++;
+                } else if (x->SRcid && p1 == x->SRcid) {
+                    KIRQL q;
+                    KeAcquireSpinLock(&x->GprLock,&q);
+                    if (x->SRIntents < S_MAX_INTENTS) {
+                        x->SRIntentSize[x->SRIntents] = pair[0]; x->SRIntentId[x->SRIntents] = pair[1];
+                        x->SRIntentBusy[x->SRIntents] = 0; x->SRIntents++;
+                    }
+                    x->SReqPending = 0;
+                    KeReleaseSpinLock(&x->GprLock,q);
+                } else if (x->FRcid && p1 == x->FRcid) {
+                    KIRQL q;
+                    KeAcquireSpinLock(&x->GprLock,&q);
+                    if (x->FRIntents < 8) {
+                        x->FRIntentSize[x->FRIntents] = pair[0]; x->FRIntentId[x->FRIntents] = pair[1];
+                        x->FRIntentBusy[x->FRIntents] = 0; x->FRIntents++;
+                    }
+                    x->FReqPending = 0;
+                    KeReleaseSpinLock(&x->GprLock,q);
                 }
             }
             RxAdvance(x, 8 + 8 * n);
@@ -675,6 +919,24 @@ static BOOLEAN Pump(MJB *x)
                 for (k = 0; k < x->ARIntents; k++) if (x->ARIntentId[k] == p2) {
                     if (cmd == G_RX_DONE_W_REUSE) x->ARIntentBusy[k] = 0;
                     else { x->ARIntents--; x->ARIntentId[k] = x->ARIntentId[x->ARIntents]; x->ARIntentSize[k] = x->ARIntentSize[x->ARIntents]; x->ARIntentBusy[k] = x->ARIntentBusy[x->ARIntents]; }
+                    break;
+                }
+                KeReleaseSpinLock(&x->GprLock,q);
+            } else if (x->SRcid && p1 == x->SRcid) {
+                KIRQL q;
+                KeAcquireSpinLock(&x->GprLock,&q);
+                for (k = 0; k < x->SRIntents; k++) if (x->SRIntentId[k] == p2) {
+                    if (cmd == G_RX_DONE_W_REUSE) x->SRIntentBusy[k] = 0;
+                    else { x->SRIntents--; x->SRIntentId[k] = x->SRIntentId[x->SRIntents]; x->SRIntentSize[k] = x->SRIntentSize[x->SRIntents]; x->SRIntentBusy[k] = x->SRIntentBusy[x->SRIntents]; }
+                    break;
+                }
+                KeReleaseSpinLock(&x->GprLock,q);
+            } else if (x->FRcid && p1 == x->FRcid) {
+                KIRQL q;
+                KeAcquireSpinLock(&x->GprLock,&q);
+                for (k = 0; k < x->FRIntents; k++) if (x->FRIntentId[k] == p2) {
+                    if (cmd == G_RX_DONE_W_REUSE) x->FRIntentBusy[k] = 0;
+                    else { x->FRIntents--; x->FRIntentId[k] = x->FRIntentId[x->FRIntents]; x->FRIntentSize[k] = x->FRIntentSize[x->FRIntents]; x->FRIntentBusy[k] = x->FRIntentBusy[x->FRIntents]; }
                     break;
                 }
                 KeReleaseSpinLock(&x->GprLock,q);
@@ -695,6 +957,18 @@ static BOOLEAN Pump(MJB *x)
                 m2[2] = p2 > A_INTENT_SIZE ? p2 : A_INTENT_SIZE;
                 m2[3] = ++x->ALIntentNext;
                 Tx(x, m2, 16, NULL, 0);
+            } else if (x->SRcid && p1 == x->SRcid) {
+                TxCmd(x, G_RX_INTENT_REQ_ACK, SLCID, 1);
+                m2[0] = G_INTENT | ((ULONG)SLCID << 16); m2[1] = 1;
+                m2[2] = p2 > S_INTENT_SIZE ? p2 : S_INTENT_SIZE;
+                m2[3] = ++x->SLLIntentNext;
+                Tx(x, m2, 16, NULL, 0);
+            } else if (x->FRcid && p1 == x->FRcid) {
+                TxCmd(x, G_RX_INTENT_REQ_ACK, FLCID, 1);
+                m2[0] = G_INTENT | ((ULONG)FLCID << 16); m2[1] = 1;
+                m2[2] = p2 > F_INTENT_SIZE ? p2 : F_INTENT_SIZE;
+                m2[3] = ++x->FLLIntentNext;
+                Tx(x, m2, 16, NULL, 0);
             } else {
                 TxCmd(x, G_RX_INTENT_REQ_ACK, LCID, 1);
                 m2[0] = G_INTENT | ((ULONG)LCID << 16); m2[1] = 1; m2[2] = p2 > INTENT_SIZE ? p2 : INTENT_SIZE; m2[3] = ++x->LIntentNext;
@@ -704,14 +978,18 @@ static BOOLEAN Pump(MJB *x)
         case G_TX_DATA:
         case G_TX_DATA_CONT: {
             ULONG hd[4], chunk, left;
-            BOOLEAN audio;
+            BOOLEAN audio, ssc, frpc;
             if (avail < 16) return TRUE;
             RxPeek(x, hd, 0, 16);
             chunk = hd[2]; left = hd[3];
             if (chunk > x->RxLen || avail < 16 + chunk) return TRUE;
             audio = (p1 == x->ARcid);
+            ssc = (x->SRcid && p1 == x->SRcid);
+            frpc = (x->FRcid && p1 == x->FRcid);
             if (cmd == G_TX_DATA) {
                 if (audio) { x->ARxGot = 0; x->ARxLenTotal = chunk + left; }
+                else if (ssc) { x->SRxGot = 0; x->SRxLenTotal = chunk + left; }
+                else if (frpc) { x->FRxGot = 0; x->FRxLenTotal = chunk + left; }
                 else { x->RxGot = 0; x->RxLenTotal = chunk + left; }
             }
             if (audio) {
@@ -720,6 +998,18 @@ static BOOLEAN Pump(MJB *x)
                     UCHAR tmp[INTENT_SIZE + 4];
                     if (cpy <= sizeof(tmp)) { RxPeek(x, tmp, 16, cpy); RtlCopyMemory(x->ARx + x->ARxGot, tmp, chunk); }
                     x->ARxGot += chunk;
+                }
+            } else if (ssc) {
+                ULONG cpy = (chunk + 3) & ~3u;
+                if (x->SRxGot + cpy <= sizeof(x->SRx)) {
+                    RxPeek(x, x->SRx + x->SRxGot, 16, cpy);
+                    x->SRxGot += chunk;
+                }
+            } else if (frpc) {
+                ULONG cpy = (chunk + 3) & ~3u;
+                if (x->FRxGot + cpy <= sizeof(x->FRx)) {
+                    RxPeek(x, x->FRx + x->FRxGot, 16, cpy);
+                    x->FRxGot += chunk;
                 }
             } else if (x->RxGot + chunk <= sizeof(x->Rx)) {
                 ULONG cpy = (chunk + 3) & ~3u;
@@ -733,6 +1023,14 @@ static BOOLEAN Pump(MJB *x)
                     if (p1 == x->ARcid) OnGpr(x, x->ARx, x->ARxGot);
                     if (x->Features & 1) TxCmd(x, G_RX_DONE_W_REUSE, ALCID, p2);
                     else { TxCmd(x, G_RX_DONE, ALCID, p2); AdvertiseAudioIntents(x, 1); }
+                } else if (ssc) {
+                    if (p1 == x->SRcid) OnSscPacket(x, x->SRx, x->SRxGot);
+                    if (x->Features & 1) TxCmd(x, G_RX_DONE_W_REUSE, SLCID, p2);
+                    else { TxCmd(x, G_RX_DONE, SLCID, p2); AdvertiseSscIntents(x, 1); }
+                } else if (frpc) {
+                    if (p1 == x->FRcid) OnFrpcPacket(x, x->FRx, x->FRxGot);
+                    if (x->Features & 1) TxCmd(x, G_RX_DONE_W_REUSE, FLCID, p2);
+                    else { TxCmd(x, G_RX_DONE, FLCID, p2); AdvertiseFrpcIntents(x, 1); }
                 } else {
                     if (p1 == x->Rcid) OnData(x, x->Rx, x->RxGot);
                     if (x->Features & 1) TxCmd(x, G_RX_DONE_W_REUSE, LCID, p2);
@@ -745,6 +1043,556 @@ static BOOLEAN Pump(MJB *x)
         }
     }
     return TRUE;
+}
+
+/* ---------- sensor transport: IPCRTR + FastRPC ---------- */
+static void OnSscPacket(MJB *x, const UCHAR *D, ULONG Len)
+{
+    KIRQL q;
+    ULONG nxt;
+    BOOLEAN wake = FALSE;
+    if (Len == 0 || Len > S_RX_SIZE) { x->SscBad++; return; }
+    KeAcquireSpinLock(&x->SscLock, &q);
+    nxt = (x->SscRingHead + 1) % 16;
+    if (nxt != x->SscRingTail) {
+        RtlCopyMemory(x->SscRing[x->SscRingHead], D, Len);
+        x->SscRingLen[x->SscRingHead] = Len;
+        x->SscRingHead = nxt;
+        x->SscRxCount++;
+        wake = TRUE;
+    } else {
+        x->SscRingDrops++;
+    }
+    KeReleaseSpinLock(&x->SscLock, q);
+    if (wake) KeSetEvent(&x->SscEvt, IO_NO_INCREMENT, FALSE);
+}
+
+static void OnFrpcPacket(MJB *x, const UCHAR *D, ULONG Len)
+{
+    ULONGLONG ctx;
+    LONG retval;
+    ULONG i, idx = 0xFFFFFFFF;
+    KIRQL q;
+    if (Len < 16) { x->FrpcBad++; return; }
+    ctx = *(ULONGLONG UNALIGNED *)D;
+    retval = *(LONG UNALIGNED *)(D + 8);
+    x->FrpcRxCount++;
+    KeAcquireSpinLock(&x->FrpcLock, &q);
+    for (i = 0; i < FRPC_MAX_PENDING; i++) {
+        if (x->FrpcPend[i].InUse &&
+            ((x->FrpcPend[i].Ctx & ~0xFULL) == (ctx & ~0xFULL))) { idx = i; break; }
+    }
+    if (idx == 0xFFFFFFFF) { KeReleaseSpinLock(&x->FrpcLock, q); x->FrpcBad++; return; }
+    KeReleaseSpinLock(&x->FrpcLock, q);
+    {
+        struct FRPEND *p = &x->FrpcPend[idx];
+        UCHAR *b = (UCHAR *)p->Buf;
+        ULONG k, info = 0x90;
+        if (b) {
+            for (k = p->InBufs; k < p->NSc; k++) {
+                ULONG len = p->FlatLen[k];
+                if (p->Flat && p->Handle == 7 && p->Sc == 0x06020200 && p->NSc == 4 && k == 3) {
+                    /* Listener poll: output[0] (+0xc) is filled by ADSP with
+                       the actual request payload length; copy that many bytes
+                       from output[1] (the 0x480000 buffer). Reading the flat
+                       buffer's output[0]+0xc sees only the pre-call zeros. */
+                    ULONG w3 = *(ULONG UNALIGNED *)(b + p->Off[2] + 0xc);
+                    len = (w3 <= len) ? w3 : len;
+                }
+                if (len && p->Flat && p->FlatOff[k] + len <= p->FlatOutLen) {
+                    RtlCopyMemory(p->Flat + p->FlatOff[k], b + p->Off[k], len);
+                    if (p->FlatOff[k] + len > info) info = p->FlatOff[k] + len;
+                }
+            }
+        }
+        {
+            ULONG li = x->FrpcLogHead;
+            ULONG k2;
+            if (li >= 24) li = 0;
+            x->FrpcLog[li].Handle = p->Handle;
+            x->FrpcLog[li].Sc = p->Sc;
+            x->FrpcLog[li].Pd = p->Pd;
+            x->FrpcLog[li].ClientId = p->ClientId;
+            x->FrpcLog[li].NSc = p->NSc;
+            x->FrpcLog[li].InBufs = p->InBufs;
+            x->FrpcLog[li].Retval = retval;
+            x->FrpcLog[li].Ctx = p->Ctx;
+            for (k2 = 0; k2 < 16; k2++) { x->FrpcLog[li].Out0[k2] = 0; x->FrpcLog[li].Out1[k2] = 0; }
+            if (b) {
+                if (p->InBufs < p->NSc && p->Off[p->InBufs] < p->BufSize)
+                    RtlCopyMemory(x->FrpcLog[li].Out0, b + p->Off[p->InBufs], 16);
+                if (p->InBufs + 1 < p->NSc && p->Off[p->InBufs + 1] < p->BufSize)
+                    RtlCopyMemory(x->FrpcLog[li].Out1, b + p->Off[p->InBufs + 1], 16);
+            }
+            x->FrpcLogHead = (li + 1) % 24;
+        }
+        x->FrpcLastRetval = retval;
+        x->FrpcLastHandle = p->Handle;
+        x->FrpcLastSc = p->Sc;
+        if (p->Flat) *(ULONG UNALIGNED *)(p->Flat + 8) = (ULONG)retval;
+        {
+            PIRP done_irp = p->Irp;
+            KeAcquireSpinLock(&x->FrpcLock, &q);
+            p->InUse = 0;
+            p->Ctx = 0;
+            p->Irp = NULL;
+            p->Flat = NULL;
+            KeReleaseSpinLock(&x->FrpcLock, q);
+            if (done_irp) {
+                done_irp->IoStatus.Status = STATUS_SUCCESS;
+                done_irp->IoStatus.Information = info;
+                IoCompleteRequest(done_irp, IO_NO_INCREMENT);
+            }
+        }
+    }
+}
+
+static NTSTATUS FrpcSmmuConfig(MJB *x)
+{
+    UNICODE_STRING devName;
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK iosb;
+    HANDLE h = NULL;
+    UCHAR in[0x48], out[0x30];
+    NTSTATUS st;
+    ULONG i;
+    RtlZeroMemory(in, sizeof(in));
+    RtlZeroMemory(out, sizeof(out));
+    RtlZeroMemory(&iosb, sizeof(iosb));
+    in[0] = 0x48; in[4] = 1; in[8] = 1;
+    in[12] = 'A'; in[13] = 'U'; in[14] = 'D'; in[15] = 'O';
+    in[16] = 4;
+    *(ULONG UNALIGNED *)(in + 0x28) = 0x1003; *(ULONG UNALIGNED *)(in + 0x2c) = 0x80;
+    *(ULONG UNALIGNED *)(in + 0x30) = 0x1043; *(ULONG UNALIGNED *)(in + 0x34) = 0x20;
+    *(ULONG UNALIGNED *)(in + 0x38) = 0x1001; *(ULONG UNALIGNED *)(in + 0x3c) = 0x80;
+    *(ULONG UNALIGNED *)(in + 0x40) = 0x1041; *(ULONG UNALIGNED *)(in + 0x44) = 0x20;
+    RtlInitUnicodeString(&devName, L"\\Device\\QcomSmmu");
+    InitializeObjectAttributes(&oa, &devName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    st = ZwCreateFile(&h, 0xC0100000, &oa, &iosb, NULL, 0,
+                      FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
+                      FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (!NT_SUCCESS(st)) { x->FrpcSmmuSt = (ULONG)st; return st; }
+    st = ZwDeviceIoControlFile(h, NULL, NULL, NULL, &iosb, 0x22A600,
+                               in, sizeof(in), out, sizeof(out));
+    ZwClose(h);
+    if (!NT_SUCCESS(st)) x->FrpcSmmuSt = (ULONG)st;
+    else if (!NT_SUCCESS(iosb.Status)) x->FrpcSmmuSt = (ULONG)iosb.Status;
+    else x->FrpcSmmuSt = 0;
+    for (i = 0; i < 8; i++) x->FrpcSmmuOut[i] = *(ULONG UNALIGNED *)(out + i * 4);
+    return st;
+}
+
+static PVOID FrpcAllocNew(MJB *x, ULONG size, PHYSICAL_ADDRESS *phys)
+{
+    PVOID buf;
+    PHYSICAL_ADDRESS lo, hi, bnd;
+    if (!x->FrpcSmmuDone) {
+        (VOID)FrpcSmmuConfig(x);
+        x->FrpcSmmuDone = 1;
+        RegDword(L"FrpcSmmuSt", x->FrpcSmmuSt);
+        RegDword(L"FrpcSmmuOut0", x->FrpcSmmuOut[0]);
+        RegDword(L"FrpcSmmuOut1", x->FrpcSmmuOut[1]);
+        RegDword(L"FrpcSmmuOut2", x->FrpcSmmuOut[2]);
+        RegDword(L"FrpcSmmuOut3", x->FrpcSmmuOut[3]);
+        RegDword(L"FrpcSmmuOut4", x->FrpcSmmuOut[4]);
+        RegDword(L"FrpcSmmuOut5", x->FrpcSmmuOut[5]);
+    }
+    /* Keep FastRPC DMA buffers in the low 32-bit physical range: the
+       remote metadata encodes the page address with bit32 set and the ADSP
+       only consumes the low 32 bits (all working camera/audio drivers use
+       lo=0x80000000..hi=0xFFFFFFFF). Allocating above 4 GiB makes ADSP
+       access the wrong page and can reset the subsystem. */
+    lo.QuadPart = 0x80000000ULL; hi.QuadPart = 0xFFFFFFFFULL; bnd.QuadPart = 0;
+    buf = MmAllocateContiguousMemorySpecifyCache(size, lo, hi, bnd, MmNonCached);
+    if (!buf) return NULL;
+    *phys = MmGetPhysicalAddress(buf);
+    return buf;
+}
+
+static NTSTATUS FrpcInvoke(MJB *x, PDEVICE_OBJECT D, PIRP I)
+{
+    PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(I);
+    PUCHAR flat = (PUCHAR)I->AssociatedIrp.SystemBuffer;
+    ULONG inLen = sp->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG outLen = sp->Parameters.DeviceIoControl.OutputBufferLength;
+    ULONG handle, sc, nsc, inbufs, outbufs, pd, i, metalen, cur, total, allocSize;
+    ULONG off[FRPC_MAX_IOV], len[FRPC_MAX_IOV], foff[FRPC_MAX_IOV], flen[FRPC_MAX_IOV];
+    PVOID buf;
+    PHYSICAL_ADDRESS phys;
+    UCHAR *b;
+    ULONG slot = 0xFFFFFFFF;
+    KIRQL q;
+    ULONGLONG ctx;
+    struct {
+        LONG pid;
+        LONG tid;
+        ULONGLONG ctx;
+        ULONG handle;
+        ULONG sc;
+        ULONGLONG addr;
+        ULONGLONG size;
+    } msg;
+    UNREFERENCED_PARAMETER(D);
+
+    if (!flat || inLen < 0x90 || outLen < 0x90) return STATUS_INVALID_PARAMETER;
+    DiagMark(x, L"FrpcStage", 1);
+    handle = *(ULONG UNALIGNED *)(flat + 0);
+    sc = *(ULONG UNALIGNED *)(flat + 4);
+    nsc = *(ULONG UNALIGNED *)(flat + 0xc);
+    if (nsc > FRPC_MAX_IOV) return STATUS_INVALID_PARAMETER;
+    inbufs = (sc >> 16) & 0xff;
+    outbufs = (sc >> 8) & 0xff;
+    if ((sc & 0xff) != 0) return STATUS_INVALID_PARAMETER;
+    if (inbufs + outbufs > nsc) return STATUS_INVALID_PARAMETER;
+    for (i = 0; i < nsc; i++) {
+        foff[i] = *(ULONG UNALIGNED *)(flat + 0x10 + 8 * i);
+        flen[i] = *(ULONG UNALIGNED *)(flat + 0x14 + 8 * i);
+        if (flen[i] > 0 && (foff[i] > outLen || flen[i] > outLen - foff[i]))
+            return STATUS_INVALID_PARAMETER;
+        if (i < inbufs && flen[i] > 0 && (foff[i] > inLen || flen[i] > inLen - foff[i]))
+            return STATUS_INVALID_PARAMETER;
+    }
+    {
+        ALSCTX *c = (ALSCTX *)sp->FileObject->FsContext;
+        pd = (c && c->PdType != 0xFFFFFFFF) ? c->PdType : 0;
+        if (handle == 1 && sc == 0x00010000) { pd = 0; if (c) c->PdType = 0; }
+        if (handle == 1 && sc == 0x08030000) { pd = 1; if (c) c->PdType = 1; }
+        if (pd > 1) pd = 0;
+        /* Per-open FastRPC client id. The INIT_ATTACH/CREATE_STATIC kernel
+           calls pass it in the first input dword and use client_id=0 on air;
+           later user invokes on the same file object must send it in the
+           fastrpc_msg pid field, like Linux fastrpc_user->client_id. */
+        if (c && handle == 1 && sc == 0x00010000 && nsc >= 1 && flen[0] >= 4) {
+            c->ClientId = *(ULONG UNALIGNED *)(flat + foff[0]);
+            x->FrpcPid[0] = c->ClientId;
+        } else if (c && handle == 1 && sc == 0x08030000 && nsc >= 1 && flen[0] >= 4) {
+            c->ClientId = *(ULONG UNALIGNED *)(flat + foff[0]);
+            x->FrpcPid[1] = c->ClientId;
+        }
+        if (handle == 1) msg.pid = 0;
+        else if (c && c->ClientId) msg.pid = (LONG)c->ClientId;
+        else msg.pid = (LONG)x->FrpcPid[pd];
+    }
+
+    metalen = (0x28 * nsc + 0x203) & ~0x7fUL;
+    cur = metalen;
+    for (i = 0; i < nsc; i++) {
+        if (i > 0) cur = (cur + 0x7f) & ~0x7fUL;
+        off[i] = cur;
+        len[i] = flen[i];
+        cur += len[i];
+    }
+    total = cur;
+    allocSize = (total > 0xe001 ? total : 0xe001);
+    allocSize = (allocSize + 0x1fff) & ~0xfffUL;
+
+    KeWaitForSingleObject(&x->FrpcMutex, Executive, KernelMode, FALSE, NULL);
+    DiagMark(x, L"FrpcStage", 2);
+    /* Reserve a pending slot first; each pending call owns its own contiguous
+       buffer so a blocking listener poll does not block the listener register
+       call (or any other concurrent invocation) on the same PD. */
+    KeAcquireSpinLock(&x->FrpcLock, &q);
+    for (i = 0; i < FRPC_MAX_PENDING; i++) if (!x->FrpcPend[i].InUse) { slot = i; break; }
+    if (slot == 0xFFFFFFFF) {
+        KeReleaseSpinLock(&x->FrpcLock, q);
+        KeReleaseMutex(&x->FrpcMutex, FALSE);
+        return STATUS_DEVICE_BUSY;
+    }
+    x->FrpcPend[slot].InUse = 1;
+    x->FrpcPend[slot].Ctx = 0;
+    KeReleaseSpinLock(&x->FrpcLock, q);
+    {
+        struct FRPEND *p = &x->FrpcPend[slot];
+        if (!p->Buf || p->BufSize < allocSize) {
+            if (p->Buf) { MmFreeContiguousMemory(p->Buf); p->Buf = NULL; p->BufSize = 0; }
+            buf = FrpcAllocNew(x, allocSize, &phys);
+            if (!buf) {
+                KeAcquireSpinLock(&x->FrpcLock, &q);
+                p->InUse = 0;
+                KeReleaseSpinLock(&x->FrpcLock, q);
+                KeReleaseMutex(&x->FrpcMutex, FALSE);
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            p->Buf = buf;
+            p->Phys = phys;
+            p->BufSize = allocSize;
+        } else {
+            buf = p->Buf;
+            phys = p->Phys;
+        }
+    }
+    DiagMark(x, L"FrpcStage", 3);
+    b = (UCHAR *)buf;
+    RtlZeroMemory(b, metalen);
+    for (i = 0; i < nsc; i++) {
+        *(ULONGLONG UNALIGNED *)(b + 16 * i) = (ULONGLONG)(ULONG_PTR)(b + off[i]);
+        *(ULONGLONG UNALIGNED *)(b + 16 * i + 8) = len[i];
+        *(ULONG UNALIGNED *)(b + 16 * nsc + 8 * i) = len[i] ? 1 : 0;
+        *(ULONG UNALIGNED *)(b + 16 * nsc + 8 * i + 4) = i;
+        *(ULONGLONG UNALIGNED *)(b + 24 * nsc + 16 * i) =
+            (ULONGLONG)(phys.QuadPart + (off[i] & ~0xfffUL)) | (1ULL << 32);
+        *(ULONGLONG UNALIGNED *)(b + 24 * nsc + 16 * i + 8) =
+            ((ULONGLONG)off[i] + len[i] + 0xfff) & ~0xfffULL;
+        if (i < inbufs && len[i] > 0)
+            RtlCopyMemory(b + off[i], flat + foff[i], len[i]);
+    }
+    ctx = ((ULONGLONG)(++x->FrpcSeq) << 16) | ((ULONGLONG)slot << 6) | (pd == 0 ? 2ULL : 1ULL);
+    KeAcquireSpinLock(&x->FrpcLock, &q);
+    {
+        struct FRPEND *p = &x->FrpcPend[slot];
+        PVOID sbuf = p->Buf;
+        PHYSICAL_ADDRESS sphys = p->Phys;
+        ULONG ssz = p->BufSize;
+        RtlZeroMemory(p, sizeof(*p));
+        p->Buf = sbuf; p->Phys = sphys; p->BufSize = ssz;
+        p->InUse = 1;
+        p->Ctx = ctx;
+        p->Irp = I;
+        p->Flat = flat;
+        p->FlatOutLen = outLen;
+        p->Handle = handle;
+        p->Sc = sc;
+        p->ClientId = (ULONG)msg.pid;
+        p->InBufs = inbufs;
+        p->NSc = nsc;
+        p->Pd = pd;
+        for (i = 0; i < nsc; i++) {
+            p->Off[i] = off[i];
+            p->Len[i] = len[i];
+            p->FlatOff[i] = foff[i];
+            p->FlatLen[i] = flen[i];
+        }
+    }
+    KeReleaseSpinLock(&x->FrpcLock, q);
+
+    msg.tid = (LONG)(ULONG_PTR)PsGetCurrentThreadId();
+    msg.ctx = ctx;
+    msg.handle = handle;
+    msg.sc = sc;
+    msg.addr = (ULONGLONG)phys.QuadPart | (1ULL << 32);
+    msg.size = ((ULONGLONG)total + 0xfff) & ~0xfffULL;
+    DiagMark(x, L"FrpcStage", 4);
+    IoMarkIrpPending(I);
+    {
+        BOOLEAN sent = SendFrpcMsg(x, (const UCHAR *)&msg, sizeof(msg));
+        DiagMark(x, L"FrpcStage", sent ? 6 : 5);
+        if (!sent) {
+            ULONG t;
+            for (t = 0; t < 5000 && !sent; t++) {
+                KeStallExecutionProcessor(100);
+                sent = SendFrpcMsg(x, (const UCHAR *)&msg, sizeof(msg));
+            }
+        }
+        DiagMark(x, L"FrpcStage", sent ? 7 : 6);
+        if (!sent) {
+            BOOLEAN still = FALSE;
+            KeAcquireSpinLock(&x->FrpcLock, &q);
+            if (x->FrpcPend[slot].InUse && x->FrpcPend[slot].Ctx == ctx) {
+                x->FrpcPend[slot].InUse = 0;
+                x->FrpcPend[slot].Ctx = 0;
+                still = TRUE;
+            }
+            KeReleaseSpinLock(&x->FrpcLock, q);
+            if (still) {
+                KeReleaseMutex(&x->FrpcMutex, FALSE);
+                I->IoStatus.Status = STATUS_DEVICE_BUSY;
+                I->IoStatus.Information = 0;
+                IoCompleteRequest(I, IO_NO_INCREMENT);
+                return STATUS_PENDING;
+            }
+        }
+    }
+    KeReleaseMutex(&x->FrpcMutex, FALSE);
+    return STATUS_PENDING;
+}
+
+static NTSTATUS AlsIoctl(MJB *x, PDEVICE_OBJECT D, PIRP I)
+{
+    PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(I);
+    ULONG code = sp->Parameters.DeviceIoControl.IoControlCode;
+    DiagMark(x, L"AlsIoctlCode", code);
+    if (code == MJT_IOCTL_ALS_READY) {
+        I->IoStatus.Status = STATUS_SUCCESS;
+        I->IoStatus.Information = 0;
+        IoCompleteRequest(I, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    if (code == MJT_IOCTL_ALS_FRPC) {
+        NTSTATUS st = FrpcInvoke(x, D, I);
+        if (st != STATUS_PENDING) {
+            I->IoStatus.Status = st;
+            I->IoStatus.Information = 0;
+            IoCompleteRequest(I, IO_NO_INCREMENT);
+        }
+        return st;
+    }
+    I->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+    I->IoStatus.Information = 0;
+    IoCompleteRequest(I, IO_NO_INCREMENT);
+    return STATUS_INVALID_DEVICE_REQUEST;
+}
+
+static NTSTATUS QsdIoctl(MJB *x, PDEVICE_OBJECT D, PIRP I)
+{
+    PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(I);
+    ULONG code = sp->Parameters.DeviceIoControl.IoControlCode;
+    PUCHAR buf = (PUCHAR)I->AssociatedIrp.SystemBuffer;
+    ULONG inLen = sp->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG outLen = sp->Parameters.DeviceIoControl.OutputBufferLength;
+    UNREFERENCED_PARAMETER(D);
+    if (code == MJT_IOCTL_SENSOR_REC) {
+        ULONG id;
+        if (!buf || inLen < 4 || outLen < 0x20) {
+            I->IoStatus.Status = STATUS_INVALID_PARAMETER;
+            I->IoStatus.Information = 0;
+            IoCompleteRequest(I, IO_NO_INCREMENT);
+            return STATUS_INVALID_PARAMETER;
+        }
+        id = *(ULONG UNALIGNED *)buf;
+        if (id >= 16) {
+            I->IoStatus.Status = STATUS_INVALID_PARAMETER;
+            I->IoStatus.Information = 0;
+            IoCompleteRequest(I, IO_NO_INCREMENT);
+            return STATUS_INVALID_PARAMETER;
+        }
+        {
+            KIRQL q;
+            KeAcquireSpinLock(&x->SensorLock, &q);
+            RtlCopyMemory(buf, x->SensorRec[id], 0x20);
+            KeReleaseSpinLock(&x->SensorLock, q);
+        }
+        I->IoStatus.Status = STATUS_SUCCESS;
+        I->IoStatus.Information = 0x20;
+        IoCompleteRequest(I, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    I->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+    I->IoStatus.Information = 0;
+    IoCompleteRequest(I, IO_NO_INCREMENT);
+    return STATUS_INVALID_DEVICE_REQUEST;
+}
+
+static NTSTATUS HapIoctl(MJB *x, PDEVICE_OBJECT D, PIRP I)
+{
+    PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(I);
+    ULONG code = sp->Parameters.DeviceIoControl.IoControlCode;
+    PUCHAR buf = (PUCHAR)I->AssociatedIrp.SystemBuffer;
+    ULONG outLen = sp->Parameters.DeviceIoControl.OutputBufferLength;
+    UNREFERENCED_PARAMETER(x);
+    UNREFERENCED_PARAMETER(D);
+    if (code == MJT_IOCTL_HAP_STATUS) {
+        if (buf && outLen >= 4) RtlZeroMemory(buf, 4);
+        I->IoStatus.Status = STATUS_SUCCESS;
+        I->IoStatus.Information = (outLen >= 4) ? 4 : 0;
+        IoCompleteRequest(I, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    if (code == MJT_IOCTL_HAP_CTRL) {
+        if (buf && outLen >= 0x18) RtlZeroMemory(buf, 0x18);
+        I->IoStatus.Status = STATUS_SUCCESS;
+        I->IoStatus.Information = (outLen >= 0x18) ? 0x18 : 0;
+        IoCompleteRequest(I, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    I->IoStatus.Status = STATUS_SUCCESS;
+    I->IoStatus.Information = 0;
+    IoCompleteRequest(I, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static ULONGLONG MjtInterruptTime(VOID)
+{
+    return *(volatile ULONGLONG *)0xFFFFF78000000008ULL;
+}
+
+static NTSTATUS SscIoctl(MJB *x, PDEVICE_OBJECT D, PIRP I)
+{
+    PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(I);
+    ULONG code = sp->Parameters.DeviceIoControl.IoControlCode;
+    PUCHAR buf = (PUCHAR)I->AssociatedIrp.SystemBuffer;
+    ULONG inLen = sp->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG outLen = sp->Parameters.DeviceIoControl.OutputBufferLength;
+    NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
+    ULONG outInfo = 0;
+    UNREFERENCED_PARAMETER(D);
+    if (code == MJT_SSC_SEND) {
+        if (!buf || inLen == 0 || inLen > S_INTENT_SIZE) st = STATUS_INVALID_PARAMETER;
+        else {
+            BOOLEAN ok = SendSscPacket(x, buf, inLen);
+            if (!ok) {
+                ULONG t;
+                for (t = 0; t < 1000 && !ok; t++) {
+                    KeStallExecutionProcessor(100);
+                    ok = SendSscPacket(x, buf, inLen);
+                }
+            }
+            st = ok ? STATUS_SUCCESS : STATUS_DEVICE_BUSY;
+        }
+    } else if (code == MJT_SSC_RECV) {
+        ULONG timeout = 100;
+        LARGE_INTEGER now, deadline, to;
+        if (inLen >= 4 && buf) RtlCopyMemory(&timeout, buf, 4);
+        if (timeout > 10000) timeout = 10000;
+        if (outLen < 4) st = STATUS_BUFFER_TOO_SMALL;
+        else {
+            KeQuerySystemTimePrecise(&now);
+            deadline.QuadPart = now.QuadPart + (LONGLONG)timeout * 10000;
+            for (;;) {
+                KIRQL q;
+                BOOLEAN got = FALSE;
+                ULONG len = 0;
+                KeClearEvent(&x->SscEvt);
+                KeAcquireSpinLock(&x->SscLock, &q);
+                if (x->SscRingHead != x->SscRingTail) {
+                    len = x->SscRingLen[x->SscRingTail];
+                    if (len > outLen - 4) len = outLen - 4;
+                    *(ULONG UNALIGNED *)buf = len;
+                    RtlCopyMemory(buf + 4, x->SscRing[x->SscRingTail], len);
+                    x->SscRingTail = (x->SscRingTail + 1) % 16;
+                    got = TRUE;
+                }
+                KeReleaseSpinLock(&x->SscLock, q);
+                if (got) { outInfo = 4 + len; st = STATUS_SUCCESS; break; }
+                KeQuerySystemTimePrecise(&now);
+                if (now.QuadPart >= deadline.QuadPart) { st = STATUS_IO_TIMEOUT; break; }
+                to.QuadPart = -(deadline.QuadPart - now.QuadPart);
+                if (to.QuadPart < -10000) to.QuadPart = -10000;
+                (VOID)KeWaitForSingleObject(&x->SscEvt, Executive, KernelMode, FALSE, &to);
+            }
+        }
+    } else if (code == MJT_SSC_STATUS) {
+        ULONG *o = (ULONG *)buf;
+        if (!buf || outLen < 16 * sizeof(ULONG)) st = STATUS_BUFFER_TOO_SMALL;
+        else {
+            o[0] = x->SOpenAcked; o[1] = x->SRemoteOpen; o[2] = x->SRcid;
+            o[3] = x->SRIntents; o[4] = x->SscRxCount; o[5] = x->SscTxCount;
+            o[6] = x->SscRingDrops; o[7] = x->SscBad;
+            o[8] = x->FOpenAcked; o[9] = x->FRemoteOpen; o[10] = x->FRcid;
+            o[11] = x->FRIntents; o[12] = x->FrpcRxCount; o[13] = x->FrpcTxCount;
+            o[14] = x->FrpcBad; o[15] = x->FrpcSmmuSt;
+            outInfo = 16 * sizeof(ULONG);
+            st = STATUS_SUCCESS;
+        }
+    } else if (code == MJT_SSC_SET_RECORD) {
+        if (!buf || inLen < 4 + 0x20) st = STATUS_INVALID_PARAMETER;
+        else {
+            ULONG id = *(ULONG UNALIGNED *)buf;
+            if (id >= 16) st = STATUS_INVALID_PARAMETER;
+            else {
+                KIRQL q;
+                KeAcquireSpinLock(&x->SensorLock, &q);
+                RtlCopyMemory(x->SensorRec[id], buf + 4, 0x20);
+                *(ULONGLONG UNALIGNED *)(x->SensorRec[id] + 0x18) = MjtInterruptTime();
+                x->SensorRecSeq[id]++;
+                KeReleaseSpinLock(&x->SensorLock, q);
+                st = STATUS_SUCCESS;
+            }
+        }
+    }
+    I->IoStatus.Status = st;
+    I->IoStatus.Information = outInfo;
+    IoCompleteRequest(I, IO_NO_INCREMENT);
+    return st;
 }
 
 static BOOLEAN QueryOp(MJB *x, ULONG Op, ULONG A, ULONG B, ULONG C)
@@ -1265,6 +2113,26 @@ static void Session(MJB *x)
                 RegDword(L"AudioOpenReq", 1);
             }
         }
+        if (!x->SOpenReqSent) {
+            if (SendOpenChan(x, SLCID, SSC_NAME)) {
+                x->SOpenReqSent = 1;
+                RegDword(L"SscOpenReq", 1);
+            }
+        }
+        if (!x->FOpenReqSent) {
+            if (SendOpenChan(x, FLCID, FRPC_NAME)) {
+                x->FOpenReqSent = 1;
+                RegDword(L"FrpcOpenReq", 1);
+            }
+        }
+        /* Never re-send G_OPEN for an already-open channel: duplicate G_OPEN
+           (same cid/name) makes the ADSP GLINK peer stall its RX worker and
+           drops all later TX (battery/UCSI/SSC freeze). Linux GLINK does not
+           retransmit G_OPEN either. */
+        /* Drain G_OPEN_ACK / small control replies before sending property
+           queries, so the G_INTENT advertisements triggered by G_OPEN_ACK land
+           in the TX FIFO right behind our G_OPENs (before any TX_DATA). */
+        for (k = 0; k < 4; k++) (void)Pump(x);
         PollGprReg(x);
         PollPcmReg(x);
         if (x->AOpenReqSent && x->AOpenAcked && x->ARemoteOpen && x->ARIntents > 0 &&
@@ -1311,6 +2179,25 @@ static void Session(MJB *x)
             RegDword(L"GprW2", x->AGprW[2]);
             RegDword(L"GprW3", x->AGprW[3]);
             RegDword(L"GprBad", x->AGprBad);
+            RegDword(L"SscOpenAck", x->SOpenAcked);
+            RegDword(L"SscRemoteOpen", x->SRemoteOpen);
+            RegDword(L"SscRcid", x->SRcid);
+            RegDword(L"SscRIntents", x->SRIntents);
+            RegDword(L"SscRxCount", x->SscRxCount);
+            RegDword(L"SscTxCount", x->SscTxCount);
+            RegDword(L"SscRingDrops", x->SscRingDrops);
+            RegDword(L"SscBad", x->SscBad);
+            RegDword(L"FrpcOpenAck", x->FOpenAcked);
+            RegDword(L"FrpcRemoteOpen", x->FRemoteOpen);
+            RegDword(L"FrpcRcid", x->FRcid);
+            RegDword(L"FrpcRIntents", x->FRIntents);
+            RegDword(L"FrpcRxCount", x->FrpcRxCount);
+            RegDword(L"FrpcTxCount", x->FrpcTxCount);
+            RegDword(L"FrpcBad", x->FrpcBad);
+            RegDword(L"FrpcLastRetval", (ULONG)x->FrpcLastRetval);
+            RegDword(L"FrpcLastHandle", x->FrpcLastHandle);
+            RegDword(L"FrpcLastSc", x->FrpcLastSc);
+            RegDword(L"FrpcSmmuSt", x->FrpcSmmuSt);
         }
         if ((n % 10) == 0) {
             x->Rounds++;
@@ -1495,6 +2382,16 @@ static NTSTATUS SysCtrl(PDEVICE_OBJECT D, PIRP I)
     return Pass(D, I);
 }
 
+static void DeleteSensDev(PDEVICE_OBJECT dev, PCWSTR sym)
+{
+    if (dev) {
+        UNICODE_STRING sn;
+        RtlInitUnicodeString(&sn, sym);
+        IoDeleteSymbolicLink(&sn);
+        IoDeleteDevice(dev);
+    }
+}
+
 static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
 {
     MJB *x;
@@ -1512,12 +2409,14 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
         KEVENT e;
         HANDLE h;
         KIRQL q;
+        ULONGLONG tSt0 = DiagNow();
         KeInitializeEvent(&e, NotificationEvent, FALSE);
         IoCopyCurrentIrpStackLocationToNext(I);
         IoSetCompletionRoutine(I, OnDone, &e, TRUE, TRUE, TRUE);
         st = IoCallDriver(x->Lower, I);
         if (st == STATUS_PENDING) KeWaitForSingleObject(&e, Executive, KernelMode, FALSE, NULL);
         st = I->IoStatus.Status;
+        RegDword(L"StartLowerMs", (ULONG)((DiagNow() - tSt0) / 10000ULL));
         if (NT_SUCCESS(st) && x->Thread == NULL) {
             /* Register a valid battery before the ADSP worker blocks on GLINK.
                Power Manager enumerates early at boot and marks a battery that
@@ -1557,6 +2456,7 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
                 ZwClose(h);
             }
         }
+        RegDword(L"StartTotalMs", (ULONG)((DiagNow() - tSt0) / 10000ULL));
         I->IoStatus.Status = st;
         IoCompleteRequest(I, IO_NO_INCREMENT);
         return st; }
@@ -1567,6 +2467,23 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
             (void)IoWMIRegistrationControl(D, WMIREG_ACTION_DEREGISTER);
             BatteryClassUnload(x->Class);
             x->Class = NULL;
+        }
+        DeleteSensDev(x->AlsDev, L"\\DosDevices\\AlsCharge"); x->AlsDev = NULL;
+        DeleteSensDev(x->QsdDev, L"\\DosDevices\\QcomSensorData"); x->QsdDev = NULL;
+        DeleteSensDev(x->HapDev, L"\\DosDevices\\QcomHaptics"); x->HapDev = NULL;
+        DeleteSensDev(x->SscDev, L"\\DosDevices\\MojitoSsc"); x->SscDev = NULL;
+        if (x->AuxDev) {
+            UNICODE_STRING sn;
+            RtlInitUnicodeString(&sn, L"\\DosDevices\\MojitoAdsp");
+            IoDeleteSymbolicLink(&sn);
+            IoDeleteDevice(x->AuxDev);
+            x->AuxDev = NULL;
+        }
+        {
+            ULONG fi;
+            for (fi = 0; fi < FRPC_MAX_PENDING; fi++) {
+                if (x->FrpcPend[fi].Buf) { MmFreeContiguousMemory(x->FrpcPend[fi].Buf); x->FrpcPend[fi].Buf = NULL; }
+            }
         }
         I->IoStatus.Status = STATUS_SUCCESS;
         IoSkipCurrentIrpStackLocation(I);
@@ -1591,7 +2508,8 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
     return Pass(D, I);
 }
 
-typedef struct { MJB *Owner; } AUXDEV;
+typedef struct { MJB *Owner; ULONG Kind; } AUXDEV;
+typedef struct { MJB *Owner; ULONG Kind; ULONG PdType; } SENSDEV;
 
 static NTSTATUS AuxRecvCommon(MJB *x, PUCHAR buf, ULONG outLen, ULONG timeoutMs, ULONG *outInfo)
 {
@@ -1703,7 +2621,14 @@ static NTSTATUS AuxIoctl(PDEVICE_OBJECT D, PIRP I)
 
 static NTSTATUS Ioctl(PDEVICE_OBJECT D, PIRP I)
 {
-    if (D->DeviceType == FILE_DEVICE_UNKNOWN) return AuxIoctl(D, I);
+    if (D->DeviceType == FILE_DEVICE_UNKNOWN) {
+        SENSDEV *sd = (SENSDEV *)D->DeviceExtension;
+        if (sd->Kind == DEVK_ALS) return AlsIoctl(sd->Owner, D, I);
+        if (sd->Kind == DEVK_QSD) return QsdIoctl(sd->Owner, D, I);
+        if (sd->Kind == DEVK_HAP) return HapIoctl(sd->Owner, D, I);
+        if (sd->Kind == DEVK_SSC) return SscIoctl(sd->Owner, D, I);
+        return AuxIoctl(D, I);
+    }
     MJB *x = (MJB *)D->DeviceExtension;
     NTSTATUS st = STATUS_NOT_SUPPORTED;
     if (x->Class) st = BatteryClassIoctl(x->Class, I);
@@ -1735,16 +2660,55 @@ static NTSTATUS Power(PDEVICE_OBJECT D, PIRP I)
 }
 static NTSTATUS CreateClose(PDEVICE_OBJECT D, PIRP I)
 {
-    UNREFERENCED_PARAMETER(D);
+    PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(I);
+    if (D->DeviceType == FILE_DEVICE_UNKNOWN) {
+        SENSDEV *sd = (SENSDEV *)D->DeviceExtension;
+        if (sp->MajorFunction == IRP_MJ_CREATE && sd->Kind == DEVK_ALS && sd->Owner) {
+            ALSCTX *c = (ALSCTX *)ExAllocatePoolWithTag(NonPagedPool, sizeof(ALSCTX), 'mjtA');
+            if (c) {
+                c->PdType = 0xFFFFFFFF;
+                c->ClientId = 0;
+                sp->FileObject->FsContext = c;
+                InterlockedIncrement((LONG *)&sd->Owner->AlsOpenCount);
+            }
+        } else if (sp->MajorFunction == IRP_MJ_CLOSE && sd->Kind == DEVK_ALS && sd->Owner) {
+            ALSCTX *c = (ALSCTX *)sp->FileObject->FsContext;
+            if (c) {
+                sp->FileObject->FsContext = NULL;
+                ExFreePoolWithTag(c, 'mjtA');
+                if (sd->Owner->AlsOpenCount) InterlockedDecrement((LONG *)&sd->Owner->AlsOpenCount);
+            }
+        }
+    }
     I->IoStatus.Status = STATUS_SUCCESS;
     I->IoStatus.Information = 0;
     IoCompleteRequest(I, IO_NO_INCREMENT);
     return STATUS_SUCCESS;
 }
 
+static PDEVICE_OBJECT CreateSensDev(PDRIVER_OBJECT Drv, MJB *x, PCWSTR DevName, PCWSTR SymName, ULONG Kind)
+{
+    UNICODE_STRING dn, sn;
+    PDEVICE_OBJECT dev = NULL;
+    SENSDEV *sd;
+    RtlInitUnicodeString(&dn, DevName);
+    RtlInitUnicodeString(&sn, SymName);
+    if (!NT_SUCCESS(IoCreateDevice(Drv, sizeof(SENSDEV), &dn, FILE_DEVICE_UNKNOWN,
+                                   FILE_DEVICE_SECURE_OPEN, FALSE, &dev)))
+        return NULL;
+    sd = (SENSDEV *)dev->DeviceExtension;
+    sd->Owner = x;
+    sd->Kind = Kind;
+    sd->PdType = 0;
+    dev->Flags &= ~DO_DEVICE_INITIALIZING;
+    (VOID)IoCreateSymbolicLink(&sn, &dn);
+    return dev;
+}
+
 static NTSTATUS AddDevice(PDRIVER_OBJECT Drv, PDEVICE_OBJECT Pdo)
 {
     PDEVICE_OBJECT d;
+    ULONGLONG tAdd0 = DiagNow();
     MJB *x;
     NTSTATUS st = IoCreateDevice(Drv, sizeof(MJB), NULL, FILE_DEVICE_BATTERY, FILE_DEVICE_SECURE_OPEN, FALSE, &d);
     if (!NT_SUCCESS(st)) return st;
@@ -1755,6 +2719,13 @@ static NTSTATUS AddDevice(PDRIVER_OBJECT Drv, PDEVICE_OBJECT Pdo)
     KeInitializeEvent(&x->Kick, SynchronizationEvent, FALSE);
     KeInitializeSpinLock(&x->GprLock);
     KeInitializeEvent(&x->GprRxEvt, NotificationEvent, FALSE);
+    KeInitializeSpinLock(&x->SscLock);
+    KeInitializeEvent(&x->SscEvt, NotificationEvent, FALSE);
+    KeInitializeSpinLock(&x->FrpcLock);
+    KeInitializeMutex(&x->FrpcMutex, 0);
+    KeInitializeSpinLock(&x->SensorLock);
+    KeInitializeEvent(&x->FrpcPdEvt[0], NotificationEvent, FALSE);
+    KeInitializeEvent(&x->FrpcPdEvt[1], NotificationEvent, FALSE);
     x->Pdo = Pdo;
     x->LastPercent = 0xFFFFFFFFU;
     KeInitializeSpinLock(&x->Lock);
@@ -1772,11 +2743,37 @@ static NTSTATUS AddDevice(PDRIVER_OBJECT Drv, PDEVICE_OBJECT Pdo)
                                       FILE_DEVICE_SECURE_OPEN, FALSE, &ad))) {
             a = (AUXDEV *)ad->DeviceExtension;
             a->Owner = x;
+            a->Kind = DEVK_AUX;
             ad->Flags &= ~DO_DEVICE_INITIALIZING;
             (VOID)IoCreateSymbolicLink(&sn, &dn);
             x->AuxDev = ad;
         }
     }
+    x->AlsDev = CreateSensDev(Drv, x, L"\\Device\\AlsCharge", L"\\DosDevices\\AlsCharge", DEVK_ALS);
+    x->QsdDev = CreateSensDev(Drv, x, L"\\Device\\QcomSensorData", L"\\DosDevices\\QcomSensorData", DEVK_QSD);
+    x->HapDev = CreateSensDev(Drv, x, L"\\Device\\QcomHaptics", L"\\DosDevices\\QcomHaptics", DEVK_HAP);
+    x->SscDev = CreateSensDev(Drv, x, L"\\Device\\MojitoSsc", L"\\DosDevices\\MojitoSsc", DEVK_SSC);
+    RegDword(L"AlsDevOk", x->AlsDev ? 1 : 0);
+    RegDword(L"QsdDevOk", x->QsdDev ? 1 : 0);
+    RegDword(L"HapDevOk", x->HapDev ? 1 : 0);
+    RegDword(L"SscDevOk", x->SscDev ? 1 : 0);
+    /* FastRPC buffers are allocated lazily in FrpcAlloc(); two 4.5 MiB
+       contiguous non-cached allocations in AddDevice delayed boot by ~35-50 s. */
+    {
+        static const PCWSTR zeros[] = { L"SscOpenReq", L"SscOpenAck", L"SscRemoteOpen", L"SscRcid", L"SscRIntents",
+            L"SscRxCount", L"SscTxCount", L"FrpcOpenReq", L"FrpcOpenAck", L"FrpcRemoteOpen", L"FrpcRcid",
+            L"FrpcRIntents", L"FrpcRxCount", L"FrpcTxCount", L"AudioOpenReq", L"AudioOpenAck", L"AudioRemoteOpen",
+            L"AudioRIntents", L"GprSent", L"GprRsp", L"ChargeAck", L"ChargeFails", L"ChargeLimitAck",
+            L"ChargeLimitFails", L"BattUpdateCnt", L"BattNotifyCnt", L"BattInitSt", L"UcsiOps", L"UcsiFails",
+            L"AlsDevOk", L"QsdDevOk", L"HapDevOk", L"SscDevOk" };
+        ULONG zi;
+        for (zi = 0; zi < sizeof(zeros) / sizeof(zeros[0]); zi++) RegDword(zeros[zi], 0);
+    }
+    RegDword(L"FrpcPrealloc0", 0);
+    RegDword(L"FrpcPrealloc1", 0);
+    RegDword(L"DriverBuild", 0x970);
+    RegDword(L"AddDevMs", (ULONG)((DiagNow() - tAdd0) / 10000ULL));
+    RegDword(L"AddDevSinceEntryMs", (ULONG)((DiagNow() - gDiagLoadTick) / 10000ULL));
     return STATUS_SUCCESS;
 }
 
@@ -1784,6 +2781,7 @@ static VOID Unload(PDRIVER_OBJECT Drv) { UNREFERENCED_PARAMETER(Drv); }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Reg)
 {
+    gDiagLoadTick = DiagNow();
     ULONG i;
     gDrv = Drv;
     gRegPath.Buffer = gRegBuf;

@@ -1,0 +1,155 @@
+# Windows 11 传感器：QRTR/SSC 客户端 + VHF HID 传感器驱动
+
+**状态：2026-12-24 实机验证（Windows 11 ARM64 26300，TB522FU/mojito）。
+传感器链路已连续出数；Windows 识别并对外提供：**
+- `HID Ambient Light Sensor`
+- `HID 3D Gyrometer Sensor`
+- `HID 3D Accelerometer Sensor`
+- `Simple Device Orientation Sensor`（Windows 自动派生，自动旋转可用）
+
+WinRT 实测：Accelerometer `(-0.011, -0.795, -0.590) g`、Gyrometer
+`(0.305, -0.183, -0.854) deg/s`、LightSensor `51.73 lux`、
+SimpleOrientationSensor `NotRotated`（正常横屏自然方向）。电池/充电、
+QcomSensors 服务及其他 WOA 驱动在安装和重启过程中保持正常。
+
+本目录只含源码与脚本，不含固件/二进制/厂商配置。
+
+## 架构
+
+```
+ICM4X6XA (accel/gyro)   STK6B9X (ALS)
+        \                  /
+        ADSP SSC (QRTR service 0x190, node 5 port 20)
+                    ^ QRTR/QMI over IPCRTR GLINK channel
+        \\.\MojitoSsc IOCTLs (mojito_batt.sys 0.9.0.8+)
+                    |
+        mojito_sensors_live.exe (SYSTEM 开机计划任务 MojitoSensorsLive)
+          - discovery SUID / get attrs / enable continuous+on-change
+          - 解析 SSC indication -> \\.\QcomSensorData record 0/2/3
+                    |
+        \Device\QcomSensorData IOCTL 0x226098 (id -> 0x20-byte record)
+                    |
+        mojito_sensors.sys (KMDF + VHF, Root\MojitoSensors)
+          - 5 ms 轮询 records；VHF READ_REPORT ready token 时提交 input report
+          - GET_FEATURE / SET_FEATURE / GET_INPUT_REPORT
+                    |
+        Windows SensorsHidClassDriver -> 3 个 HID Sensor + Simple Device Orientation
+```
+
+前置依赖（不在本目录，复现者需自备）：
+- `mojito_batt.sys` 0.9.0.8 或更新（GLINK IPCRTR + FastRPC + `\Device\MojitoSsc` /
+  `\Device\QcomSensorData` + `MJT_SSC_SET_RECORD` IOCTL，见 battery 线源码）。
+- 补丁过的 `qcom_sensors.exe`（`tools/patch_qcom_sensors.py`：把嵌入归档替换为
+  从自己设备提取的精简 `vendor/etc/sensors/config` + persist 注册表，去掉 odm
+  配置；部署到 `C:\Windows\System32\qcom_sensors.exe`，服务 `QcomSensors`
+  auto-start 依赖 `mojito_batt`）。本仓库不附带高通 exe。
+
+## 关键实现要点
+
+### 1. QRTR 流控（之前只出几条就停的根因）
+ADSP 的 QRTR v1 data packet 在 header offset 16 设置 `confirm_rx`（每 5 包一次）。
+接收端必须回 `QRTR_TYPE_RESUME_TX` (7)，否则发送端累计 10 个未确认包后停发；
+SSC 服务也会因流控阻塞而不再响应新请求（必须重启 Windows 才复位）。
+`qrtr_maybe_resume()` 对每个带 confirm_rx 的 v1 包立即回：
+- header: `version=1, type=7, src_node/src_port = 本端(node 1, 收到的
+  dst_port), dst_node/dst_port = 发送方(src_node/src_port), confirm_rx=0, size=20`
+- payload (20B `qrtr_ctrl_pkt`): `cmd=7, client.node=本端 node 1,
+  client.port=本端本地端口`
+参考 Linux `net/qrtr/af_qrtr.c` 的 `qrtr_send_resume_tx`。客户端不再发送无效的
+0xff22 alloc_cid（QRTR 直接用源端口识别客户端）。
+
+### 2. 记录格式与 HID report
+- record 0 (ALS): `+0` u32 milli-lux，`+4` u32 color temp（当前固定 650000 = 6500 K）
+- record 2 (gyro): `+0/+4/+8` s32 milli-deg/s
+- record 3 (accel): `+0/+4/+8` s32 milli-g
+- record `+0x14` status=0，`+0x18` u64 时间戳（由 mojito_batt 填 InterruptTime）
+
+Input report（byte0 为 Report ID，VHF reportBuffer 含 ID）：
+`id, state=2(Ready), event=4(DataUpdated), fields...`
+- Report 1 ALS：2×u32 milli-lux, color-temp
+- Report 3 Gyro：3×s32，`ox=-rawY, oy=rawX, oz=rawZ`
+- Report 4 Accel：3×s32，**`ox=rawY, oy=-rawX, oz=-rawZ`**
+  （Windows 报告重力向量，FaceUp 时 Z=-1G，与 Android 的 +1G 相反；
+  再叠加厂商 `.orient` x=-y,y=+x,z=+z。方向反了会导致自动旋转 180° 上下颠倒。）
+
+Feature report 24 字节（与 qcom_sensors 元数据一致）：
+`[id, connection, reportingState, powerState, sensorState, isPrimary,
+u32 reportIntervalMs(6..9), u32 minIntervalMs(10..13), u16 sensitivity(14..15),
+u32 rangeMin(16..19), u32 rangeMax(20..23)]`。
+GET_FEATURE 返回当前值；SET_FEATURE 保存 reportingState(byte2)、powerState(byte3)、
+interval(6..9)、sensitivity(14..15)，并 clamp 到 `[minInterval,60000]`/`>=20 ms`；
+有有效记录时 byte4 更新为 2(Ready)。Windows 无应用订阅时会把 gyro/ALS 置
+powerState=6 (D4)，驱动只在 2/3 时提交。
+
+### 3. 驱动实现注意
+- KMDF 1.33 + VHF（`vhf.h`），INF `Root\MojitoSensors`，`LowerFilters="vhf"`，
+  service `mojito_sensors`；与 `mojito_touch` 同款 KMDF/VHF 框架与
+  `vhf_compat.S`。
+- 必须先清状态再 `VhfStart`：HIDClass 会在 `VhfStart` 内立即排队首个
+  READ_REPORT 并触发 `EvtVhfReadyForNextReadReport`，若之后清 `VhfReady`
+  会永久丢掉唯一 token（现象：ReportsSubmitted=0 / ReadyCallbacks=1）。
+- 每次提交用 `InterlockedCompareExchange(&VhfReady,0,1)` 消耗 token，失败则
+  恢复；成功后在下次回调时再提交。报告描述符只取 qcom_sensors.sys 的
+  ALS/Gyrometer/Accelerometer 三个 top-level collection（659 B，报告 ID 1/3/4）。
+- **禁止**使用旧的 `qcom_sensors.sys` HID miniport / ACPI\HMRS0001
+  SwDeviceCreate 方案——此前绑定会触发秒卡徽标；本 VHF 驱动是安全替代。
+
+## 构建与安装
+
+```bash
+# 驱动（需要 WDK/SDK 树与 clang-19；证书自签导入设备 TrustedPublisher）
+repro/woa/sensors-win/src/build.sh <YARP_ROOT> <OUT_DIR>
+# 产物: <OUT_DIR>/package/mojito_sensors.{sys,inf,cat}
+
+# 用户态客户端
+repro/woa/sensors-win/client/build_live.sh <YARP_ROOT> <OUT_DIR>
+# 产物: <OUT_DIR>/mojito_sensors_live.exe
+```
+部署（设备在 Windows，用 MojitoLink 或 U 盘）：
+1. 把 `mojito_sensors.{sys,inf,cat}` 放 `C:\Windows\Temp\mjtsensors\`。
+   （若自行生成 catalog：signed sys+inf 放 staging 目录，Windows PowerShell
+   `New-FileCatalog -Path ... -CatalogFilePath sensors_unsigned.cat -CatalogVersion 2.0`，
+   用 `make_cat.py` / `sign_windows_cat.py` 以 mjt 证书签名后放回。）
+2. 把 `mojito_sensors_live.exe` 放 `C:\Windows\System32\` 并运行
+   `scripts/install_live.ps1` 注册 `MojitoSensorsLive` 计划任务
+   （SYSTEM，开机延迟 15 s，无限运行，失败 1 分钟重启）。
+3. 保证 `QcomSensors` 服务 auto-start 指向 `C:\Windows\System32\qcom_sensors.exe`
+   且依赖 `mojito_batt`。
+4. 创建 root 设备并安装驱动（首次）：
+   ```
+   devcon.exe install C:\Windows\Temp\mjtsensors\mojito_sensors.inf Root\MojitoSensors
+   ```
+   重装顺序：`devcon.exe remove Root\MojitoSensors` 再 install
+   （`devcon update` 在 root 设备不存在时会报 “Unable to find any matching devices”）。
+
+## 验证
+
+PowerShell 5.1 可直接调用 WinRT（会自动 await；不要自建 Await 包装）：
+```powershell
+$Acc=[Windows.Devices.Sensors.Accelerometer,Windows.Devices.Sensors,ContentType=WindowsRuntime]
+$Gyro=[Windows.Devices.Sensors.Gyrometer,Windows.Devices.Sensors,ContentType=WindowsRuntime]
+$Light=[Windows.Devices.Sensors.LightSensor,Windows.Devices.Sensors,ContentType=WindowsRuntime]
+$SOS=[Windows.Devices.Sensors.SimpleOrientationSensor,Windows.Devices.Sensors,ContentType=WindowsRuntime]
+$a=$Acc::GetDefault(); $r=$a.GetCurrentReading(); $r.AccelerationX,$r.AccelerationY,$r.AccelerationZ
+$g=$Gyro::GetDefault(); $r=$g.GetCurrentReading(); $r.AngularVelocityX,$r.AngularVelocityY,$r.AngularVelocityZ
+$l=$Light::GetDefault(); $r=$l.GetCurrentReading(); $r.IlluminanceInLux
+$SOS::GetDefault().GetCurrentOrientation()
+```
+注意光传感器类名是 `LightSensor`、属性 `IlluminanceInLux`（不是
+`AmbientLightSensor`/`IlluminanceLux`）。
+
+驱动诊断（PASSIVE 时写，最终版每 ~30 s / feature 变化时刷新）：
+`HKLM\SYSTEM\CurrentControlSet\Services\mojito_sensors\Parameters`
+`DriverBuild, FeatureGets/Sets, ReportsSubmitted/Failed, SubmitAttempts,
+ReadyCallbacks, Als/Gyro/AccelSubmits, LastSetInterval, FeatAls/Gyro/Accel,
+RepAls/Gyro/Accel`。`scripts/verify_sensors.ps1` 一次跑完 API + 设备 + 电池检查；
+`scripts/check_sensors.ps1` 查看 live 进程、records 与日志。
+
+## 已知限制
+- ADS610X0 ToF 距离传感器未接入（客户端只使能 accel/gyro/ambient_light）。
+- ALS 色温固定 6500 K。
+- 依赖 `mojito_batt` 0.9.0.8 的 GLINK IPCRTR/FastRPC 扩展与
+  `\Device\QcomSensorData` 记录缓存；battery repro 已同步 0.9.0.8 源码，
+  详见 [`../battery/README.md`](../battery/README.md) §3.5。
+- 最终版本的 root 设备安装后可跨重启保留；每次重装会留下 phantom HID
+  Sensor 子设备，可用 `pnputil /remove-device <HID\...>` 清理。

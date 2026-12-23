@@ -1,7 +1,9 @@
 # Windows 电池（ADSP pmic_glink + `mojito_batt.sys`）
 
-**状态：2026-12-23 实机验证（26300 / UBR 10253；`mojito_batt` 0.8.7.0，绑定
-`oem59.inf`）。当前源码/安装包为 0.8.7.0**：在 0.8.6.0 的电源管理器通知加固
+**状态：2026-12-23 电池类验证（26300 / UBR 10253，`mojito_batt` 0.8.7.0 /
+`oem59.inf`）；2026-12-24 设备运行 0.9.0.8（`mojito_batt_098.sys`，新增
+ADSP GLINK IPCRTR + FastRPC 传感器传输，见 §3.5，电池类行为沿用 0.8.7.0）。
+当前源码/安装包为 0.9.0.8。** 0.8.7.0 在 0.8.6.0 的电源管理器通知加固
 之上修复启动期电池被 Windows 电源管理器标记为 **Abandoned** 的问题
 （`Kernel-Power` 521 `ValidBatteryCount=0 / AbandonedBatteryCount=1`，
 `GetSystemPowerStatus` 返回 128/255，任务栏电池图标/百分比消失而
@@ -188,7 +190,7 @@ status 24（`AR_EDUPLICATE`），播放驱动初始化失败并导致重启后�
 `GprTxSeq` 现值、`PcmLoadedSeq` 设为 `PcmLoadSeq` 现值，只接受之后新的 host
 写入；实测重启后 `Graph0Status=0`、`Graph40Status=0`、`GraphRsp=2`。
 
-## 3. Windows 驱动（`mojito_batt.sys` 0.8.7.0）
+## 3. Windows 驱动（`mojito_batt.sys` 0.9.0.8 / 电池类 0.8.7.0）
 
 源码：[`src/mojito_batt.c`](src/mojito_batt.c)，INF：
 [`src/mojito_batt.inf`](src/mojito_batt.inf)，构建脚本：
@@ -295,23 +297,18 @@ Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
 从 0.8.1–0.8.4 升级时，注册表 `Parameters` 下可能残留 `Dbg*` 调试值；
 0.8.5 已不再写入，但不会自动删除旧值，可手动清理。
 
-**源码/产物指纹（0.8.7.0，2026-12-23）**：`mojito_batt.c`
-`a8c80489392fbf9d0bff777fc44c94519a16286fcc7cd7f65dcb80b7a673f103`；
-`mojito_batt.inf` `227846675d5068683f7f780e0679baf4da1cb9aa7583fe815a2358023fdd18ff`；
-`mojito_batt.cat`（签名）2,165 B
-`e3c67d945d0dada40f1524a148e6d6e02d380f9e07bd66cd83a8ffd3203cdf80`；
-`graph_pkts.h` `df250a8a4035546b0dac63887858618b081dd6718608557e7f3d218fcea0d834`；
-作者机签名后 `mojito_batt.sys` 42,008 B
-`a1c77c08242ae5313de740328039e974a34aa9a731cb4305ce500e6c42695294`
-（用 `src/build.sh` 重建时 PE TimeDateStamp/签名时刻会变，代码节一致；
-历史指纹 0.8.6.0：`mojito_batt.c` `f0d877eb…`、INF `abbfcb18…`、
-cat `cbc30bb8…`、sys 41,496 B `21e67c55…`；0.8.5.0：`mojito_batt.c`
-`7bf5fe56…`、INF `7635424e…`、sys 40,472 B `1f86334f…`、cat `c0e34966…`；
-0.7.2.0：`mojito_batt.c` `84c3d1d7…`，`mojito_batt.inf` `9e6a6a46…`，
-`mojito_batt.sys` 37,328 B `63b723ca…`；0.7.1.0：`mojito_batt.c`
-`afcdc75e…`，`mojito_batt.inf` `73520110…`，`mojito_batt.sys` 37,400 B
-`d423fbc2…`；0.4.0.0：`mojito_batt.c` `90065992…`，`mojito_batt.inf`
-`7334623e…`，`mojito_batt.sys` 25,624 B `5c42ef82…`）。
+**源码/产物指纹（0.9.0.8，2026-12-24）**：`mojito_batt.c`
+`543c9e2789b0cc78b40dc6fbac16724dfc5f4ce6096ba16ada7143d546bdba1d`；
+`mojito_batt.inf` `a070073091b872893e1c161742eb14f3996bc784d8c9422c7a148b9fef303510`；
+`src/build.sh` 重建（`mjt.crt` 自签）`mojito_batt.sys` 63,000 B
+`4ff24d2d587cd959a04580c52e6d6f44ca0a49aa8159cafa6527892ffcaa2b50`；
+设备现网暂存签名件 `C:\Windows\System32\drivers\mojito_batt_098.sys`
+63,000 B `14c3c92dbf027bee29546882979ad8f3b22ccac5c65cba4a45a955e9190b0469`
+（`build.sh` 重建时 PE TimeDateStamp/签名时刻不同，代码节一致）。
+历史 0.8.7.0：`mojito_batt.c`
+`a8c80489392fbf9d0bff777fc44c94519a16286fcc7cd7f65dcb80b7a673f103`，
+`mojito_batt.inf` `22784667…`，cat `e3c67d94…`，sys 42,008 B `a1c77c08…`；
+`graph_pkts.h` 未变 `df250a8a…`。
 
 ### 3.4 用户充电阈值与物理停充（0.8.0–0.8.6）
 
@@ -398,6 +395,36 @@ pulse 48/36/24/12 时重放伪拔线/恢复脉冲，确保至少一次通知在�
 实测重启后 `ValidBatteryCount=1 / AbandonedBatteryCount=0`、
 `GetSystemPowerStatus=AC=1 Flag=8 Pct=52`、`Win32_Battery` 53%，
 任务栏电池图标与百分比恢复。诊断寄存器仍为 `BattInitSt/BattNotifySt/BattUpdateSt=0`。
+
+### 3.5 传感器传输扩展（0.9.0.0–0.9.0.8，2026-12-24）
+
+`mojito_batt` 0.9.0.x 在原有电池/音频/UCSI 功能之上扩展为 ADSP GLINK 的唯一
+owner，供 Windows 传感器链路使用（上层实现见
+[`../sensors-win/README.md`](../sensors-win/README.md)）：
+
+- **GLINK 逻辑通道**：新增 `IPCRTR`（`SLCID=3`，IPCRTR QRTR/QMI，8 个 4096 B
+  host RX intent）与 `fastrpcglink-apps-dsp`（`FLCID=4`，FastRPC，8 个 1024 B
+  intent），与 `PMIC_RTR_ADSP_APPS`（LCID 1）、`adsp_apps`（ALCID 2）并存；
+  G_OPEN/G_OPEN_ACK 后才 advertise intent，禁止重复 G_OPEN。
+- **FastRPC 内核传输**：设备 `\Device\AlsCharge`，IOCTL `0x226090`（ready）与
+  `0x22608c`（flat buffer：句柄/sc/status/描述符表/0x90 起 payload）；支持
+  INIT_ATTACH/CREATE_STATIC/remote_handle_open、listener poll（handle=7，
+  `sc=0x06020200`，输出长度取 ADSP 写入的 out0+0xc）和最多 8 个并发 pending
+  slot；每个文件对象保存 per-open client_id，消息 `fastrpc_msg.pid` 对
+  handle!=1 发送该 client_id；所有连续缓冲使用低 4 GiB
+  (`lo=0x80000000, hi=0xFFFFFFFF`)，`qcom_smmu.sys` 0x22a600 以 tag `"AUDO"`
+  配置 4 对 SID（0x1003/0x80、0x1043/0x20、0x1001/0x80、0x1041/0x20）。
+- **设备节点**：`\Device\QcomSensorData`（IOCTL `0x226098`：输入 4 B record id，
+  输出 0x20 B 记录：record 0 ALS、record 2 gyro、record 3 accel，`+0x14` 状态、
+  `+0x18` InterruptTime 时间戳由驱动填）、`\Device\QcomHaptics`
+  （`0x226094/0x2260cc` 返回零）、`\Device\MojitoSsc`（自定义 IOCTL
+  `0x8300:0x900` send / `0x901` recv / `0x902` status / `0x903` set record，
+  16 项 4 KiB RX ring）。
+- 修复记录：0.9.0.4 去除 DISPATCH 级别 `ZwFlushKey`、0.9.0.5 per-open
+  client_id、0.9.0.6 listener poll 输出长度、0.9.0.8 取消 per-PD 串行限制、
+  注册表诊断计数写入；`DriverBuild=0x970`。实机 clean 启动：`QcomSensors`
+  auto 服务 FastRPC Tx/Rx=310/308、`FrpcBad=0`，`mojito_sensors_live.exe`
+  持续写入 ALS/gyro/accel 记录；电池类 `Win32_Battery`/UCSI 同步保持正常。
 
 ## 4. 验证
 

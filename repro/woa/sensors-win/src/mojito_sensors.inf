@@ -1,0 +1,62 @@
+[Version]
+Signature="$Windows NT$"
+Class=HIDClass
+ClassGuid={745A17A0-74D3-11D0-B6FE-00A0C90F57DA}
+Provider=%Mfg%
+DriverVer=12/24/2026,1.0.0.6
+CatalogFile=mojito_sensors.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Mfg%=Mojito,NTarm64
+
+[Mojito.NTarm64]
+%DeviceDesc%=MojitoSensors_Install,Root\MojitoSensors
+
+[MojitoSensors_Install.NTarm64]
+CopyFiles=@mojito_sensors.sys
+
+[MojitoSensors_Install.NTarm64.HW]
+AddReg=MojitoSensors_HW
+
+[MojitoSensors_HW]
+HKR,,LowerFilters,0x00010008,"vhf"
+
+[MojitoSensors_Install.NTarm64.Services]
+AddService=mojito_sensors,0x00000002,MojitoSensors_Service
+AddService=vhf,0x00000000,Vhf_Service
+
+[MojitoSensors_Service]
+DisplayName=%ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\mojito_sensors.sys
+
+[Vhf_Service]
+DisplayName="Virtual HID Framework"
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\vhf.sys
+
+[MojitoSensors_Install.NTarm64.Wdf]
+KmdfService=mojito_sensors,MojitoSensors_Kmdf
+
+[MojitoSensors_Kmdf]
+KmdfLibraryVersion=1.33
+
+[SourceDisksNames]
+1=%Disk%,,,
+
+[SourceDisksFiles]
+mojito_sensors.sys=1
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Strings]
+Mfg="Mojito"
+DeviceDesc="Mojito TB522FU Sensors (HID)"
+ServiceDesc="Mojito TB522FU Sensor HID Driver"
+Disk="Mojito Sensor Driver"

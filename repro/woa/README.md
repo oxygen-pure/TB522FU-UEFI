@@ -18,7 +18,10 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
   （hookless 修复版）并验证设备/服务状态；Wi‑Fi 连接、PD 快充遥测与
   `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过，桌面 `充电阈值`
   UI 已安装；`Mojito Refresh.exe` 五档硬件刷新率切换与 26300 登录稳定性
-  已实测。
+  已实测。2026-12-24 部署 `mojito_batt` 0.9.0.8（电池类保持 0.8.7.0 修复，
+  新增 ADSP GLINK IPCRTR/FastRPC 传感器传输）+ `mojito_sensors` 1.0.0.6
+  VHF HID 传感器驱动：Windows 原生环境光/陀螺仪/加速度计与 Simple Device
+  Orientation 自动旋转已实测可用（见 [`sensors-win/`](sensors-win/README.md)）。
 - 2026-12-21 前各驱动 README 中的“Windows 11 Pro 26200”实机验证记录仍是
   其功能和哈希的原始验证环境；2026-12-22 cleanroom 26300 重新验证了
   驱动安装/设备状态/显示 144Hz/DWM/电池/蓝牙状态、Wi‑Fi 联网、PD 快充与
@@ -50,3 +53,4 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 | [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |
 | [audio/](audio/README.md) | `mojito_audio` 扬声器 + WCD9390 麦克风（WaveRT）与 ACF/拓扑生成 |
 | [camera-win/](camera-win/README.md) | 后摄 OV02B10 `mojito_cam` + 前摄 SC820ACS `mojito_cam_front` AVStream 相机驱动 |
+| [sensors-win/](sensors-win/README.md) | SSC 传感器链路（QRTR `RESUME_TX` 流控）+ VHF HID 传感器驱动 `mojito_sensors`：环境光/陀螺仪/加速度计 + Simple Device Orientation |

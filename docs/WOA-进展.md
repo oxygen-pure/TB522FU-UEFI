@@ -11,6 +11,57 @@
 > 当前固件为 **acpi221**（2026-12-22 夜间），Windows 为官方 26300 ISO cleanroom
 > （Windows Update 已升到 26100.10248 / UBR 10251）。
 
+## 2026-12-24：Windows 原生传感器（环境光 / 陀螺仪 / 加速度计 + 自动旋转）
+
+- **目标**：把 ADSP SSC 的 ICM4X6XA（加速度计+陀螺仪）与 STK6B9X（环境光）
+  接入 Windows 原生传感器栈，供 `Windows.Devices.Sensors` 与系统自动旋转使用，
+  不影响电池/音频/UCSI/网络。
+- **底层链路**：`mojito_batt` 0.9.0.8 扩展为 ADSP GLINK 唯一 owner，新增
+  `IPCRTR` 与 `fastrpcglink-apps-dsp` 通道、FastRPC 传输（`\Device\AlsCharge`
+  0x22608c、`qcom_smmu` 0x22a600 tag AUDO、低 4 GiB buffer、per-open
+  client_id、并发 slot、listener poll）、`\Device\QcomSensorData` 0x20 B
+  记录缓存及 `\Device\MojitoSsc`，保留电池/音频/UCSI 路径（详见
+  `repro/woa/battery/README.md` §3.5）。`QcomSensors` 服务使用从本机配置
+  裁剪的 HexagonFS 归档；用户态 `mojito_sensors_live.exe`（开机计划任务
+  `MojitoSensorsLive`）发现并使能 accel/gyro/ambient_light，解析 SSC 上报并
+  写入记录 0/2/3。
+- **关键修复 A — QRTR 流控**：ADSP 每个 QRTR v1 data packet 可带 `confirm_rx`
+  （header offset 16）；接收端未回 `QRTR_TYPE_RESUME_TX` (7) 时，发送端在
+  10 个未确认包后停发，并会把 ADSP SSC 服务阻塞到需重启复位。客户端按
+  `qrtr_send_resume_tx` 格式回 20 B `qrtr_ctrl_pkt`（cmd=7、client.node=1、
+  client.port=本端 dst_port），修复后 ALS/gyro/accel 记录连续刷新。
+- **关键修复 B — 传感器呈现**：自写 KMDF+VHF HID 驱动 `mojito_sensors.sys`
+  1.0.0.6（`Root\MojitoSensors`，service `mojito_sensors`）每 5 ms 轮询
+  `\Device\QcomSensorData` 记录，按 HID Sensor 规范提交 3 个 top-level
+  collection（report ID 1=ALS、3=Gyrometer、4=Accelerometer，描述符取自
+  qcom_sensors.sys 的前三个 collection）；响应 GET/SET_FEATURE（连接类型/
+  reportingState/powerState/reportInterval/minInterval/sensitivity/range）与
+  GET_INPUT_REPORT，VHF ready token 由 `EvtVhfReadyForNextReadReport` 提供。
+  旧 `qcom_sensors.sys` + `ACPI\HMRS0001`/SwDeviceCreate 方案会触发秒卡徽标，
+  已永久弃用。
+- **坐标/符号**：Accelerometer 按 Windows 重力向量约定（屏幕朝上 FaceUp 时
+  Z=-1G，与 Android +1G 相反）并使用厂商 `.orient`（x=-y,y=+x,z=+z）：
+  `ox=rawY, oy=-rawX, oz=-rawZ`；Gyro 保持 `ox=-rawY, oy=rawX, oz=rawZ`。
+  未翻转加速度计时自动旋转会 180° 上下颠倒；修正后
+  `SimpleOrientationSensor.GetCurrentOrientation()` 返回 `NotRotated`。
+- **验证（2026-12-24，cleanroom 26300 / UBR 10253）**：
+  `Windows.Devices.Sensors` 实测 Accelerometer `(-0.011, -0.795, -0.590) g`、
+  Gyrometer `(0.305, -0.183, -0.854) deg/s`、LightSensor `51.73 lux`；
+  系统自动生成 `Simple Device Orientation Sensor` 并可用；设备管理器中
+  `HID Ambient Light Sensor` / `HID 3D Gyrometer Sensor` /
+  `HID 3D Accelerometer Sensor` 全部 `OK/CM_PROB_NONE`；无应用订阅时系统会
+  把 gyro/ALS 置于 D4（正常），调用 API/订阅时自动恢复流；`QcomSensors`
+  运行、`Win32_Battery` 正常（AC，~31–33%）。
+- **清理/复现**：清理 phantom HID Sensor 子设备、旧 mojito_sensors 驱动包
+  `oem61..oem67`（保留 `oem68`/1.0.0.6）、旧 `mojito_batt_092..097.sys`、
+  `mjtdiag*.sys` 与 MjtDiag* 服务及测试临时文件；驱动有效签名 sys
+  `a75aa4d0…`（31,256 B），INF 1.0.0.6，live client
+  `01fb0732…`（25,088 B）。repro 源码/构建/部署/验证脚本位于
+  `repro/woa/sensors-win/`；battery repro 同步 0.9.0.8 源码。
+- **边界**：ADS610X0 ToF 距离传感器尚未接入；ALS 色温固定 6500 K；Windows
+  SensorService 未主动请求的 gyro/ALS 保持 D4；驱动安装在同一设备重启（非系统
+  重启）下已验证可重载，跨系统重启自动加载留待下次自然重启确认。
+
 ## 2026-12-23（下午）：Windows 更新 10253 布局未变、`mojito_batt` 0.8.7.0 修复启动电池 Abandoned、Wi‑Fi Bad L3 断线链定位
 
 - **Windows 更新**：cleanroom 26300 从 UBR 10251 升到 **10253**；`winload.efi`

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and sign mojito_ucsi.sys (TB522FU UcmUcsiCx PPM client over mojito_batt's
+# Build and sign mojito_ucsi.sys (TB522FU UcmCx connector client over mojito_batt's
 # ADSP PMIC GLINK bridge).
 # Usage: build.sh <YARP_ROOT> <OUT_DIR>
 # Env: SDK_PKG, CLANG_BIN (clang-19/lld-link), CERT, KEY, OSSLSIGNCODE,
@@ -22,7 +22,7 @@ SDK=$SDK_PKG/sdkbase/c/Include/10.0.26100.0
 WDKLIB=$WDK/Lib/10.0.26100.0/km/ARM64
 WDFI=$WDK/Include/wdf/kmdf/1.33
 WDFLIB=$WDK/Lib/wdf/kmdf/ARM64/1.33
-UCSILIB=$WDKLIB/UcmUcsi/1.0/UcmUcsiCxStub.lib
+UCSILIB=$WDKLIB/ucm/1.0/UcmCxStub.lib
 [ -x "$CC" ] && [ -x "$LD" ] || { echo "missing clang-19/lld-link" >&2; exit 1; }
 [ -d "$WDKLIB" ] || { echo "missing WDK kernel libs" >&2; exit 1; }
 [ -d "$WDFLIB" ] || { echo "missing WDK WDF libs" >&2; exit 1; }

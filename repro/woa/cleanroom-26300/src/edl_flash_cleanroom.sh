@@ -9,9 +9,14 @@
 #
 # Usage:
 #   YARP_ROOT=/path/to/YARP WORK=/path/to/cleanroom-work edl_flash_cleanroom.sh
-# Optional acpi221 combined BOOT flash first (backup + readback verified):
+# Optional 9008 combined BOOT flash first (backup + readback verified):
 #   FLASH_BOOT_A=1 BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img \
 #     YARP_ROOT=/path/to/YARP WORK=/path/to/cleanroom-work edl_flash_cleanroom.sh
+# Optional Fedora Cloud root slice write to the generated sunuefi_root start:
+#   FEDORA_IMG=/path/to/fedora45-lxroot.img \
+#     YARP_ROOT=/path/to/YARP WORK=/path/to/cleanroom-work edl_flash_cleanroom.sh
+# The latest gpt_resize_win.py layout is 128 GiB userdata / 24 GiB root /
+# 9 GiB win_install / 16 MiB MSR / rest Windows; all starts come from layout.json.
 set -euo pipefail
 YARP_ROOT=${YARP_ROOT:?set YARP_ROOT to the workspace containing tools/edl.sh}
 WORK=${WORK:?set WORK to the cleanroom work directory}
@@ -26,6 +31,7 @@ lsusb | grep -q '05c6:9008' || { log "ERROR: device not in EDL 9008"; exit 1; }
 if [ "${FLASH_BOOT_A:-0}" = 1 ]; then
   [ -n "${BOOT_IMG:-}" ] || { log "ERROR: FLASH_BOOT_A=1 needs BOOT_IMG"; exit 1; }
   [ -f "$BOOT_IMG" ] || { log "ERROR: BOOT_IMG missing: $BOOT_IMG"; exit 1; }
+  BOOT_IMG=$(realpath "$BOOT_IMG")
   [ "$(stat -c%s "$BOOT_IMG")" = 100663296 ] || { log "ERROR: BOOT_IMG must be 100663296 B"; exit 1; }
   if [ ! -f "$BK/boot_a_before.img" ]; then
     log "[0] backing up current boot_a (LUN4)"
@@ -54,6 +60,14 @@ fi
 log "[1] generating new GPT from current backup"
 python3 "$HERE/gpt_resize_win.py" --p-hdr "$BK/p_hdr.bin" --p-ent "$BK/p_ent.bin" \
   --b-ent "$BK/b_ent.bin" --b-hdr "$BK/b_hdr.bin" --outdir "$WORK/gpt_new" | tee -a "$LOG"
+LAYOUT=$WORK/gpt_new/layout.json
+[ -f "$LAYOUT" ] || { log "ERROR: missing layout.json"; exit 1; }
+layout_field(){ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]][sys.argv[3]])' "$LAYOUT" "$1" "$2"; }
+WIN_START=$(layout_field win_install start)
+ROOT_START=$(layout_field sunuefi_root start)
+ROOT_SECTORS=$(layout_field sunuefi_root sectors)
+case "$WIN_START$ROOT_START$ROOT_SECTORS" in ''|*[!0-9]*) log "ERROR: bad layout values"; exit 1;; esac
+log "layout: root_start=$ROOT_START root_sectors=$ROOT_SECTORS win_install_start=$WIN_START"
 edl_ws(){ local start="$1" file="$2" name="$3" ok=0; for i in 1 2 3 4 5; do
   timeout 300 "$EDL" ws "$start" "$file" --lun=0 > "$WORK/ws_${name}_$i.log" 2>&1 || true
   if grep -q 'Wrote ' "$WORK/ws_${name}_$i.log"; then ok=1; log "WS_OK $name attempt $i"; break; fi
@@ -66,6 +80,30 @@ edl_ws 123871230 "$WORK/gpt_new/b_ent.bin" bent
 edl_ws 123871231 "$WORK/gpt_new/b_hdr.bin" bhdr
 timeout 120 "$EDL" printgpt > "$WORK/printgpt_new.log" 2>&1 || true
 grep -q 'win_install' "$WORK/printgpt_new.log" && log GPT_PRINT_OK || { log GPT_PRINT_MISSING; exit 1; }
+
+if [ -n "${FEDORA_IMG:-}" ]; then
+  [ -f "$FEDORA_IMG" ] || { log "ERROR: missing FEDORA_IMG: $FEDORA_IMG"; exit 1; }
+  FEDORA_IMG=$(realpath "$FEDORA_IMG")
+  FEDORA_BYTES=$(stat -c%s "$FEDORA_IMG")
+  [ "$FEDORA_BYTES" -le $((ROOT_SECTORS * 4096)) ] || { log "ERROR: FEDORA_IMG larger than sunuefi_root"; exit 1; }
+  FEDORA_SHA=$(sha256sum "$FEDORA_IMG" | awk '{print $1}')
+  log "[2b] writing Fedora root image to sunuefi_root LBA $ROOT_START: $FEDORA_SHA"
+  FEDORA_OK=0
+  for i in 1 2 3; do
+    timeout 900 "$EDL" ws "$ROOT_START" "$FEDORA_IMG" --lun=0 > "$WORK/fedora_write_$i.log" 2>&1 || true
+    if grep -q 'Wrote ' "$WORK/fedora_write_$i.log"; then FEDORA_OK=1; log "FEDORA_WRITE_OK attempt $i"; break; fi
+    log "FEDORA_WRITE_FAIL attempt $i"; sleep 3
+  done
+  [ "$FEDORA_OK" = 1 ] || { log FEDORA_WRITE_FAILED; exit 1; }
+  rm -f "$WORK/fedora_sb_verify.bin"
+  timeout 120 "$EDL" rs $((ROOT_START + 16)) 1 "$WORK/fedora_sb_verify.bin" --lun=0 > "$WORK/fedora_verify.log" 2>&1 || true
+  dd if="$FEDORA_IMG" bs=4096 skip=16 count=1 of="$WORK/fedora_sb_expect.bin" status=none
+  if [ -f "$WORK/fedora_sb_verify.bin" ] && cmp -s "$WORK/fedora_sb_verify.bin" "$WORK/fedora_sb_expect.bin"; then
+    log FEDORA_SB_VERIFY_OK
+  else
+    log FEDORA_SB_VERIFY_FAIL; exit 1
+  fi
+fi
 
 log "[3] writing ESP image"
 ESP=${ESP_IMG:-$WORK/esp_install_26300_v2.img}
@@ -86,16 +124,19 @@ WIN=$WORK/win_install_9g.img
 WIN_SHA=$(sha256sum "$WIN" | awk '{print $1}')
 WIN_OK=0
 for i in 1 2 3; do
-  timeout 1800 "$EDL" ws 102393856 "$WIN" --lun=0 > "$WORK/win_write_$i.log" 2>&1 || true
+  timeout 1800 "$EDL" ws "$WIN_START" "$WIN" --lun=0 > "$WORK/win_write_$i.log" 2>&1 || true
   if grep -q 'Wrote ' "$WORK/win_write_$i.log"; then WIN_OK=1; log "WIN_WRITE_OK attempt $i"; break; fi
   log "WIN_WRITE_FAIL attempt $i"; sleep 3
 done
 [ "$WIN_OK" = 1 ] || { log WIN_WRITE_FAILED; exit 1; }
 rm -f "$WORK/win_verify_head.bin"
-timeout 120 "$EDL" rs 102393856 1 "$WORK/win_verify_head.bin" --lun=0 > "$WORK/win_verify.log" 2>&1 || true
+timeout 120 "$EDL" rs "$WIN_START" 1 "$WORK/win_verify_head.bin" --lun=0 > "$WORK/win_verify.log" 2>&1 || true
 head -c 4096 "$WIN" > "$WORK/win_expect_head.bin"
 if cmp -s "$WORK/win_verify_head.bin" "$WORK/win_expect_head.bin"; then log WIN_HEAD_OK; else log WIN_HEAD_MISMATCH; exit 1; fi
 log "hashes: esp=$ESP_SHA win=$WIN_SHA"
+log "[4b] resetting LUN4 A/B slot metadata (boot_a successful, max retries)"
+python3 "$HERE/fix_boot_slot.py" "$EDL" "$WORK/slotfix" --slot a | tee -a "$LOG"
+
 log "[5] reset"
 timeout 60 "$EDL" reset > "$WORK/reset.log" 2>&1 || true
 log RESET_DONE

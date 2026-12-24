@@ -7,7 +7,7 @@ param(
   [switch]$SkipWifiMitigations,
   [switch]$SkipWiFiWatch,
   [switch]$SkipChargeUI,
-  [string]$ChargeUIUser = $env:USERNAME
+  [string]$ChargeUIUser = 'mojito'
 )
 
 # Post-install configuration for the cleanroom 26300 Windows image.

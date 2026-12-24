@@ -1,6 +1,6 @@
 # 官方 Windows 11 ARM64 26300 ISO cleanroom（TB522FU / mojito）
 
-**状态：2026-12-22 实测完成（之后项目状态见
+**状态：2026-12-24 第三轮纯 9008 实测完成（A 方案 128G/24G/~285G；之后项目状态见
 [`docs/status.md`](../../../docs/status.md)）。**
 
 > **2026-12-25 标准化更新**：新增 `repro/woa/build_all.sh` 与
@@ -8,8 +8,10 @@
 > `repro/woa/wcn/scripts/wifi_watch.ps1`，把“驱动构建 → 外部输入 staging →
 > 介质/ESP 组装 → 两阶段部署 → post-install 配置/检查”串成标准流程。
 > 下面 §2–§6 的手工命令保留作为原理说明与兜底；两条路径等价。
-> 上述标准化脚本已完成离线校验（构建/staging/WIM-ESP 组帧/语法），
-> 整机从 9008 起的完整 cleanroom 流程尚未实机跑过，今天计划执行。 只使用官方 consumer ISO
+> 上述标准化脚本已完成离线校验（构建/staging/WIM-ESP 组帧/语法）；
+> **2026-12-24 第三轮纯 9008 实机验证通过**：128 GiB `userdata` / 24 GiB
+> Fedora 救援 root / ~285 GiB Windows 布局，`fix_boot_slot.py` 自动执行
+> `BOOT_SLOT_OK` 并连续 8 次启动跨过旧 7 次阈值。 只使用官方 consumer ISO
 `Windows11_Client_arm64_zh-cn_26300_9457.iso`（SHA-256
 `cd573df724862300895d0f5d0836e663756d22cc4e964c752efdc05b4fc09e8b`，8,852,006,912 B）
 作为 Windows 镜像/启动文件来源，不依赖 Tiny11/旧 ufs28 WinPE。结果：
@@ -42,9 +44,10 @@
 | `src/patch_cmdline_only.py` | 只把 WinPE `SYSTEM\Setup\CmdLine` 设为 `mjt_init.exe`（不启动触摸服务；官方 WinPE 没有 KMDF/VHF 运行库） |
 | `src/patch_winpe_bootwim.sh` | 从官方 `boot.wim` 镜像 2 生成 cleanroom WinPE WIM |
 | `src/make_install_img.sh` | 生成 9 GiB 4Kn NTFS `win_install`（内含完整官方 `install.wim`） |
-| `src/gpt_resize_win.py` | 重排 19/20/21 分区：19=9 GiB `win_install`、20=MSR、21=Windows；19/21 保留 GPT BIT1 属性 |
+| `src/gpt_resize_win.py` | 重排 16–21 分区（默认推荐布局）：16 `userdata`=128 GiB、17 `sunuefi_root`=24 GiB、19=9 GiB `win_install`、20=MSR、21=Windows≈285 GiB；18 `sunuefi_esp` 不动，19/21 保留 GPT BIT1；输出 `layout.json` |
 | `src/fat32_replace_first.py` | 先释放旧簇再替换 ESP 内文件（替换 ~700 MB `boot.wim` 时必需） |
 | `src/edl_backup.sh` / `src/edl_flash_cleanroom.sh` | EDL 备份当前 GPT/ESP 与按 4Kn LBA 写入 cleanroom 布局 |
+| `src/fix_boot_slot.py` | 重置 LUN4 GPT 的 Android A/B 槽属性：`boot_a` 标记 active+successful+最大重试，核心/备份 GPT CRC 一并重算 |
 | `src/prepare_cleanroom_media.sh` | 从官方 ISO 一键生成 WinPE WIM、9 GiB install 镜像并组装 helper ESP（自动修复 4Kn FAT 目录/长文件名） |
 | `src/stage_external.sh` | 把 Erhai 参考驱动、设备固件、补丁后的 `qcom_sensors.exe` 与 `devcon.exe` 放入 `build_all.sh` 的 deploy 树 |
 | `src/install_all.ps1` | 两阶段部署：Stage（证书/固件/catalog/DriverStore/kernel service）→ 重启 → Devices（root 设备/QcomSensors/MojitoSensorsLive） |
@@ -87,8 +90,9 @@ STAGE="$OUT/stage" ESP_BACKUP="$WORK/backup/esp_current.img" \
   bash "$KIT/repro/woa/cleanroom-26300/src/prepare_cleanroom_media.sh" \
   /path/to/Windows11_Client_arm64_zh-cn_26300_9457.iso "$WORK"
 
-# 4) EDL 刷写（设备在 9008；可选先刷 acpi221 合体 BOOT 并备份/校验）
+# 4) EDL 刷写（设备在 9008；先刷 acpi221 合体 BOOT，再写新 GPT/24G Fedora root/ESP/win_install）
 BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img FLASH_BOOT_A=1 \
+FEDORA_IMG=/path/to/fedora45-lxroot.img \
   YARP_ROOT="$YARP_ROOT" WORK="$WORK" \
   bash "$KIT/repro/woa/cleanroom-26300/src/edl_flash_cleanroom.sh"
 ```
@@ -101,11 +105,27 @@ BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img FLASH_BOOT_A=1 \
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_all.ps1 -Phase Stage
 # 重启 Windows（SimpleInit 再选一次启动 Windows），让电池/UCSI/GPU/触摸/SMMU/WLAN/蓝牙/按键绑定
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_all.ps1 -Phase Devices
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\configure_cleanroom.ps1 -EnableRefresh
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\configure_cleanroom.ps1 -EnableRefresh -ChargeUIUser mojito
 # 建议重启；然后用 check_cleanroom.ps1 与 sensors-win/scripts/verify_sensors.ps1 验证
 ```
 
 注意：
+- **Windows 时钟**：官方 26300 cleanroom 首次启动 RTC 可能仍是 2024 年；在
+  `install_all.ps1 -Phase Stage` 前先把系统时间设到当前日期（2026+，可联网校时或
+  `Set-Date`），否则证书尚未生效，`Set-AuthenticodeSignature` 会报
+  `no signer certificate`，随后 `pnputil` 的驱动包也会被拒。
+- **A/B 槽重试计数（2026-12-24 实测）**：自定义 `boot_a` 的 AVB 校验不会通过，原厂 UEFI 每次启动都会扣减
+  LUN4 GPT 分区属性里的槽重试计数（`Active Slot _a ... retry count 6→0`），约 7 次启动后
+  `boot_a` 被置为 unbootable，下一次开机直接 CrashDump、连 SimpleInit 菜单都不出现。
+  `edl_flash_cleanroom.sh` 现在会自动调用 `src/fix_boot_slot.py`，把 `boot_a` 槽属性重置为
+  `priority=3/active/max_retry/successful/无 unbootable`（`0x007f…`）并重写主/备 GPT CRC。
+  不要只依赖 `edl.py setactiveslot a`：它在槽已 active 时会早退，不会清 unbootable/重试计数。
+  2026-12-24 第三轮 9008 全流程已实测：`edl_flash_cleanroom.sh` 自动调用
+  `fix_boot_slot.py` 并输出 `BOOT_SLOT_OK`（主/备 `boot_a=0x7f…` 校验通过），随后
+  设备连续启动 8 次仍正常进入 Windows/Fedora，未再出现 CrashDump。
+- `install_all.ps1` 在 Stage 会把本地用户 `mojito` 设为管理员、密码 `mojito`、永不过期并启用自动登录；
+  创建 `mojito_bl`/`mojito_pwr`/`mojito_refresh` 内核服务后会回读校验，Devices 阶段会补装
+  `mojito_touch` 与 `mojito_ucsi`（UCSI 首次启动的 PnP 绑定可能因 ADSP 未就绪失败，必须 `/install` 补装）。
 - `install_all.ps1 -Phase Stage` 只用 `pnputil /add-driver` 把驱动包放入
   DriverStore，**不对 `mojito_batt.inf` 做 live `/install`**（已知会触发
   秒卡徽标）；驱动在重启时由 PnP 绑定。证书/驱动 catalog 在设备上用
@@ -199,17 +219,27 @@ python3 repro/woa/touch-winpe/src/patch_bcd.py \
 
 ## 3. GPT 与安装介质
 
-沿用设备已有的 19 `win_install` / 20 MSR / 21 `Windows` 分区（位于 18
-`sunuefi_esp` 之前、17 `sunuefi_root` 之后；如尚未划分，先完成
-`sunuefi_root` 缩小与分区创建）。清理重建前先用 `edl_backup.sh` 备份当前
-主/备 GPT 扇区与 ESP；写入前务必确认备份在位。
+推荐布局（2026-12-24 起，`gpt_resize_win.py` 默认值；可 `--userdata-gib` /
+`--root-gib` 覆盖）：
+
+| # | 名称 | 默认大小 | 说明 |
+|---|---|---|---|
+| 16 | `userdata` | **128 GiB** | Android 用户数据（不再占 318G） |
+| 17 | `sunuefi_root` | **24 GiB** | Fedora 45 完整 KDE 救援系统（实测占用 8.2 GiB，余量约 15 GiB） |
+| 18 | `sunuefi_esp` | 1 GiB | 保持原位置不动（在 Windows 之后） |
+| 19 | `win_install` | 9 GiB | 4Kn NTFS 安装镜像载荷（GPT BIT1） |
+| 20 | MSR | 16 MiB | Microsoft reserved |
+| 21 | `Windows` | 剩余约 **285 GiB** | Windows 11（GPT BIT1） |
+
+清理重建前先用 `edl_backup.sh` 备份当前主/备 GPT 扇区与 ESP；写入前务必
+确认备份在位。
 
 ```bash
 # 备份（设备进 9008 后运行；脚本等待 EDL 最多 30 分钟）
 YARP_ROOT=/path/to/YARP WORK="$WORK" \
   bash repro/woa/cleanroom-26300/src/edl_backup.sh
 
-# 生成重排后的 GPT 扇区（19=9 GiB，20=16 MiB MSR，21=剩余 ~71 GiB；19/21 attr=0x2）
+# 生成重排后的 GPT 扇区与 layout.json（16=128G、17=24G、19=9G、20=16M、21≈285G）
 python3 repro/woa/cleanroom-26300/src/gpt_resize_win.py \
   --p-hdr "$WORK/backup/p_hdr.bin" --p-ent "$WORK/backup/p_ent.bin" \
   --b-ent "$WORK/backup/b_ent.bin" --b-hdr "$WORK/backup/b_hdr.bin" \
@@ -246,10 +276,13 @@ python3 repro/woa/cleanroom-26300/src/fat32_replace_first.py \
 
 先用 acpi221 合体 BOOT 刷写 `boot_a`（LUN4，EDL），再刷 GPT/ESP/
 `win_install`（LUN0，EDL）。所有写入都必须回读校验；`edl_flash_cleanroom.sh`
-按 4Kn LBA 写 GPT 主/备表、ESP、`win_install`（起始 LBA `102393856`）并
-reset。
+从 `gpt_new/layout.json` 读取各分区起始 LBA，按 4Kn 写 GPT 主/备表、ESP、
+`win_install` 并 reset。传入 `FEDORA_IMG` 时还会把 Fedora Cloud root 镜像
+写入 `sunuefi_root` 起始 LBA 并回读校验 btrfs 超级块；不传则保留 17 号
+分区原内容。
 
 ```bash
+FEDORA_IMG=/path/to/fedora45-lxroot.img \
 YARP_ROOT=/path/to/YARP WORK="$WORK" \
   bash repro/woa/cleanroom-26300/src/edl_flash_cleanroom.sh
 ```

@@ -9,6 +9,9 @@
 #
 # Usage:
 #   YARP_ROOT=/path/to/YARP WORK=/path/to/cleanroom-work edl_flash_cleanroom.sh
+# Optional acpi221 combined BOOT flash first (backup + readback verified):
+#   FLASH_BOOT_A=1 BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img \
+#     YARP_ROOT=/path/to/YARP WORK=/path/to/cleanroom-work edl_flash_cleanroom.sh
 set -euo pipefail
 YARP_ROOT=${YARP_ROOT:?set YARP_ROOT to the workspace containing tools/edl.sh}
 WORK=${WORK:?set WORK to the cleanroom work directory}
@@ -19,6 +22,34 @@ LOG=$WORK/flash.log
 : > "$LOG"
 log(){ echo "$(date +%H:%M:%S) $*" | tee -a "$LOG"; }
 lsusb | grep -q '05c6:9008' || { log "ERROR: device not in EDL 9008"; exit 1; }
+
+if [ "${FLASH_BOOT_A:-0}" = 1 ]; then
+  [ -n "${BOOT_IMG:-}" ] || { log "ERROR: FLASH_BOOT_A=1 needs BOOT_IMG"; exit 1; }
+  [ -f "$BOOT_IMG" ] || { log "ERROR: BOOT_IMG missing: $BOOT_IMG"; exit 1; }
+  [ "$(stat -c%s "$BOOT_IMG")" = 100663296 ] || { log "ERROR: BOOT_IMG must be 100663296 B"; exit 1; }
+  if [ ! -f "$BK/boot_a_before.img" ]; then
+    log "[0] backing up current boot_a (LUN4)"
+    timeout 180 "$EDL" r boot_a "$BK/boot_a_before.img" --lun=4 > "$WORK/read_boot_a.log" 2>&1 || { log "ERROR: boot_a backup failed"; exit 1; }
+    ls -l "$BK/boot_a_before.img" | tee -a "$LOG"
+    sha256sum "$BK/boot_a_before.img" | tee -a "$LOG"
+  fi
+  BOOT_SHA=$(sha256sum "$BOOT_IMG" | awk '{print $1}')
+  log "[0] writing boot_a (LUN4): $BOOT_SHA"
+  BOOT_OK=0
+  for i in 1 2 3; do
+    timeout 180 "$EDL" w boot_a "$BOOT_IMG" --lun=4 > "$WORK/boot_a_write_$i.log" 2>&1 || true
+    if grep -q 'Wrote ' "$WORK/boot_a_write_$i.log"; then BOOT_OK=1; log BOOT_A_WRITE_OK; break; fi
+    log BOOT_A_WRITE_FAIL; sleep 2
+  done
+  [ "$BOOT_OK" = 1 ] || { log "ERROR: boot_a write failed"; exit 1; }
+  rm -f "$WORK/boot_a_verify.img"
+  timeout 180 "$EDL" r boot_a "$WORK/boot_a_verify.img" --lun=4 > "$WORK/boot_a_verify.log" 2>&1 || true
+  if [ -f "$WORK/boot_a_verify.img" ] && [ "$(sha256sum "$WORK/boot_a_verify.img" | awk '{print $1}')" = "$BOOT_SHA" ]; then
+    log BOOT_A_VERIFY_OK
+  else
+    log "ERROR: boot_a verify mismatch"; exit 1
+  fi
+fi
 
 log "[1] generating new GPT from current backup"
 python3 "$HERE/gpt_resize_win.py" --p-hdr "$BK/p_hdr.bin" --p-ent "$BK/p_ent.bin" \

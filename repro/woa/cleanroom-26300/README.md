@@ -1,7 +1,15 @@
 # 官方 Windows 11 ARM64 26300 ISO cleanroom（TB522FU / mojito）
 
 **状态：2026-12-22 实测完成（之后项目状态见
-[`docs/status.md`](../../../docs/status.md)）。** 只使用官方 consumer ISO
+[`docs/status.md`](../../../docs/status.md)）。**
+
+> **2026-12-25 标准化更新**：新增 `repro/woa/build_all.sh` 与
+> `repro/woa/cleanroom-26300/src/{stage_external.sh,prepare_cleanroom_media.sh,install_all.ps1,configure_cleanroom.ps1,check_cleanroom.ps1}`、
+> `repro/woa/wcn/scripts/wifi_watch.ps1`，把“驱动构建 → 外部输入 staging →
+> 介质/ESP 组装 → 两阶段部署 → post-install 配置/检查”串成标准流程。
+> 下面 §2–§6 的手工命令保留作为原理说明与兜底；两条路径等价。
+> 上述标准化脚本已完成离线校验（构建/staging/WIM-ESP 组帧/语法），
+> 整机从 9008 起的完整 cleanroom 流程尚未实机跑过，今天计划执行。 只使用官方 consumer ISO
 `Windows11_Client_arm64_zh-cn_26300_9457.iso`（SHA-256
 `cd573df724862300895d0f5d0836e663756d22cc4e964c752efdc05b4fc09e8b`，8,852,006,912 B）
 作为 Windows 镜像/启动文件来源，不依赖 Tiny11/旧 ufs28 WinPE。结果：
@@ -37,12 +45,77 @@
 | `src/gpt_resize_win.py` | 重排 19/20/21 分区：19=9 GiB `win_install`、20=MSR、21=Windows；19/21 保留 GPT BIT1 属性 |
 | `src/fat32_replace_first.py` | 先释放旧簇再替换 ESP 内文件（替换 ~700 MB `boot.wim` 时必需） |
 | `src/edl_backup.sh` / `src/edl_flash_cleanroom.sh` | EDL 备份当前 GPT/ESP 与按 4Kn LBA 写入 cleanroom 布局 |
-| `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | cleanroom 驱动配置（nxbt/WLAN/定位；默认关闭 `mojito_refresh`）与只读检查 |
+| `src/prepare_cleanroom_media.sh` | 从官方 ISO 一键生成 WinPE WIM、9 GiB install 镜像并组装 helper ESP（自动修复 4Kn FAT 目录/长文件名） |
+| `src/stage_external.sh` | 把 Erhai 参考驱动、设备固件、补丁后的 `qcom_sensors.exe` 与 `devcon.exe` 放入 `build_all.sh` 的 deploy 树 |
+| `src/install_all.ps1` | 两阶段部署：Stage（证书/固件/catalog/DriverStore/kernel service）→ 重启 → Devices（root 设备/QcomSensors/MojitoSensorsLive） |
+| `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | post-install 配置（nxbt/WLAN/定位/Wi-Fi 抑制/watch/充电阈值/UI/刷新工具）与只读检查 |
+| `src/edl_flash_cleanroom.sh` | EDL 刷写 GPT/ESP/win_install；可选 `FLASH_BOOT_A=1 BOOT_IMG=...` 备份并回读校验 `boot_a` |
+| `../../woa/build_all.sh` | 构建全部自写驱动/工具，产出 `deploy/`（设备部署树）与 `stage/`（WinPE helper 输入） |
 
 宿主工具：`7z`、`wimlib-imagex`（wimtools + libwim15t64）、`libhivex0`（供
 `patch_cmdline_only.py` / `patch_bcd.py` 或直接使用 `hivexsh`）、ntfs-3g
 （`mkntfs`、`ntfscp`）、Python 3；设备操作沿用 `tools/edl.sh` 与
-`tools/fat32.py`（本仓库 `tools/`）。
+`tools/fat32.py`（本仓库 `tools/`；已支持 4Kn FAT 的 mkdir/add/copy-tree）。
+构建驱动另需 `clang-19`/`lld-link`/`llvm-dlltool`、WDK/SDK（见
+`../touch-winpe/src/setup_sdk.sh`）与 `osslsigncode`。
+
+### 1.1 标准流程（2026-12-25 起）
+
+前提：已完成 UEFI/Fedora 基线（19/20/21 分区与含 `/FW`、Fedora UKI 的 ESP
+备份，见 [`../../RUNBOOK.md`](../../RUNBOOK.md)），并合法取得 Erhai 参考包 +
+本机 stock 固件 dump。
+
+```bash
+KIT=/path/to/TB522FU-UEFI
+YARP_ROOT=/path/to/YARP
+OUT=/path/to/woa-out
+WORK=/path/to/cleanroom-work
+
+# 1) 构建自写驱动/工具，产出 deploy/ 与 stage/
+bash "$KIT/repro/woa/build_all.sh" "$YARP_ROOT" "$OUT"
+
+# 2) 放入外部输入（Erhai 包、本机固件、补丁后的 qcom_sensors.exe、devcon）
+bash "$KIT/repro/woa/cleanroom-26300/src/stage_external.sh" "$OUT/deploy" \
+  --erhai-pack /path/to/ErhaiPack \
+  --gpu-fw /path/to/gpu-fw --wcn-fw /path/to/wcn-fw --bt-fw /path/to/bt-fw \
+  --sensors-exe /path/to/qcom_sensors.exe --devcon /path/to/devcon.exe
+
+# 3) 备份当前 GPT/ESP；用官方 ISO 生成 WIM、win_install 与 helper ESP
+YARP_ROOT="$YARP_ROOT" WORK="$WORK" \
+  bash "$KIT/repro/woa/cleanroom-26300/src/edl_backup.sh"
+STAGE="$OUT/stage" ESP_BACKUP="$WORK/backup/esp_current.img" \
+  bash "$KIT/repro/woa/cleanroom-26300/src/prepare_cleanroom_media.sh" \
+  /path/to/Windows11_Client_arm64_zh-cn_26300_9457.iso "$WORK"
+
+# 4) EDL 刷写（设备在 9008；可选先刷 acpi221 合体 BOOT 并备份/校验）
+BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img FLASH_BOOT_A=1 \
+  YARP_ROOT="$YARP_ROOT" WORK="$WORK" \
+  bash "$KIT/repro/woa/cleanroom-26300/src/edl_flash_cleanroom.sh"
+```
+
+重启后 SimpleInit 选择“启动 Windows”两次完成 WinPE 离线安装/OOBE。进入桌面
+后通过 MojitoLink 把 `$OUT/deploy` 整体复制到 `C:\Windows\Temp\deploy`，
+再在管理员 PowerShell 顺序执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_all.ps1 -Phase Stage
+# 重启 Windows（SimpleInit 再选一次启动 Windows），让电池/UCSI/GPU/触摸/SMMU/WLAN/蓝牙/按键绑定
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_all.ps1 -Phase Devices
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\configure_cleanroom.ps1 -EnableRefresh
+# 建议重启；然后用 check_cleanroom.ps1 与 sensors-win/scripts/verify_sensors.ps1 验证
+```
+
+注意：
+- `install_all.ps1 -Phase Stage` 只用 `pnputil /add-driver` 把驱动包放入
+  DriverStore，**不对 `mojito_batt.inf` 做 live `/install`**（已知会触发
+  秒卡徽标）；驱动在重启时由 PnP 绑定。证书/驱动 catalog 在设备上用
+  `New-FileCatalog` + `Set-AuthenticodeSignature`（部署树里的 `certs/mjt.pfx`，
+  口令 `mojito`）自动重签，避免 Linux 生成的 catalog 被 Windows 拒绝。
+- `stage_external.sh` 默认用 `patch_qcom_gpu_multimode.py`（144v14）和
+  `patch_a830_umd_memory.py` 处理 Erhai `pkg_gpu`；`--no-gpu-patch` 可关闭。
+- 仍需自备/不可分发的输入不变：官方 ISO、Erhai 驱动/证书、本机固件 dump、
+  `devcon.exe`、补丁后的 `qcom_sensors.exe`；`devcon` 与 `qcom_sensors.exe`
+  的放置由 `stage_external.sh` 完成。
 
 不随仓库分发、需自备的二进制/固件：
 - `mjt.crt` / `mjt.key` 自签测试证书；
@@ -54,7 +127,7 @@
 - Erhai 参考驱动包中的 `qcom_gpu` / `qcom_wlan` / `qcom_smmu` 及其证书、
   `qcom-gpu` GPU 固件；
 - 从本机 stock 固件提取的 WCN7861 Wi-Fi 七件套与 WCN7861 蓝牙固件；
-- 自写驱动 `mojito_keys` / `mojito_batt` 0.9.0.8 / `mojito_ucsi` 0.1.3.0 /
+- 自写驱动 `mojito_keys` / `mojito_batt` 0.9.0.8 / `mojito_ucsi` 0.3.1.0 /
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
   `mojito_sensors` 1.0.0.6 + `mojito_sensors_live.exe` / `mojito_bl` /
   `mojito_pwr` / `mojito_refresh` 的构建产物；
@@ -197,9 +270,13 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 
 ## 6. 驱动栈部署（到桌面后，通过 MojitoLink）
 
-> 以下二进制不随仓库分发，使用自己的合法包/测试证书；`C:\Windows\Temp\deploy`
-> 是设备上的暂存根目录。安装完建议重启一次 Windows（仍会停在 SimpleInit，
-> 需要再选一次“启动 Windows”）。
+> **2026-12-25 起 §6.1–6.2 的自动化入口是 `src/install_all.ps1`**：
+> `-Phase Stage` 导入证书、复制固件、在设备上重签所有 catalog、把 PnP 驱动
+> 加入 DriverStore（不做 live `/install`）并创建 kernel service；重启后再
+> `-Phase Devices` 创建 root 设备、配置 `QcomSensors` 与 `MojitoSensorsLive`；
+> 最后运行 `src/configure_cleanroom.ps1`。以下分项是手工兜底与原理说明。
+> 二进制不随仓库分发，使用自己的合法包/测试证书；`C:\Windows\Temp\deploy`
+> 是设备上的暂存根目录。
 
 ### 6.1 证书与固件
 
@@ -252,12 +329,15 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 - **按键**：`mojito_keys`（`ACPI\MJT4B59`）。
 - **电池/充电**：`mojito_batt` 0.9.0.8（`ACPI\MJTB0001`；电池类行为为
   0.8.7.0 的 Placeholder ClassInit + PD 快充/充电阈值/电源通知修复，0.9.0.8
-  增加 ADSP GLINK IPCRTR + FastRPC 传感器传输）；现网以
-  `C:\Windows\System32\drivers\mojito_batt_098.sys` 暂存加载，安装后需重启
-  让 ADSP GLINK 重新握手。删除旧 `mojito_batt` 包/暂存文件防止回退，详见
-  [`../battery/README.md`](../battery/README.md) §3.3/§3.4/§3.5。阈值 UI 用
-  [`../battery/charge-limit/install.ps1`](../battery/charge-limit/install.ps1)
-  安装（`充电阈值.lnk` + `MojitoChargeLimitUI` 任务）。
+  增加 ADSP GLINK IPCRTR + FastRPC 传感器传输）。**严禁在运行中的系统上对
+  `mojito_batt.inf` 执行 `pnputil /add-driver ... /install` 或重启
+  `ACPI\MJTB0001\0`**（已知会触发秒卡徽标）；`install_all.ps1 -Phase Stage`
+  只做 `pnputil /add-driver` 入 DriverStore，重启时由 PnP 绑定。现网升级
+  也可用暂存方式 `C:\Windows\System32\drivers\mojito_batt_098.sys`
+  （service ImagePath 指向该文件），详见
+  [`../battery/README.md`](../battery/README.md) §3.3/§3.4/§3.5。阈值 UI 与
+  默认 80/75 阈值由 `configure_cleanroom.ps1` 配置（`充电阈值.lnk` +
+  `MojitoChargeLimitUI` 任务；可用参数改阈值或 `-SkipChargeLimit`）。
 - **USB-C/PD**：`mojito_ucsi` 0.1.3.0（`ACPI\MJTUC001`，依赖
   `mojito_batt`）。
 - **音频（不测声）**：`mojito_audio` 1.1.0.6（`ROOT\MojitoAudio`，INF
@@ -284,9 +364,13 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   1.2.0.0；`mojito_ufs` 为启动必需）。2026-12-23 设备上已升级到
   `mojito_touch` 1.3.11.0（增加手写笔 HID Report ID 4；120Hz 可用、144Hz
   受 OEM/TDDI 限制，见 [`../touch-hid/README.md`](../touch-hid/README.md)）。
-- 运行 `src/configure_cleanroom.ps1` 完成 nxbt/WLAN/定位配置；加
-  `-EnableRefresh` 可启用 `mojito_refresh`（hookless）/`Mojito Refresh.exe`
-  （见 6.3）。
+- 运行 `src/configure_cleanroom.ps1` 完成 nxbt/WLAN/定位、Wi-Fi 抑制标志
+  （`NoDisconnectForLimitDetection`/`NoDisableEnableForLimitDetection`/
+  `NoWdiRoamForLimitDetection`/`NoWdiRoamForGatewayUnreachable`、PCIe ASPM
+  关闭、无线节能最高性能）、`MojitoWiFiWatch` 取证任务、充电阈值 80/75 与
+  阈值 UI；`QcomSensors`/`MojitoSensorsLive` 由 `install_all.ps1 -Phase Devices`
+  配置。加 `-EnableRefresh`
+  可启用 `mojito_refresh`（hookless）/`Mojito Refresh.exe`（见 6.3）。
 
 ### 6.3 Windows 26300 刷新率切换：独立工具可用，原生设置待完善
 
@@ -364,6 +448,12 @@ hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当�
 | acpi221 合体 target1 (seq=221) | 100,663,296 | `1c3441f6c5bd5be1d513407665a459878ebe6ee1733e770d1e1f740eff3e241c` |
 | acpi220 FD（历史） | 3,145,728 | `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e` |
 | acpi220 合体 target1（历史） | 100,663,296 | `151fea1c211a27a0ed24b78da6861a458d31293df65863460698fa303121a834` |
+
+> 2026-12-25 起 `prepare_cleanroom_media.sh` 自动重建的 `boot_winpe_cleanroom_26300_v2.wim`
+> 与 helper ESP 因 wimlib 版本/PE 时间戳不同，文件级哈希会变化；关键载荷应逐项匹配：
+> `bootmgfw.efi` `fae47d78…`、`BOOTMGR.EFI` `aac2b943…`（install.wim 内 bootmgr）、
+> `bcd` `9e6a7046…`、`boot.stl` `4e08347d…`、`winsipolicy.p7b` `186d4262…`、
+> `boot.sdi` `cd2c00ce…`。作者机 2026-12-25 重建实测通过 4Kn FAT `fsck.vfat -n`。
 
 ## 9. 边界与后续
 

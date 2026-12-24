@@ -340,6 +340,14 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 
 ## 6. 驱动栈部署（到桌面后，通过 MojitoLink）
 
+> **MojitoLink 复现注意（2026-12-25 实机踩坑）**：不要用
+> `pnputil /disable-device "ACPI\QCOM0C8B\0"` 测试 USB 角色；它返回 3010，
+> 下次重启后 URS 控制器会被禁用，`1209:8752` 不再枚举，需要在设备管理器启用
+> `Synopsys USB 3.0 Dual-Role Controller` 才能恢复。`devcon restart` 只返回
+> `Requires reboot`，不能替代 `pnputil /restart-device`。若 `mojito_link.log`
+> 连续出现 `restart URS timeout`，说明 PnP 重启已卡死，重启 Windows 是可靠
+> 恢复方式；详见 [`../link/README.md`](../link/README.md) §8。
+>
 > **2026-12-25 起 §6.1–6.2 的自动化入口是 `src/install_all.ps1`**：
 > `-Phase Stage` 导入证书、复制固件、在设备上重签所有 catalog、把 PnP 驱动
 > 加入 DriverStore（不做 live `/install`）并创建 kernel service；重启后再
@@ -398,7 +406,12 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `HKLM\SYSTEM\CurrentControlSet\Services\nxbt\Parameters`：
   `Mode=3`、`FwDir=\??\C:\Windows\System32\drivers\wcn7861-bt\`、
   `BtEnCycle=1`、`StartDelayMs=3000`、`Baud=0`。
-- **按键**：`mojito_keys`（`ACPI\MJT4B59`）。
+- **按键**：`mojito_keys`（`ACPI\MJT4B59`）；v2 长按 5 秒 Win+X。
+  `configure_cleanroom.ps1` 会写入 `Status\PowerEnable=1`、
+  `Status\LongPressMs=5000`，解除隐藏并把电源按钮动作设为「关闭显示器」
+  （`PowerButtonAction=4`，AC+DC），然后重启 `ACPI\MJT4B59\0` 让驱动重读；
+  可用 `-SkipPowerKey` 跳过。驱动默认 `PowerEnable=0`，不执行此步骤则
+  电源键无动作。
 - **电池/充电**：`mojito_batt` 0.9.0.8（`ACPI\MJTB0001`；电池类行为为
   0.8.7.0 的 Placeholder ClassInit + PD 快充/充电阈值/电源通知修复，0.9.0.8
   增加 ADSP GLINK IPCRTR + FastRPC 传感器传输）。**严禁在运行中的系统上对
@@ -436,7 +449,8 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   1.2.0.0；`mojito_ufs` 为启动必需）。2026-12-23 设备上已升级到
   `mojito_touch` 1.3.11.0（增加手写笔 HID Report ID 4；120Hz 可用、144Hz
   受 OEM/TDDI 限制，见 [`../touch-hid/README.md`](../touch-hid/README.md)）。
-- 运行 `src/configure_cleanroom.ps1` 完成 nxbt/WLAN/定位、Wi-Fi 抑制标志
+- 运行 `src/configure_cleanroom.ps1` 完成按键/电源按钮动作（`PowerEnable=1`、
+  `LongPressMs=5000`、`PowerButtonAction=4`）、nxbt/WLAN/定位、Wi-Fi 抑制标志
   （`NoDisconnectForLimitDetection`/`NoDisableEnableForLimitDetection`/
   `NoWdiRoamForLimitDetection`/`NoWdiRoamForGatewayUnreachable`、PCIe ASPM
   关闭、无线节能最高性能）、`MojitoWiFiWatch` 取证任务、充电阈值 80/75 与

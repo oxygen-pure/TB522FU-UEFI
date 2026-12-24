@@ -5,7 +5,10 @@
 可用），当前固件 acpi221（2026-12-24 复核）。2026-12-24 增加 USB
 host/function 动态角色：host 模式下 USB 鼠标/手机/键盘可用（`RoleSwitchMode=1`），
 拔掉后保持 host 可连续换外设；插回 PC 后约 12 秒自动切回 function 并恢复
-`1209:8752`（设备实测，见 §7）。** 在 acpi190 固件 + Windows 11 Pro 26200
+`1209:8752`（设备实测，见 §7）。**已知问题（2026-12-25）：** host/function 切换时
+`pnputil /restart-device "ACPI\QCOM0C8B\0"` 会偶发卡死 60 秒并持续超时，表现为
+鼠标/手机不工作、插回 PC 后 `1209:8752` 不枚举；手动 `MojitoLink 连接电脑` 在
+PnP 卡死时也会卡住，可靠恢复只有重启 Windows；复现前必读 §8。** 在 acpi190 固件 + Windows 11 Pro 26200
 ARM64 上，`MojitoLink` 服务把 DWC3 切到 USB function 模式，Windows 以
 `1209:8752`（`Generic mojito Windows link`）枚举为一个 vendor-specific
 批量接口；宿主机 Linux 通过 `mojitolink.py` 获得 **SYSTEM 权限远程 shell**
@@ -212,12 +215,28 @@ schtasks /Run /TN MjtLinkUpd
 
 ## 8. 排错
 
+> **2026-12-25 实机踩坑警告（host/function 切换；复现前必读）**
+>
+> - **不要**对 `ACPI\QCOM0C8B\0` 执行 `pnputil /disable-device`。它返回
+>   `3010`（待重启完成），下次重启后 Windows 会把 URS 控制器直接禁用，
+>   `1209:8752` 不再枚举；只能在设备管理器启用
+>   `Synopsys USB 3.0 Dual-Role Controller`（或管理员 PowerShell 执行
+>   `pnputil /enable-device "ACPI\QCOM0C8B\0"`，必要时再重启）恢复。
+> - **不要**用 `devcon restart "@ACPI\QCOM0C8B\0"` 做替代：它返回 `rc=1` 并
+>   提示 `Requires reboot`，并不会现场重启设备。
+> - `pnputil /restart-device` 在 host/function 切换或长时间运行后偶发卡死
+>   60 秒并持续超时；日志表现为连续的 `restart URS timeout` / `restart URS
+>   ms=600xx`。服务已有 30 秒 function 宽限、手动 `force_function.flag` 与
+>   接口重试冷却，但 PnP 栈一旦卡死，手动快捷方式本身也会卡在同一调用上；
+>   **可靠恢复是重启 Windows**。复现机上不要用自动重启看门狗或反复
+>   disable/remove 测试 URS。
+
 - 主机看不到 `1209:8752`：先点击桌面 `MojitoLink 连接电脑` 快捷方式，它会
-  写 `force_function.flag` 强制 function 模式并重启 URS；再看
-  `C:\Windows\Temp\mojito_link.log`（旧日志经 `DumpLinkState` 复制到
-  ESP `\mjtlog\link_prev.log`）。若反复 `activated -> rx err=170`，是
-  acpi189 早期 UEFI 停止 DWC3 device service 导致寄存器被恢复；换 acpi190
-  （保留 DWC3 状态到 EBS）。
+  写 `force_function.flag` 强制 function 模式并重启 URS（仅在 PnP 未卡死时
+  有效）；再看 `C:\Windows\Temp\mojito_link.log`（旧日志经
+  `DumpLinkState` 复制到 ESP `\mjtlog\link_prev.log`）。若反复
+  `activated -> rx err=170`，是 acpi189 早期 UEFI 停止 DWC3 device service
+  导致寄存器被恢复；换 acpi190（保留 DWC3 状态到 EBS）。
 - 服务不启动：确认 `ImagePath` 是 `C:\Windows\System32\mojito_link.exe`；
   检查 `sc query MojitoLink`、`setupapi.dev.log` 中 `ACPI\QCOM0C8B\0` 是否
   绑定 `urssynopsys.inf` + `qcursext.inf`。

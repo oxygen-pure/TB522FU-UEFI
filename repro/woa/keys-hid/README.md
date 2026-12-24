@@ -73,6 +73,11 @@ timestamp/路径与 catalog 时间戳不同，哈希不要求逐字节一致）�
 
 ## 部署
 
+cleanroom 26300 自动化流程中，`configure_cleanroom.ps1` 会设置
+`Status\PowerEnable=1`、`LongPressMs=5000`，解除 `PBUTTONACTION` 隐藏并设为
+`4`（关闭显示器，AC+DC），再重启 `ACPI\MJT4B59\0` 让绑定驱动重新读取；
+`-SkipPowerKey` 可跳过。旧系统或手工部署仍按下面步骤。
+
 使用维护型 WinPE helper（不重装 Windows）：见
 [`../ufs-winpe/README.md`](../ufs-winpe/README.md) 的 `maint keys` 小节与
 [`../../uefi/stages/woa-acpi183-keys-hid.md`](../../uefi/stages/woa-acpi183-keys-hid.md)。

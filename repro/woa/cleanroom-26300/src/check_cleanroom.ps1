@@ -1,8 +1,9 @@
 # Verification summary for the cleanroom 26300 Windows image.
-# Does not play audio or otherwise change device state.
+# Read-only: does not play audio, start sensors or change device state.
 Write-Output '---DEVICES---'
 Get-PnpDevice -PresentOnly | Where-Object {
-  $_.InstanceId -match 'HMRI8750|HMRW7861|HMRG0830|HMRB7861|MJTB0001|MJTUC001|MJT4B59|MJT3653|Mojito|ROOT\\MEDIA|ROOT\\CAMERA'
+  $_.InstanceId -match 'HMRI8750|HMRW7861|HMRG0830|HMRB7861|MJTB0001|MJTUC001|MJT4B59|MJT3653|Mojito|ROOT\\MEDIA|ROOT\\CAMERA' -or
+  $_.FriendlyName -match 'HID .*Sensor|Simple Device Orientation|Mojito.*(Camera|Audio|Sensors)'
 } | ForEach-Object {
   $_.Status + ' | ' + $_.Class + ' | ' + $_.FriendlyName + ' | ' + $_.InstanceId + ' | ' + $_.Problem
 }
@@ -11,8 +12,23 @@ Get-PnpDevice -PresentOnly | Where-Object { $_.Status -ne 'OK' } | ForEach-Objec
   $_.Status + ' | ' + $_.Class + ' | ' + $_.InstanceId + ' | ' + $_.Problem
 }
 Write-Output '---SERVICES---'
-Get-Service qcom_smmu,qcom_wlan,qcom_gpu,mojito_bl,mojito_pwr,mojito_refresh,mojito_batt,mojito_ucsi,mojito_audio,mojito_cam,nxbt,mojito_keys,mojito_touch,WlanSvc -ErrorAction SilentlyContinue |
+Get-Service qcom_smmu,qcom_wlan,qcom_gpu,mojito_bl,mojito_pwr,mojito_refresh,mojito_batt,mojito_ucsi,mojito_audio,mojito_cam,mojito_cam_front,nxbt,mojito_keys,mojito_touch,mojito_sensors,QcomSensors,WlanSvc -ErrorAction SilentlyContinue |
   ForEach-Object { $_.Name + ' ' + $_.Status + ' ' + $_.StartType }
+Write-Output '---TASKS---'
+Get-ScheduledTask -TaskName MojitoSensorsLive,MojitoWiFiWatch,MojitoRefreshDriver,MojitoChargeLimitUI -ErrorAction SilentlyContinue |
+  ForEach-Object { $_.TaskName + ' ' + $_.State }
+Write-Output '---SENSORS---'
+Get-PnpDevice -PresentOnly -Class Sensor -ErrorAction SilentlyContinue | ForEach-Object {
+  $_.Status + ' | ' + $_.FriendlyName + ' | ' + $_.InstanceId
+}
+Get-Process mojito_sensors_live -ErrorAction SilentlyContinue | ForEach-Object {
+  'live pid=' + $_.Id + ' start=' + $_.StartTime
+}
+if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_sensors\Parameters') {
+  Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_sensors\Parameters' |
+    Select-Object DriverBuild,ReportsSubmitted,ReportsFailed,AlsSubmits,GyroSubmits,AccelSubmits |
+    Format-List | Out-String | Write-Output
+}
 Write-Output '---VIDEO---'
 Get-CimInstance Win32_VideoController | ForEach-Object {
   $_.Name + ' | ' + $_.Status + ' | ' + $_.DriverVersion + ' | ' + $_.VideoModeDescription + ' | ' + $_.CurrentRefreshRate
@@ -22,6 +38,26 @@ Get-Process dwm,explorer -ErrorAction SilentlyContinue | ForEach-Object { $_.Nam
 Write-Output '---BATTERY---'
 Get-CimInstance Win32_Battery | ForEach-Object {
   $_.Name + ' | status=' + $_.BatteryStatus + ' | ' + $_.EstimatedChargeRemaining + '% | ' + $_.DesignVoltage + 'mV'
+}
+if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters') {
+  $bp = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters'
+  'DriverBuild=' + $bp.DriverBuild + ' ChargeLimitEnable=' + $bp.ChargeLimitEnable +
+    ' ChargeLimitEnd=' + $bp.ChargeLimitEnd + ' ChargeLimitStart=' + $bp.ChargeLimitStart +
+    ' BattUpdateCnt=' + $bp.BattUpdateCnt + ' UcsiOps=' + $bp.UcsiOps + ' UcsiFails=' + $bp.UcsiFails
+}
+Write-Output '---WIFI---'
+if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Wlansvc') {
+  Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Wlansvc' |
+    Select-Object NoDisconnectForLimitDetection,NoDisableEnableForLimitDetection,NoWdiRoamForLimitDetection,NoWdiRoamForGatewayUnreachable |
+    Format-List | Out-String | Write-Output
+}
+Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'WCN|Qualcomm|WLAN' -or $_.Name -match '^WLAN' } |
+  ForEach-Object { $_.Name + ' | ' + $_.InterfaceDescription + ' | ' + $_.Status }
+Write-Output '---FIRMWARE---'
+foreach ($d in 'qcom-gpu','wcn7861','wcn7861-bt') {
+  $p = Join-Path $env:WINDIR ('System32\drivers\' + $d)
+  $n = @(Get-ChildItem -LiteralPath $p -File -ErrorAction SilentlyContinue).Count
+  $d + ' files=' + $n
 }
 Write-Output '---BT---'
 if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters') {

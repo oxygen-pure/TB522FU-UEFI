@@ -1,10 +1,27 @@
+#Requires -RunAsAdministrator
 param(
-  [switch]$EnableRefresh
+  [switch]$EnableRefresh,
+  [ValidateRange(55,100)][int]$ChargeLimitEnd = 80,
+  [ValidateRange(50,95)][int]$ChargeLimitStart = 75,
+  [switch]$SkipChargeLimit,
+  [switch]$SkipWifiMitigations,
+  [switch]$SkipWiFiWatch,
+  [switch]$SkipChargeUI,
+  [string]$ChargeUIUser = $env:USERNAME
 )
 
 # Post-install configuration for the cleanroom 26300 Windows image.
-# Assumes packages were staged under C:\Windows\Temp\deploy (see README).
+# Assumes packages were staged under C:\Windows\Temp\deploy by build_all.sh
+# and installed by install_all.ps1 -Phase Stage / reboot / -Phase Devices.
 $ErrorActionPreference = 'Continue'
+$log = 'C:\Windows\Temp\configure_cleanroom.log'
+function Log([string]$s) {
+  Write-Output $s
+  try { Add-Content -Path $log -Value ((Get-Date -Format o) + ' ' + $s) -Encoding UTF8 } catch {}
+}
+if ($ChargeLimitStart -ge $ChargeLimitEnd) {
+  throw "ChargeLimitStart ($ChargeLimitStart) must be lower than ChargeLimitEnd ($ChargeLimitEnd)"
+}
 
 # nxbt (WCN7861 Bluetooth UART) parameters
 $p = 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters'
@@ -15,18 +32,96 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt') {
   Set-ItemProperty -Path $p -Name BtEnCycle -Value 1 -Type DWord
   Set-ItemProperty -Path $p -Name StartDelayMs -Value 3000 -Type DWord
   Set-ItemProperty -Path $p -Name Baud -Value 0 -Type DWord
+  Log 'configured nxbt parameters'
 }
 
 # WLAN service + location consent (required for scan on Windows 11)
 try { Set-Service -Name WlanSvc -StartupType Automatic -ErrorAction SilentlyContinue } catch {}
-try { Start-Service WlanSvc -ErrorAction SilentlyContinue } catch {}
+try { Start-Service -Name WlanSvc -ErrorAction SilentlyContinue } catch {}
 $loc = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location'
 New-Item -Path $loc -Force | Out-Null
 Set-ItemProperty -Path $loc -Name Value -Value 'Allow' -Type String
 $lfs = 'HKLM:\SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration'
 New-Item -Path $lfs -Force | Out-Null
 Set-ItemProperty -Path $lfs -Name Status -Value 1 -Type DWord
-try { Start-Service lfsvc -ErrorAction SilentlyContinue } catch {}
+try { Start-Service -Name lfsvc -ErrorAction SilentlyContinue } catch {}
+Log 'configured WlanSvc/location'
+
+# Wi-Fi intermittent-drop mitigations (NCSI Bad L3 -> WLAN AutoConfig recovery
+# -> qcom_wlan reassoc failure RSSI 255). See repro/woa/wcn/README.md.
+if (-not $SkipWifiMitigations) {
+  $wlan = 'HKLM:\SOFTWARE\Microsoft\Wlansvc'
+  New-Item -Path $wlan -Force | Out-Null
+  foreach ($n in @('NoDisconnectForLimitDetection','NoDisableEnableForLimitDetection',
+                   'NoWdiRoamForLimitDetection','NoWdiRoamForGatewayUnreachable')) {
+    New-ItemProperty -Path $wlan -Name $n -Value 1 -PropertyType DWord -Force | Out-Null
+  }
+  Log 'set Wlansvc No*LimitDetection / NoWdiRoam* flags'
+
+  # Disable PCIe ASPM (Link State Power Management) and set Wireless Adapter
+  # Settings to Maximum Performance for both AC and DC.
+  $pcieSub = '501a4d13-42af-4429-9fd1-a8218c268e20'
+  $pcieSet = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
+  $wifiSub = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
+  $wifiSet = '12bbebe6-58d6-4636-95bb-3217ef867c1a'
+  foreach ($cmd in @(
+      "setacvalueindex SCHEME_CURRENT $pcieSub $pcieSet 0",
+      "setdcvalueindex SCHEME_CURRENT $pcieSub $pcieSet 0",
+      "setacvalueindex SCHEME_CURRENT $wifiSub $wifiSet 0",
+      "setdcvalueindex SCHEME_CURRENT $wifiSub $wifiSet 0",
+      'setactive SCHEME_CURRENT')) {
+    $pcArgs = $cmd.Split(' ')
+    $out = & powercfg.exe @pcArgs 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { Log ("WARN powercfg $cmd rc=$LASTEXITCODE $($out.Trim())") }
+  }
+  Log 'applied powercfg ASPM=Off / wireless power saving=Max Performance (AC+DC)'
+}
+
+# Wi-Fi drop capture task (writes to C:\ProgramData\MojitoDiag\wifi).
+if (-not $SkipWiFiWatch) {
+  $watchSrc = 'C:\Windows\Temp\deploy\wcn\wifi_watch.ps1'
+  $watchDir = 'C:\ProgramData\MojitoDiag\wifi'
+  if (Test-Path -LiteralPath $watchSrc) {
+    New-Item -ItemType Directory -Force -Path $watchDir | Out-Null
+    $watchDst = Join-Path $watchDir 'wifi_watch.ps1'
+    Copy-Item -LiteralPath $watchSrc -Destination $watchDst -Force
+    $act = New-ScheduledTaskAction -Execute 'powershell.exe' `
+      -Argument ('-WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File "' + $watchDst + '"')
+    $trg = New-ScheduledTaskTrigger -AtStartup
+    $prn = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+      -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
+      -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1)
+    Register-ScheduledTask -TaskName 'MojitoWiFiWatch' -Action $act -Trigger $trg `
+      -Principal $prn -Settings $set -Description 'TB522FU Wi-Fi drop capture' -Force | Out-Null
+    Start-ScheduledTask -TaskName 'MojitoWiFiWatch' -ErrorAction SilentlyContinue
+    Log 'registered MojitoWiFiWatch task'
+  } else {
+    Log "WARN: $watchSrc absent; skipping MojitoWiFiWatch"
+  }
+}
+
+# Charge limit defaults in mojito_batt Parameters (read every ~5 s; no reboot).
+if (-not $SkipChargeLimit) {
+  $batt = 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters'
+  New-Item -Path $batt -Force | Out-Null
+  New-ItemProperty -Path $batt -Name ChargeLimitEnable -Value 1 -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $batt -Name ChargeLimitEnd -Value $ChargeLimitEnd -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $batt -Name ChargeLimitStart -Value $ChargeLimitStart -PropertyType DWord -Force | Out-Null
+  Log "set charge limit: enable=1 end=$ChargeLimitEnd start=$ChargeLimitStart"
+}
+
+# Charge-limit desktop UI (optional helper script from battery/charge-limit).
+if (-not $SkipChargeUI) {
+  $uiInstall = 'C:\Windows\Temp\deploy\charge-limit\install.ps1'
+  if (Test-Path -LiteralPath $uiInstall) {
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $uiInstall -User $ChargeUIUser 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { Log ("WARN charge UI install rc=$LASTEXITCODE $($out.Trim())") }
+    else { Log 'installed charge-limit UI' }
+  } else {
+    Log "WARN: $uiInstall absent; skipping charge-limit UI"
+  }
+}
 
 # Refresh-rate tool: optional; with the hookless mojito_refresh build the
 # standalone UI works on Windows 11 26300 (native Settings switching is still
@@ -43,6 +138,7 @@ if ($EnableRefresh) {
   $trg = New-ScheduledTaskTrigger -AtStartup
   Register-ScheduledTask -TaskName 'MojitoRefreshDriver' -Action $act -Trigger $trg -RunLevel Highest -User 'SYSTEM' -Force | Out-Null
   try { Set-Service -Name mojito_refresh -StartupType Automatic -ErrorAction SilentlyContinue } catch {}
+  Log 'enabled refresh UI + driver task'
 } else {
   if (Get-Service -Name mojito_refresh -ErrorAction SilentlyContinue) {
     try { Stop-Service -Name mojito_refresh -Force -ErrorAction SilentlyContinue } catch {}

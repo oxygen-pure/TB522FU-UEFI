@@ -10,6 +10,8 @@
 #   - zh-CN unattend locales
 #   - copy mojito_link.exe and configure the link service in the offline image
 #   - cleanroom-26300 status messages
+# Optional: CERT=/path/to/mjt.crt replaces the embedded helper test certificate
+# (g_cert[]) so a reproducer's own signing certificate also works in WinPE.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../../../.." && pwd)
@@ -23,5 +25,21 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$helper_dir/mjt_init.c" "$helper_dir/loadcfg.c" "$helper_dir/build_helper.sh" "$work/"
 patch -p1 -d "$work" < "$here/mjt_init_26300.patch"
+if [ -n "${CERT:-}" ]; then
+  [ -f "$CERT" ] || { echo "CERT not found: $CERT" >&2; exit 1; }
+  python3 "$repo/repro/woa/touch-winpe/src/make_cert_header.py" "$CERT" "$work/mjt_cert.h"
+  python3 - "$work/mjt_init.c" "$work/mjt_cert.h" <<'CERT_PATCH'
+import re, sys
+src, hdr = sys.argv[1], sys.argv[2]
+s = open(src).read()
+body = open(hdr).read()
+new = re.sub(r"static const BYTE g_cert\[\] = \{.*?\};",
+             body.rstrip(), s, count=1, flags=re.S)
+if new == s:
+    raise SystemExit("g_cert[] block not found")
+open(src, "w").write(new)
+print("replaced embedded g_cert[] with", hdr)
+CERT_PATCH
+fi
 SDK_PKG="$SDK_PKG" CLANG_BIN="${CLANG_BIN:-$(command -v clang-19)}" \
   bash "$work/build_helper.sh" "$out"

@@ -44,6 +44,45 @@ ICM4X6XA (accel/gyro)   STK6B9X (ALS)
   配置；部署到 `C:\Windows\System32\qcom_sensors.exe`，服务 `QcomSensors`
   auto-start 依赖 `mojito_batt`）。本仓库不附带高通 exe。
 
+### 获取/补丁 qcom_sensors.exe（复现者步骤）
+
+原始 `qcom_sensors.exe` 来自合法取得的 Erhai 参考 Windows 驱动包；仓库不分发。
+配置需要从**自己设备的 stock Android**（或 stock 固件解包）提取：
+
+```bash
+# 设备跑 Android 时（或对应分区解包后）：
+adb shell su -c 'tar -C /vendor/etc/sensors/config -cf - .' > sensors_config.tar
+adb shell su -c 'tar -C /mnt/vendor/persist/sensors/registry/registry -cf - .' > sensors_persist.tar
+mkdir -p cfg persist && tar -xf sensors_config.tar -C cfg && tar -xf sensors_persist.tar -C persist
+```
+
+精简配置目录至少包含以下 7 个 JSON 与 `json.lst`（`json.lst` 每行一个文件名）：
+
+```text
+pakala_ccd_base.json
+pakala_default_sensors.json
+pakala_irq.json
+pakala_power_0.json
+pakala_icm4x6xa_0.json
+pakala_stk6b9x_0.json
+pakala_ads610x_0.json
+```
+
+```bash
+# 需要 Python 3 + pefile；输出保持原 PE 资源大小不变
+PYTHONPATH=/path/to/site-packages python3 tools/patch_qcom_sensors.py \
+  /path/to/qcom_sensors_orig.exe /path/to/min_cfg /path/to/qcom_sensors.exe /path/to/persist
+# 或由 build_all.sh 直接产出 deploy/sensors/qcom_sensors.exe：
+QCOM_SENSORS_ORIG=/path/to/orig.exe SENSOR_CONFIG_DIR=/path/to/min_cfg \
+  SENSOR_PERSIST_DIR=/path/to/persist \
+  bash repro/woa/build_all.sh /path/to/YARP /path/to/out
+```
+
+`install_all.ps1 -Phase Devices` 会复制 `deploy/sensors/qcom_sensors.exe`，创建
+`QcomSensors` 服务（auto-start、依赖 `mojito_batt`）并注册 `MojitoSensorsLive`
+开机任务。注意：**不要**再安装/绑定旧的 `qcom_sensors.sys` HID miniport 或创建
+`ACPI\HMRS0001` 软件设备（会触发秒卡徽标）。
+
 ## 关键实现要点
 
 ### 1. QRTR 流控（之前只出几条就停的根因）
@@ -105,7 +144,8 @@ repro/woa/sensors-win/src/build.sh <YARP_ROOT> <OUT_DIR>
 repro/woa/sensors-win/client/build_live.sh <YARP_ROOT> <OUT_DIR>
 # 产物: <OUT_DIR>/mojito_sensors_live.exe
 ```
-部署（设备在 Windows，用 MojitoLink 或 U 盘）：
+标准 cleanroom 部署直接使用 `install_all.ps1`（Stage→重启→Devices）与
+`configure_cleanroom.ps1`，无需手工执行下面的步骤；手工部署步骤保留如下：
 1. 把 `mojito_sensors.{sys,inf,cat}` 放 `C:\Windows\Temp\mjtsensors\`。
    （若自行生成 catalog：signed sys+inf 放 staging 目录，Windows PowerShell
    `New-FileCatalog -Path ... -CatalogFilePath sensors_unsigned.cat -CatalogVersion 2.0`，

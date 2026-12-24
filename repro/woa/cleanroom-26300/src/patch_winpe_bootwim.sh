@@ -37,8 +37,10 @@ cp "$BOOT" "$OUT"
 
 "$WIMLIB" extract "$BOOT" 2 'Windows/System32/config/SYSTEM' \
   --dest-dir="$work" --no-acls >/dev/null
-python3 "$HERE/patch_cmdline_only.py" \
-  "$work/Windows/System32/config/SYSTEM" "$work/SYSTEM.patched"
+SYSTEM_HIVE="$work/Windows/System32/config/SYSTEM"
+[ -f "$SYSTEM_HIVE" ] || SYSTEM_HIVE="$work/SYSTEM"
+[ -f "$SYSTEM_HIVE" ] || { echo "SYSTEM hive not extracted" >&2; exit 1; }
+python3 "$HERE/patch_cmdline_only.py" "$SYSTEM_HIVE" "$work/SYSTEM.patched"
 
 cat > "$work/update.cmd" <<EOF
 delete /Windows/System32/config/SYSTEM

@@ -22,6 +22,7 @@ Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys
 | `src/nxbt.inf` | KMDF 1.33 总线驱动，绑定 `ACPI\HMRB7861` / `ACPI\VEN_HMRB&DEV_7861`，子设备 `MS_BTHX_BTHMINI` |
 | `src/build.sh` | 用 clang-19 + lld-link + WDK/WDF 1.33 构建 `nxbt.sys`，osslsigncode 签名，调用 `../ufs-winpe/src/make_cat.py` 生成 catalog |
 | `src/sign_windows_cat.py` | 重签 Windows `New-FileCatalog` 生成的未签名 catalog（用于修改过的 `qcom_wlan.inf`） |
+| `scripts/wifi_watch.ps1` | `MojitoWiFiWatch` 取证脚本：每 5 s 观察 `WLAN` 状态，掉线后保存 WLAN/NDIS 事件、WLAN report、适配器/PnP/注册表快照到 `C:\ProgramData\MojitoDiag\wifi\`（保留最近 5 次） |
 
 不包含：
 - Wi‑Fi / 蓝牙芯片固件（来自本机 stock modem/bluetooth 分区，见下表）；
@@ -31,6 +32,16 @@ Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys
   其二进制；是否可使用请遵循其许可与来源）；
 - 本地签名私钥/证书（`mjt.key`/`mjt.crt` 留在作者机 `private/`；复现者
   用自己的测试证书并通过 `CERT`/`KEY` 环境变量传入）。
+
+## 1.1 cleanroom 自动化（2026-12-25）
+
+`repro/woa/cleanroom-26300/src/install_all.ps1` 会安装 `qcom_smmu`/`qcom_wlan`/
+`nxbt` 并在设备上重签 catalog；`configure_cleanroom.ps1` 完成 nxbt 参数、
+WlanSvc/定位、WlanSvc 掉线抑制标志（`NoDisconnectForLimitDetection`、
+`NoDisableEnableForLimitDetection`、`NoWdiRoamForLimitDetection`、
+`NoWdiRoamForGatewayUnreachable`）、PCIe ASPM 关闭、无线节能最高性能，以及
+`MojitoWiFiWatch` 任务安装/启动。Wi‑Fi 仍为间歇掉线状态（根因未解），这些
+是缓解与取证措施，不宣称已修复。
 
 ## 2. 前置
 

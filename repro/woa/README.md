@@ -6,6 +6,22 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
 Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有目标 PnP
 设备 OK）。
 
+## 标准化构建/部署入口（2026-12-25）
+
+- [`build_all.sh`](build_all.sh)：构建全部自写驱动/工具（`mojito_ufs`/`touch`/
+  `keys`/`batt`/`ucsi`/`audio`/前后摄/传感器/`bl`/`pwr`/`refresh`/`nxbt`/
+  `mojito_link`/`mjt_init`），产出设备部署树 `deploy/` 与 WinPE helper stage `stage/`；
+  可选 `QCOM_SENSORS_ORIG`/`SENSOR_CONFIG_DIR`/`SENSOR_PERSIST_DIR` 生成补丁后的
+  `qcom_sensors.exe`。
+- [`cleanroom-26300/src/stage_external.sh`](cleanroom-26300/src/stage_external.sh)：
+  放入 Erhai 参考包、设备固件、`devcon.exe`、`qcom_sensors.exe`，默认生成并签名
+  144v14 `qcom_gpu.sys` + UMD 内存补丁。
+- [`cleanroom-26300/src/prepare_cleanroom_media.sh`](cleanroom-26300/src/prepare_cleanroom_media.sh)：
+  官方 ISO → WinPE WIM / 9 GiB install 镜像 / helper ESP。
+- `install_all.ps1`（Stage→重启→Devices）+ `configure_cleanroom.ps1` +
+  `check_cleanroom.ps1`：设备端两阶段驱动部署与 post-install 配置/检查。
+- 完整命令见 [`cleanroom-26300/README.md`](cleanroom-26300/README.md) §1.1。
+
 ## 当前状态与重要说明
 
 详见 [docs/status.md](../../docs/status.md#windows-11-arm64woa-线)。
@@ -38,7 +54,7 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 
 | 目录 | 内容 |
 | --- | --- |
-| [cleanroom-26300/](cleanroom-26300/README.md) | 官方 Windows 11 ARM64 26300 ISO cleanroom 全流程与脚本（helper、WIM/BCD、GPT/install、ESP、EDL、驱动部署） |
+| [cleanroom-26300/](cleanroom-26300/README.md) | 官方 Windows 11 ARM64 26300 ISO cleanroom 全流程与脚本（helper、WIM/BCD、GPT/install、ESP、EDL、两阶段驱动部署、post-install 配置/检查） |
 | [ufs-winpe/](ufs-winpe/README.md) | UFS Storport 驱动 `mojito_ufs`、旧 WinPE 离线安装与维护型 helper 源码/历史流程（旧 ufs22–ufs28 方法已由 cleanroom 取代，仍为驱动源码归档） |
 | [touch-hid/](touch-hid/README.md) | 已安装 Windows 的 NT36536 KMDF/VHF HID 驱动 `mojito_touch`（1.3.11.0，含 120Hz 手写笔 HID） |
 | [touch-winpe/](touch-winpe/README.md) | 历史 WinPE Setup 触屏 WDM + `SendInput` relay |
@@ -49,7 +65,7 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 | [backlight/](backlight/README.md) | KTZ8869A/B 背光驱动 `mojito_bl` |
 | [refresh/](refresh/README.md) | 刷新率工具 `mojito_refresh` + `Mojito Refresh.exe` 与 26300 已知问题 |
 | [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复 + UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充 + GLINK IPCRTR/FastRPC 传感器传输）与 `charge-limit/` 桌面 UI |
-| [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（UcmUcsiCx） |
+| [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（0.3.1.0 UcmCx 轮询，导出 Type-C 状态供动态 USB 角色） |
 | [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |
 | [audio/](audio/README.md) | `mojito_audio` 扬声器 + WCD9390 麦克风（WaveRT）与 ACF/拓扑生成 |
 | [camera-win/](camera-win/README.md) | 后摄 OV02B10 `mojito_cam` + 前摄 SC820ACS `mojito_cam_front` AVStream 相机驱动 |

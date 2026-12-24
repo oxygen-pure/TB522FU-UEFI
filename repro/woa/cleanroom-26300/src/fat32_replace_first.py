@@ -52,10 +52,8 @@ def main():
     fs.f.flush()
 
     ent2 = fs.walk(path)
-    out = b""
-    for c in fs.chain(ent2[2]):
-        out += fs.read_clus(c)
-    out = out[:ent2[3]]
+    chunks = [fs.read_clus(c) for c in fs.chain(ent2[2])]
+    out = b"".join(chunks)[:ent2[3]]
     if hashlib.sha256(out).digest() != hashlib.sha256(data).digest():
         raise SystemExit("verify FAILED after replace")
     print("replaced %s: %d B, %d clusters (old chain freed: %d)" %

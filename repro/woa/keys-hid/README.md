@@ -9,6 +9,10 @@
 **电源键默认不上报**（`PowerEnable=0`），避免触发未验证的睡眠/挂起；可在
 `HKLM\SYSTEM\CurrentControlSet\Services\mojito_keys\Status` 下把
 `PowerEnable` 设为 1 再重启启用（建议先配置 Windows 电源按钮行为）。
+2026-12-24 实机验证（`PowerEnable=1`、Windows 电源按钮动作设为「关闭显示器」）：
+短按电源键熄屏/再按亮屏；**长按 5 秒**通过 Report ID 3 发送 Win+X，
+打开 Windows 电源菜单而不是直接熄屏；阈值 `LongPressMs` 默认 5000，
+长按计数写入 `Status\LongPress`。
 
 ## 硬件与协议
 
@@ -24,14 +28,18 @@
   - PM8550 GPIO6，PPID `0x18D`：`STATUS 0x8D10` bit0 = 电平，
     上拉、低有效 = 音量加。
 - 轮询 20 ms，连续 2 次采样去抖；变化时通过 VHF 提交 HID 报告：
-  - Report ID 1（System Control）：System Power Down（`0x81`）；
+  - Report ID 1（System Control）：System Power Down（`0x81`），短按在
+    松手时提交；
   - Report ID 2（Consumer Control）：Volume Increment（`0xE9`）/
-    Volume Decrement（`0xEA`）。
+    Volume Decrement（`0xEA`）；
+  - Report ID 3（Keyboard）：左 GUI + X（`Win+X`），长按 `LongPressMs` 后
+    提交，松手抑制短按。
 - 故障/诊断计数写到
   `HKLM\SYSTEM\CurrentControlSet\Services\mojito_keys\Status`：
   `Phase`、`ArbVersion`、`ArbCount`、`PonApid`、`GpioApid`、`FirstPon`、
   `FirstGpio`、`VhfCreateStatus`、`VhfStartStatus`、`Polls`、`ReadFails`、
-  `PressPower/Up/Down`、`ReportFails`、`State`、`PowerEnable`。
+  `PressPower/Up/Down`、`LongPress`、`ReportFails`、`State`、`PowerEnable`、
+  `LongPressMs`。
 
 ## 文件
 
@@ -54,14 +62,14 @@ CERT=$OUT/mjt.crt KEY=$OUT/mjt.key \
   src/build.sh "$YARP_ROOT" "$OUT"
 ```
 
-作者机实机刷入产物（尺寸/哈希；同源码重建因 PE timestamp/路径与 catalog
-时间戳不同，哈希不要求逐字节一致）：
-- `mojito_keys.sys` 28,696 B
-  `e876572cba43b41a996c0b3f8a328de1682b09a05f8c21b1055b8587b6e273fc`
+作者机实机刷入产物（2026-12-24 长按版；尺寸/哈希；同源码重建因 PE
+timestamp/路径与 catalog 时间戳不同，哈希不要求逐字节一致）：
+- `mojito_keys.sys` 29,208 B
+  `81f537380e22ca92c922c03140f5778122fac9c3c063bf81a5d89376bd69addb`
 - `mojito_keys.inf`
   `2dabc58d3fb05f102b6c1ed5cb10b39e29cf8e643efae6fb5d09e09559504b29`
 - `mojito_keys.cat`
-  `54d9d4f2b09793aefa8cd1430e164efd47c2425b2f9916cb4499e006ae173084`
+  `1774818a96b08e41d3817ca3943c9d28df244338bf53beca9149ce25585c4a6b`
 
 ## 部署
 

@@ -79,8 +79,18 @@ ARM64 上，`MojitoLink` 服务把 DWC3 切到 USB function 模式，Windows 以
    `IOCTL_TRANSFER_OUT` 返回 `ERROR_BUSY(170)`/`ERROR_OPERATION_ABORTED(995)`
    时视为主机尚未 `SET_CONFIGURATION`，保持接口句柄打开并每 250 ms 重试
    （旧版 50 次≈5 秒后退出的逻辑会形成反复重枚举死循环，导致 link 起不来）；
-5. 接口暂不可用时最多重试 20 次 URS 重启（每次 5 秒）；服务停止由
-   `SERVICE_CONTROL_STOP` 置位退出。
+5. 接口暂不可用时最多重试 20 次 URS 重启（每次 5 秒），之后进入 5 秒
+   `interface retry cooldown` 并清零计数继续重试，不再永久放弃；服务停止由
+   `SERVICE_CONTROL_STOP` 置位退出；
+6. **手动重新连接开关**（不改变上述动态角色设计）：桌面/开始菜单快捷方式
+   `MojitoLink 连接电脑` 写入 `C:\ProgramData\MojitoLink\force_function.flag`。
+   服务在 `WorkerLoop` 或 `LinkLoop` 看到该文件后删除它，记录
+   `manual force function` / `manual restart URS done`，强制
+   `RoleSwitchMode=2`、清零 `g_pc_seen/pcCount/restarts` 并重启 URS；随后
+   30 秒内保持 function 模式，等 UCSI 状态刷新和主机枚举，之后恢复正常
+   自动 host/function 逻辑。快捷方式由
+   `repro/woa/cleanroom-26300/src/install_manual_switch.ps1` 安装（也由
+   `configure_cleanroom.ps1` 自动调用）。
 
 Registry 注意点：`USBFN\Default` 与 `Configurations\Default` 必须存在，
 `Interfaces\GenericUsbFn` 不要写 `InterfaceNumber`；类驱动必须发
@@ -111,8 +121,8 @@ SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
   `repro/woa/ufs-winpe/src/build_helper.sh`）。
 - 必须加 `-mno-stack-arg-probe`，否则 ARM64 链接报未定义 `__chkstk`；
   入口 `/entry:mainCRTStartup`，`/include:g_anchor` 保留入口段。
-- 作者机实测二进制 `mojito_link.exe` 20,480 B，sha256
-  `576fadbdf3911347d0dc873a7b307b1ce4800224daf48234d672fe92d1fb41bf`
+- 当前实机二进制 `mojito_link.exe` 29,184 B，sha256
+  `7c321682881b1fba3e3f73216e65c543dfb730875363085ea5abfa9a862a7fc8`
   （源码重建 PE 时间戳/路径可能不同，不要求逐字节一致）。
 
 ## 5. 宿主机使用
@@ -152,6 +162,7 @@ $PY repro/woa/link/src/mojitolink.py write /tmp/mojito_link.exe 'C:\Windows\Syst
 
 ```bat
 @echo off
+ping -n 5 127.0.0.1 >nul
 taskkill /F /IM mojito_link.exe >nul 2>&1
 ping -n 2 127.0.0.1 >nul
 copy /Y C:\Windows\System32\mojito_link_new.exe C:\Windows\System32\mojito_link.exe
@@ -189,12 +200,24 @@ schtasks /Run /TN MjtLinkUpd
   `pnputil /restart-device` 实测 79–94 ms，随后 `interface found/activated`
   与主机 `ping` 自动恢复；重复拔插一次同样恢复。
 
+**2026-12-24 深夜手动开关与重试冷却验证：**
+- 设备上在线替换为 29,184 B `7c321682…` 服务（原 `28,160 B E0A8B72B…`），
+  安装 `install_manual_switch.ps1` 后桌面/开始菜单/公共桌面均出现
+  `MojitoLink 连接电脑`（19 字符 .lnk），`C:\ProgramData\MojitoLink` 已授予
+  `BUILTIN\Users:(OI)(CI)(M)`，服务 recovery 为 restart 3/5/10 秒。
+- 手工写 `force_function.flag` 后日志出现 `link loop exit` →
+  `manual force function` → `restart URS ms=188` → `manual restart URS done`
+  → `interface found/activated`；主机侧 `1209:8752` 断开约 3 秒后重新枚举，
+  `ping` 恢复，flag 被服务删除。
+
 ## 8. 排错
 
-- 主机看不到 `1209:8752`：看 `C:\Windows\Temp\mojito_link.log`（旧日志
-  经 `DumpLinkState` 复制到 ESP `\mjtlog\link_prev.log`）。若反复
-  `activated -> rx err=170`，是 acpi189 早期 UEFI 停止 DWC3 device
-  service 导致寄存器被恢复；换 acpi190（保留 DWC3 状态到 EBS）。
+- 主机看不到 `1209:8752`：先点击桌面 `MojitoLink 连接电脑` 快捷方式，它会
+  写 `force_function.flag` 强制 function 模式并重启 URS；再看
+  `C:\Windows\Temp\mojito_link.log`（旧日志经 `DumpLinkState` 复制到
+  ESP `\mjtlog\link_prev.log`）。若反复 `activated -> rx err=170`，是
+  acpi189 早期 UEFI 停止 DWC3 device service 导致寄存器被恢复；换 acpi190
+  （保留 DWC3 状态到 EBS）。
 - 服务不启动：确认 `ImagePath` 是 `C:\Windows\System32\mojito_link.exe`；
   检查 `sc query MojitoLink`、`setupapi.dev.log` 中 `ACPI\QCOM0C8B\0` 是否
   绑定 `urssynopsys.inf` + `qcursext.inf`。
@@ -221,7 +244,8 @@ schtasks /Run /TN MjtLinkUpd
 
 | 产物 | sha256 |
 |---|---|
-| `mojito_link.c`（源码快照） | `862fb24cde7f5826b809d7202afcb979c2c848cbf5f8457583637e2c5a57b707` |
+| `mojito_link.c`（源码快照，含手动开关/重试冷却） | `c25ae63d8ac2e6c1accd9bf9d50ab688fc3f714ceb297ad294d5b3ff38eae3fa` |
 | `mojitolink.py` | `54a0ecce2d7c716ef5c4e37a2a2d304bab147e0b1d0e15baecc93961fc4e6825` |
 | `build.sh` | `0f0dd66df056c8d9bbc4df0aea512b2574c30fec3e2bf5b210711b08f4f0e998` |
 | 实测 `mojito_link.exe`（28,160 B，动态角色版） | `4e7ac09fea08f7c03df958dbb0f4519ecb2e65ee966b551e190f34998adaf57d` |
+| 手动开关版 `mojito_link.exe`（29,184 B；已实机验证） | `7c321682881b1fba3e3f73216e65c543dfb730875363085ea5abfa9a862a7fc8` |

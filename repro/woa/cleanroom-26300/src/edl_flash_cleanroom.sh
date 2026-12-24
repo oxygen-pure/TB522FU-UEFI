@@ -15,8 +15,17 @@
 # Optional Fedora Cloud root slice write to the generated sunuefi_root start:
 #   FEDORA_IMG=/path/to/fedora45-lxroot.img \
 #     YARP_ROOT=/path/to/YARP WORK=/path/to/cleanroom-work edl_flash_cleanroom.sh
-# The latest gpt_resize_win.py layout is 128 GiB userdata / 24 GiB root /
-# 9 GiB win_install / 16 MiB MSR / rest Windows; all starts come from layout.json.
+# Layout plans (gpt_resize_win.py --plan, default a):
+#   a = A 方案三系统: 128 GiB userdata / 24 GiB Fedora root / ~285 GiB Windows
+#   b = B 方案纯 WOA: from the pure stock 076 GPT, keep platform partitions
+#       1..15, clear stock slot 16 and build contiguous slots 16..19:
+#       16 sunuefi_esp (1 GiB), 17 win_install (9 GiB), 18 MSR (16 MiB),
+#       19 Windows (~437 GiB); slots 20..num_entries cleared. Contiguous
+#       slots are required for Windows boot volume numbering (holes cause 0x7B).
+# Optional overrides:
+#   ESP_IMG=/path/to/esp.img        helper ESP image (default $WORK/esp_install_26300_v2.img)
+#   PERSIST_IMG=/path/to/persist.img write + verify persist (e.g. cleaned B persist)
+# All starts come from layout.json; backup GPT entry/header LBAs are read from b_hdr.
 set -euo pipefail
 YARP_ROOT=${YARP_ROOT:?set YARP_ROOT to the workspace containing tools/edl.sh}
 WORK=${WORK:?set WORK to the cleanroom work directory}
@@ -57,29 +66,59 @@ if [ "${FLASH_BOOT_A:-0}" = 1 ]; then
   fi
 fi
 
-log "[1] generating new GPT from current backup"
-python3 "$HERE/gpt_resize_win.py" --p-hdr "$BK/p_hdr.bin" --p-ent "$BK/p_ent.bin" \
+log "[1] generating new GPT from current backup (plan ${LAYOUT_PLAN:-a})"
+python3 "$HERE/gpt_resize_win.py" --plan "${LAYOUT_PLAN:-a}" \
+  --p-hdr "$BK/p_hdr.bin" --p-ent "$BK/p_ent.bin" \
   --b-ent "$BK/b_ent.bin" --b-hdr "$BK/b_hdr.bin" --outdir "$WORK/gpt_new" | tee -a "$LOG"
 LAYOUT=$WORK/gpt_new/layout.json
 [ -f "$LAYOUT" ] || { log "ERROR: missing layout.json"; exit 1; }
-layout_field(){ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]][sys.argv[3]])' "$LAYOUT" "$1" "$2"; }
+layout_field(){ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get(sys.argv[2],{}).get(sys.argv[3],""))' "$LAYOUT" "$1" "$2"; }
 WIN_START=$(layout_field win_install start)
-ROOT_START=$(layout_field sunuefi_root start)
-ROOT_SECTORS=$(layout_field sunuefi_root sectors)
-case "$WIN_START$ROOT_START$ROOT_SECTORS" in ''|*[!0-9]*) log "ERROR: bad layout values"; exit 1;; esac
-log "layout: root_start=$ROOT_START root_sectors=$ROOT_SECTORS win_install_start=$WIN_START"
+case "$WIN_START" in ''|*[!0-9]*) log "ERROR: bad win_install start"; exit 1;; esac
+if [ "${LAYOUT_PLAN:-a}" = b ] && [ -n "${FEDORA_IMG:-}" ]; then
+  log "ERROR: plan B has no sunuefi_root for FEDORA_IMG"; exit 1
+fi
+if [ -n "${FEDORA_IMG:-}" ]; then
+  ROOT_START=$(layout_field sunuefi_root start)
+  ROOT_SECTORS=$(layout_field sunuefi_root sectors)
+  case "$ROOT_START$ROOT_SECTORS" in ''|*[!0-9]*) log "ERROR: bad root layout values"; exit 1;; esac
+  log "layout: root_start=$ROOT_START root_sectors=$ROOT_SECTORS win_install_start=$WIN_START"
+else
+  log "layout: win_install_start=$WIN_START (no Fedora root write)"
+fi
 edl_ws(){ local start="$1" file="$2" name="$3" ok=0; for i in 1 2 3 4 5; do
   timeout 300 "$EDL" ws "$start" "$file" --lun=0 > "$WORK/ws_${name}_$i.log" 2>&1 || true
   if grep -q 'Wrote ' "$WORK/ws_${name}_$i.log"; then ok=1; log "WS_OK $name attempt $i"; break; fi
   log "WS_FAIL $name attempt $i"; sleep 2; done; [ "$ok" = 1 ]; }
 
 log "[2] writing GPT entries/headers"
+BENT_LBA=$(python3 -c 'import struct,sys; d=open(sys.argv[1],"rb").read(); print(struct.unpack_from("<Q", d, 72)[0])' "$WORK/gpt_new/b_hdr.bin")
+BHDR_LBA=$(python3 -c 'import struct,sys; d=open(sys.argv[1],"rb").read(); print(struct.unpack_from("<Q", d, 24)[0])' "$WORK/gpt_new/b_hdr.bin")
+case "${BENT_LBA}${BHDR_LBA}" in ''|*[!0-9]*) log "ERROR: bad backup GPT geometry"; exit 1;; esac
+log "GPT backup geometry: entries@${BENT_LBA} header@${BHDR_LBA}"
 edl_ws 2 "$WORK/gpt_new/p_ent.bin" pent
 edl_ws 1 "$WORK/gpt_new/p_hdr.bin" phdr
-edl_ws 123871230 "$WORK/gpt_new/b_ent.bin" bent
-edl_ws 123871231 "$WORK/gpt_new/b_hdr.bin" bhdr
+edl_ws "$BENT_LBA" "$WORK/gpt_new/b_ent.bin" bent
+edl_ws "$BHDR_LBA" "$WORK/gpt_new/b_hdr.bin" bhdr
 timeout 120 "$EDL" printgpt > "$WORK/printgpt_new.log" 2>&1 || true
 grep -q 'win_install' "$WORK/printgpt_new.log" && log GPT_PRINT_OK || { log GPT_PRINT_MISSING; exit 1; }
+
+if [ -n "${PERSIST_IMG:-}" ]; then
+  [ -f "$PERSIST_IMG" ] || { log "ERROR: missing PERSIST_IMG: $PERSIST_IMG"; exit 1; }
+  PERSIST_IMG=$(realpath "$PERSIST_IMG")
+  PERSIST_SHA=$(sha256sum "$PERSIST_IMG" | awk '{print $1}')
+  log "[2a] writing persist image ($(stat -c%s "$PERSIST_IMG") B): $PERSIST_SHA"
+  PERSIST_OK=0
+  for i in 1 2 3; do
+    timeout 300 "$EDL" w persist "$PERSIST_IMG" --lun=0 > "$WORK/persist_write_$i.log" 2>&1 || true
+    if grep -q 'Wrote ' "$WORK/persist_write_$i.log"; then PERSIST_OK=1; log "PERSIST_WRITE_OK attempt $i"; break; fi
+    log "PERSIST_WRITE_FAIL attempt $i"; sleep 2
+  done
+  [ "$PERSIST_OK" = 1 ] || { log PERSIST_WRITE_FAILED; exit 1; }
+  rm -f "$WORK/persist_verify.img"
+  timeout 300 "$EDL" r persist "$WORK/persist_verify.img" --lun=0 > "$WORK/persist_verify.log" 2>&1 || true
+  if [ -f "$WORK/persist_verify.img" ] && [ "$(sha256sum "$WORK/persist_verify.img" | awk '{print $1}')" = "$PERSIST_SHA" ]; then log PERSIST_VERIFY_OK; else log PERSIST_VERIFY_MISMATCH; exit 1; fi
+fi
 
 if [ -n "${FEDORA_IMG:-}" ]; then
   [ -f "$FEDORA_IMG" ] || { log "ERROR: missing FEDORA_IMG: $FEDORA_IMG"; exit 1; }

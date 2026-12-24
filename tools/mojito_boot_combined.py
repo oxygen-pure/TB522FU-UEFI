@@ -84,7 +84,7 @@ def build_shim():
     return bytearray(raw)
 
 
-def build_selector(span, stext):
+def build_selector(span, stext, direct_uefi=False):
     out = YARP / "private/analysis/mojito_bootselect"
     env = dict(__import__("os").environ)
     env["PATH"] = str(CLANG_BIN) + ":" + env.get("PATH", "")
@@ -98,6 +98,8 @@ def build_selector(span, stext):
                     f"MOJITO_STEXT={stext}",
                     f"MOJITO_SHIM_KREL={span + SHIM_KREL_OFF}",
                     f"MOJITO_SPAN={span}",
+                    f"MOJITO_UEFI_ONLY={1 if direct_uefi else 0}",
+                    f"SUN={SUN}",
                     "CC=clang", "LD=ld.lld", "OBJCOPY=llvm-objcopy"],
                    env=env, check=True, stdout=subprocess.DEVNULL)
     blob = (out / "selector.bin").read_bytes()
@@ -141,6 +143,9 @@ def main():
     ap.add_argument("--fd", type=Path, default=FD)
     ap.add_argument("--app", type=Path, default=APP)
     ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--direct-uefi", action="store_true",
+                    help="build a WOA-only boot_a that always enters UEFI "
+                         "(no Android/UEFI picker and no request-page fallback)")
     args = ap.parse_args()
 
     if not args.stock.is_file():
@@ -175,7 +180,7 @@ def main():
         raise SystemExit("stock vbmeta blob missing")
 
     shim = build_shim()
-    selector, selector_end = build_selector(span, stext)
+    selector, selector_end = build_selector(span, stext, args.direct_uefi)
 
     req = PAGE + span
     sel = req + SEL_KREL_OFF

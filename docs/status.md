@@ -1,6 +1,6 @@
 # 项目状态
 
-_最后同步：2026-12-24（A 方案三系统 cleanroom：128G `userdata` / 24G Fedora 救援 root / ~285G Windows、`fix_boot_slot.py` 自动修补 + 8 次启动验证；Windows 传感器全链路 + `mojito_batt` 0.9.0.8、Windows 手写笔/OEM 120Hz 限制、Fedora 手写笔持久化配置、acpi221 固件、UBR 10253 布局支持）。_
+_最后同步：2026-12-24（A 方案三系统 cleanroom：128G `userdata` / 24G Fedora 救援 root / ~285G Windows；同日新增并完成 **B 方案纯 WOA 纯 9008 cleanroom**：16 ESP / 17 `win_install` 9G / 18 MSR / 19 Windows **436.984 GiB**、新 UEFI 默认直启 Windows，官方 26300 ISO 安装+两阶段驱动部署+check_cleanroom 全部通过、PnP 无错误、Wi‑Fi/传感器/144Hz/电池/音频/蓝牙/前后摄正常；`fix_boot_slot.py` 自动修补 + 8 次启动验证；Windows 传感器全链路 + `mojito_batt` 0.9.0.8、Windows 手写笔/OEM 120Hz 限制、Fedora 手写笔持久化配置、acpi221 固件、UBR 10253 布局支持）。_
 
 本页是 [README](../README.md) 状态表的完整版，按系统与功能列出当前状态。
 逐项硬件证据、未标定/未验证项见 [硬件能力矩阵](硬件能力矩阵.md)；Windows
@@ -11,12 +11,15 @@ _最后同步：2026-12-24（A 方案三系统 cleanroom：128G `userdata` / 24G
 
 - 设备：联想拯救者 Y900 13（TB522FU，`mojito`，SM8750P，16 GB 标称 /
   约 14.7 GiB 可用），原厂系统 ZUX OS 2.5.10.093（Android 17 BETA）。
-- 存储布局（主 LUN，4Kn GPT，2026-12-24 第三轮 cleanroom 起）：16 `userdata`
+- 存储布局（主 LUN，4Kn GPT，2026-12-24）：**A 方案三系统**：16 `userdata`
   （**128 GiB**）、17 `sunuefi_root`（**24 GiB** btrfs，subvol `root`，Fedora 45
   完整 KDE 救援系统占约 8.1 GiB）、18 `sunuefi_esp`（1 GiB FAT32，含 Fedora UKI、
   Windows 启动文件、`\FW` 固件）、19 `win_install`（9 GiB NTFS）、
   20 MSR、21 `Windows`（约 **285 GiB** NTFS）。19/21 置 GPT BIT1 以便 Android
-  与 Windows 共存。
+  与 Windows 共存。**B 方案纯 WOA（同日纯 9008 实测）**：保留 1–15 平台分区，
+  连续槽 16 `sunuefi_esp`（1 GiB）/ 17 `win_install`（9 GiB）/ 18 MSR /
+  19 `Windows`（**436.984 GiB**），20–32 清空；**不要留 16/17 空槽**（会导致
+  Windows 启动卷映射错位 0x7B）。
 - 固件快照：**acpi221**（`EbsMarkerDxe` 三套 winload 布局：旧 winload
   26100.6584、官方 26300 的 winload 26100.9444 / ntoskrnl 26300，以及
   Windows 更新 26100.10248 / UBR 10251 及 UBR 10253（与 10248 同一布局）的
@@ -30,8 +33,11 @@ _最后同步：2026-12-24（A 方案三系统 cleanroom：128G `userdata` / 24G
   当前设备写入 `target=1`（默认 UEFI），清零则默认 Android。
 - 设备当前系统：**Windows 11 专业版 26300**（官方
   `Windows11_Client_arm64_zh-cn_26300_9457.iso` cleanroom 安装；2026-12-24
-  第三轮纯 9008 cleanroom 为 UBR 9457，尚未跑 Windows Update）；Fedora 45
-  24 GiB 救援 root 与 ESP UKI 保留。
+  第三轮纯 9008 cleanroom 为 UBR 9457，尚未跑 Windows Update）。A 方案保留
+  Fedora 45 24 GiB 救援 root 与 ESP UKI；同日完成的 B 方案纯 WOA 从 9008
+  QFIL 076 重刷，只保留平台分区 1–15 与 B 布局 Windows（无 Fedora/Android OS
+  可启动），新 UEFI 默认直启 Windows，PnP/传感器/显示 144 Hz/电池/音频/蓝牙/
+  前后摄/Wi‑Fi 全部验证通过。
 
 ## 启动与安装
 

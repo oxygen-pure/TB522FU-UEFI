@@ -3,6 +3,24 @@
 **状态：2026-12-24 第三轮纯 9008 实测完成（A 方案 128G/24G/~285G；之后项目状态见
 [`docs/status.md`](../../../docs/status.md)）。**
 
+> **2026-12-24 B 方案（纯 WOA）纯 9008 实测通过**：先用 9008 QFIL 076 全量包恢复
+> stock GPT/平台分区/LUN1–5 固件，再从刚恢复的纯 stock GPT 生成**连续**的 B 布局：
+> 1–15 平台分区保留、16 `sunuefi_esp`（1 GiB，固定 GUID）、17 `win_install`
+> （9 GiB）、18 MSR、19 `Windows`（**436.984 GiB**），20–32 槽清空；不再使用
+> 带空槽的 18/19/20/21 槽位（空槽会导致 Windows 启动卷映射错位 →
+> `INACCESSIBLE_BOOT_DEVICE (0x7B)`）。persist 只删除旧的 `/sunuefi` 配置与
+> NVRAM 后回写，官方 26300 ISO 自动完成 WinPE 安装/OOBE、两阶段驱动部署和
+> cleanroom 配置；最终 PnP 无错误，传感器、144 Hz 显示、电池 80/75 阈值、音频、
+> 蓝牙、前后摄和 Wi‑Fi 全部正常。
+> B 方案 UEFI 默认 Windows：内置 SimpleInit 静态配置改为
+> `boot.default = "prober-0"`、`boot.timeout = 0`、`boot.uefi_bootmenu = false`，
+> linux 项 `show=false/enabled=false`，并同步更新 APPv1 头 SHA256 与 ProductCore
+> `SimpleInit` digest/FD（实测 `boot_a` `189cd784…`、FD `c43b6b24…`、SimpleInit
+> `9ae2e6ba…`）。不能只靠 persist 里的配置：只读 ext4 上 SimpleInit 的
+> `FILE_FLAG_CREATE` 会触发 `EROFS`（日志 `fs: open ... Read-only file system`）。
+> `gpt_resize_win.py --plan b` 现直接从 stock 076 GPT 构建紧凑布局；
+> `edl_backup.sh` 会按主/备 GPT 头动态读取 stock 的备份入口表 LBA。
+
 > **2026-12-25 标准化更新**：新增 `repro/woa/build_all.sh` 与
 > `repro/woa/cleanroom-26300/src/{stage_external.sh,prepare_cleanroom_media.sh,install_all.ps1,configure_cleanroom.ps1,check_cleanroom.ps1}`、
 > `repro/woa/wcn/scripts/wifi_watch.ps1`，把“驱动构建 → 外部输入 staging →
@@ -44,9 +62,9 @@
 | `src/patch_cmdline_only.py` | 只把 WinPE `SYSTEM\Setup\CmdLine` 设为 `mjt_init.exe`（不启动触摸服务；官方 WinPE 没有 KMDF/VHF 运行库） |
 | `src/patch_winpe_bootwim.sh` | 从官方 `boot.wim` 镜像 2 生成 cleanroom WinPE WIM |
 | `src/make_install_img.sh` | 生成 9 GiB 4Kn NTFS `win_install`（内含完整官方 `install.wim`） |
-| `src/gpt_resize_win.py` | 重排 16–21 分区（默认推荐布局）：16 `userdata`=128 GiB、17 `sunuefi_root`=24 GiB、19=9 GiB `win_install`、20=MSR、21=Windows≈285 GiB；18 `sunuefi_esp` 不动，19/21 保留 GPT BIT1；输出 `layout.json` |
+| `src/gpt_resize_win.py` | 布局生成：默认 A 方案重排 16–21（16 `userdata`=128 GiB、17 `sunuefi_root`=24 GiB、19=9 GiB `win_install`、20=MSR、21=Windows≈285 GiB）；`--plan b` 从纯 stock 076 GPT 保留 1–15 并构建连续 16 `sunuefi_esp`/17 `win_install`/18 MSR/19 `Windows`≈437 GiB；输出 `layout.json` |
 | `src/fat32_replace_first.py` | 先释放旧簇再替换 ESP 内文件（替换 ~700 MB `boot.wim` 时必需） |
-| `src/edl_backup.sh` / `src/edl_flash_cleanroom.sh` | EDL 备份当前 GPT/ESP 与按 4Kn LBA 写入 cleanroom 布局 |
+| `src/edl_backup.sh` / `src/edl_flash_cleanroom.sh` | EDL 备份当前 GPT/ESP（可选 persist）与按 4Kn LBA 写入 cleanroom 布局；`LAYOUT_PLAN=b ESP_IMG=... PERSIST_IMG=...` 支持纯 WOA B 方案 |
 | `src/fix_boot_slot.py` | 重置 LUN4 GPT 的 Android A/B 槽属性：`boot_a` 标记 active+successful+最大重试，核心/备份 GPT CRC 一并重算 |
 | `src/prepare_cleanroom_media.sh` | 从官方 ISO 一键生成 WinPE WIM、9 GiB install 镜像并组装 helper ESP（自动修复 4Kn FAT 目录/长文件名） |
 | `src/stage_external.sh` | 把 Erhai 参考驱动、设备固件、补丁后的 `qcom_sensors.exe` 与 `devcon.exe` 放入 `build_all.sh` 的 deploy 树 |
@@ -250,6 +268,25 @@ bash repro/woa/cleanroom-26300/src/make_install_img.sh \
   "$WORK/iso_extract/install.wim" "$WORK/win_install_9g.img"
 # 作者机产物 sha256: ab2f963f34b1c9a2c440907a0fd87e2edf9e780ac3319c30e8a944df8ab2ed93
 ```
+
+### 3.1 B 方案（纯 WOA，从纯 stock 076 GPT）
+
+```bash
+# 9008 QFIL 076 整包恢复原厂基线后（设备仍在 9008），动态读取 stock GPT 备份；
+# 备份文件放到 $WORK/backup/{p_hdr,p_ent,b_hdr,b_ent}.bin，然后：
+YARP_ROOT=/path/to/YARP WORK="$WORK" LAYOUT_PLAN=b \
+FLASH_BOOT_A=1 BOOT_IMG=/path/to/wrapped_boot_b_win.img \
+ESP_IMG="$WORK/esp_install_26300_v2.img" \
+PERSIST_IMG="$WORK/persist_clean.img" \
+  bash repro/woa/cleanroom-26300/src/edl_flash_cleanroom.sh
+```
+
+B 布局固定：16 `sunuefi_esp`（123365032..123627175）、17 `win_install`（9 GiB）、
+18 MSR（16 MiB）、19 `Windows`（至 123365031，436.984 GiB）；20..32 清空。
+`esp_install_26300_v2.img` 内的 WinPE helper 需使用 B 分区号（ESP/win_install/Windows =
+diskpart 16/17/19）；`BOOT_IMG` 需使用默认 `prober-0` Windows 的 `boot_a`，否则
+SimpleInit 仍按内置默认配置走旧 Linux/菜单。实测纯净安装后 C: 为
+**436.984 GiB**，`check_cleanroom.ps1` 无 BAD 设备、无 PnP 错误。
 
 ## 4. 组装 helper ESP
 

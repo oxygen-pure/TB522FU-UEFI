@@ -15,6 +15,9 @@ OUT ?= out
 
 DEFS = -DMOJITO_SEL_KREL=$(MOJITO_SEL_KREL) -DMOJITO_STEXT=$(MOJITO_STEXT) \
        -DMOJITO_SHIM_KREL=$(MOJITO_SHIM_KREL) -DMOJITO_SPAN=$(MOJITO_SPAN)
+ifeq ($(MOJITO_UEFI_ONLY),1)
+DEFS += -DMOJITO_UEFI_ONLY
+endif
 FLAGS = --target=aarch64-linux-gnu -O2 -std=c11 -ffreestanding -fno-builtin \
   -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables \
   -fno-zero-initialized-in-bss -mgeneral-regs-only -mstrict-align -fshort-wchar \

@@ -20,6 +20,10 @@ Recovery 路径不被替换，Fedora 与 Windows 各自使用独立分区。
 > **推荐参考方案 A（2026-12-24 第三轮 cleanroom 实机验证）**：主 LUN 4Kn GPT
 > 采用 Android `userdata` **128 GiB** + Fedora 救援 `sunuefi_root` **24 GiB** +
 > `Windows` **约 285 GiB**（另含 1 GiB ESP、9 GiB `win_install`、16 MiB MSR）。
+> 同日另有**纯 WOA 参考方案 B**：从纯 9008 QFIL 076 开始，保留 1–15 平台分区，
+> 连续 16 ESP / 17 `win_install`(9 GiB) / 18 MSR / 19 `Windows` **436.984 GiB**，
+> 新 UEFI 默认直启 Windows；实测服务/传感器/Wi‑Fi/显示全部正常，详见
+> [WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md)。
 > 旧的 318G/48G/71G 布局与 Fedora-only 128G 方案为历史。全流程脚本与步骤见
 > [WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md)，Fedora 救援系统
 > 构建/启动细节见 [RUNBOOK](repro/RUNBOOK.md)。

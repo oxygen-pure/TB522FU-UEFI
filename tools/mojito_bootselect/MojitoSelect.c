@@ -12,6 +12,15 @@
 
 unsigned PianoEarlyChoose(const void *Fdt, unsigned DefaultTarget);
 
+#ifdef MOJITO_UEFI_ONLY
+// Reference plan B (WOA-only): boot straight to UEFI on every power-on.
+// No Android fallback, no request page dependency, no startup picker screen.
+int MojitoSelectEntry(const void *Fdt, uint64_t Base) {
+  (void)Fdt;
+  (void)Base;
+  return 1;
+}
+#else
 static int RequestUefi(uint64_t Base) {
   const volatile uint8_t *Page;
   uint32_t Target;
@@ -34,6 +43,7 @@ int MojitoSelectEntry(const void *Fdt, uint64_t Base) {
   unsigned Selected = PianoEarlyChoose(Fdt, DefaultTarget);
   return Selected != PIANO_BOOT_REQUEST_NONE;
 }
+#endif
 
 // No piano trace ring on mojito (0xA3500000 is the display demura region).
 void PianoBootSelectTrace(unsigned Stage, uint64_t Base, uint64_t Dtb) {

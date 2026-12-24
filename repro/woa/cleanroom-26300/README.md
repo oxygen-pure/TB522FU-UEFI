@@ -344,7 +344,9 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 > `-Phase Stage` 导入证书、复制固件、在设备上重签所有 catalog、把 PnP 驱动
 > 加入 DriverStore（不做 live `/install`）并创建 kernel service；重启后再
 > `-Phase Devices` 创建 root 设备、配置 `QcomSensors` 与 `MojitoSensorsLive`；
-> 最后运行 `src/configure_cleanroom.ps1`。以下分项是手工兜底与原理说明。
+> 最后运行 `src/configure_cleanroom.ps1`（其中会调用
+> `src/install_manual_switch.ps1` 安装桌面/开始菜单 `MojitoLink 连接电脑`
+> 手动重连快捷方式并设置服务恢复策略）。以下分项是手工兜底与原理说明。
 > 二进制不随仓库分发，使用自己的合法包/测试证书；`C:\Windows\Temp\deploy`
 > 是设备上的暂存根目录。
 

@@ -225,6 +225,7 @@ if selected static; then
   fi
   cp -f "$KIT/repro/woa/cleanroom-26300/src/install_all.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
   cp -f "$KIT/repro/woa/cleanroom-26300/src/configure_cleanroom.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
+  cp -f "$KIT/repro/woa/cleanroom-26300/src/install_manual_switch.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
   cp -f "$KIT/repro/woa/cleanroom-26300/src/check_cleanroom.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
   cp -f "$KIT/repro/woa/battery/charge-limit/install.ps1" \
         "$KIT/repro/woa/battery/charge-limit/MojitoChargeLimit.ps1" \

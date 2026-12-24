@@ -86,13 +86,13 @@ flowchart LR
 | 启动 | ✅ | ✅ | 合体 BOOT 选择页；Android 保留；Fedora 最近验证于 acpi218，Windows 于 acpi221 cleanroom |
 | 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：`mojito_refresh` + 独立 `Mojito Refresh.exe` 支持 30/60/90/120/144 Hz 硬件时序切换（144v14 五模式）；原生“设置 → 高级显示”刷新率切换仍黑屏回滚（待完善） |
 | GPU | ✅ | ✅ | Adreno 830；Windows `qcom_gpu` 26.12.4.137（144v14 补丁）、WDDM 3.1、D3D11 FL 11_0 |
-| 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 触控笔已配置 `pen_scan` 持久化；Windows `mojito_touch` 1.3.11.0（HID 触摸 + 手写笔 Report ID 4，**120Hz 下可用**；144Hz 手写笔受 OEM/TDDI 限制不可用）、音量键（电源键未上报） |
+| 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 触控笔已配置 `pen_scan` 持久化；Windows `mojito_touch` 1.3.11.0（HID 触摸 + 手写笔 Report ID 4，**120Hz 下可用**；144Hz 手写笔受 OEM/TDDI 限制不可用）、音量键、电源键（短按熄屏/亮屏，长按 5 秒 Win+X 电源菜单，2026-12-24 实测） |
 | 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.9.0.8（音频桥不变；cleanroom 已加载端点，未复测出声） |
 | 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows 后摄 `mojito_cam` 1.0.0.3 + 前摄 `mojito_cam_front` 1.0.6.0 预览/拍照，视频录制受 MF 管线限制 |
 | 传感器 | ⚠️ | ✅ | Linux accel/环境光/proximity 走 iio、gyro/计步走 D-Bus，未标定；Windows `mojito_sensors` 1.0.0.6 VHF HID + 开机 SSC 客户端：环境光/陀螺仪/加速度计 + Simple Device Orientation 自动旋转，ADS610X0 ToF 未接入 |
 | Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；Windows 驱动/协议栈已装并可连接 Wi‑Fi，但 `qcom_wlan` 仍会间歇掉线（NCSI Bad L3→WLAN AutoConfig→重连失败，已加抑制标志）；蓝牙 `nxbt` transport（`Baud=0`，键鼠配对未验证） |
 | 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复），原生 UCSI/PD；PD 快充遥测修复，`充电阈值` 桌面 UI 可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证） |
-| USB | ✅ 设备模式 | ✅ 设备模式 | Linux NCM + SSH；Windows `MojitoLink`（`1209:8752`，SYSTEM shell/文件读写）；host/DP alt 未验证 |
+| USB | ✅ 设备模式 | ✅ 设备/主机动态角色 | Linux NCM + SSH；Windows `MojitoLink`（`1209:8752`，SYSTEM shell/文件读写，支持 USB host 外设自动/手动切回）；Linux host/DP alt 未验证 |
 | 电源模式 | ✅ | ✅ | Linux tuned-ppd；Windows `mojito_pwr` SCMI 三档 CPU 频率 + 原生设置卡片 |
 
 逐项验证记录、指纹与未验证项见 [项目状态](docs/status.md) 与
@@ -109,7 +109,7 @@ flowchart LR
 - **Windows Wi‑Fi 间歇掉线**：NCSI Bad L3 → WLAN AutoConfig 恢复 → `qcom_wlan`
   重连失败；已设 WlanSvc 断连抑制标志与 `MojitoWiFiWatch` 取证，长期稳定待验证。
 - **Windows 相机视频录制**：受 Media Foundation 编码/D3D 类型管线限制。
-- **Windows 电源键、蓝牙键鼠配对/Baud=0x11**：未完成。
+- **Windows 睡眠/休眠、蓝牙键鼠配对/Baud=0x11**：未完成（电源键短按熄屏/长按 5 秒 Win+X 菜单已生效）。
 - **Windows ADS610X0 ToF 距离传感器**：尚未接入 SSC 客户端与 HID。
 - **相机标定、Linux 传感器标定、HDR/游戏基准、任务栏电池图标视觉**：未完成。
 - 当前 A 方案 Fedora root 为 24 GiB；Android 128G `userdata` 在 cleanroom 后尚未

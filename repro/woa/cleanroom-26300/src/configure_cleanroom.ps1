@@ -151,4 +151,14 @@ if ($EnableRefresh) {
   }
 }
 
+# MojitoLink manual reconnect shortcut + service recovery.
+$manualSwitch = 'C:\Windows\Temp\deploy\scripts\install_manual_switch.ps1'
+if (Test-Path -LiteralPath $manualSwitch) {
+  $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $manualSwitch 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { Log ("WARN manual switch install rc=$LASTEXITCODE $($out.Trim())") }
+  else { Log 'installed MojitoLink manual reconnect shortcut' }
+} else {
+  Log "WARN: $manualSwitch absent; skipping MojitoLink manual switch"
+}
+
 Write-Output 'CONFIGURE_OK'

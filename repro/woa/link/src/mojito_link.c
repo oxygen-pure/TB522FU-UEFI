@@ -68,6 +68,7 @@ __declspec(dllimport) BOOL GetOverlappedResult(HANDLE, void *, DWORD *, BOOL);
 __declspec(dllimport) DWORD GetLastError(void);
 __declspec(dllimport) void Sleep(DWORD);
 __declspec(dllimport) BOOL CloseHandle(HANDLE);
+__declspec(dllimport) BOOL DeleteFileW(LPCWSTR);
 __declspec(dllimport) DWORD GetTickCount(void);
 __declspec(dllimport) BOOL CreateProcessW(LPCWSTR, wchar_t *, void *, void *, BOOL, DWORD, void *, LPCWSTR,
                                           STARTUPINFOW *, PROCESS_INFORMATION *);
@@ -246,6 +247,22 @@ static DWORD RegGetDword(const wchar_t *path, const wchar_t *name, DWORD def, in
   } else v = def;
   RegCloseKey(k);
   return v;
+}
+
+static const wchar_t *kForceFlag = L"C:\\ProgramData\\MojitoLink\\force_function.flag";
+
+static int ForceFlagPresent(void) {
+  HANDLE h = CreateFileW(kForceFlag, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0,
+                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if (h == INVALID_HANDLE_VALUE) return 0;
+  CloseHandle(h);
+  return 1;
+}
+
+static int ConsumeForceFlag(void) {
+  if (!ForceFlagPresent()) return 0;
+  DeleteFileW(kForceFlag);
+  return 1;
 }
 
 /* 2 = function mode (PC host/charger on the other end; keeps MojitoLink),
@@ -501,6 +518,7 @@ static void LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
       DWORD c = 0, d = 0;
       DWORD w;
       lastRoleCheck = now;
+      if (ForceFlagPresent()) return; /* manual reconnect request */
       w = DesiredRole(&c, &d, 0, 0);
       if (c && d == 0) g_pc_seen = 1;
       /* Only leave for host role once a PC session actually existed. With no
@@ -550,6 +568,7 @@ static void WorkerLoop(void) {
   DWORD role, lastConn = 0xFFFFFFFFUL, lastDir = 0xFFFFFFFFUL,
         lastType = 0xFFFFFFFFUL, lastRaw = 0xFFFFFFFFUL, lastWant = 0xFFFFFFFFUL;
   int restarts = 0, pcCount = 0;
+  DWORD manualUntil = 0;
   LogLine("service worker start\n");
   ConfigureUsbfn();
   LogLine("usbfn configured\n");
@@ -562,7 +581,23 @@ static void WorkerLoop(void) {
     DWORD pin, pout, want, conn = 0, dir = 0, ptype = 0, raw = 0;
     int target = 0;
     if (g_stop) return;
+    if (ConsumeForceFlag()) {
+      LogLine("manual force function\n");
+      SetRoleSwitchMode(2);
+      role = 2;
+      g_pc_seen = 0;
+      pcCount = 0;
+      restarts = 0;
+      manualUntil = GetTickCount() + 30000UL;
+      RestartUrs();
+      LogLine("manual restart URS done\n");
+      Sleep(3000);
+      continue;
+    }
     want = DesiredRole(&conn, &dir, &ptype, &raw);
+    /* After a manual reconnect request keep function mode for 30 s while UCSI
+       repopulates and the host enumerates the GenericUsbFn interface. */
+    if ((int)(manualUntil - GetTickCount()) > 0) want = 2;
     RegSetDword(kLinkKey, L"WantedRole", want);
     RegSetDword(kLinkKey, L"CurrentRole", role);
     if (want != lastWant || conn != lastConn || dir != lastDir || ptype != lastType || raw != lastRaw) {
@@ -627,7 +662,9 @@ static void WorkerLoop(void) {
         restarts++;
         Sleep(5000);
       } else {
-        Sleep(3000);
+        LogLine("interface retry cooldown\n");
+        restarts = 0;
+        Sleep(5000);
       }
       continue;
     }

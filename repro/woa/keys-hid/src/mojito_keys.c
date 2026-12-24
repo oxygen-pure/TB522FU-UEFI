@@ -5,7 +5,12 @@
 //   PMK8550 PON_HLOS PPID 0x013, RT_STS 0x1310: bit7 power, bit6 volume-down
 //   PM8550 GPIO6    PPID 0x18D, STATUS 0x8D10: bit0 level, active-low volume-up
 // Exposes a VHF HID device: Report 1 System Control (System Power Down),
-// Report 2 Consumer Control (Volume Increment / Decrement).
+// Report 2 Consumer Control (Volume Increment / Decrement), Report 3 Keyboard
+// (left GUI + X for the long-press power menu).
+//
+// Short power press (release before LongPressMs) sends System Power Down.
+// Holding power for LongPressMs (default 5000 ms) sends Win+X instead, so the
+// display is not turned off before the power menu opens.
 #include <ntddk.h>
 #include <wdf.h>
 #include <vhf.h>
@@ -34,8 +39,11 @@ typedef struct {
     USHORT PonApid, GpioApid;
     UCHAR Stable, Pending, PendingCount;
     ULONG ReadFails, Polls, PressPower, PressUp, PressDown, ReportFails;
+    ULONG LongPress, LongPressMs;
     ULONG PollMs;
     ULONG PowerEnable;
+    BOOLEAN PowerHeld, PowerLongFired, WinXDown;
+    ULONG PowerHoldPolls, WinXReleasePolls, ShortReleasePolls;
 } KEYS_DEV;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(KEYS_DEV, KeysGet)
 
@@ -55,6 +63,15 @@ static UCHAR gDesc[] = {
     0x09, 0xE9, 0x09, 0xEA,                 //  Volume Increment, Volume Decrement
     0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x02, 0x81, 0x02,
     0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0xC0,
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01,     // Generic Desktop / Keyboard / App
+    0x85, 0x03,                             //  Report ID 3
+    0x05, 0x07,                             //  Usage Page (Keyboard/Keypad)
+    0x19, 0xE0, 0x29, 0xE7,                 //  Modifiers (LCtrl..RGui)
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x08, 0x81, 0x01,     //  Reserved byte
+    0x95, 0x06, 0x75, 0x08,                 //  6 key slots
+    0x19, 0x00, 0x29, 0xFF, 0x81, 0x00,
     0xC0,
 };
 
@@ -129,6 +146,20 @@ static VOID Submit(KEYS_DEV *k, UCHAR id, UCHAR bits)
     if (!k->VhfStarted || !NT_SUCCESS(VhfReadReportSubmit(k->Vhf, &p))) k->ReportFails++;
 }
 
+static VOID SubmitWinX(KEYS_DEV *k, BOOLEAN Down)
+{
+    UCHAR buf[9] = { 3, 0, 0, 0, 0, 0, 0, 0, 0 };
+    HID_XFER_PACKET p;
+    if (Down) {
+        buf[1] = 0x08; /* left GUI */
+        buf[3] = 0x1B; /* X */
+    }
+    p.reportBuffer = buf;
+    p.reportBufferLen = sizeof(buf);
+    p.reportId = 3;
+    if (!k->VhfStarted || !NT_SUCCESS(VhfReadReportSubmit(k->Vhf, &p))) k->ReportFails++;
+}
+
 static VOID Poll(KEYS_DEV *k)
 {
     UCHAR pon, gpio, now, changed;
@@ -139,8 +170,27 @@ static VOID Poll(KEYS_DEV *k)
         RegDw(L"PressPower", k->PressPower);
         RegDw(L"PressUp", k->PressUp);
         RegDw(L"PressDown", k->PressDown);
+        RegDw(L"LongPress", k->LongPress);
         RegDw(L"ReportFails", k->ReportFails);
         RegDw(L"State", k->Stable);
+    }
+    // These run every poll, including while the raw key state is unchanged.
+    if (k->ShortReleasePolls && --k->ShortReleasePolls == 0) Submit(k, 1, 0);
+    if (k->WinXReleasePolls && --k->WinXReleasePolls == 0 && k->WinXDown) {
+        SubmitWinX(k, FALSE);
+        k->WinXDown = FALSE;
+    }
+    if (k->PowerHeld && !k->PowerLongFired && (k->Stable & K_POWER) &&
+        k->LongPressMs) {
+        k->PowerHoldPolls++;
+        if ((ULONGLONG)k->PowerHoldPolls * k->PollMs >= k->LongPressMs) {
+            SubmitWinX(k, TRUE);
+            k->WinXDown = TRUE;
+            k->WinXReleasePolls = 3; /* keep key down ~60 ms */
+            k->PowerLongFired = TRUE;
+            k->LongPress++;
+            RegDw(L"LongPress", k->LongPress);
+        }
     }
     if (!ReadByte(k, k->PonApid, 0x1310, &pon) ||
         !ReadByte(k, k->GpioApid, 0x8D10, &gpio)) {
@@ -167,7 +217,25 @@ static VOID Poll(KEYS_DEV *k)
     RegDw(L"PressUp", k->PressUp);
     RegDw(L"PressDown", k->PressDown);
     RegDw(L"State", now);
-    if (changed & K_POWER) Submit(k, 1, (now & K_POWER) ? 1 : 0);
+    if (changed & K_POWER) {
+        if (now & K_POWER) {
+            if (k->ShortReleasePolls) {
+                Submit(k, 1, 0);
+                k->ShortReleasePolls = 0;
+            }
+            k->PowerHeld = TRUE;
+            k->PowerLongFired = FALSE;
+            k->PowerHoldPolls = 0;
+        } else {
+            if (k->PowerHeld && !k->PowerLongFired && k->PowerEnable) {
+                Submit(k, 1, 1);
+                k->ShortReleasePolls = 2; /* release on a later 20 ms poll */
+            }
+            k->PowerHeld = FALSE;
+            k->PowerLongFired = FALSE;
+            k->PowerHoldPolls = 0;
+        }
+    }
     if (changed & (K_UP | K_DOWN))
         Submit(k, 2, (UCHAR)(((now & K_UP) ? 1 : 0) | ((now & K_DOWN) ? 2 : 0)));
 }
@@ -232,6 +300,9 @@ static NTSTATUS KeysPrepare(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Xla
     if (k->PollMs < 5 || k->PollMs > 200) k->PollMs = 20;
     k->PowerEnable = RegRd(L"PowerEnable", 0) ? 1 : 0;
     RegDw(L"PowerEnable", k->PowerEnable);
+    k->LongPressMs = RegRd(L"LongPressMs", 5000);
+    if (k->LongPressMs > 60000) k->LongPressMs = 60000;
+    RegDw(L"LongPressMs", k->LongPressMs);
     RegDw(L"Phase", 9);
     return STATUS_SUCCESS;
 }
@@ -262,6 +333,8 @@ static NTSTATUS KeysD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Target)
     UNREFERENCED_PARAMETER(Target);
     k->Running = FALSE;
     WdfTimerStop(k->Timer, TRUE);
+    if (k->WinXDown) { SubmitWinX(k, FALSE); k->WinXDown = FALSE; }
+    if (k->ShortReleasePolls) { Submit(k, 1, 0); k->ShortReleasePolls = 0; }
     RegDw(L"Polls", k->Polls);
     RegDw(L"ReadFails", k->ReadFails);
     return STATUS_SUCCESS;

@@ -100,8 +100,8 @@ Sensor 均为 `OK`。下列状态为 2026-12-24 复核后的结果。
 | 内存 / GPU 固定占用 | ✅ 已修复（重负载通过） | 2026-12-22：`a830_umd_arm64.dll` descriptor pool 8192→512 sets + slab 32→8 MiB（`patch_a830_umd_memory.py`）；空 D3D11 设备固定占用 216→~27 MiB，开机 Commit 8.27→5.18 GB（可用 9.2 GB），3840×2560@144、DWM/Explorer/Notepad 正常；WebGL 3200×1800「毒蘑菇」压力测试通过：GPU 3D 峰值 120–134%（82°C），CPU 2–13%，内存 7.0/14.7 GB（48%）稳定无泄漏，无 TDR/WHEA/DWM 重启；大型游戏/3DMark 未测，轻量 KMD 无 GPU 频率/功耗读数 |
 | 刷新率切换 | ⚠️ 待完善 | 独立 `Mojito Refresh.exe` + `mojito_refresh`（hookless `bdf4cd18…`，17,944 B）支持 30/60/90/120/144 硬件时序切换，Windows 保持 144，26300 登录 DWM 稳定；用笔前需切 120Hz（OEM 全局手写笔 120Hz 限制，重启后恢复 144）；Windows 原生“设置 → 高级显示”刷新率切换仍黑屏约 15 秒后回滚。2026-12-22 无钩子对照测试确认原厂 `qcom_gpu` 自身也会失败（Windows 报 120 但 MDSS 时序未变、SSPP 切黑色缓冲）；CommitVidPn 钩子尝试（17b0ce0 `b757e6b1…`）未解决特殊 Blt Present 路径，已回退 hookless。详见 `repro/woa/refresh/README.md` §6 |
 | 背光 | ✅ | `mojito_bl` Running/System，KTZ8869A/B `PrimaryOk=1`/`SecondaryOk=1`；通过 Windows WMI 亮度接口调节 |
-| 触摸 / 按键 / 手写笔 | ✅ | `mojito_touch` 1.3.11.0（GPIO162 IRQ，TB522FU 110 字节报告，HID 触摸 + Report ID 4 手写笔）；120Hz 硬件时序下手写笔可用，**144Hz 不支持手写笔（OEM 全局手写笔模式强制 120Hz；TDDI 限制）**，侧键未做；`mojito_keys` 音量键；电源键默认不上报（`PowerEnable=0`） |
-| USB 设备直连 / host | ✅ | `MojitoLink`（`1209:8752`）提供 SYSTEM shell 与分块文件读写；动态 `RoleSwitchMode`：host 模式下手机/鼠标/键盘可用、可连续换外设，插回 PC 约 12 秒自动切回 function 并恢复 link（2026-12-24 实测） |
+| 触摸 / 按键 / 手写笔 | ✅ | `mojito_touch` 1.3.11.0（GPIO162 IRQ，TB522FU 110 字节报告，HID 触摸 + Report ID 4 手写笔）；120Hz 硬件时序下手写笔可用，**144Hz 不支持手写笔（OEM 全局手写笔模式强制 120Hz；TDDI 限制）**，侧键未做；`mojito_keys` 音量键；电源键 `PowerEnable=1`（动作设为关闭显示器）：短按熄屏/亮屏，**长按 5 秒 Win+X 打开电源菜单**（2026-12-24 实机验证，`Status\LongPress` 计数） |
+| USB 设备直连 / host | ✅ | `MojitoLink`（`1209:8752`）提供 SYSTEM shell 与分块文件读写；动态 `RoleSwitchMode`：host 模式下手机/鼠标/键盘可用、可连续换外设，插回 PC 约 12 秒自动切回 function 并恢复 link（2026-12-24 实测）；桌面/开始菜单 **`MojitoLink 连接电脑`** 快捷方式写 `force_function.flag` 手动强制 function + 重启 URS（实测约 3 秒恢复）；服务失败恢复 3/5/10 秒、接口重试冷却后继续（不再 20 次后永久放弃） |
 | 蓝牙 | ✅ 驱动/协议栈 | `nxbt` `Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`；`Baud=0`（115200）；键鼠配对未验证 |
 | Wi‑Fi | ⚠️ 可用但会间歇掉线 | `qcom_smmu`/`qcom_wlan` Running；26300 可连接 `ImmortalWrt`，但 `qcom_wlan` 26.12.1.100 仍会“驱动断开→无可见 AP/关联失败 RSSI 255”；2026-12-23 trace 定位到 Windows 侧链路：NCSI 报 Bad L3 → WLAN AutoConfig 恢复动作（Roam/DisconnectAndBlock）→ `Upcall_Disconnect` → 驱动重连失败；已设 WlanSvc 断连抑制标志、`NoWdiRoamForLimitDetection=1`、`NoWdiRoamForGatewayUnreachable=1`，关闭 PCIe ASPM、无线节能最高性能、`MojitoWiFiWatch` 自动取证；长期稳定性仍待验证 |
 | 电池 / 充电 | ✅ | `mojito_batt` 0.9.0.8（电池类行为为 0.8.7.0 修复，新增 ADSP GLINK IPCRTR/FastRPC 传感器传输；现网暂存 `mojito_batt_098.sys`）+ `BAT0`；PD 快充遥测修复（`Charging=True`、约 32–37 W）、充电阈值 0.8.4–0.8.7 完整停充/恢复周期通过（`BATT_CHG_CTRL_LIM` prop10=0 物理停充，12.4 A 恢复，最终 80/75）；0.8.6 增加启动期通知加固；**0.8.7 将 BatteryClassInitializeDevice 提前到 StartDevice（占位注册）修复启动早期被电源管理器标记 Abandoned 的竞态**（2026-12-23 实测重启后 `ValidBatteryCount=1/AbandonedBatteryCount=0`、`AC=1 Flag=8 Pct=52`、`Win32_Battery 53%`，任务栏电池显示恢复）；桌面 `充电阈值` UI + `MojitoChargeLimitUI` 任务已装 |
@@ -117,7 +117,7 @@ Sensor 均为 `OK`。下列状态为 2026-12-24 复核后的结果。
 ## 待完善 / 挂起
 
 
-- **Windows 电源键/睡眠**：`PowerEnable=0`；休眠未做。
+- **Windows 睡眠/休眠**：短按电源键熄屏、长按 5 秒打开 Win+X 电源菜单已实机验证；睡眠/休眠未做。
 - **Windows 蓝牙键鼠配对、`Baud=0x11` 高速**：未验证/失败。
 - **Windows Wi‑Fi 间歇掉线**：NCSI Bad L3 → WLAN AutoConfig 恢复动作 →
   `qcom_wlan` 重连失败（RSSI 255）；已加 WlanSvc 抑制标志与

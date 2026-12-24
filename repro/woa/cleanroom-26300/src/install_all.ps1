@@ -135,7 +135,7 @@ function Ensure-Catalog([string]$pkgDir, [string]$infName, [string]$catName, [bo
     else { Write-Log "keeping existing catalog (SkipCatalogs): $catName" }
     return
   }
-  if (-not $script:SignCert) { Fail "cannot create catalog $catName: no signing PFX/cert loaded"; return }
+  if (-not $script:SignCert) { Fail "cannot create catalog ${catName}: no signing PFX/cert loaded"; return }
   $backup = $null
   if (Test-Path -LiteralPath $cat) {
     $backup = Join-Path $env:TEMP ('mjt_cat_bak_' + [guid]::NewGuid().ToString('N') + '.cat')
@@ -202,20 +202,43 @@ function Ensure-KernelService([string]$name, [string]$file, [string]$start) {
   if (-not (Test-Path -LiteralPath $src)) { Fail "missing service binary: $src"; return }
   $dst = Join-Path $env:WINDIR ('System32\drivers\' + $file)
   Copy-Item -LiteralPath $src -Destination $dst -Force
-  & cmd.exe /c ("sc.exe query " + $name + " >nul 2>&1")
+  & sc.exe query $name *> $null
   if ($LASTEXITCODE -ne 0) {
-    $cmd = "sc.exe create $name type= kernel start= $start binPath= $dst"
+    $out = & sc.exe create $name type= kernel start= $start binPath= $dst 2>&1 | Out-String
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) { Fail ("sc create $name rc=" + $rc + ' ' + $out.Trim()); return }
   } else {
-    $cmd = "sc.exe config $name start= $start binPath= $dst"
+    $out = & sc.exe config $name start= $start binPath= $dst 2>&1 | Out-String
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) { Fail ("sc config $name rc=" + $rc + ' ' + $out.Trim()); return }
   }
-  $out = & cmd.exe /c $cmd 2>&1 | Out-String
-  if ($LASTEXITCODE -ne 0) { Fail ("sc $name rc=" + $LASTEXITCODE + ' ' + $out.Trim()) }
-  else { Write-Log ("kernel service " + $name + " start=" + $start + " -> " + $dst) }
+  & sc.exe query $name *> $null
+  if ($LASTEXITCODE -ne 0) { Fail "kernel service $name missing after create/config"; return }
+  Write-Log ("kernel service " + $name + " start=" + $start + " -> " + $dst)
+}
+
+function Ensure-UserProvisioning() {
+  $u = Get-LocalUser -Name 'mojito' -ErrorAction SilentlyContinue
+  if (-not $u) { Write-Log 'WARN: local user mojito not found; skipping user provisioning'; return }
+  try {
+    $pw = ConvertTo-SecureString 'mojito' -AsPlainText -Force
+    Set-LocalUser -Name 'mojito' -Password $pw -PasswordNeverExpires $true -ErrorAction Stop
+    $w = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    Set-ItemProperty -Path $w -Name AutoAdminLogon -Value '1' -Type String
+    Set-ItemProperty -Path $w -Name DefaultUserName -Value 'mojito' -Type String
+    Set-ItemProperty -Path $w -Name DefaultPassword -Value 'mojito' -Type String
+    try { Add-LocalGroupMember -Group 'Administrators' -Member 'MOJITO\mojito' -ErrorAction Stop } catch {
+      $member = Get-LocalGroupMember -Group 'Administrators' -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'MOJITO\mojito' }
+      if (-not $member) { Fail ('add mojito to Administrators: ' + $_.Exception.Message) }
+    }
+    Write-Log 'provisioned mojito: password set, never expires, Administrators, autologon'
+  } catch { Fail ('user provisioning: ' + $_.Exception.Message) }
 }
 
 function Do-Stage() {
   Write-Log '=== Phase: Stage ==='
   if (-not (Need-Dir $Deploy)) { return }
+  Ensure-UserProvisioning
   Import-TrustedCerts
   Copy-Firmware
   # Catalog generation for every package that may need it.
@@ -304,11 +327,26 @@ function Ensure-LiveTask() {
 
 function Do-Devices() {
   Write-Log '=== Phase: Devices ==='
+  Ensure-UserProvisioning
   # The WinPE helper injects mojito_touch 1.2.0.0; update the bound touch driver
   # to the current package (1.3.11.0+) now that it is in DriverStore.
+  # pnputil may return 259 (ERROR_NO_MORE_ITEMS) when the package is already
+  # current while still reporting the device update; do not treat it as fatal.
   $touchInf = Join-Path $Deploy 'mojito_touch\mojito_touch.inf'
   if (Test-Path -LiteralPath $touchInf) {
-    $null = Run-Native 'pnputil update mojito_touch' 'pnputil.exe' @('/add-driver', $touchInf, '/install')
+    $out = & pnputil.exe /add-driver $touchInf /install 2>&1 | Out-String
+    $rc = $LASTEXITCODE
+    Write-Log ("RUN pnputil update mojito_touch rc=" + $rc + ' ' + $out.Trim())
+    if ($rc -ne 0 -and $rc -ne 259) { Fail ("pnputil update mojito_touch rc=" + $rc) }
+  }
+  # UCSI (ACPI\MJTUC001) can fail its first PnP bind at boot if the ADSP/UCSI
+  # bridge is not ready yet; installing/updating now after boot is reliable.
+  $ucsiInf = Join-Path $Deploy 'mojito_ucsi\mojito_ucsi.inf'
+  if (Test-Path -LiteralPath $ucsiInf) {
+    $out = & pnputil.exe /add-driver $ucsiInf /install 2>&1 | Out-String
+    $rc = $LASTEXITCODE
+    Write-Log ("RUN pnputil install mojito_ucsi rc=" + $rc + ' ' + $out.Trim())
+    if ($rc -ne 0 -and $rc -ne 259) { Fail ("pnputil install mojito_ucsi rc=" + $rc) }
   }
   $devcon = Join-Path $Deploy 'tools\devcon.exe'
   if (-not (Test-Path -LiteralPath $devcon)) {

@@ -2,9 +2,10 @@
 
 Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT 固件。
 **当前标准流程是官方 26300 ISO cleanroom**：见
-[cleanroom-26300/README.md](cleanroom-26300/README.md)（2026-12-22 完成：
+[cleanroom-26300/README.md](cleanroom-26300/README.md)（2026-12-24 第三轮
+纯 9008 完成：A 方案 128G `userdata` / 24G Fedora 救援 root / ~285G Windows；
 Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有目标 PnP
-设备 OK）。
+设备 OK、`fix_boot_slot.py` 自动执行并验证 8 次启动）。
 
 ## 标准化构建/部署入口（2026-12-25）
 
@@ -29,7 +30,7 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 - 当前固件 **acpi221**（EbsMarkerDxe 三套 winload 布局，支持 Windows
   更新 26100.10248/10251/10253）；cleanroom 26300
   已部署 `qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
-  `mojito_batt` 0.9.0.8、`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、
+  `mojito_batt` 0.9.0.8、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
   `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_bl`、`mojito_pwr`、`mojito_refresh`
   （hookless 修复版）并验证设备/服务状态；Wi‑Fi 连接、PD 快充遥测与
   `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过，桌面 `充电阈值`

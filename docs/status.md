@@ -1,6 +1,6 @@
 # 项目状态
 
-_最后同步：2026-12-24（Windows 传感器全链路 + `mojito_batt` 0.9.0.8、Windows 手写笔/OEM 120Hz 限制、Fedora 手写笔持久化配置、acpi221 固件、UBR 10253）。_
+_最后同步：2026-12-24（A 方案三系统 cleanroom：128G `userdata` / 24G Fedora 救援 root / ~285G Windows、`fix_boot_slot.py` 自动修补 + 8 次启动验证；Windows 传感器全链路 + `mojito_batt` 0.9.0.8、Windows 手写笔/OEM 120Hz 限制、Fedora 手写笔持久化配置、acpi221 固件、UBR 10253 布局支持）。_
 
 本页是 [README](../README.md) 状态表的完整版，按系统与功能列出当前状态。
 逐项硬件证据、未标定/未验证项见 [硬件能力矩阵](硬件能力矩阵.md)；Windows
@@ -11,10 +11,11 @@ _最后同步：2026-12-24（Windows 传感器全链路 + `mojito_batt` 0.9.0.8�
 
 - 设备：联想拯救者 Y900 13（TB522FU，`mojito`，SM8750P，16 GB 标称 /
   约 14.7 GiB 可用），原厂系统 ZUX OS 2.5.10.093（Android 17 BETA）。
-- 存储布局（主 LUN，4Kn GPT）：16 `userdata`、17 `sunuefi_root`（48 GiB
-  btrfs，subvol `root`）、18 `sunuefi_esp`（1 GiB FAT32，含 Fedora UKI、
+- 存储布局（主 LUN，4Kn GPT，2026-12-24 第三轮 cleanroom 起）：16 `userdata`
+  （**128 GiB**）、17 `sunuefi_root`（**24 GiB** btrfs，subvol `root`，Fedora 45
+  完整 KDE 救援系统占约 8.1 GiB）、18 `sunuefi_esp`（1 GiB FAT32，含 Fedora UKI、
   Windows 启动文件、`\FW` 固件）、19 `win_install`（9 GiB NTFS）、
-  20 MSR、21 `Windows`（约 71 GiB NTFS）。19/21 置 GPT BIT1 以便 Android
+  20 MSR、21 `Windows`（约 **285 GiB** NTFS）。19/21 置 GPT BIT1 以便 Android
   与 Windows 共存。
 - 固件快照：**acpi221**（`EbsMarkerDxe` 三套 winload 布局：旧 winload
   26100.6584、官方 26300 的 winload 26100.9444 / ntoskrnl 26300，以及
@@ -28,9 +29,9 @@ _最后同步：2026-12-24（Windows 传感器全链路 + `mojito_batt` 0.9.0.8�
 - 请求页：`boot_a` 偏移 37,556,224（16 字节 `MOJREQ1\0` + target + seq）；
   当前设备写入 `target=1`（默认 UEFI），清零则默认 Android。
 - 设备当前系统：**Windows 11 专业版 26300**（官方
-  `Windows11_Client_arm64_zh-cn_26300_9457.iso` cleanroom 安装，
-  2026-12-22；Windows Update 已升级到 26100.10253 / UBR 10253，沿用 acpi221
-  第三套布局）；Fedora 45 分区与 ESP UKI 保留。
+  `Windows11_Client_arm64_zh-cn_26300_9457.iso` cleanroom 安装；2026-12-24
+  第三轮纯 9008 cleanroom 为 UBR 9457，尚未跑 Windows Update）；Fedora 45
+  24 GiB 救援 root 与 ESP UKI 保留。
 
 ## 启动与安装
 
@@ -39,8 +40,8 @@ _最后同步：2026-12-24（Windows 传感器全链路 + `mojito_batt` 0.9.0.8�
 | 合体 BOOT | ✅ 可用 | 原厂 Android 内核保留，只改 code1 入口跳转；3 秒选择页；`boot_a` 经 EDL LUN 4 写入并回读校验 |
 | Android 直通 | ✅ 可用 | 请求页清零或在选择页选 Android 进入原厂系统；2026-12-16 acpi181 修复 Windows 分区导致的 SPSS 早期 panic（GPT BIT1 + `PartitionDxe` 放行），之后固件未重测 Android |
 | UEFI / SimpleInit | ✅ 可用 | 中文菜单、触屏/音量/电源键、USB fastboot、UFS/GPT、`ramlog` + `get_staged` |
-| Fedora 45 启动 | ✅ 可用 | ESP 标准 UKI direct entry → 主线 7.3 内核 → btrfs root；最近在 acpi218 实机验证进入 KDE 桌面，acpi219–acpi221 后未重测 |
-| Windows 11 安装 | ✅ 可用 | 2026-12-22 官方 26300 ISO cleanroom：官方启动文件 + 官方 `boot.wim` 注入 UFS/触摸/安装助手；Windows 11 Pro Index 3 → UFS 21 号分区；OOBE 完成、触控正常、MojitoLink 正常 |
+| Fedora 45 启动 | ✅ 可用 | ESP 标准 UKI direct entry → 主线 7.3 内核 → btrfs root；2026-12-24 在 acpi221 + 24 GiB root 实机验证进入 KDE（3840×2560@144、触控、音频、Wi‑Fi/BT、传感器） |
+| Windows 11 安装 | ✅ 可用 | 2026-12-24 第三轮纯 9008 cleanroom（官方 26300 ISO，128G/24G/~285G 布局）：WinPE 注入 UFS/触摸/安装助手，Windows 11 Pro Index 3 → UFS 21 号分区；OOBE、MojitoLink、驱动栈与检查脚本全部通过 |
 | Windows 启动 | ✅ 可用 | 合体 BOOT → UEFI acpi221 → SimpleInit → Windows Boot Manager（Windows 更新 26100.10248/10251 及 10253 已适配） |
 | WinPE 触屏输入 | ✅ 历史可用 | acpi175/ufs28 阶段的 WDM+`SendInput` relay；cleanroom 26300 的 WinPE 改为注入正式 KMDF/VHF 触摸驱动到离线系统，不依赖 WinPE 触屏 |
 | 9008 EDL 恢复 | ✅ 可用 | 备份 `boot_a` 经 EDL 写回；Linux `dd` 写 UFS boot LUN 会被静默丢弃 |

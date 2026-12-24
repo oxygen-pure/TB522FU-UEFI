@@ -1,11 +1,12 @@
-# TB522FU（mojito）标准复现流程 — 起点：缩分区之后（合体 BOOT + Fedora）
+# TB522FU（mojito）标准复现流程 — Fedora 救援/构建基线（合体 BOOT + Fedora）
 
-_2026-12-22 更新。**默认起点**：GPT 已缩分（userdata 318G /
-sunuefi_root 48G〔2026-12-16 为 WOA 从 128G 缩至 48G〕/ sunuefi_esp 1G，
-19 `win_install` 9G / 20 MSR 16M / 21 `Windows` 约 71G〔2026-12-22 cleanroom
-重排；2026-12-16 的 3G/76.98G 为历史〕；旧 128G 起点为历史），设备能进
-UEFI，手上有一份可运行的 Fedora root 作为“构建宿主”。本流程从刷合体 BOOT
-与重建 Fedora root 开始；从 9008 救砖包 + f2fs 缩分区的完整路径见附录 A。
+_2026-12-24 更新。**默认起点（参考方案 A）**：主 LUN 4Kn GPT 已按第三轮
+cleanroom 分区（`userdata` **128 GiB** / `sunuefi_root` **24 GiB** /
+`sunuefi_esp` 1 GiB，19 `win_install` 9 GiB / 20 MSR 16 MiB / 21 `Windows`
+约 285 GiB；历史 318G/48G/71G 与 Fedora-only 128G 已取代），设备能进
+UEFI。本流程覆盖 Fedora 45 救援系统的构建/启动/外设与 9008 刷写细节；
+从纯 9008 到 Windows 驱动栈的完整 A 方案脚本路径见
+[`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)。
 **Windows 11（WOA）线的安装、驱动与状态见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md) 与
 [`../docs/status.md`](../docs/status.md)（当前固件 acpi221，官方 26300 ISO
@@ -17,11 +18,12 @@ cleanroom；`Mojito Refresh.exe` 五档硬件刷新率切换可用，Windows 原
 
 ## 0. 起点检查与产物
 
-- GPT（主 LUN，4K 扇区）：`#16 userdata` 318G、`#17 sunuefi_root` 48G
-  （2026-12-16 WOA 后；原 128G）、`#18 sunuefi_esp` 1G、`#19 win_install`
-  9G、`#20 MSR` 16M、`#21 Windows` 约 71G（2026-12-22 cleanroom 重排；
-  旧 3G/76.98G 为 2026-12-16 布局）；`sgdisk --verify` 无问题。详见
-  `../docs/status.md` 与 `../docs/WOA-进展.md`。
+- GPT（主 LUN，4K 扇区，2026-12-24 第三轮 cleanroom 起）：`#16 userdata`
+  **128 GiB**、`#17 sunuefi_root` **24 GiB**（Fedora 45 KDE 救援，实测
+  8.1 GiB 已用）、`#18 sunuefi_esp` 1 GiB、`#19 win_install` 9 GiB、
+  `#20 MSR` 16 MiB、`#21 Windows` 约 **285 GiB**；历史 318G/48G/71G 与
+  Fedora-only 128G 已取代。新 GPT 由 `woa/cleanroom-26300/src/gpt_resize_win.py`
+  生成并输出 `layout.json`；第三轮已实机验证。详见 `../docs/status.md`。
   **⚠️ Android 共存必需**：19/21 号 Windows 分区与 LUN4 `modem_a` 同为
   Microsoft Basic Data，会让原厂 UEFI 的 SPSSDxe 找不到唯一分区、Android
   启动在 `qcom_spss auth_and_reset` panic。必须给 19/21 号分区设置 GPT 属性
@@ -47,7 +49,7 @@ cleanroom；`Mojito Refresh.exe` 五档硬件刷新率切换可用，Windows 原
 | UKI BOOTAA64.EFI | 39,014,400 B |
 | ESP | 1 GiB，FAT32，4K 扇区 |
 | dual2 合体 BOOT | 100,663,296 B（boot_a 整分区） |
-| Fedora root | 官方 Cloud 基底原位 dnf 约 1240 包（总 1737；2026-12-15 实测 1761），当前 `/` 48G（2026-12-16 WOA 缩容；原 128G 为历史） |
+| Fedora root | 官方 Cloud 基底原位 dnf 约 1240 包（总 1737；2026-12-15 实测 1761），当前 `/` **24 GiB**（2026-12-24 第三轮实测 8.1 GiB 已用、16 GiB 可用；48G/128G 为历史） |
 | `fedora-configs.tar.gz` | 本轮 `4d3069d3…` |
 | 第三方源码 | libssc `ca672ff0…`、hexagonrpc `9a0d218e…`、libcamera 0.7.2 `edc431e9…` |
 
@@ -152,8 +154,8 @@ python3 -m http.server 8001 --bind 0.0.0.0 --directory <含 serve.tar.gz 的目�
 ### 3.2 写入官方 Cloud 基底
 
 主机下载 Fedora 45 Cloud Base aarch64 磁盘镜像（5 GiB GPT），只取 Linux
-root 分区切片写进 `/dev/sda17`（当前 48 GiB 分区；2026-12-16 WOA 前为
-128 GiB，**不要**把整盘镜像写进分区）：
+root 分区切片写进 `/dev/sda17`（当前 24 GiB 分区；2026-12-16 WOA 前为
+48/128 GiB，**不要**把整盘镜像写进分区）：
 
 - 从 YARP/adb：`adb push fedora45-lxroot.img /data/local/tmp/`；YARP 内
   `dd if=/data/local/tmp/fedora45-lxroot.img of=/dev/block/by-name/sunuefi_root
@@ -196,8 +198,8 @@ BT_ADDR=<你的蓝牙地址> bash /var/tmp/serve/setup-base.sh
 
 脚本依次做：
 
-- `btrfs filesystem resize max /`（4.9G → 当前分区上限：2026-12-16 WOA 后为
-  48G；原 128G 流程为历史）；
+- `btrfs filesystem resize max /`（4.9G → 当前分区上限：2026-12-24 起为
+  24 GiB；旧 48G/128G 为历史）；
 - `dnf install` 1240 包。**必须**带
   `--setopt=proxy=http://10.42.0.215:8899`：dnf5 对 plain-http 源不读
   `http_proxy`，而设备此时没有 DNS；fedora-cisco-openh264 是 http 源，
@@ -325,7 +327,17 @@ bash hwcheck.sh     # 设备上 root
 - boot_a/变砖：9008 EDL。
 - 回 Android：EDL 写回 stock `boot_a`（`5cc96eae…`），userdata 不动。
 
-## 附录 A：从 9008 全量（本轮实际路径）
+## 附录 A：从 9008 全量（历史手动路径 → 2026-12-24 A 方案脚本）
+
+**2026-12-24 起推荐直接用 A 方案脚本**（纯 9008 实机验证通过）：
+9008 `tools/edl.sh qfil rawprogram_save_persist_unsparse0.xml,rawprogram1..5.xml patch0..5.xml image/`
+→ `edl_flash_cleanroom.sh`（`FLASH_BOOT_A=1 BOOT_IMG=... FEDORA_IMG=...`；
+内部完成新 GPT 128G/24G/285G、Fedora root、ESP、`win_install` 与
+`fix_boot_slot.py` 槽修补）→ 见
+[`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md) 的 Fedora
+`setup-base.sh` 与 Windows 两阶段部署。此路径 2026-12-24 实机跑了 8 次启动。
+
+以下为 2026-12-16 的手动历史路径，保留作原理参考：
 
 1. 9008 刷 076：`tools/edl.sh qfil`（LUN0 save_persist + rawprogram1..5 +
    patch0..5）。

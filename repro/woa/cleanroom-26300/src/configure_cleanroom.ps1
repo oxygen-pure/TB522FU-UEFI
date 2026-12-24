@@ -7,6 +7,7 @@ param(
   [switch]$SkipWifiMitigations,
   [switch]$SkipWiFiWatch,
   [switch]$SkipChargeUI,
+  [switch]$SkipPowerKey,
   [string]$ChargeUIUser = 'mojito'
 )
 
@@ -148,6 +149,33 @@ if ($EnableRefresh) {
   $startupUi = 'C:\Users\mojito\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\Mojito Refresh.exe'
   if (Test-Path -LiteralPath $startupUi) {
     Move-Item -LiteralPath $startupUi -Destination ($startupUi + '.disabled') -Force
+  }
+}
+
+# Power key: enable mojito_keys reporting, 5 s long press = Win+X menu and
+# short press = display off (PowerButtonAction=4). The driver defaults to
+# PowerEnable=0, so this must be applied explicitly for a reproducible setup.
+if (-not $SkipPowerKey) {
+  $keysBase = 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_keys'
+  if (Test-Path -LiteralPath $keysBase) {
+    $keysStatus = Join-Path $keysBase 'Status'
+    if (-not (Test-Path -LiteralPath $keysStatus)) { New-Item -Path $keysStatus -Force | Out-Null }
+    New-ItemProperty -Path $keysStatus -Name PowerEnable -Value 1 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $keysStatus -Name LongPressMs -Value 5000 -PropertyType DWord -Force | Out-Null
+    $btnGuid = '7648efa3-dd9c-4e3e-b566-50f929386280'
+    & powercfg.exe -attributes SUB_BUTTONS $btnGuid -attrib_hide | Out-Null
+    & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_BUTTONS $btnGuid 4 | Out-Null
+    & powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_BUTTONS $btnGuid 4 | Out-Null
+    & powercfg.exe /setactive SCHEME_CURRENT | Out-Null
+    $keysDev = Get-PnpDevice -InstanceId 'ACPI\MJT4B59\0' -ErrorAction SilentlyContinue
+    if ($keysDev) {
+      $out = & pnputil.exe /restart-device 'ACPI\MJT4B59\0' 2>&1 | Out-String
+      Log ('power key configured (PowerEnable=1 LongPressMs=5000 PBUTTONACTION=4; restart rc=' + $LASTEXITCODE + ') ' + $out.Trim())
+    } else {
+      Log 'power key registry written; ACPI\MJT4B59 not present yet (applies on next boot)'
+    }
+  } else {
+    Log 'WARN: mojito_keys service key absent; skipping power-key settings'
   }
 }
 

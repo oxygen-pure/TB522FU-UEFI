@@ -92,7 +92,7 @@ flowchart LR
 | 传感器 | ⚠️ | ✅ | Linux accel/环境光/proximity 走 iio、gyro/计步走 D-Bus，未标定；Windows `mojito_sensors` 1.0.0.6 VHF HID + 开机 SSC 客户端：环境光/陀螺仪/加速度计 + Simple Device Orientation 自动旋转，ADS610X0 ToF 未接入 |
 | Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；Windows 驱动/协议栈已装并可连接 Wi‑Fi，但 `qcom_wlan` 仍会间歇掉线（NCSI Bad L3→WLAN AutoConfig→重连失败，已加抑制标志）；蓝牙 `nxbt` transport（`Baud=0`，键鼠配对未验证） |
 | 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复），原生 UCSI/PD；PD 快充遥测修复，`充电阈值` 桌面 UI 可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证） |
-| USB | ✅ 设备模式 | ✅ 设备/主机动态角色 | Linux NCM + SSH；Windows `MojitoLink`（`1209:8752`，SYSTEM shell/文件读写，支持 USB host 外设自动/手动切回）；Linux host/DP alt 未验证 |
+| USB | ✅ 设备模式 | ⚠️ 动态角色已知间歇失败 | Linux NCM + SSH；Windows `MojitoLink`（`1209:8752`，SYSTEM shell/文件读写，USB host 鼠标/手机与 PC 自动切回仍在；已知 `pnputil /restart-device` 偶发卡死会导致外设不工作/link 不枚举，应用文档 §8 警告，当前只能重启恢复）；Linux host/DP alt 未验证 |
 | 电源模式 | ✅ | ✅ | Linux tuned-ppd；Windows `mojito_pwr` SCMI 三档 CPU 频率 + 原生设置卡片 |
 
 逐项验证记录、指纹与未验证项见 [项目状态](docs/status.md) 与

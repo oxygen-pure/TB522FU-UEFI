@@ -17,9 +17,13 @@ Recovery 路径不被替换，Fedora 与 Windows 各自使用独立分区。
 > 9008 EDL，并备份 `boot_a`、GPT 与 `userdata`。
 
 > [!WARNING]
-> 128G 扩容方案使用 f2fs-tools `partial-shrink`（WIP，未证明无损）。
-> 当前 48 GiB root + 80 GiB Windows 分区布局是在此之后划出的；仍使用或
-> 计划使用 128G 方案的人请先阅读
+> **推荐参考方案 A（2026-12-24 第三轮 cleanroom 实机验证）**：主 LUN 4Kn GPT
+> 采用 Android `userdata` **128 GiB** + Fedora 救援 `sunuefi_root` **24 GiB** +
+> `Windows` **约 285 GiB**（另含 1 GiB ESP、9 GiB `win_install`、16 MiB MSR）。
+> 旧的 318G/48G/71G 布局与 Fedora-only 128G 方案为历史。全流程脚本与步骤见
+> [WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md)，Fedora 救援系统
+> 构建/启动细节见 [RUNBOOK](repro/RUNBOOK.md)。
+> 仍在旧数据上做 128G f2fs `partial-shrink` 的人请先阅读
 > [128G 风险说明](docs/警告-128G-userdata-风险.md)。
 
 ## 能做什么
@@ -30,8 +34,9 @@ Recovery 路径不被替换，Fedora 与 Windows 各自使用独立分区。
   7.3 内核与 Fedora 45 KDE；显示 3840×2560（30/60/90/120/144 Hz 无缝切换）、
   HDR/WCG、触摸与触控笔、Adreno 830 GPU、Wi‑Fi/蓝牙、六扬声器与麦克风、
   相机、传感器、电池/PD 充电与电源模式。
-- **Windows 11 ARM64（WOA 线）**：2026-12-22 使用**官方** Windows 11 ARM64
-  26300 ISO 完成 cleanroom 安装（Windows 11 专业版，UFS 21 号分区），
+- **Windows 11 ARM64（WOA 线）**：2026-12-24 第三轮纯 9008 cleanroom 使用**官方**
+  Windows 11 ARM64 26300 ISO 完成安装（Windows 11 专业版，UFS 21 号分区，
+  128G/24G/~285G 布局；UBR 9457，acpi221 支持后续 10253 更新），
   同一条合体 BOOT 启动链进入 Windows 桌面；触摸/音量键/手写笔、Adreno 830
   @144Hz、亮度、Wi‑Fi/蓝牙、真实电池、原生 USB-C/PD、电源模式、扬声器/
   麦克风、前后摄预览/拍照、环境光/陀螺仪/加速度计与自动旋转均有实机验证。详见
@@ -103,9 +108,31 @@ flowchart LR
 - **Windows 电源键、蓝牙键鼠配对/Baud=0x11**：未完成。
 - **Windows ADS610X0 ToF 距离传感器**：尚未接入 SSC 客户端与 HID。
 - **相机标定、Linux 传感器标定、HDR/游戏基准、任务栏电池图标视觉**：未完成。
-- 128G f2fs shrink 为 WIP；当前设备 root 已为 48 GiB。
+- 当前 A 方案 Fedora root 为 24 GiB；Android 128G `userdata` 在 cleanroom 后尚未
+  启动，首次使用 Android 前需按 128G 初始化/处理 f2fs；旧数据上的 f2fs
+  `partial-shrink` 仍为 WIP。
 
 ## 快速开始
+
+### 参考方案 A：Android + Fedora 救援 + WOA（三系统）
+
+| # | 分区 | 大小 | 说明 |
+|---|---|---|---|
+| 16 | `userdata` | **128 GiB** | 原厂 Android 用户数据 |
+| 17 | `sunuefi_root` | **24 GiB** | Fedora 45 完整 KDE 救援系统（实测占用约 8.1 GiB） |
+| 18 | `sunuefi_esp` | 1 GiB | Fedora UKI、Windows 启动文件、`\FW` 固件 |
+| 19 | `win_install` | 9 GiB | 官方 26300 `install.wim` 载荷（GPT BIT1） |
+| 20 | MSR | 16 MiB | Microsoft reserved |
+| 21 | `Windows` | **约 285 GiB** | Windows 11 ARM64（GPT BIT1） |
+
+从 9008 全量 076 开始的完整脚本路径：`edl_backup.sh` → `gpt_resize_win.py`
+（生成 `layout.json`）→ `edl_flash_cleanroom.sh`（`boot_a`/GPT/24G Fedora root/
+ESP/`win_install`/`fix_boot_slot.py`）→ Fedora `setup-base.sh` →
+Windows WinPE/OOBE → `install_all.ps1 -Phase Stage/Devices` →
+`configure_cleanroom.ps1` → `check_cleanroom.ps1`。详见
+[WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md) 与
+[RUNBOOK](repro/RUNBOOK.md)。2026-12-24 已实机走通并验证 8 次启动；
+ABI/A-B 槽修补由 `fix_boot_slot.py` 自动完成。
 
 ### 准备与备份
 

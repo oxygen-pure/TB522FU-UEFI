@@ -1,5 +1,8 @@
-/* mojitolink: Windows service exposing a simple request/response channel over
- * USB device mode (Synopsys URS/Ufx + GenericUsbFn). Runs as LocalSystem.
+/* mojitolink: Windows service exposing a utility channel over USB device mode
+ * (Synopsys URS/Ufx + GenericUsbFn) and a dynamic USB role agent. Runs as
+ * LocalSystem. When mojito_ucsi reports a host/charger (DFP) attached, the
+ * port switches to function mode (RoleSwitchMode=2); otherwise to host mode
+ * (RoleSwitchMode=1) so a mouse/phone on the USB-C port can enumerate.
  * Host sends [u32 len][op u8 + data]; service replies [u32 len][u32 status + data].
  * Ops: 1 ping, 2 exec (cmd.exe /c), 3 readfile, 4 writefile. */
 typedef unsigned long DWORD;
@@ -78,8 +81,10 @@ __declspec(dllimport) BOOL WriteFile(HANDLE, const void *, DWORD, DWORD *, void 
 __declspec(dllimport) DWORD SetFilePointer(HANDLE, long, long *, DWORD);
 __declspec(dllimport) long RegCreateKeyExW(HANDLE, LPCWSTR, DWORD, wchar_t *, DWORD, DWORD, void *, HANDLE *, DWORD *);
 __declspec(dllimport) long RegOpenKeyExW(HANDLE, LPCWSTR, DWORD, DWORD, HANDLE *);
+__declspec(dllimport) long RegQueryValueExW(HANDLE, LPCWSTR, DWORD *, DWORD *, BYTE *, DWORD *);
 __declspec(dllimport) long RegSetValueExW(HANDLE, LPCWSTR, DWORD, DWORD, const BYTE *, DWORD);
 __declspec(dllimport) long RegDeleteValueW(HANDLE, LPCWSTR);
+__declspec(dllimport) long RegFlushKey(HANDLE);
 __declspec(dllimport) long RegCloseKey(HANDLE);
 __declspec(dllimport) void *RegisterServiceCtrlHandlerExW(LPCWSTR, void *, void *);
 __declspec(dllimport) BOOL SetServiceStatus(void *, SERVICE_STATUS *);
@@ -113,6 +118,7 @@ static void put32(BYTE *b, DWORD v) { b[0] = (BYTE)v; b[1] = (BYTE)(v >> 8); b[2
 static DWORD get32(const BYTE *b) { return (DWORD)b[0] | ((DWORD)b[1] << 8) | ((DWORD)b[2] << 16) | ((DWORD)b[3] << 24); }
 
 static volatile int g_stop;
+static volatile int g_pc_seen;
 static void *g_status_handle;
 static HANDLE g_io_event;
 
@@ -153,23 +159,43 @@ static void RegSetMulti(const wchar_t *path, const wchar_t *name, const wchar_t 
   RegCloseKey(k);
 }
 
+static char *PutNum(char *p, DWORD v) {
+  char t[12]; int m = 0;
+  if (!v) { *p++ = '0'; return p; }
+  while (v) { t[m++] = (char)('0' + (v % 10)); v /= 10; }
+  while (m--) *p++ = t[m];
+  return p;
+}
 static void LogLine(const char *s) {
   static wchar_t wpath[] = L"C:\\Windows\\Temp\\mojito_link.log";
   HANDLE h = CreateFileW(wpath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, 4, FILE_ATTRIBUTE_NORMAL, 0);
-  DWORD n = 0, wr = 0;
+  char out[512]; DWORD n = 0, wr = 0;
+  char *p = out;
   if (h == INVALID_HANDLE_VALUE) return;
   SetFilePointer(h, 0, 0, 2);
-  while (s && s[n]) n++;
-  if (n) WriteFile(h, s, n, &wr, 0);
+  *p++ = '['; p = PutNum(p, GetTickCount()); *p++ = ']'; *p++ = ' ';
+  while (s && *s && p < out + sizeof(out)) *p++ = *s++;
+  n = (DWORD)(p - out);
+  if (n) WriteFile(h, out, n, &wr, 0);
   CloseHandle(h);
 }
 
 static void LogNum(const char *label, DWORD v) {
-  char buf[64]; int n = 0, m = 0;
-  while (label && *label && n < 50) buf[n++] = *label++;
-  if (!v) buf[n++] = '0';
-  else { char t[12]; while (v) { t[m++] = (char)('0' + (v % 10)); v /= 10; } while (m--) buf[n++] = t[m]; }
-  buf[n++] = '\n'; buf[n] = 0;
+  char buf[128]; char *p = buf, *end = buf + sizeof(buf) - 4;
+  while (label && *label && p < end) *p++ = *label++;
+  p = PutNum(p, v); *p++ = '\n'; *p = 0;
+  LogLine(buf);
+}
+static void LogState(const char *tag, DWORD role, DWORD want, DWORD conn, DWORD pdir, DWORD ptype, DWORD raw) {
+  char buf[256]; char *p = buf, *end = buf + sizeof(buf) - 4;
+  while (tag && *tag && p < end) *p++ = *tag++;
+  *p++ = ' '; *p++ = 'r'; *p++ = '='; p = PutNum(p, role);
+  *p++ = ' '; *p++ = 'w'; *p++ = '='; p = PutNum(p, want);
+  *p++ = ' '; *p++ = 'c'; *p++ = '='; p = PutNum(p, conn);
+  *p++ = ' '; *p++ = 'd'; *p++ = '='; p = PutNum(p, pdir);
+  *p++ = ' '; *p++ = 't'; *p++ = '='; p = PutNum(p, ptype);
+  *p++ = ' '; *p++ = 'x'; *p++ = '='; p = PutNum(p, raw);
+  *p++ = '\n'; *p = 0;
   LogLine(buf);
 }
 
@@ -207,11 +233,54 @@ static void ConfigureUsbfn(void) {
   if (k) { RegDeleteValueW(k, L"InterfaceNumber"); RegCloseKey(k); }
 }
 
+static const wchar_t *kUrsKey = L"SYSTEM\\CurrentControlSet\\Enum\\ACPI\\QCOM0C8B\\0\\Device Parameters";
+static const wchar_t *kUcsiKey = L"SYSTEM\\CurrentControlSet\\Services\\mojito_ucsi\\Parameters";
+static const wchar_t *kLinkKey = L"SYSTEM\\CurrentControlSet\\Services\\MojitoLink\\Parameters";
+
+static DWORD RegGetDword(const wchar_t *path, const wchar_t *name, DWORD def, int *found) {
+  HANDLE k = 0; DWORD v = def, len = sizeof(v), type = 0;
+  if (found) *found = 0;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, 0x20019, &k) != 0 || !k) return def;
+  if (RegQueryValueExW(k, name, 0, &type, (BYTE *)&v, &len) == 0 && type == REG_DWORD && len == 4) {
+    if (found) *found = 1;
+  } else v = def;
+  RegCloseKey(k);
+  return v;
+}
+
+/* 2 = function mode (PC host/charger on the other end; keeps MojitoLink),
+ * 1 = host mode (mouse/phone/accessory or nothing attached). Falls back to
+ * function mode until mojito_ucsi has completed its first GET_CONNECTOR_STATUS
+ * (Valid=1), so a boot-time stale/zeroed state never forces host role. */
+static DWORD DesiredRole(DWORD *outConn, DWORD *outDir, DWORD *outType, DWORD *outRaw) {
+  int haveValid = 0, haveDir = 0, havePartner = 0;
+  DWORD valid = RegGetDword(kUcsiKey, L"Valid", 0, &haveValid);
+  DWORD connected = RegGetDword(kUcsiKey, L"Connected", 0, 0);
+  DWORD pdir = RegGetDword(kUcsiKey, L"PowerDirection", 0, &haveDir);
+  DWORD ptype = RegGetDword(kUcsiKey, L"PartnerType", 0, &havePartner);
+  DWORD raw = RegGetDword(kUcsiKey, L"StatusRaw", 0, 0);
+  if (outConn) *outConn = connected;
+  if (outDir) *outDir = pdir;
+  if (outType) *outType = ptype;
+  if (outRaw) *outRaw = raw;
+  if (!haveValid || !valid) return 2;
+  if (!connected) return 1; /* unattached: ready to act as host */
+  /* PowerDirection 0 = consumer/sink (PC or charger is the source/host -> keep
+     MojitoLink function mode); 1 = provider/source (OTG mouse/phone attached
+     -> host mode). Some ADSP builds report PartnerType inconsistently for PD
+     PC connections (observed PartnerType=2/UFP with Local consumer), so use
+     PowerDirection as the primary signal and PartnerType only as fallback. */
+  if (haveDir) return pdir ? 1 : 2;
+  if (havePartner) return (ptype == 1) ? 2 : 1;
+  return 2;
+}
+
 static BOOL SetRoleSwitchMode(DWORD mode) {
-  HANDLE k = RegCreate(L"SYSTEM\\CurrentControlSet\\Enum\\ACPI\\QCOM0C8B\\0\\Device Parameters");
+  HANDLE k = RegCreate(kUrsKey);
   DWORD v = mode; LONG rc;
   if (!k) return FALSE;
   rc = RegSetValueExW(k, L"RoleSwitchMode", 0, REG_DWORD, (const BYTE *)&v, 4);
+  if (rc == 0) RegFlushKey(k);
   RegCloseKey(k);
   return rc == 0;
 }
@@ -220,12 +289,20 @@ static void RestartUrs(void) {
   wchar_t cmd[256];
   STARTUPINFOW si; PROCESS_INFORMATION pi;
   const wchar_t *c = L"pnputil.exe /restart-device \"ACPI\\QCOM0C8B\\0\"";
+  DWORD start = GetTickCount();
   wcopy(cmd, c, 256);
   memset(&si, 0, sizeof(si)); si.cb = sizeof(si);
   memset(&pi, 0, sizeof(pi));
   if (CreateProcessW(L"C:\\Windows\\System32\\pnputil.exe", cmd, 0, 0, FALSE, CREATE_NO_WINDOW, 0, 0, &si, &pi)) {
-    if (WaitForSingleObject(pi.hProcess, 20000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
+    DWORD w = WaitForSingleObject(pi.hProcess, 60000);
+    if (w != WAIT_OBJECT_0) {
+      LogLine("restart URS timeout\n");
+      TerminateProcess(pi.hProcess, 1);
+    }
+    LogNum("restart URS ms=", GetTickCount() - start);
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+  } else {
+    LogLine("restart URS spawn failed\n");
   }
 }
 
@@ -415,10 +492,22 @@ static int HandleRequest(HANDLE h, DWORD pipeIn, const BYTE *payload, DWORD len)
 
 static void LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
   static BYTE rx[131072];
-  DWORD rxlen = 0, errors = 0;
+  DWORD rxlen = 0, errors = 0, lastRoleCheck = 0;
   int lasterr = 0;
   while (!g_stop) {
     static BYTE buf[65536];
+    DWORD now = GetTickCount();
+    if (now - lastRoleCheck > 1000) {
+      DWORD c = 0, d = 0;
+      DWORD w;
+      lastRoleCheck = now;
+      w = DesiredRole(&c, &d, 0, 0);
+      if (c && d == 0) g_pc_seen = 1;
+      /* Only leave for host role once a PC session actually existed. With no
+         PC ever attached, stay in function mode and keep the interface open so
+         the host can SET_CONFIGURATION whenever it plugs in. */
+      if (w != 2 && g_pc_seen) return;
+    }
     DWORD inpipe = pipeOut, got = 0;
     int rc = IoCall(h, IOCTL_TRANSFER_OUT, &inpipe, 4, buf, sizeof(buf), 500, &got);
     if (rc == 0) {
@@ -441,42 +530,104 @@ static void LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
       errors = 0; /* idle poll timeout */
     } else {
       if (rc != lasterr) { LogNum("rx err=", (DWORD)(-rc)); lasterr = rc; }
-      errors++;
-      if (errors > 50) return;
-      Sleep(100);
+      /* ERROR_BUSY (170) means the host has not issued SET_CONFIGURATION yet.
+         Keep the interface handle open and retry: closing it here resets UFN
+         re-enumeration and can livelock the host's SET_CONFIGURATION forever
+         (the old 5 s activate/close loop). ERROR_OPERATION_ABORTED (995) is
+         also transient. */
+      if (rc != -170 && rc != -995) {
+        errors++;
+        if (errors > 50) return;
+      } else {
+        errors = 0;
+      }
+      Sleep(250);
     }
   }
 }
 
 static void WorkerLoop(void) {
-  int restarts = 0;
+  DWORD role, lastConn = 0xFFFFFFFFUL, lastDir = 0xFFFFFFFFUL,
+        lastType = 0xFFFFFFFFUL, lastRaw = 0xFFFFFFFFUL, lastWant = 0xFFFFFFFFUL;
+  int restarts = 0, pcCount = 0;
   LogLine("service worker start\n");
   ConfigureUsbfn();
   LogLine("usbfn configured\n");
-  if (SetRoleSwitchMode(2)) LogLine("role 2 set\n"); else LogLine("role set failed\n");
-  LogLine("initial restart URS\n");
-  RestartUrs();
-  LogLine("initial restart done\n");
-  Sleep(3000);
+  role = RegGetDword(kUrsKey, L"RoleSwitchMode", 0, 0);
+  LogNum("startup role=", role);
+  Sleep(2000);
   for (;;) {
-    wchar_t path[512]; HANDLE h, k = 0; DWORD pin, pout;
+    wchar_t path[512];
+    HANDLE h;
+    DWORD pin, pout, want, conn = 0, dir = 0, ptype = 0, raw = 0;
+    int target = 0;
     if (g_stop) return;
-    if (!FindIface(path, 512)) {
-      long rk = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-        L"SYSTEM\\CurrentControlSet\\Enum\\ACPI\\QCOM0C8B\\0\\Device Parameters", 0, 0x20019, &k);
-      if (rk == 0 && k) {
-        RegCloseKey(k);
-        SetRoleSwitchMode(2);
-        if (restarts < 20) {
-          LogLine("restart URS\n");
-          RestartUrs();
-          restarts++;
-          Sleep(5000);
+    want = DesiredRole(&conn, &dir, &ptype, &raw);
+    RegSetDword(kLinkKey, L"WantedRole", want);
+    RegSetDword(kLinkKey, L"CurrentRole", role);
+    if (want != lastWant || conn != lastConn || dir != lastDir || ptype != lastType || raw != lastRaw) {
+      LogState("state", role, want, conn, dir, ptype, raw);
+      lastWant = want; lastConn = conn; lastDir = dir; lastType = ptype; lastRaw = raw;
+    }
+    {
+      int pcPresent = (conn && dir == 0);
+      int periphPresent = (conn && dir != 0);
+      if (role == 2 && pcPresent)
+        g_pc_seen = 1;
+      if (role == 2) {
+        if (want == 1 && (g_pc_seen || periphPresent))
+          target = 1;
+      } else if (role == 1) {
+        if (periphPresent) {
+          pcCount = 0;
+          g_pc_seen = 0;
+        } else if (pcPresent) {
+          /* PC came back while still in host role. Peripheral attach shows a
+             short (about 6-8 s) consumer/DFP transient before provider/source;
+             requiring 12 s of continuous PC-like state filters that out and
+             then switches back to function. */
+          pcCount++;
+          if (pcCount == 1) LogLine("host pc candidate\n");
+          if (pcCount >= 12) target = 2;
         } else {
-          Sleep(3000);
+          /* No device attached: stay in host indefinitely so any number of
+             peripherals can be swapped without leaving host. */
+          pcCount = 0;
         }
+      }
+    }
+    if (target != 0 && target != (int)role) {
+      if (!SetRoleSwitchMode((DWORD)target)) { LogLine("role set failed\n"); Sleep(1000); continue; }
+      role = (DWORD)target;
+      LogNum("role set=", role);
+      RestartUrs();
+      LogLine("restart URS done\n");
+      restarts = 0;
+      pcCount = 0;
+      if (role == 1) {
+        /* Record function as next-boot role immediately without restarting
+           URS again, so crashes/power loss cannot persist host role. */
+        SetRoleSwitchMode(2);
+        LogLine("next boot role=2\n");
+        g_pc_seen = 0;
       } else {
-        Sleep(1000);
+        g_pc_seen = 0;
+      }
+      Sleep(3000);
+      continue;
+    }
+    if (role == 1) {
+      Sleep(1000);
+      continue;
+    }
+    if (!FindIface(path, 512)) {
+      if (restarts < 20) {
+        LogLine("restart URS\n");
+        RestartUrs();
+        restarts++;
+        Sleep(5000);
+      } else {
+        Sleep(3000);
       }
       continue;
     }
@@ -525,6 +676,8 @@ static void ServiceMain(DWORD argc, wchar_t **argv) {
   SetSvc(4 /*RUNNING*/, 5 /*STOP|SHUTDOWN*/);
   LogLine("service running\n");
   WorkerLoop();
+  SetRoleSwitchMode(2);   /* next boot must start in function mode */
+  LogLine("service stopped; next boot role=2\n");
   CloseHandle(g_io_event);
   SetSvc(1 /*STOPPED*/, 0);
 }

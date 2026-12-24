@@ -2,7 +2,10 @@
 
 **状态：2026-12-16 深夜实机验证（Windows 11 Pro 26200）；2026-12-22
 官方 26300 cleanroom 上仍然正常（`1209:8752` 枚举、`ping`/SYSTEM exec
-可用），当前固件 acpi221（2026-12-24 复核）。** 在 acpi190 固件 + Windows 11 Pro 26200
+可用），当前固件 acpi221（2026-12-24 复核）。2026-12-24 增加 USB
+host/function 动态角色：host 模式下 USB 鼠标/手机/键盘可用（`RoleSwitchMode=1`），
+拔掉后保持 host 可连续换外设；插回 PC 后约 12 秒自动切回 function 并恢复
+`1209:8752`（设备实测，见 §7）。** 在 acpi190 固件 + Windows 11 Pro 26200
 ARM64 上，`MojitoLink` 服务把 DWC3 切到 USB function 模式，Windows 以
 `1209:8752`（`Generic mojito Windows link`）枚举为一个 vendor-specific
 批量接口；宿主机 Linux 通过 `mojitolink.py` 获得 **SYSTEM 权限远程 shell**
@@ -20,7 +23,7 @@ ARM64 上，`MojitoLink` 服务把 DWC3 切到 USB function 模式，Windows 以
 | DSDT URS/UFN 节点 | `repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl` | `UUPC` + `URS0`（`QCOM0C8B`，`PNP0CA1`/`QCOMFFE1`）+ `USB0`/`UFN0` 子设备；Windows `urssynopsys`/`ufxsynopsys` 绑定 |
 | UEFI 交接 | `repro/uefi/patches/woa-usb-ufn-handoff.patch` | ProductCore `PrepareBoot` Windows/UEFN 分支保留 UEFI DWC3 device 状态到 EBS；EBS 先 halt/fence DWC3，再把 USB0 SMMU CB 切成 S1-off identity |
 | SimpleInit 运行钩子 | `repro/uefi/patches/woa-simpleinit-prepare-boot.patch` | `PianoProductRuntime` rev5 增加 `PrepareBoot`；SimpleInit 在 `LoadImage` 任何 OS EFI 前调用 `PianoProductPrepareBoot(dp)` |
-| Windows 服务 | `src/mojito_link.c` | 原生 ARM64 Win32 服务（`mainCRTStartup` 入口，无 CRT）；注册 USBFN 配置、设 `RoleSwitchMode=2`、重启 URS、打开 `GenericUsbFn` 接口并处理 RPC |
+| Windows 服务 | `src/mojito_link.c` | 原生 ARM64 Win32 服务（`mainCRTStartup` 入口，无 CRT）；注册 USBFN 配置、按 `mojito_ucsi` 状态动态切换 `RoleSwitchMode` 1/2、打开 `GenericUsbFn` 接口并处理 RPC |
 | 宿主机客户端 | `src/mojitolink.py` | pyusb 客户端；`ping` / `exec` / `read` / `write` |
 | 离线安装 | `../ufs-winpe/src/mjt_init.c` | 维护 helper `OfflineConfigureLink()` 写服务和 USBFN 注册表并复制 `mojito_link.exe`；`DumpLinkState()` 采集链接诊断 |
 
@@ -46,15 +49,36 @@ ARM64 上，`MojitoLink` 服务把 DWC3 切到 USB function 模式，Windows 以
 - `HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\QCOM0C8B\0\Device Parameters\RoleSwitchMode = 2`
   （1=host，2=function）。
 
-服务循环：
+服务循环（0.3.x 动态角色版）：
 
-1. 重写 USBFN 配置，设 `RoleSwitchMode=2`；
-2. 无条件执行一次 `pnputil.exe /restart-device "ACPI\QCOM0C8B\0"` 并等 3 秒；
+1. 重写 USBFN 配置；读取 `Services\mojito_ucsi\Parameters` 的 `Valid` /
+   `Connected` / `PowerDirection`：
+   - `Valid=0`（首次查询前）按 function（role 2）处理，避免启动瞬间误切；
+   - `Connected=0` → 准备 host；`Connected=1` 时以 **`PowerDirection`**
+     为主信号：0=consumer/sink（PC/充电器）→ function(2)，1=provider/source
+     （OTG 鼠标/手机）→ host(1)。PC PD 连接在该 ADSP 上会报
+     `PartnerType=2`，不能作为主判据；`PartnerType` 仅缺 `PowerDirection`
+     时兜底；
+   - **host 模式跨外设保持**：外设拔掉（`Connected=0`）不退出 host，可无限
+     次换手机/鼠标/键盘；只有 host 下连续 12 次 1 秒轮询都是
+     `Connected=1, PowerDirection=0`（PC 特征）才切回 function。外设插入
+     头 6–8 秒会出现同样的假 consumer 状态，必须用 12 秒去抖滤掉；
+   - 切 host 时写 `RoleSwitchMode=1` + `RegFlushKey` 后 `pnputil
+     /restart-device "ACPI\QCOM0C8B\0"`；成功后立刻把
+     `RoleSwitchMode=2` 写回并 flush（作为 next-boot 值，不再重启 URS），
+     服务停止时也写 2，避免崩溃/重启后残留 host 角色；
+2. host 模式下不尝试打开 GenericUsbFn，只轮询 UCSI 参数；PC 再次接入满足
+   12 秒条件后自动切回 function 并重新枚举 `1209:8752`；
 3. 通过 `CM_Get_Device_Interface_ListW` 找
    `{6D1E0B9A-4C2F-4B8E-9A8A-5E2F1C3D7A01}`，打开后
    `IOCTL_CLASS_INFO_EX(0x22C03A)` 取管道、`IOCTL_ACTIVATE(0x22C02C)` 激活；
 4. 用 overlapped `TRANSFER_OUT(0x22C016)` / `TRANSFER_IN_ZLP(0x22C011)`
-   收发帧；日志写到 `C:\Windows\Temp\mojito_link.log`。
+   收发帧；日志写到 `C:\Windows\Temp\mojito_link.log`，每行带 `[GetTickCount]`
+   时间戳，状态变化记录 `state r=<role> w=<want> c=<conn> d=<dir> t=<ptype>
+   x=<raw>`；
+   `IOCTL_TRANSFER_OUT` 返回 `ERROR_BUSY(170)`/`ERROR_OPERATION_ABORTED(995)`
+   时视为主机尚未 `SET_CONFIGURATION`，保持接口句柄打开并每 250 ms 重试
+   （旧版 50 次≈5 秒后退出的逻辑会形成反复重枚举死循环，导致 link 起不来）；
 5. 接口暂不可用时最多重试 20 次 URS 重启（每次 5 秒）；服务停止由
    `SERVICE_CONTROL_STOP` 置位退出。
 
@@ -155,6 +179,16 @@ schtasks /Run /TN MjtLinkUpd
 - `write` 23 B 文本 + 139,500 B 二进制后 `read` 回读，`cmp` 完全一致
   （sha256 `fbbef02f…`）。
 
+**2026-12-24 USB host/function 动态角色验证：**
+- `mojito_ucsi` 0.3.1.0（UcmCx 轮询客户端，1 秒 `GET_CONNECTOR_STATUS`）+
+  `mojito_link.exe` 28,160 B `4e7ac09f…`。
+- 拔掉 PC 后自动 `RoleSwitchMode=1`（host）；先后接手机、鼠标，UCSI 均报
+  `Connected=1, PowerDirection=1`（provider/source），两个外设均可用；
+  外设拔掉后 host 保持，不自动退出。
+- 插回 PC 后约 12 秒（连续 PC 型状态）切回 `RoleSwitchMode=2`；
+  `pnputil /restart-device` 实测 79–94 ms，随后 `interface found/activated`
+  与主机 `ping` 自动恢复；重复拔插一次同样恢复。
+
 ## 8. 排错
 
 - 主机看不到 `1209:8752`：看 `C:\Windows\Temp\mojito_link.log`（旧日志
@@ -164,7 +198,19 @@ schtasks /Run /TN MjtLinkUpd
 - 服务不启动：确认 `ImagePath` 是 `C:\Windows\System32\mojito_link.exe`；
   检查 `sc query MojitoLink`、`setupapi.dev.log` 中 `ACPI\QCOM0C8B\0` 是否
   绑定 `urssynopsys.inf` + `qcursext.inf`。
-- 角色仍为 host：确认 `RoleSwitchMode=2` 已写且设备/URS 已重启。
+- 角色仍为 host：确认 `Services\mojito_ucsi\Parameters\Valid/Connected/
+  PowerDirection` 已由 `mojito_ucsi` 0.3.1.0+ 发布（`Valid=1, Connected=1,
+  PowerDirection=0` 应写 `RoleSwitchMode=2`；`mojito_ucsi` 必须运行），并确认
+  `MojitoLink` 服务已重启；用 `../usbc/scripts/usb_role_status.ps1` 查看
+  UCSI/URS/xHCI 状态。
+- USB host 外设不枚举：先确认 `RoleSwitchMode=1`、`ACPI\QCOM0C8B\0` 已重启
+  且 xHCI 子设备/`USBXHCI` 出现；若仍无 VBUS/设备，检查 ADSP pmic_glink
+  UCSI 的 `PowerDirection` 与 USB-C 线缆/供电（host 需端口供电）。外设插入
+  后 UCSI 要 6–8 秒才从 consumer 过渡到 provider/source，属正常现象。
+- 设备枚举 `1209:8752` 但主机报 `Configuration not set`：先在主机查是否
+  有残留 `mojitolink.py` 进程占用接口；服务日志若反复
+  `activated -> rx err=170 -> link loop exit`，是旧版 5 秒重枚举循环，
+  升级到 `4e7ac09f…` 版服务后应保持接口不关闭。
 - 主机 `Overflow (errno 75)`：请求长度小于设备回复；客户端应使用 64 KiB
   缓冲读取再切帧。
 - 主机第一次命令后超时：不要在每次 `open_dev` 强制 `set_configuration()`。
@@ -175,7 +221,7 @@ schtasks /Run /TN MjtLinkUpd
 
 | 产物 | sha256 |
 |---|---|
-| `mojito_link.c`（源码快照） | `3c7119c2e732ca2f2059c47c16001c16e7ddfcf87621f0a39edac5d84349e078` |
+| `mojito_link.c`（源码快照） | `862fb24cde7f5826b809d7202afcb979c2c848cbf5f8457583637e2c5a57b707` |
 | `mojitolink.py` | `54a0ecce2d7c716ef5c4e37a2a2d304bab147e0b1d0e15baecc93961fc4e6825` |
 | `build.sh` | `0f0dd66df056c8d9bbc4df0aea512b2574c30fec3e2bf5b210711b08f4f0e998` |
-| 实测 `mojito_link.exe`（20,480 B） | `576fadbdf3911347d0dc873a7b307b1ce4800224daf48234d672fe92d1fb41bf` |
+| 实测 `mojito_link.exe`（28,160 B，动态角色版） | `4e7ac09fea08f7c03df958dbb0f4519ecb2e65ee966b551e190f34998adaf57d` |

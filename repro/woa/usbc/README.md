@@ -1,49 +1,42 @@
-# Windows 原生 USB-C / PD（UcmUcsiCx over ADSP pmic_glink）
+# Windows 原生 USB-C / PD（UcmCx 轮询客户端 over ADSP pmic_glink）
 
-**状态：2026-12-21 实机验证（`mojito_ucsi` 0.1.3.0 + `mojito_batt`
-0.4.0.0）；2026-12-22 官方 26300 cleanroom 已安装 0.1.3.0 + `mojito_batt`
-0.7.2.0，`ACPI\MJTUC001\0` OK、UCM 驱动加载，cleanroom 未复测 PD 插拔。**
-本目录提供标准 Windows UCSI PPM client `mojito_ucsi.sys`：它把
-ADSP 的 pmic_glink UCSI 1.1 服务接入 Windows 自带的 `UcmUcsiCx` / USB
-Connector Manager 栈，让 Windows 原生 UCSI/UCM 逻辑处理 Type-C 连接状态、
-PD 合约、PDO 和电源角色；不是自写电源 UI，也不依赖 `MojitoLink` 做 PD 判断。
-0.1.3.0 增加 D0Entry 预热 `PPM_RESET`，修复冷启动/设备重启时
-`UcmUcsiCx` 约 500 ms 超时早于 ADSP PPM 约 0.5–1.3 s reset 完成导致的
-`Command Timeout` / `CM_PROB_FAILED_POST_START`。
+**状态：2026-12-24 实机验证（`mojito_ucsi` 0.3.1.0 + `mojito_batt` 0.9.0.8
+UCSI bridge，acpi221 + 26300）。0.3.1.0 起本驱动是 UcmCx 客户端，自己作为
+UCSI OPM 每秒 `GET_CONNECTOR_STATUS` 并把连接器状态写入注册表，供
+`MojitoLink` 动态切换 `RoleSwitchMode`（1=host / 2=function）。2026-12-24
+实机验证：host 模式下手机、鼠标均可用且可连续换外设；插回 PC 后约 12 秒
+自动切回 function，`1209:8752` link 自动恢复；详见
+[`../link/README.md`](../link/README.md) 与
+`scripts/usb_role_status.ps1`。**
+本目录提供 `mojito_ucsi.sys`：通过 `mojito_batt` 的 ADSP pmic_glink GLINK
+bridge 驱动 UCSI 1.1 PPM，解析 Type-C 连接/PD 状态。0.1.x–0.2.x 曾使用
+Windows 自带 `UcmUcsiCx` 类扩展；0.3.0.0 改为 UcmCx client + 1 秒主动轮询
+（ADSP 主动通知不可靠）；0.3.1.0 **去掉 `UcmConnectorTypeCAttach/Detach`
+调用**，只保留状态导出，避免与 URS PnP 热切换并发竞争。
 
 ## 架构
 
 ```text
-Windows UCM / UcmUcsiCx.sys (inbox)
-        │  IOCTL_UCMUCSI_PPM_SEND/GET_UCSI_DATA_BLOCK + UcmUcsiPpmNotification
-        ▼
-mojito_ucsi.sys   (ACPI\MJTUC001, Class=UCM, KMDF 1.33)
-        │  48-byte UCSI block / notifications
+mojito_ucsi.sys (ACPI\MJTUC001, Class=UCM, KMDF 1.33, UcmCx client)
+        │  worker thread: 1 s GET_CONNECTOR_STATUS (CONTROL 0x12)
+        │  48-byte UCSI block, CCI poll + ACK_CC_CI
         │  kernel callback \Callback\MojitoUcsi
         ▼
-mojito_batt.sys 0.4.0.0  (single owner of ADSP pmic_glink channel)
+mojito_batt.sys (single owner of ADSP pmic_glink channel, UCSI bridge)
         │  owner 0x800B, opcodes 0x11 READ_BUF / 0x12 WRITE_BUF / 0x13 NOTIFY
         ▼
 ADSP pmic_glink UCSI 1.1 PPM (started by UEFI MojitoAdspInit)
 ```
 
-- `mojito_batt.sys` 是现有 ADSP SMEM GLINK 通道的唯一 owner（同时服务
-  battmgr owner `0x800A`）；新增 UCSI bridge，通过内核 callback 对象
-  `\Callback\MojitoUcsi` 向 `mojito_ucsi.sys` 提供同步请求/响应和异步通知。
-  源码见 [`../battery/src/mojito_batt.c`](../battery/src/mojito_batt.c)。
-- `mojito_ucsi.sys` 是标准 `UcmUcsiCx` client：实现 PPM 对象、UCSI 命令
-  请求队列、`UcmUcsiPpmNotification` 通知和单连接器集合。ADSP PPM 对部分
-  命令完成不单独发 `UC_UCSI_USBC_NOTIFY_IND`，因此驱动在每次 SEND 后轮询
-  CCI（`PPM_RESET` 等 `ResetCompleted`、`ACK_CC_CI` 等 `AckComplete`、其余等
-  `CommandComplete`），再通知类扩展；ADSP 主动通知（插拔/状态变化）走
-  `BridgeCb`。
-- **启动 reset 时序（0.1.3.0）**：ADSP pmic_glink PPM 完成 `PPM_RESET` 约需
-  0.5–1.3 s，超过 `UcmUcsiCx` 约 500 ms 命令超时。驱动在 `D0Entry` 调用
-  `UcmUcsiPpmStart` 前先经 bridge 发一条预热 `PPM_RESET` 并轮询等待
-  `ResetCompleted`（10 ms 间隔、最多 5 s；实机启动约 45 次读、设备重启约
-  122 次读），随后类扩展发出的首条 `PPM_RESET` 不再重复写 ADSP
-  （`SkipReset=1`），直接用已完成的 CCI 向其发通知；后续 UCSI 命令照常
-  由 ADSP 处理。
+- `mojito_batt.sys` 是 ADSP SMEM GLINK 通道唯一 owner（同时服务 battmgr
+  owner `0x800A`）；`\Callback\MojitoUcsi` 提供同步请求/响应和异步通知。
+- `mojito_ucsi.sys` 0.3.1.0：`D0Entry` 启动系统线程，先 `PPM_RESET`
+  （轮询 `CCI.ResetCompleted`，最多 10 秒）并 `SET_NOTIFICATION_ENABLE
+  (0xDA05)`，之后每秒发 `GET_CONNECTOR_STATUS(1)`，解析
+  `MESSAGE_IN[2]`（powerMode/connected/powerDirection）和 `MESSAGE_IN[3]`
+  （partner type），写入 `Services\mojito_ucsi\Parameters`。**不再调用
+  `UcmConnectorTypeCAttach/Detach`**：角色切换由 `MojitoLink` 写
+  `RoleSwitchMode` + 重启 URS 完成，UcmCx 连接器事件只会增加并发 PnP 风险。
 - UEFI DSDT 增加 ACPI 设备 `\_SB.UCSI`（`_HID "MJTUC001"`）和子节点
   `CON0`（`_ADR 0`、`_UPC` 指向 `UUPC`、`_PLD` 与 URS0/USB0/UFN0 同
   GroupToken/Position），见
@@ -53,10 +46,10 @@ ADSP pmic_glink UCSI 1.1 PPM (started by UEFI MojitoAdspInit)
 
 | 文件 | 说明 |
 |---|---|
-| `src/mojito_ucsi.c` | KMDF `UcmUcsiCx` PPM client，适配 TB522FU；MIT，改编自 `nx789j-woa ui/usbc/nxucsi.c` |
+| `src/mojito_ucsi.c` | KMDF UcmCx 轮询客户端（0.3.1.0），适配 TB522FU；MIT，改编自 `nx789j-woa ui/usbc/nxucsi.c` / `nxucm.c` |
 | `src/mojito_ucsi_if.h` | `mojito_batt` ↔ `mojito_ucsi` 的 callback/请求结构，MIT |
-| `src/mojito_ucsi.inf` | `Class=UCM`，绑定 `ACPI\MJTUC001`，依赖 `UcmUcsiCx`，服务 `mojito_ucsi`，DriverVer `12/21/2026,0.1.3.0` |
-| `src/build.sh` | clang-19 + lld-link + WDK（`UcmUcsi/1.0/UcmUcsiCxStub.lib`）构建与签名 |
+| `src/mojito_ucsi.inf` | `Class=UCM`，绑定 `ACPI\MJTUC001`，依赖 `UcmCx0101`，服务 `mojito_ucsi`，DriverVer `12/25/2026,0.3.1.0` |
+| `src/build.sh` | clang-19 + lld-link + WDK（`ucm/1.0/UcmCxStub.lib`）构建与签名 |
 
 ## 构建
 
@@ -117,7 +110,9 @@ Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_ucsi\Parameters
 Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters'
 ```
 
-## 实机验证（2026-12-21，acpi219 + `mojito_batt` 0.4.0.0 + `mojito_ucsi` 0.1.3.0）
+## 历史实机验证（2026-12-21，acpi219 + `mojito_batt` 0.4.0.0 + `mojito_ucsi` 0.1.3.0 UcmUcsiCx）
+（以下 0.1.x 记录保留作 PD/UCSI 协议依据；0.3.1.0 的 host/function 行为见
+[`../link/README.md`](../link/README.md) §7。）
 
 **0.1.3.0 启动/重启验证（2026-12-21 下午）**：
 - 重启 Windows 后 `ACPI\MJTUC001\0` 立即为 UCM 类、Status OK
@@ -156,17 +151,17 @@ Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters
   - 期间 UCM 还发送 `SET_UOR (0x09)` 等角色命令并完成 ACK；`mojito_batt`
     记录 `Batt=Charging`，电量在 PD 阶段上升（如 63% → 64%）；
   - 拔掉 PD 并插回 PC 后 UCM 再次正确识别 DefaultUsb/DFP/Consumer。
-- **未验证/边界**：本次只验证 Type-C 电源/PD/UCSI 连接状态；USB-C host
-  数据角色切换（xHCI）和 DP alt-mode 未测；PDO/PPS 只读取未请求
-  `SetPowerLevel`；未测试 Windows UCM UI 的每个视觉控件；`MojitoLink`
-  仍负责 PC 设备模式的角色/UFN 控制（`RoleSwitchMode=2`），与 UCSI
-  电源栈并存。
+- **边界**：DP alt-mode、PPS 电压请求（`SetPowerLevel`）未测；Windows
+  UCM UI 视觉控件未逐项测试。USB-C host/function 数据角色自 0.3.1.0 起由
+  `MojitoLink` 动态控制，已于 2026-12-24 实机验证鼠标/手机/键盘与 PC 自动
+  回切（见 link README §7）。
 
 ## 诊断
 
 `mojito_ucsi\Parameters` 包含 `Phase`、`PpmStart`、`WarmReset`、`WarmReads`、
 `WarmStatus`、`SkipReset`、`Sends`、`Gets`、`Notifies`、`Fails`、
-`LastCci`、`LastCtrlLo`、`TraceN`（每笔 GLINK
+`LastCci`、`LastCtrlLo`、`TraceN`、`StatusRaw`、`Connected`、`PowerMode`、
+`PowerDirection`、`PartnerType`、`Partner`、`Attached`（每笔 GLINK
 READ/WRITE 的 `op/status/Control/CCI` 环）以及 `CmdLogN`/`CmdLog`
 （每条 UCSI 命令的 `{ctrl_lo, ctrl_hi, cci, MESSAGE_IN[0..3], sends}`，
 64 项环）。`mojito_batt\Parameters` 包含 `UcsiBridge`、`UcsiOps`、
@@ -176,9 +171,12 @@ READ/WRITE 的 `op/status/Control/CCI` 环）以及 `CmdLogN`/`CmdLog`
 
 | 产物 | 大小 | sha256 |
 |---|---:|---|
-| `repro/woa/usbc/src/mojito_ucsi.c`（0.1.3.0） | — | `afcd16e71b1f892a3ecf83e0bd7cbd2f3c1735f7ac5f0633e0a932efa1522aac` |
+| `repro/woa/usbc/src/mojito_ucsi.c`（0.3.1.0） | — | `db61e23e9d8f16bec33f0d45550dc6b3331a46a25e980854ba660e192a9ee49d` |
+| `repro/woa/usbc/src/mojito_ucsi.c`（0.1.3.0，历史） | — | `afcd16e71b1f892a3ecf83e0bd7cbd2f3c1735f7ac5f0633e0a932efa1522aac` |
 | `mojito_ucsi_if.h` | — | `0237929c580c67cb3f6d1ccc27881d5029327f813b64f999977cd8a0429f9fd7` |
-| `mojito_ucsi.inf`（0.1.3.0） | 949 B | `347228630a9eb08ad11249cb7a0eca6f45f65f52a9ccc4b8acc814d21aab6d84` |
+| `mojito_ucsi.inf`（0.3.1.0） | 949 B | `a1f547b26087696b9b96417db1dd6e01209dcabe68dc09b50b7d107d5fedff88` |
+| `mojito_ucsi.sys`（0.3.1.0，作者机构建） | 23,064 B | `4907614113499ac63cc2a7ab4f4ab2d0b169646b7758892f67e3b2236b470e15` |
+| `mojito_ucsi.inf`（0.1.3.0，历史） | 949 B | `347228630a9eb08ad11249cb7a0eca6f45f65f52a9ccc4b8acc814d21aab6d84` |
 | `mojito_ucsi.sys`（签名后，作者机） | 22,040 B | `78e181f192f07e6cd1e45013f536e0d5658277ab78ce2fdacdedcc63bb469a7e` |
 | `mojito_ucsi.cat`（New-FileCatalog 重签，作者机） | 2,165 B | `b4fa16eea1c043a2a624ed42b708d1499a816263c9a53b038fdb145358d5d880` |
 | `repro/woa/battery/src/mojito_batt.c`（0.4.0.0） | — | `90065992bc4928ce8cffa013d0aa7986be1242af400e19a1b8dd7dabf42f773e` |
@@ -194,4 +192,4 @@ ADSP 固件、测试证书私钥不随仓库分发。
 （`ui/usbc/nxucsi.c`、`nxucsi_if.h`，MIT，Copyright (c) 2026 nx789j-woa
 contributors）；MIT 许可全文与改动说明见仓库根目录 `THIRD_PARTY.md`。
 `mojito_batt.c` 的 UCSI bridge 同样改编自 `nxbatt` 0.4.x 的 `\Callback\NxUcsi`
-bridge 设计。`UcmUcsiCx` 头文件/Stub 来自 Windows WDK，不随仓库分发。
+bridge 设计。`UcmCx`/`UcmUcsiCx` 头文件与 Stub 来自 Windows WDK，不随仓库分发。

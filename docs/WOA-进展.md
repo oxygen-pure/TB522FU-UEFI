@@ -12,6 +12,33 @@
 > Windows 为官方 26300 ISO cleanroom（Windows Update 已升到 26100.10253 /
 > UBR 10253），传感器/手写笔/前后摄已接入。
 
+## 2026-12-24：USB-C host/function 动态角色 + cleanroom 标准化部署脚本
+
+- **USB host/function 动态角色（实机验证）**：`mojito_ucsi` 0.3.1.0 改为
+  UcmCx 轮询客户端（每秒 `GET_CONNECTOR_STATUS`，`oem64.inf`，sys 23,064 B
+  `49076141…`），不调用 `UcmConnectorTypeCAttach/Detach`，把
+  `Valid/Connected/PowerDirection/PartnerType/Partner/StatusRaw` 写入
+  `Services\mojito_ucsi\Parameters`。`MojitoLink`（28,160 B `4e7ac09f…`）
+  按 `PowerDirection` 动态写 `Enum\ACPI\QCOM0C8B\0\Device Parameters` 的
+  `RoleSwitchMode`（1=host / 2=function）：拔掉 PC 进入 host，**host 保持
+  跨任意多次外设插拔**；host 下连续 12 秒检测到 PC 特征后切回 function。
+  2026-12-24 实机：手机、鼠标先后识别正常；插回 PC 后 `pnputil
+  /restart-device` 79–94 ms 完成，`1209:8752` link 自动恢复，重复拔插一次
+  同样通过。同时修掉 `ERROR_BUSY(170)` 5 秒重枚举循环（旧版会表现为设备
+  枚举但 `Configuration not set`）。旧的 `dwm.exe 0xc00000fd` / DWM 栈溢出
+  与 `ResourceTimeout` 崩溃族仍属独立未解问题。
+- **cleanroom 标准化脚本（离线校验，整机待实机验证）**：新增
+  `repro/woa/build_all.sh`、`repro/woa/cleanroom-26300/src/{stage_external.sh,prepare_cleanroom_media.sh,install_all.ps1}`，
+  扩展 `configure_cleanroom.ps1`/`check_cleanroom.ps1`/`edl_flash_cleanroom.sh`、
+  `tools/fat32.py` 与 `repro/woa/wcn/scripts/wifi_watch.ps1`；把驱动构建、
+  外部输入 staging、官方 ISO→WinPE/ESP 组帧、EDL 刷写、两阶段驱动部署和
+  post-install 配置/检查串成 §1.1 标准流程。离线验证通过（构件构建、
+  staging、WIM/ESP 组帧与 fsck、shell/python 语法），PowerShell 脚本与
+  从 9008 起的完整 cleanroom 流程尚未在设备端执行。
+- **公开输入边界不变**：Elhai 参考驱动包（`qcom_gpu`/`qcom_wlan`/`qcom_smmu`）、
+  本机固件 dump、官方 Windows ISO、`devcon.exe`、自签测试证书私钥不随仓库
+  分发，由使用者自备。
+
 ## 2026-12-24：Windows 原生传感器（环境光 / 陀螺仪 / 加速度计 + 自动旋转）
 
 - **目标**：把 ADSP SSC 的 ICM4X6XA（加速度计+陀螺仪）与 STK6B9X（环境光）

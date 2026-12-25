@@ -33,9 +33,9 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
   `mojito_batt` 0.9.0.8、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
   `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_bl`、`mojito_pwr`、`mojito_refresh`
   （hookless 修复版）并验证设备/服务状态；Wi‑Fi 连接、PD 快充遥测与
-  `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过，桌面 `充电阈值`
-  UI 已安装；`Mojito Refresh.exe` 五档硬件刷新率切换与 26300 登录稳定性
-  已实测。2026-12-24 部署 `mojito_batt` 0.9.0.8（电池类保持 0.8.7.0 修复，
+  `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过；桌面 `充电阈值`/
+  `Mojito Refresh` 旧 UI、启动项和任务已淘汰，统一由 WinUI 3 `Mojito 控制中心`
+  提供充电阈值、五档硬件刷新率（已实测、持久化）与 USB 手动角色。2026-12-24 部署 `mojito_batt` 0.9.0.8（电池类保持 0.8.7.0 修复，
   新增 ADSP GLINK IPCRTR/FastRPC 传感器传输）+ `mojito_sensors` 1.0.0.6
   VHF HID 传感器驱动：Windows 原生环境光/陀螺仪/加速度计与 Simple Device
   Orientation 自动旋转已实测可用（见 [`sensors-win/`](sensors-win/README.md)）。
@@ -46,7 +46,7 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
   预览/拍照/切换（后摄 1.0.0.3、前摄 1.0.6.0）；**音频出声未在 cleanroom
   重新实测**（以各 README 为准，不重复宣称）。
 - **刷新率切换（原生设置待完善）**：`mojito_refresh`（hookless）+
-  `Mojito Refresh.exe` 支持 30/60/90/120/144 Hz 硬件时序切换并通过
+  `Mojito 控制中心` 支持 30/60/90/120/144 Hz 硬件时序切换并通过
   26300 登录稳定性验证；Windows 原生“设置 → 高级显示”切换仍会黑屏约
   15 秒后回滚，无钩子对照测试确认原厂 `qcom_gpu` 自身也会失败，详见
   [`refresh/README.md`](refresh/README.md) §6。
@@ -57,15 +57,16 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 | --- | --- |
 | [cleanroom-26300/](cleanroom-26300/README.md) | 官方 Windows 11 ARM64 26300 ISO cleanroom 全流程与脚本（helper、WIM/BCD、GPT/install、ESP、EDL、两阶段驱动部署、post-install 配置/检查） |
 | [ufs-winpe/](ufs-winpe/README.md) | UFS Storport 驱动 `mojito_ufs`、旧 WinPE 离线安装与维护型 helper 源码/历史流程（旧 ufs22–ufs28 方法已由 cleanroom 取代，仍为驱动源码归档） |
-| [touch-hid/](touch-hid/README.md) | 已安装 Windows 的 NT36536 KMDF/VHF HID 驱动 `mojito_touch`（1.3.11.0，含 120Hz 手写笔 HID） |
+| [touch-hid/](touch-hid/README.md) | 已安装 Windows 的 NT36536 KMDF/VHF HID 驱动 `mojito_touch`（1.3.15.0：ContactCount/ScanTime 修复 + 手写笔 HID；120Hz 可用，90/60/30 暂不跟进） |
 | [touch-winpe/](touch-winpe/README.md) | 历史 WinPE Setup 触屏 WDM + `SendInput` relay |
 | [keys-hid/](keys-hid/README.md) | 实体音量/电源键 KMDF+VHF 驱动 `mojito_keys` |
 | [link/](link/README.md) | USB 设备模式 PC 直连 `MojitoLink`（SYSTEM shell + 文件读写） |
 | [wcn/](wcn/README.md) | WCN7861 Wi‑Fi（`qcom_smmu`/`qcom_wlan` 安装与 catalog）与蓝牙 `nxbt` |
 | [gpu/](gpu/README.md) | `qcom_gpu` 26.12.4.137、144v8/144v14 补丁脚本与 D3D 验证 |
 | [backlight/](backlight/README.md) | KTZ8869A/B 背光驱动 `mojito_bl` |
-| [refresh/](refresh/README.md) | 刷新率工具 `mojito_refresh` + `Mojito Refresh.exe` 与 26300 已知问题 |
-| [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复 + UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充 + GLINK IPCRTR/FastRPC 传感器传输）与 `charge-limit/` 桌面 UI |
+| [refresh/](refresh/README.md) | 刷新率内核驱动 `mojito_refresh`（旧 `Mojito Refresh.exe` 已淘汰，UI 在 `control-center/`）与 26300 已知问题 |
+| [control-center/](control-center/README.md) | WinUI 3 `Mojito 控制中心`（充电阈值、刷新率/常亮、USB 手动角色；`WindowsAppSDKSelfContained=true` 自包含发布） |
+| [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复 + UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充 + GLINK IPCRTR/FastRPC 传感器传输）；旧 `charge-limit/` 仅历史归档，UI 已并入控制中心 |
 | [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（0.3.1.0 UcmCx 轮询，导出 Type-C 状态供动态 USB 角色） |
 | [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |
 | [audio/](audio/README.md) | `mojito_audio` 扬声器 + WCD9390 麦克风（WaveRT）与 ACF/拓扑生成 |

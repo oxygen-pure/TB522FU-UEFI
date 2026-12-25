@@ -1,12 +1,19 @@
-# Windows 硬件刷新率切换（mojito_refresh + Mojito Refresh UI）
+# Windows 硬件刷新率切换（mojito_refresh 内核驱动）
 
-**状态：2026-12-22 实机验证（Windows 26200 与官方 26300 cleanroom）。
-独立 `Mojito Refresh.exe` 可用；Windows 原生“设置 → 显示 → 高级显示”
-刷新率切换仍黑屏后回滚，未修复（待完善）。**
+**状态：2026-12-25。内核驱动 `mojito_refresh.sys` 继续保留；旧的独立
+`Mojito Refresh.exe`、桌面/启动快捷方式与 `MojitoRefreshDriver` 任务已淘汰。**
+刷新率 UI 统一由 WinUI 3 **`Mojito 控制中心`** 提供（见
+[`../control-center/README.md`](../control-center/README.md)）：它通过本驱动
+IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
+`Services\MojitoControlCenter\Parameters\RefreshRate`，开机 +20 s 由
+`MojitoRefreshRestore` 任务应用。Windows 原生“设置 → 显示 → 高级显示”刷新率
+切换仍黑屏后回滚，未修复（待完善）。
+
 在 acpi217 固件、`qcom_gpu` 144v14 五模式补丁（见
 [`../gpu/README.md`](../gpu/README.md)）与 `mojito_refresh.sys` 下：
-- `Mojito Refresh.exe` 的 144/120/90/60/30 Hz 五个按钮可直接切换本机 MDSS
-  DSI/INTF/PLL 硬件时序（Windows 自身保持 3840×2560@144 模式）；
+
+- 30/60/90/120/144 Hz 五个硬件时序通过 IOCTL 直接切换本机 MDSS
+  DSI/INTF/PLL 时序（Windows 自身保持 3840×2560@144 模式）；
 - 当前部署的 `mojito_refresh.sys` 为 **hookless 版**（源
   `59e297a3…`，签名产物 17,944 B `bdf4cd18…`）：`EnsureAutoPatched()`
   默认直接返回，不安装任何 `qcom_gpu` 运行时补丁，只用 IOCTL 提供服务；
@@ -15,13 +22,10 @@
   自动回滚。**已用无钩子对照测试确认原厂 `qcom_gpu` 自身也会黑屏**
   （见 §6），因此这不是 `mojito_refresh` 钩子造成的，CommitVidPn 提前
   返回也无法绕过该路径；原生设置切换仍需后续工作。
-- **手写笔与刷新率（2026-12-23）**：OEM 在 Android 中明确说明开启全局
-  手写笔功能时刷新率会降到 120Hz；Windows 侧实测 NT36536 手写笔也只在
-  硬件 120Hz 时序下产生笔帧（`mojito_refresh` 切 120 后用户确认可用，
-  144Hz 无笔帧；尝试 144 + 额外垂直消隐/改 PLL 会破坏面板/TDDI，已放弃）。
-  因此本工具除切换刷新率外，也是 Windows 上**开启手写笔的必要开关**：
-  Windows 仍显示 144 模式，但用笔前点 **120 Hz**；重启后 UEFI 恢复
-  144Hz，需要再次点 120Hz。
+- **手写笔与刷新率（2026-12-23 记录）**：OEM 在 Android 中明确说明开启全局
+  手写笔功能时刷新率会降到 120Hz；Windows 侧当时实测 NT36536 手写笔只在
+  硬件 120Hz 时序下产生笔帧（144Hz 无笔帧；尝试 144 + 额外垂直消隐/改 PLL
+  会破坏面板/TDDI，已放弃）。90/60/30 Hz 暂未支持，用户确认短期不跟进。
 
 ## 1. 组成与文件
 
@@ -30,26 +34,21 @@ repro/woa/refresh/
 ├── README.md
 └── src/
     ├── mojito_refresh.c   # 内核驱动：MDSS 时序切换（qcom_gpu 钩子代码保留但默认关闭）
-    ├── mojito_rate_ui.c   # 最小 Win32 前端：五个刷新率按钮 + 状态显示
-    ├── build.sh           # 编译/签名 mojito_refresh.sys
-    └── build_ui.sh        # 编译 Mojito Refresh.exe
+    └── build.sh           # 编译/签名 mojito_refresh.sys
 ```
 
 - 驱动服务名 `mojito_refresh`，设备接口 `\Device\MjtRefresh`
   （符号链接 `\DosDevices\MjtRefresh`），IOCTL `0x222080`。
-- UI 为未签名的本地可执行文件，放在桌面与用户启动目录
-  （`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`）即可
-  随登录启动；退出按钮关闭窗口，不影响驱动。
+- 刷新率选择与持久化在 WinUI 3 `Mojito 控制中心`；旧
+  `Mojito Refresh.exe`（9,728 B，历史 sha256 `e85134ff…`）、
+  `mojito_rate_ui.c`/`build_ui.sh` 已从仓库与设备移除，不再构建或安装。
 - 作者机构建产物指纹（重建时间戳/签名时间不同会改变哈希）：
   - `mojito_refresh.sys`（当前部署的 hookless 版）17,944 B，sha256
     `bdf4cd1885e97b5dcd55f02ad682af39ae416863807b0b45a8e218139a1d68e3`；
     历史/研究版本：hook-only 尝试版 `b757e6b1…`（18,456 B，未修复原生
     设置）、旧 hook+skip `c1353038…`（18,456 B，26300 登录可能触发 DWM
     栈溢出）
-  - `Mojito Refresh.exe` 9,728 B，sha256
-    `e85134ff17acb0339fcdfa9b2ad4cd937358eaf97afdb0358b60749ae32f7a1b`；
-  - 源文件：`mojito_refresh.c` `59e297a3…`（hookless 当前版）、
-    `mojito_rate_ui.c` `72c87d17…`。
+  - 源文件：`mojito_refresh.c` `59e297a3…`（hookless 当前版）。
 
 ## 2. 工作原理
 
@@ -93,9 +92,10 @@ repro/woa/refresh/
 Settings 切换，并用无钩子诊断版做了对照，结果两者都出现黑屏回滚（见
 §6）。钩子安装前会校验 `qcom_gpu` 144v14 五模式特征字（`0x11dbc` 入口
 `0xd10243ff`、`0x11dc4` 字 `0x51007828`、`0x11dcc` 字 `0x7101f91f`），
-不匹配则拒绝打补丁并报告 `installed=0`。驱动自启动（`start=auto`），
-计划任务 `MojitoRefreshDriver`（开机触发 `sc.exe start mojito_refresh`）
-确保服务运行态。
+不匹配则拒绝打补丁并报告 `installed=0`。驱动服务设为 `start=auto`
+（`sc config mojito_refresh start= auto`）并保持 Running；旧
+`MojitoRefreshDriver` 计划任务已移除，开机由服务自启动，刷新率恢复由
+控制中心注册的 `MojitoRefreshRestore` 任务完成。
 
 ## 3. 构建
 
@@ -110,12 +110,10 @@ CERT=/path/to/mjt.crt KEY=/path/to/mjt.key \
 OSSLSIGNCODE=osslsigncode \
   bash repro/woa/refresh/src/build.sh /path/to/YARP /tmp/refresh_out
 # 产物: /tmp/refresh_out/mojito_refresh_unsigned.sys + mojito_refresh.sys
-
-SDK_PKG=/path/to/sdk/pkg \
-CLANG_BIN=/path/to/clang-19/bin \
-  bash repro/woa/refresh/src/build_ui.sh /path/to/YARP /tmp/refresh_out
-# 产物: /tmp/refresh_out/Mojito Refresh.exe
 ```
+
+刷新率前端不在本目录构建；WinUI 3 控制中心在 Windows 上构建，见
+[`../control-center/README.md`](../control-center/README.md)。
 
 ## 4. 安装（测试签名环境）
 
@@ -131,34 +129,33 @@ sc create mojito_refresh type= kernel start= auto ^
 sc start mojito_refresh
 ```
 
-3. 可选但作者机已配置：创建开机计划任务确保服务启动（SYSTEM）：
+3. 确保服务开机自启（无需旧 `MojitoRefreshDriver` 计划任务）：
 
-```powershell
-$act = New-ScheduledTaskAction -Execute 'sc.exe' -Argument 'start mojito_refresh'
-$trg = New-ScheduledTaskTrigger -AtStartup
-Register-ScheduledTask -TaskName 'MojitoRefreshDriver' -Action $act -Trigger $trg -RunLevel Highest -User 'SYSTEM'
+```bat
+sc config mojito_refresh start= auto
+sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restart/10000
 ```
 
-4. 把 `Mojito Refresh.exe` 复制到用户桌面（`%USERPROFILE%\Desktop\`）和
-   `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\`（作者机
-   同时放在用户桌面与启动目录，登录后自动启动）。
+4. 安装 WinUI 3 `Mojito 控制中心`；它的 `install.ps1` 会清理旧
+   `Mojito Refresh.exe` 与 `MojitoRefreshDriver` 任务，并注册
+   `MojitoRefreshRestore`（SYSTEM，开机 +20 s）。
 
 ## 5. 使用与验证
 
-- 登录桌面后运行 `Mojito Refresh.exe`，窗口显示“当前硬件刷新率: N Hz”
-  与五个按钮；点击即切换 MDSS 时序，状态栏会提示“已应用 N Hz 时序
-  (Windows 模式保持 144)”。
-- 作者机实测：30/60/90/120/144 五个按钮均能切换，画面/触控正常；
+- 打开 `Mojito 控制中心` → 显示页，选择 30/60/90/120/144 Hz；控制中心
+  通过本驱动 IOCTL 切换 MDSS 时序并显示当前硬件刷新率，成功后将选择写入
+  `RefreshRate`，开机由 `MojitoRefreshApply.exe` 自动恢复。
+- 作者机实测：30/60/90/120/144 五档均能切换，画面/触控正常；
   `Get-CimInstance Win32_VideoController | Select CurrentRefreshRate`
-  在独立 UI 模式下保持 144；v14 `qcom_gpu` 向 Windows 枚举出 5 个模式
+  在硬件时序切换下保持 144；v14 `qcom_gpu` 向 Windows 枚举出 5 个模式
   （3840×2560 @ 30/60/90/120/144），但 **原生 Windows 设置切换仍未修复**
   （见 §6）。
 - **26300 cleanroom 验证（2026-12-22，hookless 版）**：重启登录后
-  `dwm.exe` 稳定（无 `0xc00000fd`），`Mojito Refresh.exe` 随启动目录运行；
-  通过同一 IOCTL 路径依次切换 30/60/90/120/144 并回到 144，DSI/INTF/PLL
-  寄存器与模式表逐项一致，DWM 无异常事件。
-- 检查服务：`sc query mojito_refresh` 应为 `RUNNING`；
-  `C:\Windows\Temp\mojito_rate_ui.log` 记录窗口创建/按钮应用日志。
+  `dwm.exe` 稳定（无 `0xc00000fd`）；通过同一 IOCTL 路径依次切换
+  30/60/90/120/144 并回到 144，DSI/INTF/PLL 寄存器与模式表逐项一致，
+  DWM 无异常事件。2026-12-25 控制中心已接管选择与持久化，旧 UI 已移除。
+- 检查服务：`sc query mojito_refresh` 应为 `RUNNING`、`StartType=Automatic`；
+  检查控制中心任务：`Get-ScheduledTask -TaskName MojitoRefreshRestore`。
 - 回退：`sc stop mojito_refresh` 卸载会解除 MDSS 映射；当前 hookless 版
   不修改 qcom_gpu；重启后硬件回到 UEFI 设定的 144 Hz。
 
@@ -166,8 +163,8 @@ Register-ScheduledTask -TaskName 'MojitoRefreshDriver' -Action $act -Trigger $tr
 
 **现状**：在 Windows“设置 → 显示 → 高级显示”选择 120 Hz（或其他
 非 144 模式）后，画面变黑，约 15 秒后 Windows 自动回滚到 144 Hz；
-“保留这些显示设置?”确认框在物理屏幕上不可见。当前可用方案是独立
-`Mojito Refresh.exe` 五档硬件时序切换。
+“保留这些显示设置?”确认框在物理屏幕上不可见。当前可用方案是
+`Mojito 控制中心` 显示页的五档硬件时序切换。
 
 **无钩子对照测试（2026-12-22 19:33，官方 26300 cleanroom）**：
 使用不安装任何 `qcom_gpu` 补丁的诊断驱动（`installed=0`、`mode=0`、
@@ -200,14 +197,14 @@ GDI 截图，未以物理 SSPP 扫描内容为准，因此结论不成立。
 继续执行 CommitVidPn，会在 26300 登录时触发 `dwm.exe` 0xc00000fd 栈
 溢出。当前设备已恢复 hookless 驱动（源 `59e297a3…`，签名 17,944 B
 `bdf4cd18…`），服务 Running，独立 UI 可用，显示固定 144 Hz。
-原生 Settings 切换仍未解决；在修复前请使用 `Mojito Refresh.exe`，避免
-在原生设置里切非 144 Hz 后 15 秒内断电，以免 Windows 把非 144 模式
+原生 Settings 切换仍未解决；在修复前请使用 `Mojito 控制中心` 显示页，
+避免在原生设置里切非 144 Hz 后 15 秒内断电，以免 Windows 把非 144 模式
 保存到下次启动配置。
 
 ## 7. 许可与来源
 
-`repro/woa/refresh/src/mojito_refresh.c` 与 `mojito_rate_ui.c` 为本项目
-编写的 GPL-2.0 代码。寄存器地址/时序表来自本机 UEFI 144Hz 时序与
-MDSS 实测；qcom_gpu 内部 RVA 与钩子模式来自对本机合法取得的 Erhai
-26.12.4.137 驱动的分析，未包含或复制任何厂商二进制。Erhai 参考包来源与
-许可说明见 [`THIRD_PARTY.md`](../../../THIRD_PARTY.md)。
+`repro/woa/refresh/src/mojito_refresh.c` 为本项目编写的 GPL-2.0 代码。
+寄存器地址/时序表来自本机 UEFI 144Hz 时序与 MDSS 实测；qcom_gpu 内部
+RVA 与钩子模式来自对本机合法取得的 Erhai 26.12.4.137 驱动的分析，未包含
+或复制任何厂商二进制。Erhai 参考包来源与许可说明见
+[`THIRD_PARTY.md`](../../../THIRD_PARTY.md)。

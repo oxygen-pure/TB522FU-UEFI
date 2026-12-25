@@ -123,7 +123,7 @@ FEDORA_IMG=/path/to/fedora45-lxroot.img \
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_all.ps1 -Phase Stage
 # 重启 Windows（SimpleInit 再选一次启动 Windows），让电池/UCSI/GPU/触摸/SMMU/WLAN/蓝牙/按键绑定
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_all.ps1 -Phase Devices
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\configure_cleanroom.ps1 -EnableRefresh -ChargeUIUser mojito
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\configure_cleanroom.ps1
 # 建议重启；然后用 check_cleanroom.ps1 与 sensors-win/scripts/verify_sensors.ps1 验证
 ```
 
@@ -349,11 +349,24 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 > 恢复方式；详见 [`../link/README.md`](../link/README.md) §8。
 >
 > **2026-12-25 桌面控制中心**：`repro/woa/control-center/` 提供 WinUI 3
-> `Mojito 控制中心`（充电阈值、刷新率/常亮、USB 手动模式），需在 Windows 用
-> .NET 8 SDK 发布；将 `out/` 与 `install.ps1` 放到
+> `Mojito 控制中心`（充电阈值、刷新率/常亮、USB 手动模式），在 Windows 上用
+> .NET 8 SDK 发布（csproj 默认 `WindowsAppSDKSelfContained=true`，约 226 MB，
+> 不依赖系统预装 Windows App Runtime）；将 `out/` 与 `install.ps1` 放到
 > `C:\Windows\Temp\deploy\control-center\` 后，`install_manual_switch.ps1`
-> 会优先安装它并清理旧 `MojitoLink` / `充电阈值` / `Mojito Refresh` 快捷方式；
-> 未放入时回退到旧单页 Win32 `MojitoLink`（Linux-only 构建的兜底）。
+> 会优先安装它并清理旧 `MojitoLink` / `充电阈值` / `Mojito Refresh` 的程序、
+> 进程、快捷方式、启动项和旧任务；桌面（公共桌面）与开始菜单各只留一个
+> `Mojito 控制中心.lnk`。未放入时回退到旧单页 Win32 `MojitoLink`（仅
+> Linux-only 构建的过渡兜底，不安装旧充值/刷新 UI）。
+>
+> **全新复现的 USB 角色冲突警告（2026-12-25）**：`MojitoLink` 的手动方案
+> 现阶段只用于开发/测试。cleanroom 部署（Stage/Devices/驱动安装）期间必须
+> 保持 **连接电脑（function 模式，`DesiredRole=2`）**，不要切到 **外设模式**
+> （host：接鼠标/键盘/手机，PC 链路 `1209:8752` 会消失）。若在驱动部署完成
+> 前误切外设，接上外设用触摸打开控制中心点回“连接电脑”并等待重启；没有
+> 外设时可用触摸屏操作。不要在 `ACPI\QCOM0C8B\0` 上执行
+> `pnputil /disable-device`（会返回 3010 并在下次启动禁用 URS，导致 link
+> 丢失，只能设备管理器启用/管理员 `pnputil /enable-device` + 重启设备）。
+> 复现完成前不要把外设模式写进模板或自动化重启流程。
 >
 > **2026-12-25 起 §6.1–6.2 的自动化入口是 `src/install_all.ps1`**：
 > `-Phase Stage` 导入证书、复制固件、在设备上重签所有 catalog、把 PnP 驱动
@@ -427,9 +440,10 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   只做 `pnputil /add-driver` 入 DriverStore，重启时由 PnP 绑定。现网升级
   也可用暂存方式 `C:\Windows\System32\drivers\mojito_batt_098.sys`
   （service ImagePath 指向该文件），详见
-  [`../battery/README.md`](../battery/README.md) §3.3/§3.4/§3.5。阈值 UI 与
-  默认 80/75 阈值由 `configure_cleanroom.ps1` 配置（`充电阈值.lnk` +
-  `MojitoChargeLimitUI` 任务；可用参数改阈值或 `-SkipChargeLimit`）。
+  [`../battery/README.md`](../battery/README.md) §3.3/§3.4/§3.5。默认
+  80/75 阈值由 `configure_cleanroom.ps1` 配置；阈值与刷新率 UI 统一由
+  `Mojito 控制中心` 提供（旧 `充电阈值.lnk` / `MojitoChargeLimitUI` 已
+  淘汰并由 installer/configure 清理；可用参数改初始阈值或 `-SkipChargeLimit`）。
 - **USB-C/PD**：`mojito_ucsi` 0.1.3.0（`ACPI\MJTUC001`，依赖
   `mojito_batt`）。
 - **音频（不测声）**：`mojito_audio` 1.1.0.6（`ROOT\MojitoAudio`，INF
@@ -461,9 +475,10 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   （`NoDisconnectForLimitDetection`/`NoDisableEnableForLimitDetection`/
   `NoWdiRoamForLimitDetection`/`NoWdiRoamForGatewayUnreachable`、PCIe ASPM
   关闭、无线节能最高性能）、`MojitoWiFiWatch` 取证任务、充电阈值 80/75 与
-  阈值 UI；`QcomSensors`/`MojitoSensorsLive` 由 `install_all.ps1 -Phase Devices`
-  配置。加 `-EnableRefresh`
-  可启用 `mojito_refresh`（hookless）/`Mojito Refresh.exe`（见 6.3）。
+  阈值数据；`QcomSensors`/`MojitoSensorsLive` 由 `install_all.ps1 -Phase Devices`
+  配置。`configure_cleanroom.ps1` 总是启用 `mojito_refresh`（hookless）
+  自动启动并清理旧 `Mojito Refresh.exe`/`MojitoRefreshDriver`；刷新率 UI
+  统一由 `Mojito 控制中心` 提供（见 6.3）。
 
 ### 6.3 Windows 26300 刷新率切换：独立工具可用，原生设置待完善
 
@@ -472,8 +487,10 @@ qcom_gpu hook+skip 补丁触发 `dwm.exe` 栈溢出（`0xc00000fd`），随后�
 hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当前设备
 部署 hookless 版：`mojito_refresh.sys` 17,944 B sha256 `bdf4cd18…`，源
 `59e297a3…`；重启登录 `dwm` 稳定、无 Application Error。
-- 独立 `Mojito Refresh.exe` 随启动目录运行，IOCTL 30/60/90/120/144 五档
-  硬件时序切换正常（Windows 保持 3840×2560@144）。
+- 旧独立 `Mojito Refresh.exe` 已淘汰（进程已停止、启动目录/桌面/开始菜单
+  文件与 `MojitoRefreshDriver` 任务已移除）；`Mojito 控制中心` 通过同一
+  IOCTL 提供 30/60/90/120/144 五档硬件时序切换与持久化（Windows 保持
+  3840×2560@144），服务 `mojito_refresh` 自动启动。
 - **Windows 原生“设置 → 显示 → 高级显示”切换仍未修复**：2026-12-22 傍晚
   曾尝试只用 CommitVidPn setter 钩子（17b0ce0，`b757e6b1…`）提前返回，
   但 19:33 的无钩子对照测试（诊断驱动 `installed=0 mode=0 qcomBase=0`）
@@ -558,8 +575,8 @@ hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当�
   待解），2026-12-24 已实测传感器与自动旋转；音频出声与蓝牙键鼠配对、
   USB-C PD 插拔仍待复测，驱动/服务/设备状态已确认。
 - `mojito_refresh` 在 Windows 26300 上的登录 DWM 栈溢出已通过 hookless
-  版解决（见 6.3）；独立 `Mojito Refresh.exe` 30/60/90/120/144 硬件时序
-  切换可用，**Windows 原生“设置 → 高级显示”刷新率切换仍会黑屏回滚
+  版解决（见 6.3）；`Mojito 控制中心` 的 30/60/90/120/144 硬件时序切换
+  可用，**Windows 原生“设置 → 高级显示”刷新率切换仍会黑屏回滚
   （待完善）**。
 - 仍不随仓库分发任何 Windows 镜像、厂商固件、Erhai 驱动二进制或测试签名
   私钥。

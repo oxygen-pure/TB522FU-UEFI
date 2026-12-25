@@ -3,7 +3,7 @@
 **状态：2026-12-21 更新（Windows 11 Pro 26200 实机验证）；2026-12-22
 官方 26300 cleanroom（acpi221/acpi220）安装 144v14 后 `ACPI\HMRG0830\0`
 OK、`qcom_gpu` Running、3840×2560@144、DWM 正常；`mojito_refresh`
-hookless 版支持独立 `Mojito Refresh.exe` 五档硬件时序切换、26300 登录
+hookless 版支持 `Mojito 控制中心` 五档硬件时序切换、26300 登录
 DWM 稳定；**Windows 原生设置刷新率切换仍黑屏回滚（无钩子对照确认原厂
 `qcom_gpu` 自身也会失败，见 `../refresh/README.md` §6）**。**
 acpi217 固件 + 下方 144v8
@@ -14,7 +14,7 @@ acpi217 固件 + 下方 144v8
 3.4 节的 **144v14 五模式补丁**：Windows 枚举出 30/60/90/120/144 五个
 3840×2560 模式，但真正可用的切换方式是独立工具
 [`../refresh/README.md`](../refresh/README.md)（`mojito_refresh.sys` +
-`Mojito Refresh.exe`，Windows 保持 144，仅切换 MDSS 硬件时序）；
+`Mojito 控制中心` / `mojito_refresh` IOCTL，Windows 保持 144，仅切换 MDSS 硬件时序）；
 Windows 原生设置里的刷新率切换仍黑屏回滚（2026-12-22 无钩子对照确认
 原厂 `qcom_gpu` 自身也会失败，见 `../refresh/README.md` §6）。acpi208
 固件在 UEFI 侧按标准 PAS/PIL 流程认证加载本机原厂
@@ -36,7 +36,7 @@ Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包 `qcom_gpu.sys`
 
 > 未验证/边界：未运行游戏/3DMark 性能基准（2026-12-22 已完成 WebGL 极端压力
 > 测试，见 §0）；30/60/90/120/144 已由
-> 144v14 + `Mojito Refresh` 独立工具验证硬件切换，但 **Windows 原生
+> 144v14 + `Mojito 控制中心`（旧独立刷新工具已淘汰）验证硬件切换，但 **Windows 原生
 > 设置切换不可用（黑屏约 15 秒后回滚，见 `../refresh/README.md` 第 6 节）**；
 > 未专项复测 HDR/WCG、视频硬解（Iris）与续航/温度；本目录不包含
 > `qcom_gpu.sys`、D3D/Vulkan UMD 或 GPU 固件二进制（来自

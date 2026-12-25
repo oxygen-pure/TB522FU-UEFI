@@ -1,0 +1,4 @@
+#pragma once
+
+#define WCN_DRIVER_VERSION "26.12.19.10"
+#define WCN_DRIVER_VERSION_COMMA 26,12,19,10

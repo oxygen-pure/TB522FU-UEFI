@@ -196,6 +196,10 @@ typedef struct _MOJITO_DEV {
     LONG  PenTiltX;
     LONG  PenTiltY;
     BOOLEAN PenWasActive;
+    ULONG PenNonFF;
+    ULONG PenDbg0;
+    ULONG PenDbg1;
+    LARGE_INTEGER ScanLastQpc;
 } MOJITO_DEV;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(MOJITO_DEV, MojitoGetDev)
@@ -1085,9 +1089,25 @@ static NTSTATUS MojitoVhfSubmit(MOJITO_DEV *d,
         return STATUS_SUCCESS;
     }
 
-    d->ScanTime = (USHORT)(d->ScanTime + 80);
+    {
+        LARGE_INTEGER now, freq;
+        now = KeQueryPerformanceCounter(&freq);
+        if (d->ScanLastQpc.QuadPart != 0 && freq.QuadPart > 0) {
+            ULONGLONG dt = (ULONGLONG)(now.QuadPart - d->ScanLastQpc.QuadPart);
+            ULONGLONG units = (dt * 10000ULL) / (ULONGLONG)freq.QuadPart;
+            if (units > 0xFFFFULL) {
+                units = 0xFFFFULL;
+            }
+            d->ScanTime = (USHORT)(d->ScanTime + (USHORT)units);
+        } else {
+            d->ScanTime = 0;
+        }
+        d->ScanLastQpc = now;
+    }
     rep.ScanTime = d->ScanTime;
-    rep.ContactCount = (UCHAR)active;
+    /* Windows requires Contact Count to cover every contact record in the
+       frame, including the TipSwitch=0 records used for releases. */
+    rep.ContactCount = (UCHAR)out;
 
     pkt.reportBuffer = (PUCHAR)&rep;
     pkt.reportBufferLen = sizeof(rep);
@@ -1466,6 +1486,13 @@ static VOID MojitoWorker(PVOID Context)
         {
             UCHAR fmt = point[66];
             d->PenFormatByte = fmt;
+            if (fmt != 0xFF) {
+                d->PenNonFF++;
+                d->PenDbg0 = (ULONG)point[66] | ((ULONG)point[67] << 8) |
+                             ((ULONG)point[68] << 16) | ((ULONG)point[69] << 24);
+                d->PenDbg1 = (ULONG)point[70] | ((ULONG)point[71] << 8) |
+                             ((ULONG)point[72] << 16) | ((ULONG)point[73] << 24);
+            }
             if (fmt == 0x01) {
                 ULONG px = ((ULONG)point[67] << 8) | point[68];
                 ULONG py = ((ULONG)point[69] << 8) | point[70];
@@ -1537,6 +1564,9 @@ static VOID MojitoWorker(PVOID Context)
             RegWriteDword(L"PenDeferredDone", d->PenDeferredDone);
             RegWriteDword(L"PenFrames", d->PenFrames);
             RegWriteDword(L"PenReports", d->PenReports);
+            RegWriteDword(L"PenNonFF", d->PenNonFF);
+            RegWriteDword(L"PenDbg0", d->PenDbg0);
+            RegWriteDword(L"PenDbg1", d->PenDbg1);
             RegWriteDword(L"PenFormatByte", d->PenFormatByte);
             RegWriteDword(L"PenRawX", d->PenRawX);
             RegWriteDword(L"PenRawY", d->PenRawY);

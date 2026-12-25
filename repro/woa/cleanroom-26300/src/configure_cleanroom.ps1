@@ -7,6 +7,7 @@ param(
   [switch]$SkipWifiMitigations,
   [switch]$SkipWiFiWatch,
   [switch]$SkipChargeUI,
+  [switch]$EnableLegacyChargeUI,
   [switch]$SkipPowerKey,
   [string]$ChargeUIUser = 'mojito'
 )
@@ -112,44 +113,44 @@ if (-not $SkipChargeLimit) {
   Log "set charge limit: enable=1 end=$ChargeLimitEnd start=$ChargeLimitStart"
 }
 
-# Charge-limit desktop UI (optional helper script from battery/charge-limit).
-if (-not $SkipChargeUI) {
+# Charge limit is configured in WinUI 3 Mojito 控制中心. The old standalone
+# charge-limit PowerShell UI is retired; keep it opt-in for legacy fallback
+# only (-EnableLegacyChargeUI) and default to cleaning its shortcuts/task.
+if ($EnableLegacyChargeUI -and -not $SkipChargeUI) {
   $uiInstall = 'C:\Windows\Temp\deploy\charge-limit\install.ps1'
   if (Test-Path -LiteralPath $uiInstall) {
     $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $uiInstall -User $ChargeUIUser 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { Log ("WARN charge UI install rc=$LASTEXITCODE $($out.Trim())") }
-    else { Log 'installed charge-limit UI' }
+    else { Log 'installed legacy charge-limit UI' }
   } else {
-    Log "WARN: $uiInstall absent; skipping charge-limit UI"
+    Log "WARN: $uiInstall absent; skipping legacy charge-limit UI"
   }
+} else {
+  Remove-Item -LiteralPath 'C:\ProgramData\MojitoChargeLimit' -Recurse -Force -ErrorAction SilentlyContinue
+  try { Unregister-ScheduledTask -TaskName 'MojitoChargeLimitUI' -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+  Log 'skipping legacy charge-limit UI (use Mojito 控制中心)'
 }
 
-# Refresh-rate tool: optional; with the hookless mojito_refresh build the
-# standalone UI works on Windows 11 26300 (native Settings switching is still
-# broken). Pass -EnableRefresh to install the UI/task and enable the service.
-if ($EnableRefresh) {
-  $ui = 'C:\Windows\Temp\deploy\services\mojito_rate_ui.exe'
-  $desk = 'C:\Users\mojito\Desktop'
-  $startup = 'C:\Users\mojito\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
-  New-Item -ItemType Directory -Path $desk -Force | Out-Null
-  New-Item -ItemType Directory -Path $startup -Force | Out-Null
-  Copy-Item -LiteralPath $ui -Destination (Join-Path $desk 'Mojito Refresh.exe') -Force
-  Copy-Item -LiteralPath $ui -Destination (Join-Path $startup 'Mojito Refresh.exe') -Force
-  $act = New-ScheduledTaskAction -Execute 'sc.exe' -Argument 'start mojito_refresh'
-  $trg = New-ScheduledTaskTrigger -AtStartup
-  Register-ScheduledTask -TaskName 'MojitoRefreshDriver' -Action $act -Trigger $trg -RunLevel Highest -User 'SYSTEM' -Force | Out-Null
+# The hookless mojito_refresh service is required by Mojito 控制中心 and its
+# MojitoRefreshRestore task. Enable the service automatically and remove the
+# retired standalone Mojito Refresh.exe/task/startup remnants.
+foreach ($f in @(
+    'C:\Users\Public\Desktop\Mojito Refresh.exe',
+    'C:\Users\mojito\Desktop\Mojito Refresh.exe',
+    'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Mojito Refresh.exe',
+    'C:\Users\mojito\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\Mojito Refresh.exe',
+    'C:\Windows\Temp\services\mojito_rate_ui.exe',
+    'C:\Windows\Temp\mojito_rate_ui.log')) {
+  if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+}
+try { Unregister-ScheduledTask -TaskName 'MojitoRefreshDriver' -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+if (Get-Service -Name mojito_refresh -ErrorAction SilentlyContinue) {
   try { Set-Service -Name mojito_refresh -StartupType Automatic -ErrorAction SilentlyContinue } catch {}
-  Log 'enabled refresh UI + driver task'
+  try { Start-Service -Name mojito_refresh -ErrorAction SilentlyContinue } catch {}
+  & sc.exe failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restart/10000 | Out-Null
+  Log 'enabled mojito_refresh service; legacy refresh UI/task removed'
 } else {
-  if (Get-Service -Name mojito_refresh -ErrorAction SilentlyContinue) {
-    try { Stop-Service -Name mojito_refresh -Force -ErrorAction SilentlyContinue } catch {}
-    try { Set-Service -Name mojito_refresh -StartupType Manual -ErrorAction SilentlyContinue } catch {}
-  }
-  try { Disable-ScheduledTask -TaskName 'MojitoRefreshDriver' -ErrorAction SilentlyContinue | Out-Null } catch {}
-  $startupUi = 'C:\Users\mojito\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\Mojito Refresh.exe'
-  if (Test-Path -LiteralPath $startupUi) {
-    Move-Item -LiteralPath $startupUi -Destination ($startupUi + '.disabled') -Force
-  }
+  Log 'WARN: mojito_refresh service not present; skipping refresh service setup'
 }
 
 # Power key: enable mojito_keys reporting, 5 s long press = Win+X menu and

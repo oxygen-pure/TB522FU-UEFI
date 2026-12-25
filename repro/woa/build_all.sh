@@ -6,7 +6,7 @@
 #
 # Components (default: all):
 #   ufs touch keys link battery usbc audio cam cam_front bl pwr refresh
-#   refresh_ui wcn sensors sensors_live helper static
+#   wcn sensors sensors_live helper static
 #
 # Inputs (defaults under <YARP_ROOT>; override with env):
 #   SDK_PKG  = $YARP_ROOT/private/woa/sdk/pkg   (WDK/SDK; see touch-winpe/src/setup_sdk.sh)
@@ -49,7 +49,7 @@ KIT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p "$OUT/deploy" "$OUT/stage" "$OUT/build" "$OUT/logs" "$OUT/certs"
 OUT=$(cd "$OUT" && pwd)
 YARP_ROOT=$(cd "$YARP_ROOT" && pwd)
-ALL=(ufs touch keys link battery usbc audio cam cam_front bl pwr refresh refresh_ui wcn sensors sensors_live helper static)
+ALL=(ufs touch keys link battery usbc audio cam cam_front bl pwr refresh wcn sensors sensors_live helper static)
 selected(){
   local c=$1
   if [ -n "$ONLY" ] && [[ ",$ONLY," != *",$c,"* ]]; then return 1; fi
@@ -172,10 +172,6 @@ fi
 if selected refresh; then
   run_logged refresh env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/refresh/src/build.sh" "$YARP_ROOT" "$OUT/build/refresh"
   mkdir -p "$OUT/deploy/services"; cp -f "$OUT/build/refresh/mojito_refresh.sys" "$OUT/deploy/services/"
-fi
-if selected refresh_ui; then
-  run_logged refresh_ui env SDK_PKG="$SDK_PKG" CLANG_BIN="$CLANG_BIN" bash "$KIT/repro/woa/refresh/src/build_ui.sh" "$YARP_ROOT" "$OUT/build/refresh_ui"
-  mkdir -p "$OUT/deploy/services"; cp -f "$OUT/build/refresh_ui/Mojito Refresh.exe" "$OUT/deploy/services/mojito_rate_ui.exe"
 fi
 if selected wcn; then
   run_logged wcn env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/wcn/src/build.sh" "$YARP_ROOT" "$OUT/build/wcn"

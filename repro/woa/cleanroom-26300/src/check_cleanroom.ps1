@@ -15,7 +15,7 @@ Write-Output '---SERVICES---'
 Get-Service qcom_smmu,qcom_wlan,qcom_gpu,mojito_bl,mojito_pwr,mojito_refresh,mojito_batt,mojito_ucsi,mojito_audio,mojito_cam,mojito_cam_front,nxbt,mojito_keys,mojito_touch,mojito_sensors,QcomSensors,WlanSvc -ErrorAction SilentlyContinue |
   ForEach-Object { $_.Name + ' ' + $_.Status + ' ' + $_.StartType }
 Write-Output '---TASKS---'
-Get-ScheduledTask -TaskName MojitoSensorsLive,MojitoWiFiWatch,MojitoRefreshDriver,MojitoChargeLimitUI -ErrorAction SilentlyContinue |
+Get-ScheduledTask -TaskName MojitoSensorsLive,MojitoWiFiWatch,MojitoRefreshRestore -ErrorAction SilentlyContinue |
   ForEach-Object { $_.TaskName + ' ' + $_.State }
 Write-Output '---SENSORS---'
 Get-PnpDevice -PresentOnly -Class Sensor -ErrorAction SilentlyContinue | ForEach-Object {

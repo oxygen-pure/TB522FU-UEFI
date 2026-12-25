@@ -1,9 +1,10 @@
 # Mojito 控制中心（WinUI 3，Windows 11 设置风格）
 
 **状态：2026-12-25 实机运行验证（Windows 11 26300 ARM64）**。单窗口 WinUI 3
-（Windows App SDK 1.8，浅色 Mica + NavigationView + 卡片），替代此前分散的
-`MojitoLink`、`充电阈值`、`Mojito Refresh` 快捷方式，桌面只保留一个
-**`Mojito 控制中心`** 图标。
+（Windows App SDK 1.8，浅色 Mica + NavigationView + 卡片），替代并清理此前分散的
+`MojitoLink`、`充电阈值`、`Mojito Refresh` 程序/快捷方式/任务；桌面（公共桌面）
+与开始菜单只保留一个 **`Mojito 控制中心`** 图标，不再向启动目录放任何快捷方式
+或旧 UI。
 
 ## 功能
 
@@ -15,8 +16,8 @@
   约 5 秒下发到 ADSP；显示驱动回读 `ChargeCtrlSeen/End/Start`、
   `ChargeCmdTarget/Start`、`ChargeAck/LastOk/Fails/Result`。
 - **显示**：通过 `\\.\MjtRefresh`（`IOCTL 0x222080`）直接设置 30/60/90/120/144 Hz
-  DSI/INTF/PLL 硬件时序，读回当前时序（与 `../refresh/src/mojito_rate_ui.c`
-  相同表和匹配逻辑）；成功应用后保存到
+  DSI/INTF/PLL 硬件时序，读回当前时序（与旧刷新率工具相同表和匹配逻辑，
+  旧 `mojito_rate_ui.c` 已移除）；成功应用后保存到
   `HKLM\SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters\RefreshRate`。
   开机 +20 s 的任务 `MojitoRefreshRestore` 运行 `MojitoRefreshApply.exe`
   自动应用上次选择（控制中心启动时也会补一次）。**屏幕保持常亮**（PowerWrite
@@ -29,17 +30,18 @@
 
 ## 依赖与构建
 
-- Windows 11 ARM64，需要 **Windows App Runtime 1.8**（本机
-  `8000.994.2142.0`；`WindowsPackageType=None`、
-  `WindowsAppSDKSelfContained=false`）。全新 cleanroom 若没有该运行时需先安装
-  （或在 Windows 上改为 `WindowsAppSDKSelfContained=true` 重新发布）。
+- Windows 11 ARM64；`MojitoControlCenter.csproj` 默认
+  `WindowsPackageType=None`、**`WindowsAppSDKSelfContained=true`**（自带
+  Windows App SDK 1.8 运行时，发布目录约 226 MB），不再依赖机器预装
+  Windows App Runtime 1.8，适合全新 cleanroom 复现。若改为 `false` 则要求
+  系统已安装 Windows App Runtime 1.8（本机 `8000.994.2142.0`）。
 - **.NET 8 SDK** + NuGet 包 `Microsoft.WindowsAppSDK 1.8.260101001`、
   `Microsoft.Windows.SDK.BuildTools 10.0.26100.9457`。在 Windows 上：
 
 ```powershell
 cd repro/woa/control-center/src
 dotnet publish MojitoControlCenter.csproj -c Release -r win-arm64 `
-  --self-contained true -p:WindowsAppSDKSelfContained=false -o ..\out
+  --self-contained true -p:WindowsAppSDKSelfContained=true -o ..\out
 ```
 
 `MojitoRefreshApply.exe` 是无 CRT 原生 ARM64 小工具（源码 `src/refresh_apply.c`），
@@ -62,13 +64,15 @@ SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
 ```
 
-`install.ps1` 复制发布目录到 `C:\Program Files\MojitoControlCenter\`，删除旧的
-`C:\Program Files\MojitoLink`、`MojitoLink*.lnk`、`充电阈值.lnk`、
-启动目录的 `Mojito Refresh.exe`，在公共桌面、`mojito` 桌面与开始菜单建立
-唯一快捷方式 **`Mojito 控制中心.lnk`**，确保 `MojitoLink` 服务为自动启动 +
-3/5/10 秒失败重启，并注册 `MojitoRefreshRestore` 任务（SYSTEM，开机 +20 s，
-运行 `MojitoRefreshApply.exe` 应用保存的刷新率）。应用 manifest 请求管理员
-权限（写 HKLM 电池参数、Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
+`install.ps1` 复制发布目录到 `C:\Program Files\MojitoControlCenter\`，停止旧
+`Mojito Refresh` 进程并清理 `Mojito Refresh.exe`、`MojitoLink`、`充电阈值`
+的旧程序/快捷方式/启动项/任务（包括启动目录、`MojitoRefreshDriver`、
+`MojitoChargeLimitUI`、`C:\ProgramData\MojitoChargeLimit`），只在**公共桌面**
+与开始菜单程序目录建立 **`Mojito 控制中心.lnk`**（不再建用户桌面/启动目录
+重复项），确保 `MojitoLink` 与 `mojito_refresh` 服务自动启动、恢复策略已设，
+并注册 `MojitoRefreshRestore` 任务（SYSTEM，开机 +20 s，运行
+`MojitoRefreshApply.exe` 应用保存的刷新率）。应用 manifest 请求管理员权限
+（写 HKLM 电池参数、Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
 
 ## 实机验证（2026-12-25）
 
@@ -85,12 +89,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
 - 2026-12-25 晚：用户实测外设模式/连接电脑切换正常；`DesiredRole` 失配
   模拟验证 `startup raw role=1` / `startup desired role=2` 时自动恢复
   `RoleSwitchMode=2` 并回到 function/link。
+- 2026-12-25 夜：改为 `WindowsAppSDKSelfContained=true` 在本机重建并安装
+  （325 个文件、226 MB），启动正常；清理了启动目录里仍在运行的旧
+  `Mojito Refresh.exe`（此前文件被进程占用，删除日志误报已删）以及重复
+  快捷方式，桌面/开始菜单只各留一个 `Mojito 控制中心.lnk`，启动目录无
+  应用快捷方式。
 
 ## 边界
 
 - 刷新率写入依赖 `mojito_refresh`（hookless，AUTO_START）；原生 Windows
-  设置页的刷新率切换仍不可用，不要用原生页面测试。手写笔只在 120 Hz
-  硬件时序有笔帧；30/60/90/144 Hz 均不支持（TDDI 笔扫描时序限制）。
+  设置页的刷新率切换仍不可用，不要用原生页面测试。手写笔目前确认 120 Hz
+  硬件时序有笔帧，144 Hz 不支持；30/60/90 Hz 的笔扫描时序问题仍在排查
+  （2026-12-25 驱动 `mojito_touch` 1.3.15.0 修复触摸上报，用户实测触摸正常；90/60/30 笔帧暂不跟进）。
 - 切换 USB 模式/重新初始化依赖 `MojitoLink` 服务与重启；若开机后主机看不到
   `1209:8752`，可在设备管理器对 `Synopsys USB 3.0 Dual-Role Controller`
   执行“重启设备”（勿选禁用设备），或使用控制中心的“重启设备（重新初始化 USB）”。

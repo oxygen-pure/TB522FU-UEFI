@@ -14,24 +14,42 @@ Start-Sleep -Milliseconds 500
 New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
 Copy-Item -Path (Join-Path $SourceDir '*') -Destination $dstDir -Recurse -Force
 
-# Remove the old transitional single-shortcut Win32 app.
+# Remove the old transitional Win32 apps and per-feature shortcuts/tasks.
 Remove-Item -LiteralPath 'C:\Program Files\MojitoLink' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath 'C:\Program Files\Mojito Refresh' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath 'C:\ProgramData\MojitoChargeLimit' -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($t in @('MojitoRefreshDriver', 'MojitoChargeLimitUI')) {
+    try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+}
+foreach ($f in @('C:\Windows\Temp\mojito_rate_ui.log')) {
+    Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+}
+try { Get-Process -Name 'Mojito Refresh' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } catch {}
 
 $ws = New-Object -ComObject WScript.Shell
 $desktopUser = "C:\Users\$User\Desktop"
-$paths = @(
+$shortcutPaths = @(
     'C:\Users\Public\Desktop',
-    $desktopUser,
     'C:\ProgramData\Microsoft\Windows\Start Menu\Programs'
 )
-foreach ($p in $paths) {
+$cleanupPaths = @(
+    'C:\Users\Public\Desktop',
+    'C:\ProgramData\Microsoft\Windows\Start Menu\Programs',
+    'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup',
+    $desktopUser,
+    "C:\Users\$User\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"
+)
+foreach ($p in $cleanupPaths) {
     if (-not (Test-Path -LiteralPath $p)) { continue }
-    Get-ChildItem -LiteralPath $p -Filter 'MojitoLink*.lnk' -ErrorAction SilentlyContinue |
+    Get-ChildItem -LiteralPath $p -Filter 'Mojito*.lnk' -ErrorAction SilentlyContinue |
         Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem -LiteralPath $p -Filter '充电阈值.lnk' -ErrorAction SilentlyContinue |
         Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem -LiteralPath $p -Filter 'Mojito Refresh.exe' -ErrorAction SilentlyContinue |
         Remove-Item -Force -ErrorAction SilentlyContinue
+}
+foreach ($p in $shortcutPaths) {
+    if (-not (Test-Path -LiteralPath $p)) { continue }
     $lnkPath = Join-Path $p 'Mojito 控制中心.lnk'
     $lnk = $ws.CreateShortcut($lnkPath)
     $lnk.TargetPath = Join-Path $dstDir $exeName
@@ -43,6 +61,10 @@ foreach ($p in $paths) {
 }
 & sc.exe config MojitoLink start= auto | Out-Null
 & sc.exe failure MojitoLink reset= 86400 actions= restart/3000/restart/5000/restart/10000 | Out-Null
+& sc.exe config mojito_refresh start= auto | Out-Null
+try { Start-Service -Name mojito_refresh -ErrorAction SilentlyContinue } catch {}
+$refreshSvc = Get-Service -Name mojito_refresh -ErrorAction SilentlyContinue
+if ($refreshSvc) { Write-Output ('mojito_refresh ' + $refreshSvc.Status + ' ' + $refreshSvc.StartType) }
 
 # Restore the remembered hardware refresh rate shortly after every boot.
 $helper = Join-Path $dstDir 'MojitoRefreshApply.exe'

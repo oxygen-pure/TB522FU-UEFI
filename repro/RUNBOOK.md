@@ -10,7 +10,7 @@ UEFI。本流程覆盖 Fedora 45 救援系统的构建/启动/外设与 9008 刷
 **Windows 11（WOA）线的安装、驱动与状态见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md) 与
 [`../docs/status.md`](../docs/status.md)（当前固件 acpi221，官方 26300 ISO
-cleanroom；`Mojito Refresh.exe` 五档硬件刷新率切换可用，Windows 原生
+cleanroom；`Mojito 控制中心` 五档硬件刷新率切换可用，Windows 原生
 “设置 → 高级显示”刷新率切换仍黑屏回滚，待完善）。**_
 
 细节原理见 `REPRODUCE.md`、`fedora/README.md`、`sensors/README.md`、

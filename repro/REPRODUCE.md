@@ -42,7 +42,7 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
 恢复，`充电阈值` 桌面 UI）、蓝牙 transport、音频端点加载（cleanroom 未
 复测出声）、前后摄预览/拍照、环境光/陀螺仪/加速度计 + Simple Device
 Orientation 自动旋转已实测。Wi‑Fi 仍偶发掉线，详见 `docs/status.md`。`mojito_refresh` hookless 版已解决 26300 登录 DWM 崩溃，
-独立 `Mojito Refresh.exe` 支持 30/60/90/120/144 硬件时序切换；Windows
+`Mojito 控制中心`（旧 `Mojito Refresh.exe` 已淘汰）支持 30/60/90/120/144 硬件时序切换；Windows
 原生“设置 → 高级显示”刷新率切换仍黑屏回滚（无钩子对照确认原厂
 `qcom_gpu` 自身也会失败，待完善）。
 详见
@@ -663,7 +663,7 @@ EDID 取模式。
   EDL 刷写、驱动部署与验证；2026-12-22 完成，Windows 11 Pro 26300，
   OOBE/触控/MojitoLink 正常，所有目标 PnP 设备 OK）。
 - 当前状态与待完善项：[`../docs/status.md`](../docs/status.md)
-  （`mojito_refresh` hookless + 独立 `Mojito Refresh.exe` 五档硬件时序
+  （`mojito_refresh` hookless + `Mojito 控制中心` 五档硬件时序
   切换可用、26300 登录 DWM 稳定；Windows 原生“设置 → 高级显示”刷新率
   切换仍黑屏回滚，待完善；cleanroom 未复测音频出声；Camera 前后摄预览/
   拍照/切换已于 2026-12-23 复测，传感器于 2026-12-24 实测；Wi‑Fi 仍偶发

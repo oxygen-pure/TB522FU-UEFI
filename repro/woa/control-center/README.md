@@ -16,19 +16,23 @@
   `ChargeCmdTarget/Start`、`ChargeAck/LastOk/Fails/Result`。
 - **显示**：通过 `\\.\MjtRefresh`（`IOCTL 0x222080`）直接设置 30/60/90/120/144 Hz
   DSI/INTF/PLL 硬件时序，读回当前时序（与 `../refresh/src/mojito_rate_ui.c`
-  相同表和匹配逻辑）；**屏幕保持常亮**（PowerWrite AC/DC `VIDEOIDLE=0`，
-  关闭时恢复 5 分钟）；立即息屏；打开 Windows 显示设置。
-- **USB 连接**：读取 `Enum\ACPI\QCOM0C8B\0\Device Parameters\RoleSwitchMode`，
-  两个按钮分别写 `C:\ProgramData\MojitoLink\force_function.flag` /
-  `force_host.flag`（由 `MojitoLink` 服务设置目标角色并重启 Windows）；
-  当前已是目标模式时询问是否直接重启以重新初始化 USB；另有独立
-  “重启设备（重新初始化 USB）”。
+  相同表和匹配逻辑）；成功应用后保存到
+  `HKLM\SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters\RefreshRate`。
+  开机 +20 s 的任务 `MojitoRefreshRestore` 运行 `MojitoRefreshApply.exe`
+  自动应用上次选择（控制中心启动时也会补一次）。**屏幕保持常亮**（PowerWrite
+  AC/DC `VIDEOIDLE=0`，关闭时恢复 5 分钟）；立即息屏；打开 Windows 显示设置。
+- **USB 连接**：读取 `Services\MojitoLink\Parameters\DesiredRole`（服务持久
+  权威，缺失才回退 `RoleSwitchMode`）；两个按钮无论当前显示为何都写
+  `C:\ProgramData\MojitoLink\force_function.flag` /
+  `force_host.flag`（服务无条件设置目标角色并重启 Windows，已是当前模式
+  也重启以重新初始化 USB）；另有独立“重启设备（重新初始化 USB）”。
 
 ## 依赖与构建
 
-- Windows 11 ARM64，已安装 **Windows App Runtime 1.8**（本机
-  `8000.994.2142.0`；无打包模式 `WindowsPackageType=None`、
-  `WindowsAppSDKSelfContained=false`）。
+- Windows 11 ARM64，需要 **Windows App Runtime 1.8**（本机
+  `8000.994.2142.0`；`WindowsPackageType=None`、
+  `WindowsAppSDKSelfContained=false`）。全新 cleanroom 若没有该运行时需先安装
+  （或在 Windows 上改为 `WindowsAppSDKSelfContained=true` 重新发布）。
 - **.NET 8 SDK** + NuGet 包 `Microsoft.WindowsAppSDK 1.8.260101001`、
   `Microsoft.Windows.SDK.BuildTools 10.0.26100.9457`。在 Windows 上：
 
@@ -36,6 +40,14 @@
 cd repro/woa/control-center/src
 dotnet publish MojitoControlCenter.csproj -c Release -r win-arm64 `
   --self-contained true -p:WindowsAppSDKSelfContained=false -o ..\out
+```
+
+`MojitoRefreshApply.exe` 是无 CRT 原生 ARM64 小工具（源码 `src/refresh_apply.c`），
+Linux 交叉构建后放进 `out/`：
+
+```bash
+SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
+  bash src/build_refresh_apply.sh /path/to/out/MojitoRefreshApply.exe
 ```
 
 > 构建必须在 Windows 上进行（XAML 编译器 `XamlCompiler.exe` 与 MakePri 是
@@ -53,9 +65,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
 `install.ps1` 复制发布目录到 `C:\Program Files\MojitoControlCenter\`，删除旧的
 `C:\Program Files\MojitoLink`、`MojitoLink*.lnk`、`充电阈值.lnk`、
 启动目录的 `Mojito Refresh.exe`，在公共桌面、`mojito` 桌面与开始菜单建立
-唯一快捷方式 **`Mojito 控制中心.lnk`**，并确保 `MojitoLink` 服务为
-自动启动 + 3/5/10 秒失败重启。应用 manifest 请求管理员权限（需要写
-HKLM 电池参数、Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
+唯一快捷方式 **`Mojito 控制中心.lnk`**，确保 `MojitoLink` 服务为自动启动 +
+3/5/10 秒失败重启，并注册 `MojitoRefreshRestore` 任务（SYSTEM，开机 +20 s，
+运行 `MojitoRefreshApply.exe` 应用保存的刷新率）。应用 manifest 请求管理员
+权限（写 HKLM 电池参数、Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
 
 ## 实机验证（2026-12-25）
 
@@ -64,8 +77,9 @@ HKLM 电池参数、Power 设置和刷新率 IOCTL）；启动时会有一次 UA
   布局、Mica/卡片/NavigationView 均为 WinUI 3 设置风格。
 - 充电开关经 UIA 切换：注册表 `ChargeLimitEnable` 0→1→0 正常写回；滑块
   联动、驱动回读文本显示正常。
-- 刷新率经 UIA 切到 120 Hz 再切回 144 Hz，`RefreshStatusText` 确认
-  “已应用 120 Hz / 144 Hz 硬件时序”，当前硬件率读回 144 Hz。
+- 刷新率经 UIA 切到 120 Hz 再切回 144 Hz：`RefreshRate` 保存值 120→144，
+  `MojitoRefreshApply.exe` 日志 `apply rate=144 status=0x0 ok=1`，任务
+  `MojitoRefreshRestore` 已注册；当前硬件率读回 144 Hz。
 - 屏幕常亮开关关闭→开启：`KeepAwakeStatusText` 更新，`powercfg` 当前
   AC/DC 显示器超时最终恢复 0。
 - 2026-12-25 晚：用户实测外设模式/连接电脑切换正常；`DesiredRole` 失配
@@ -75,7 +89,8 @@ HKLM 电池参数、Power 设置和刷新率 IOCTL）；启动时会有一次 UA
 ## 边界
 
 - 刷新率写入依赖 `mojito_refresh`（hookless，AUTO_START）；原生 Windows
-  设置页的刷新率切换仍不可用，不要用原生页面测试。
+  设置页的刷新率切换仍不可用，不要用原生页面测试。手写笔只在 120 Hz
+  硬件时序有笔帧；30/60/90/144 Hz 均不支持（TDDI 笔扫描时序限制）。
 - 切换 USB 模式/重新初始化依赖 `MojitoLink` 服务与重启；若开机后主机看不到
   `1209:8752`，可在设备管理器对 `Synopsys USB 3.0 Dual-Role Controller`
   执行“重启设备”（勿选禁用设备），或使用控制中心的“重启设备（重新初始化 USB）”。

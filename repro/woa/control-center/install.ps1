@@ -43,4 +43,19 @@ foreach ($p in $paths) {
 }
 & sc.exe config MojitoLink start= auto | Out-Null
 & sc.exe failure MojitoLink reset= 86400 actions= restart/3000/restart/5000/restart/10000 | Out-Null
+
+# Restore the remembered hardware refresh rate shortly after every boot.
+$helper = Join-Path $dstDir 'MojitoRefreshApply.exe'
+if (Test-Path -LiteralPath $helper) {
+    $act = New-ScheduledTaskAction -Execute $helper
+    $trg = New-ScheduledTaskTrigger -AtStartup
+    $trg.Delay = 'PT20S'
+    $prin = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName 'MojitoRefreshRestore' -Action $act -Trigger $trg -Principal $prin -Settings $set -Force | Out-Null
+    Write-Output 'task MojitoRefreshRestore (startup +20s)'
+} else {
+    Write-Output ('WARN: missing ' + $helper + '; skipping MojitoRefreshRestore task')
+}
+
 Write-Output 'CONTROL_CENTER_INSTALL_OK'

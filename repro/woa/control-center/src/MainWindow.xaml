@@ -195,7 +195,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="2">
                                         <TextBlock Text="硬件刷新率" Style="{StaticResource CardTitle}" />
-                                        <TextBlock Text="立即切换面板时序，无需重启" Style="{StaticResource Body}" />
+                                        <TextBlock Text="立即切换面板时序，无需重启；选择会被记住并下次启动自动应用" Style="{StaticResource Body}" />
                                     </StackPanel>
                                     <TextBlock x:Name="RefreshCurrentText" Grid.Column="1" Text="-- Hz"
                                                FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />

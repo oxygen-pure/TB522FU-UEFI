@@ -133,6 +133,7 @@ if selected keys; then
 fi
 if selected link; then
   run_logged link env SDK_PKG="$SDK_PKG" CLANG_BIN="$CLANG_BIN" bash "$KIT/repro/woa/link/src/build.sh" "$OUT/deploy/mojito_link.exe"
+  run_logged link_ui env SDK_PKG="$SDK_PKG" CLANG_BIN="$CLANG_BIN" bash "$KIT/repro/woa/link/src/build_ui.sh" "$OUT/deploy/mojito_link_ui.exe"
   cp -f "$OUT/deploy/mojito_link.exe" "$OUT/stage/mojito_link.exe"
 fi
 if selected battery; then

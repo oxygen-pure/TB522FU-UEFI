@@ -1,19 +1,16 @@
 # Windows USB 设备模式 PC 直连（MojitoLink，acpi187–acpi190）
 
-**状态：2026-12-16 深夜实机验证（Windows 11 Pro 26200）；2026-12-22
-官方 26300 cleanroom 上仍然正常（`1209:8752` 枚举、`ping`/SYSTEM exec
-可用），当前固件 acpi221（2026-12-24 复核）。2026-12-24 增加 USB
-host/function 动态角色：host 模式下 USB 鼠标/手机/键盘可用（`RoleSwitchMode=1`），
-拔掉后保持 host 可连续换外设；插回 PC 后约 12 秒自动切回 function 并恢复
-`1209:8752`（设备实测，见 §7）。**已知问题（2026-12-25）：** host/function 切换时
-`pnputil /restart-device "ACPI\QCOM0C8B\0"` 会偶发卡死 60 秒并持续超时，表现为
-鼠标/手机不工作、插回 PC 后 `1209:8752` 不枚举；手动 `MojitoLink 连接电脑` 在
-PnP 卡死时也会卡住，可靠恢复只有重启 Windows；复现前必读 §8。** 在 acpi190 固件 + Windows 11 Pro 26200
-ARM64 上，`MojitoLink` 服务把 DWC3 切到 USB function 模式，Windows 以
-`1209:8752`（`Generic mojito Windows link`）枚举为一个 vendor-specific
-批量接口；宿主机 Linux 通过 `mojitolink.py` 获得 **SYSTEM 权限远程 shell**
-与 **分块文件读写**。不需要扩展坞、不需要人工在 Windows 上点管理员命令，
-也不需要在调试时反复进 9008/EDL。
+**状态：2026-12-25 手动角色版（`mojito_link.exe` `d98e8429…`，21,504 B）已在纯 WOA
+26300 cleanroom 实机部署并验证 function/link。** 在 acpi221 + Windows 11 Pro
+26300 ARM64 上，`MojitoLink` 服务只做 PC link（function 角色）：启动读取
+`RoleSwitchMode`，2=function（打开 GenericUsbFn 接口提供 `1209:8752`），
+1=host（服务空闲，鼠标/手机/键盘可用，PC link 关闭）。角色切换完全手动：
+用户在 WinUI 3 **Mojito 控制中心**（[`../control-center/README.md`](../control-center/README.md)）
+选择模式，服务写入 `RoleSwitchMode` 后重启 Windows 让 URS 以目标角色初始化；
+运行时不再调用 `pnputil /restart-device`，也没有自动 host/function 切换。
+2026-12-24 的动态自动角色版本已弃用（曾出现 60 秒 `restart URS timeout`、
+外设不工作/插回 PC 后 link 不枚举；复现注意事项见 §8）。
+宿主机 Linux 通过 `mojitolink.py` 获得 SYSTEM 权限远程 shell 与分块文件读写。
 
 相关阶段记录见
 [`../../uefi/stages/woa-acpi187-190-usb-link.md`](../../uefi/stages/woa-acpi187-190-usb-link.md)，
@@ -26,7 +23,8 @@ ARM64 上，`MojitoLink` 服务把 DWC3 切到 USB function 模式，Windows 以
 | DSDT URS/UFN 节点 | `repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl` | `UUPC` + `URS0`（`QCOM0C8B`，`PNP0CA1`/`QCOMFFE1`）+ `USB0`/`UFN0` 子设备；Windows `urssynopsys`/`ufxsynopsys` 绑定 |
 | UEFI 交接 | `repro/uefi/patches/woa-usb-ufn-handoff.patch` | ProductCore `PrepareBoot` Windows/UEFN 分支保留 UEFI DWC3 device 状态到 EBS；EBS 先 halt/fence DWC3，再把 USB0 SMMU CB 切成 S1-off identity |
 | SimpleInit 运行钩子 | `repro/uefi/patches/woa-simpleinit-prepare-boot.patch` | `PianoProductRuntime` rev5 增加 `PrepareBoot`；SimpleInit 在 `LoadImage` 任何 OS EFI 前调用 `PianoProductPrepareBoot(dp)` |
-| Windows 服务 | `src/mojito_link.c` | 原生 ARM64 Win32 服务（`mainCRTStartup` 入口，无 CRT）；注册 USBFN 配置、按 `mojito_ucsi` 状态动态切换 `RoleSwitchMode` 1/2、打开 `GenericUsbFn` 接口并处理 RPC |
+| Windows 服务 | `src/mojito_link.c` | 原生 ARM64 Win32 服务（`mainCRTStartup` 入口，无 CRT）；按启动时的 `RoleSwitchMode` 进入 function（打开 `GenericUsbFn` 并处理 RPC）或 host（空闲）；消费 `force_function.flag` / `force_host.flag`，写 `RoleSwitchMode` 后重启，不做运行时 URS PnP 重启 |
+| 桌面控制中心 | `../control-center/src/` | WinUI 3 单窗口 app（Settings 风格）：概览、电池充电上限、显示刷新率/常亮、USB 模式手动切换 |
 | 宿主机客户端 | `src/mojitolink.py` | pyusb 客户端；`ping` / `exec` / `read` / `write` |
 | 离线安装 | `../ufs-winpe/src/mjt_init.c` | 维护 helper `OfflineConfigureLink()` 写服务和 USBFN 注册表并复制 `mojito_link.exe`；`DumpLinkState()` 采集链接诊断 |
 
@@ -52,48 +50,33 @@ ARM64 上，`MojitoLink` 服务把 DWC3 切到 USB function 模式，Windows 以
 - `HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\QCOM0C8B\0\Device Parameters\RoleSwitchMode = 2`
   （1=host，2=function）。
 
-服务循环（0.3.x 动态角色版）：
+服务循环（2026-12-25 手动角色版）：
 
-1. 重写 USBFN 配置；读取 `Services\mojito_ucsi\Parameters` 的 `Valid` /
-   `Connected` / `PowerDirection`：
-   - `Valid=0`（首次查询前）按 function（role 2）处理，避免启动瞬间误切；
-   - `Connected=0` → 准备 host；`Connected=1` 时以 **`PowerDirection`**
-     为主信号：0=consumer/sink（PC/充电器）→ function(2)，1=provider/source
-     （OTG 鼠标/手机）→ host(1)。PC PD 连接在该 ADSP 上会报
-     `PartnerType=2`，不能作为主判据；`PartnerType` 仅缺 `PowerDirection`
-     时兜底；
-   - **host 模式跨外设保持**：外设拔掉（`Connected=0`）不退出 host，可无限
-     次换手机/鼠标/键盘；只有 host 下连续 12 次 1 秒轮询都是
-     `Connected=1, PowerDirection=0`（PC 特征）才切回 function。外设插入
-     头 6–8 秒会出现同样的假 consumer 状态，必须用 12 秒去抖滤掉；
-   - 切 host 时写 `RoleSwitchMode=1` + `RegFlushKey` 后 `pnputil
-     /restart-device "ACPI\QCOM0C8B\0"`；成功后立刻把
-     `RoleSwitchMode=2` 写回并 flush（作为 next-boot 值，不再重启 URS），
-     服务停止时也写 2，避免崩溃/重启后残留 host 角色；
-2. host 模式下不尝试打开 GenericUsbFn，只轮询 UCSI 参数；PC 再次接入满足
-   12 秒条件后自动切回 function 并重新枚举 `1209:8752`；
-3. 通过 `CM_Get_Device_Interface_ListW` 找
-   `{6D1E0B9A-4C2F-4B8E-9A8A-5E2F1C3D7A01}`，打开后
-   `IOCTL_CLASS_INFO_EX(0x22C03A)` 取管道、`IOCTL_ACTIVATE(0x22C02C)` 激活；
-4. 用 overlapped `TRANSFER_OUT(0x22C016)` / `TRANSFER_IN_ZLP(0x22C011)`
-   收发帧；日志写到 `C:\Windows\Temp\mojito_link.log`，每行带 `[GetTickCount]`
-   时间戳，状态变化记录 `state r=<role> w=<want> c=<conn> d=<dir> t=<ptype>
-   x=<raw>`；
-   `IOCTL_TRANSFER_OUT` 返回 `ERROR_BUSY(170)`/`ERROR_OPERATION_ABORTED(995)`
-   时视为主机尚未 `SET_CONFIGURATION`，保持接口句柄打开并每 250 ms 重试
-   （旧版 50 次≈5 秒后退出的逻辑会形成反复重枚举死循环，导致 link 起不来）；
-5. 接口暂不可用时最多重试 20 次 URS 重启（每次 5 秒），之后进入 5 秒
-   `interface retry cooldown` 并清零计数继续重试，不再永久放弃；服务停止由
-   `SERVICE_CONTROL_STOP` 置位退出；
-6. **手动重新连接开关**（不改变上述动态角色设计）：桌面/开始菜单快捷方式
-   `MojitoLink 连接电脑` 写入 `C:\ProgramData\MojitoLink\force_function.flag`。
-   服务在 `WorkerLoop` 或 `LinkLoop` 看到该文件后删除它，记录
-   `manual force function` / `manual restart URS done`，强制
-   `RoleSwitchMode=2`、清零 `g_pc_seen/pcCount/restarts` 并重启 URS；随后
-   30 秒内保持 function 模式，等 UCSI 状态刷新和主机枚举，之后恢复正常
-   自动 host/function 逻辑。快捷方式由
-   `repro/woa/cleanroom-26300/src/install_manual_switch.ps1` 安装（也由
-   `configure_cleanroom.ps1` 自动调用）。
+1. 启动读取 `RoleSwitchMode`（非 1 一律按 function=2 处理并规范化）：
+   - **function 模式**：写 USBFN 配置；通过 `CM_Get_Device_Interface_ListW`
+     找 `{6D1E0B9A-4C2F-4B8E-9A8A-5E2F1C3D7A01}`，打开后
+     `IOCTL_CLASS_INFO_EX(0x22C03A)` 取管道、`IOCTL_ACTIVATE(0x22C02C)` 激活；
+     用 overlapped `TRANSFER_OUT(0x22C016)` / `TRANSFER_IN_ZLP(0x22C011)`
+     收发帧。`ERROR_BUSY(170)` / `ERROR_OPERATION_ABORTED(995)` 视为对端尚未
+     `SET_CONFIGURATION`，保持句柄每 250 ms 重试；接口缺失时每 2 秒重试并
+     记录一次 `interface missing; waiting`；
+   - **host 模式**：服务空闲（不配置 USBFN、不打开 link 接口），由 URS
+     提供 xHCI 主机角色；PC link 不可用是预期行为。
+2. **手动切换**：控制中心写 `C:\ProgramData\MojitoLink\force_function.flag`
+   或 `force_host.flag`；服务在 `WorkerLoop` / `LinkLoop` 消费并删除 flag：
+   - 目标与当前不同：`SetRoleSwitchMode(target)` → `shutdown.exe /r /t 2 /f`，
+     重启后由 URS 直接以目标角色启动；
+   - `force_function.flag` 且当前已 function：仅记录 `already function`，不重启；
+   - 当前已 host 且收到 `force_function.flag`：设置 role=2 并重启。
+3. 服务停止/关机时**不再覆盖 `RoleSwitchMode`**，以免破坏用户选择的 host/function；
+   控制中心在目标与当前相同时提供直接重启设备以重新初始化 USB 的入口。
+4. 日志写到 `C:\Windows\Temp\mojito_link.log`，每行带 `[GetTickCount]` 时间戳；
+   正常日志包含 `startup role=`、`usbfn configured; function mode`、
+   `interface found`、`activated` 以及手动切换的 `manual switch ...; reboot`。
+5. 历史动态版（2026-12-24）曾按 `mojito_ucsi` 状态自动切 host/function，
+   使用 `pnputil /restart-device "ACPI\QCOM0C8B\0"`；该路径偶发 60 秒卡死并
+   导致外设不工作/link 不枚举，已移除。相关排错警告仍见 §8（特别是永远不要
+   对 URS 执行 `pnputil /disable-device`）。
 
 Registry 注意点：`USBFN\Default` 与 `Configurations\Default` 必须存在，
 `Interfaces\GenericUsbFn` 不要写 `InterfaceNumber`；类驱动必须发
@@ -124,8 +107,8 @@ SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
   `repro/woa/ufs-winpe/src/build_helper.sh`）。
 - 必须加 `-mno-stack-arg-probe`，否则 ARM64 链接报未定义 `__chkstk`；
   入口 `/entry:mainCRTStartup`，`/include:g_anchor` 保留入口段。
-- 当前实机二进制 `mojito_link.exe` 29,184 B，sha256
-  `7c321682881b1fba3e3f73216e65c543dfb730875363085ea5abfa9a862a7fc8`
+- 当前实机二进制 `mojito_link.exe` 21,504 B，sha256
+  `d98e8429a6fa192f08b35978295444028834393407156d0acdba3195e624bfd4`
   （源码重建 PE 时间戳/路径可能不同，不要求逐字节一致）。
 
 ## 5. 宿主机使用
@@ -213,6 +196,21 @@ schtasks /Run /TN MjtLinkUpd
   → `interface found/activated`；主机侧 `1209:8752` 断开约 3 秒后重新枚举，
   `ping` 恢复，flag 被服务删除。
 
+**2026-12-25 手动角色服务与 WinUI 3 控制中心：**
+- `mojito_link.exe` 更新为 21,504 B `d98e8429…`：启动日志
+  `startup role=2` / `usbfn configured; function mode` / `interface found` /
+  `activated`；`force_function.flag` 被消费并记录 `manual function requested; already function`，
+  link 保持可用。
+- **已知限制/复现注意**：2026-12-25 上午一次重启后，服务启动时主机一度看不到
+  `1209:8752`；在设备管理器对 `Synopsys USB 3.0 Dual-Role Controller`
+  执行“重启设备”后恢复（手动角色版没有在启动时自动补一次 URS 重启；需后续
+  修正或使用设备管理器重启）。如果复现“重启后 link 不出现”，先不要反复
+  disable/enable，尝试设备管理器“重启设备”或控制中心的“重启设备”。
+- 控制中心（WinUI 3）实机验证：四页导航/卡片/Settings 风格；充电开关
+  UIA 切换 → `ChargeLimitEnable` 0→1→0 正常写入；刷新率 120→144 均返回
+  “已应用 … 硬件时序”；屏幕常亮关闭→开启后 `powercfg` AC/DC `VIDEOIDLE`
+  恢复 0。USB 模式按钮沿用本服务 flag 流程，本次未实际点击切换。
+
 ## 8. 排错
 
 > **2026-12-25 实机踩坑警告（host/function 切换；复现前必读）**
@@ -224,19 +222,20 @@ schtasks /Run /TN MjtLinkUpd
 >   `pnputil /enable-device "ACPI\QCOM0C8B\0"`，必要时再重启）恢复。
 > - **不要**用 `devcon restart "@ACPI\QCOM0C8B\0"` 做替代：它返回 `rc=1` 并
 >   提示 `Requires reboot`，并不会现场重启设备。
-> - `pnputil /restart-device` 在 host/function 切换或长时间运行后偶发卡死
->   60 秒并持续超时；日志表现为连续的 `restart URS timeout` / `restart URS
->   ms=600xx`。服务已有 30 秒 function 宽限、手动 `force_function.flag` 与
->   接口重试冷却，但 PnP 栈一旦卡死，手动快捷方式本身也会卡在同一调用上；
->   **可靠恢复是重启 Windows**。复现机上不要用自动重启看门狗或反复
->   disable/remove 测试 URS。
+> - 历史动态版（已删除）的 `pnputil /restart-device` 在 host/function 切换或
+>   长时间运行后偶发卡死 60 秒并持续超时；当前手动角色版服务本身不再调用
+>   `pnputil`。复现机上仍不要用自动重启看门狗或反复 disable/remove 测试 URS；
+>   如果重启后 link 不枚举，操作设备管理器“重启设备”或在控制中心点
+>   “重启设备（重新初始化 USB）”。
 
-- 主机看不到 `1209:8752`：先点击桌面 `MojitoLink 连接电脑` 快捷方式，它会
-  写 `force_function.flag` 强制 function 模式并重启 URS（仅在 PnP 未卡死时
-  有效）；再看 `C:\Windows\Temp\mojito_link.log`（旧日志经
-  `DumpLinkState` 复制到 ESP `\mjtlog\link_prev.log`）。若反复
-  `activated -> rx err=170`，是 acpi189 早期 UEFI 停止 DWC3 device service
-  导致寄存器被恢复；换 acpi190（保留 DWC3 状态到 EBS）。
+- 主机看不到 `1209:8752`：打开 **Mojito 控制中心 → USB 连接**，确认当前
+  `RoleSwitchMode=2`；若已是 function，点“连接电脑”会提示重启设备以重新
+  初始化 USB（或直接“重启设备”）。仍不出现时在设备管理器对
+  `Synopsys USB 3.0 Dual-Role Controller` 执行“重启设备”（**不要**禁用）。
+  再看 `C:\Windows\Temp\mojito_link.log`（旧日志经 `DumpLinkState` 复制到
+  ESP `\mjtlog\link_prev.log`）。若反复 `activated -> rx err=170`，是
+  acpi189 早期 UEFI 停止 DWC3 device service 导致寄存器被恢复；换 acpi190
+  （保留 DWC3 状态到 EBS）。
 - 服务不启动：确认 `ImagePath` 是 `C:\Windows\System32\mojito_link.exe`；
   检查 `sc query MojitoLink`、`setupapi.dev.log` 中 `ACPI\QCOM0C8B\0` 是否
   绑定 `urssynopsys.inf` + `qcursext.inf`。
@@ -263,8 +262,9 @@ schtasks /Run /TN MjtLinkUpd
 
 | 产物 | sha256 |
 |---|---|
-| `mojito_link.c`（源码快照，含手动开关/重试冷却） | `c25ae63d8ac2e6c1accd9bf9d50ab688fc3f714ceb297ad294d5b3ff38eae3fa` |
+| `mojito_link.c`（源码快照，手动角色版） | `d8942d497241ed4bd3873296b5dcf157c0168edd042c1ed16a6ac5920e38ea96` |
 | `mojitolink.py` | `54a0ecce2d7c716ef5c4e37a2a2d304bab147e0b1d0e15baecc93961fc4e6825` |
 | `build.sh` | `0f0dd66df056c8d9bbc4df0aea512b2574c30fec3e2bf5b210711b08f4f0e998` |
 | 实测 `mojito_link.exe`（28,160 B，动态角色版） | `4e7ac09fea08f7c03df958dbb0f4519ecb2e65ee966b551e190f34998adaf57d` |
-| 手动开关版 `mojito_link.exe`（29,184 B；已实机验证） | `7c321682881b1fba3e3f73216e65c543dfb730875363085ea5abfa9a862a7fc8` |
+| 旧手动开关版 `mojito_link.exe`（29,184 B，历史） | `7c321682881b1fba3e3f73216e65c543dfb730875363085ea5abfa9a862a7fc8` |
+| 手动角色版 `mojito_link.exe`（21,504 B，已实机验证） | `d98e8429a6fa192f08b35978295444028834393407156d0acdba3195e624bfd4` |

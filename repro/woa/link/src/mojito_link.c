@@ -274,6 +274,7 @@ static void RequestReboot(void) {
 static void SwitchRoleAndReboot(DWORD target, const char *why) {
   LogLine(why);
   if (!SetRoleSwitchMode(target)) { LogLine("role set failed\n"); return; }
+  RegSetDword(kLinkKey, L"DesiredRole", target);
   RegSetDword(kLinkKey, L"WantedRole", target);
   RegSetDword(kLinkKey, L"CurrentRole", target);
   RequestReboot();
@@ -513,11 +514,24 @@ static void LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
 }
 
 static void WorkerLoop(void) {
+  int haveDesired = 0;
   DWORD rawRole = RegGetDword(kUrsKey, L"RoleSwitchMode", 2, 0);
-  DWORD role = (rawRole == 1) ? 1 : 2;
+  DWORD desired = RegGetDword(kLinkKey, L"DesiredRole", 0, &haveDesired);
+  DWORD role;
   int missingLogged = 0;
-  LogNum("startup role=", role);
-  if (role == 2 && rawRole != 2) SetRoleSwitchMode(2);
+  /* DesiredRole is our own persistent boot-role authority. URS/Windows can
+     rewrite the volatile RoleSwitchMode value after boot, so never trust it
+     for reporting or branch selection when DesiredRole is present. */
+  if (haveDesired && (desired == 1 || desired == 2)) role = desired;
+  else role = (rawRole == 1) ? 1 : 2;
+  LogNum("startup raw role=", rawRole);
+  LogNum("startup desired role=", role);
+  if (rawRole != role) {
+    LogLine("restore RoleSwitchMode=");
+    LogNum("to=", role);
+    SetRoleSwitchMode(role);
+  }
+  RegSetDword(kLinkKey, L"DesiredRole", role);
   RegSetDword(kLinkKey, L"CurrentRole", role);
   RegSetDword(kLinkKey, L"WantedRole", role);
   Sleep(1000);
@@ -530,7 +544,8 @@ static void WorkerLoop(void) {
         return;
       }
       if (ConsumeFlag(kForceHostFlag)) {
-        LogLine("manual host requested; already host\n");
+        SwitchRoleAndReboot(1, "manual host requested; reboot\n");
+        return;
       }
       Sleep(1000);
     }
@@ -547,7 +562,8 @@ static void WorkerLoop(void) {
       return;
     }
     if (ConsumeFlag(kForceFunctionFlag)) {
-      LogLine("manual function requested; already function\n");
+      SwitchRoleAndReboot(2, "manual function requested; reboot\n");
+      return;
     }
     if (!FindIface(path, 512)) {
       if (!missingLogged) { LogLine("interface missing; waiting\n"); missingLogged = 1; }
@@ -574,7 +590,7 @@ static void WorkerLoop(void) {
 
 static DWORD Handler(DWORD ctrl, DWORD evtype, void *data, void *ctx) {
   (void)evtype; (void)data; (void)ctx;
-  if (ctrl == 0 /*STOP*/ || ctrl == 5 /*SHUTDOWN*/) g_stop = 1;
+  if (ctrl == 1 /*SERVICE_CONTROL_STOP*/ || ctrl == 5 /*SHUTDOWN*/) g_stop = 1;
   return 0;
 }
 

@@ -1,10 +1,13 @@
 # Windows 11 已安装系统的 NT36536 HID 触摸驱动（KMDF + VHF）
 
-**状态：2026-12-23 实机验证（Windows 11 26300 cleanroom，1.3.11.0 含手写笔 HID）。
+**状态：2026-12-25 实机部署 1.3.15.0（Windows 11 26300 cleanroom），
+触摸上报修复经用户实测触摸正常；1.3.11.0/1.3.12.0 曾实机验证。**
 2026-12-22 官方 26300 cleanroom 中 1.2.0.0 随 WinPE 镜像注入离线系统，
 OOBE 后触控正常（用户确认）；2026-12-23 在 1.3.11.0 上增加 NT36536 手写笔
 （Report ID 4）支持，**120Hz 硬件时序下用户实测可用**；144Hz 下 TDDI 不
-产生笔帧（OEM Android 全局手写笔模式本身会强制降到 120Hz，见下文）。 Windows 11 Pro 26200 ARM64 安装到 UFS
+产生笔帧（OEM Android 全局手写笔模式本身会强制降到 120Hz，见下文）。 2026-12-25
+的 1.3.15.0 修复触摸 HID 的 ContactCount/ScanTime（见“2026-12-25 触摸上报
+修复”）。Windows 11 Pro 26200 ARM64 安装到 UFS
 21 号分区后，通过 acpi182 的 ACPI 设备
 `MJT3653` 绑定本驱动；桌面触控与多点触控正常。2026-12-21 修复了空闲
 约 10 秒后触摸芯片进入 `FD/FE` 固件 WDT 状态、触发约 9–10 秒固件
@@ -19,7 +22,7 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
 | 文件 | 说明 |
 |---|---|
 | `src/mojito_touch.c` | KMDF 1.33 函数驱动 + VHF HID digitizer：TLMM GPIO48-51 bitbang SPI（QUP1 SE4 引脚）、GPIO161 reset、GPIO162 falling-edge IRQ；启动时复位并下发内嵌 NT36536 固件（`novatek_ts_38_new_fw.bin` 由 `make_fw.py` 生成，仓库不含固件字节）；空闲时不轮询 EVENT_BUF，仅在 GPIO162 下降沿中断时读帧（TB522FU 变体 109 字节报告）；HID 报告描述符含 10 指触摸（Report ID 1、ID 2、ID 3）与手写笔 Digitizers Pen（Report ID 4），坐标 0..3839 / 0..2559 横屏映射；笔块 `point_data[66..79]`、压力 0..4095、tilt ±60° |
-| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/23/2026,1.3.11.0` |
+| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/25/2026,1.3.15.0` |
 | `src/build.sh` | 用 WDK/SDK 头文件与 clang-19/lld-link 构建，`/entry:FxDriverEntry`，链接 `wdfdriverentry.lib wdfldr.lib vhfkm.lib`，自签 `.sys` 并生成签名 `.cat` |
 | `src/vhf_compat.S` | ARM64 MSVC `/GS` 与 interlocked 兼容辅助函数 |
 
@@ -130,9 +133,11 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   驱动缺陷。尝试在 144Hz 下把垂直消隐从 80 行扩展到 300 行（配 PLL
   改频或压缩水平消隐至 56 行）都导致面板花屏/TDDI 失效，已放弃，不要
   在 144Hz 下重复该实验。
-- Windows 默认由 UEFI 继承 144Hz；用笔前用 `Mojito Refresh.exe` 点
-  **120 Hz**（Windows 自身仍保持 3840×2560@144 模式）。重启后硬件回到
-  144Hz，需再次切 120Hz；详见 [`../refresh/README.md`](../refresh/README.md)。
+- Windows 默认由 UEFI 继承 144Hz；用笔前在 `Mojito 控制中心` 显示页选
+  **120 Hz**（Windows 自身仍保持 3840×2560@144 模式）；控制中心会记住选择，
+  重启后由 `MojitoRefreshRestore` 应用。90/60/30 Hz 暂未支持（2026-12-23
+  记录为只有 120Hz 产生笔帧），用户确认短期不跟进；详见
+  [`../refresh/README.md`](../refresh/README.md)。
 
 **1.3.11.0 清理与验证**
 
@@ -146,6 +151,40 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   构建产物：`mojito_touch.sys`（签名后 297,496 B）sha256
   `dcd0a3cbaff80482f2a3633f37ee16da94877d61bd11aecfe089d1c7a73257da`，
   `mojito_touch.inf`（DriverVer 12/23/2026,1.3.11.0）。
+
+## 2026-12-25 触摸上报修复（1.3.15.0）
+
+**根因与修复**
+
+- Windows Touchscreen HID 规范要求 `Contact Count` 表示**该帧上报的全部
+  contact record 数量（包括 TipSwitch=0 的抬起 record）**。旧代码只填
+  active 数量：单指抬起帧为 `ContactCount=0` 却带一个 TipSwitch=0 record，
+  不符合规范；触摸按住/抬起/快速点击与双击事件因此不可靠（用户反馈手指
+  不能双击打开应用、部分场景卡手，而手写笔正常）。改为
+  `rep.ContactCount = (UCHAR)out`（active + 明确释放的旧 contact 数）。
+- `Scan Time` 原来是伪递增每帧 +80（8 ms）；现在用
+  `KeQueryPerformanceCounter` 计算真实帧间隔（100 µs 单位，16-bit 回绕），
+  符合 Windows HID digitizer 的相对时间语义。
+- 增加 `PenNonFF/PenDbg0/PenDbg1` 诊断计数（非 0xFF 笔块及前 8 字节），
+  用于后续 90/60/30 Hz 笔帧排查；默认每 32 帧写入一次 `Status`。
+- **不要缩短 IRQ 轮询到 2 ms/4 ms**：1.3.12/1.3.14 把 worker 改成更短的
+  等待并用立即检查 IRQ 状态，空闲一段时间后触摸固件进入 FD/FE 看门狗
+  状态（`FrameBad` 快速增加、`FwRecoveryCount` 递增），约 2 分钟仍卡在
+  128 帧；恢复原 8 ms 等待/清理顺序后 1.3.13/1.3.15 稳定。该 TDDI 的
+  EVENT_BUF 读取节奏不能随意加快。
+
+**验证状态**：1.3.15.0 已通过 `pnputil /add-driver ... /install` +
+`/restart-device ACPI\MJT3653\0` 在 26300 实机绑定（`oem19.inf`，
+`DEVPKEY_Device_DriverVersion=1.3.15.0`，设备 OK）；用户实测触摸正常（双击/
+跟手问题解决）。90/60/30 Hz 手写笔暂未支持，用户确认短期不跟进。产物指纹：
+- `mojito_touch.sys`（签名后 298,008 B）sha256
+  `ab01928e016178d04382aac10fc10a7e0190458f34055b686d684503ce2793cd`
+- `mojito_touch.inf`（DriverVer 12/25/2026,1.3.15.0）sha256
+  `659c76f844403f54dbc53ff741fc0a1d86ff48fd45764ae0531a7f3ffb82ec43`
+- `mojito_touch.cat` 重新签名会变；设备端用 Windows `New-FileCatalog
+  -CatalogVersion 2.0` + `Set-AuthenticodeSignature` 生成并签名后安装。
+- 旧 1.3.11.0 记录：`mojito_touch.sys` 297,496 B
+  `dcd0a3cbaff80482f2a3633f37ee16da94877d61bd11aecfe089d1c7a73257da`。
 
 ## 构建
 

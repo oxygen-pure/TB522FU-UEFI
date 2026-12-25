@@ -68,8 +68,9 @@ HKLM 电池参数、Power 设置和刷新率 IOCTL）；启动时会有一次 UA
   “已应用 120 Hz / 144 Hz 硬件时序”，当前硬件率读回 144 Hz。
 - 屏幕常亮开关关闭→开启：`KeepAwakeStatusText` 更新，`powercfg` 当前
   AC/DC 显示器超时最终恢复 0。
-- **未在本次验证中实际点击 USB 切换**（切换会重启设备）；沿用已部署的
-  手动角色 `MojitoLink` 服务与 flag 流程。
+- 2026-12-25 晚：用户实测外设模式/连接电脑切换正常；`DesiredRole` 失配
+  模拟验证 `startup raw role=1` / `startup desired role=2` 时自动恢复
+  `RoleSwitchMode=2` 并回到 function/link。
 
 ## 边界
 

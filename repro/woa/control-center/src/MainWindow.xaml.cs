@@ -475,7 +475,14 @@ public sealed partial class MainWindow : Window
     }
 
     // ---------- USB mode ----------
-    private static uint ReadUsbRole() => ReadDword(UrsKey, "RoleSwitchMode", 2) == 1 ? 1u : 2u;
+    private static uint ReadUsbRole()
+    {
+        // DesiredRole is written by the manual-role service and survives the
+        // URS driver/Windows rewriting the volatile RoleSwitchMode value.
+        uint desired = ReadDword(@"SYSTEM\CurrentControlSet\Services\MojitoLink\Parameters", "DesiredRole", 0);
+        if (desired == 1 || desired == 2) return desired;
+        return ReadDword(UrsKey, "RoleSwitchMode", 2) == 1 ? 1u : 2u;
+    }
 
     private static bool ServiceRunning()
     {
@@ -507,15 +514,11 @@ public sealed partial class MainWindow : Window
             MessageBoxW(_hwnd, "MojitoLink 服务未运行，无法切换 USB 模式。", "Mojito 控制中心", MB_OK | MB_ICONERROR);
             return;
         }
-        if (current == target)
-        {
-            int r0 = MessageBoxW(_hwnd, $"当前已经是{targetName}。\n\n是否重启设备以重新初始化 USB 连接？", "Mojito 控制中心", MB_YESNO | MB_ICONQUESTION);
-            if (r0 == IDYES) RebootNow();
-            return;
-        }
-        string msg = wantHost
-            ? "将切换到外设模式（USB Host）：鼠标、手机可用，PC link 关闭。\n\n切换需要重启设备，是否继续？"
-            : "将切换到连接电脑（USB 设备）：PC link 可用，鼠标/手机不可用。\n\n切换需要重启设备，是否继续？";
+        string msg = current == target
+            ? $"当前已经是{targetName}。\n\n将重启设备以重新初始化 USB 连接，是否继续？"
+            : (wantHost
+                ? "将切换到外设模式（USB Host）：鼠标、手机可用，PC link 关闭。\n\n切换需要重启设备，是否继续？"
+                : "将切换到连接电脑（USB 设备）：PC link 可用，鼠标/手机不可用。\n\n切换需要重启设备，是否继续？");
         if (MessageBoxW(_hwnd, msg, "Mojito 控制中心", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
         try
         {

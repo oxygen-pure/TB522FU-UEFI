@@ -1,6 +1,6 @@
 # Windows USB 设备模式 PC 直连（MojitoLink，acpi187–acpi190）
 
-**状态：2026-12-25 手动角色版（`mojito_link.exe` `d98e8429…`，21,504 B）已在纯 WOA
+**状态：2026-12-25 手动角色版（`mojito_link.exe` `e7f2104e…`，25,088 B）已在纯 WOA
 26300 cleanroom 实机部署并验证 function/link。** 在 acpi221 + Windows 11 Pro
 26300 ARM64 上，`MojitoLink` 服务只做 PC link（function 角色）：启动读取
 `RoleSwitchMode`，2=function（打开 GenericUsbFn 接口提供 `1209:8752`），
@@ -52,7 +52,11 @@
 
 服务循环（2026-12-25 手动角色版）：
 
-1. 启动读取 `RoleSwitchMode`（非 1 一律按 function=2 处理并规范化）：
+1. 启动以持久 `Services\MojitoLink\Parameters\DesiredRole` 为权威（缺失时回退
+   `RoleSwitchMode`），读取实际 `RoleSwitchMode` 并记录 `startup raw role` /
+   `startup desired role`；两者不一致时服务把 `RoleSwitchMode` 恢复为
+   `DesiredRole`（驱动/系统可能在启动中改写该值），再按 `DesiredRole` 进入
+   function/host 分支；
    - **function 模式**：写 USBFN 配置；通过 `CM_Get_Device_Interface_ListW`
      找 `{6D1E0B9A-4C2F-4B8E-9A8A-5E2F1C3D7A01}`，打开后
      `IOCTL_CLASS_INFO_EX(0x22C03A)` 取管道、`IOCTL_ACTIVATE(0x22C02C)` 激活；
@@ -64,10 +68,12 @@
      提供 xHCI 主机角色；PC link 不可用是预期行为。
 2. **手动切换**：控制中心写 `C:\ProgramData\MojitoLink\force_function.flag`
    或 `force_host.flag`；服务在 `WorkerLoop` / `LinkLoop` 消费并删除 flag：
-   - 目标与当前不同：`SetRoleSwitchMode(target)` → `shutdown.exe /r /t 2 /f`，
-     重启后由 URS 直接以目标角色启动；
-   - `force_function.flag` 且当前已 function：仅记录 `already function`，不重启；
-   - 当前已 host 且收到 `force_function.flag`：设置 role=2 并重启。
+   - 两个 flag 都无条件执行 `SetRoleSwitchMode(target)`、写入
+     `DesiredRole/CurrentRole/WantedRole` 并 `shutdown.exe /r /t 2 /f`，即使目标
+     与当前角色相同也重启以重新初始化 USB（控制中心“已是当前模式”路径同样
+     走 flag，不再用 registry 猜测）；
+   - `SERVICE_CONTROL_STOP` 处理修正为 control=1（此前写 0 导致 `sc stop`
+     超时）；`ServiceMain` 仍不写 `RoleSwitchMode`。
 3. 服务停止/关机时**不再覆盖 `RoleSwitchMode`**，以免破坏用户选择的 host/function；
    控制中心在目标与当前相同时提供直接重启设备以重新初始化 USB 的入口。
 4. 日志写到 `C:\Windows\Temp\mojito_link.log`，每行带 `[GetTickCount]` 时间戳；
@@ -108,7 +114,7 @@ SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
 - 必须加 `-mno-stack-arg-probe`，否则 ARM64 链接报未定义 `__chkstk`；
   入口 `/entry:mainCRTStartup`，`/include:g_anchor` 保留入口段。
 - 当前实机二进制 `mojito_link.exe` 21,504 B，sha256
-  `d98e8429a6fa192f08b35978295444028834393407156d0acdba3195e624bfd4`
+  `e7f2104e2e5e9f3d58998277a895a6382d22d127054da705ec130600687dab4d`
   （源码重建 PE 时间戳/路径可能不同，不要求逐字节一致）。
 
 ## 5. 宿主机使用
@@ -206,6 +212,10 @@ schtasks /Run /TN MjtLinkUpd
   执行“重启设备”后恢复（手动角色版没有在启动时自动补一次 URS 重启；需后续
   修正或使用设备管理器重启）。如果复现“重启后 link 不出现”，先不要反复
   disable/enable，尝试设备管理器“重启设备”或控制中心的“重启设备”。
+- 2026-12-25 晚修复验证：`DesiredRole` + `RoleSwitchMode` 失配模拟（raw=1, desired=2）
+  重启服务后日志 `startup raw role=1` / `startup desired role=2` /
+  `restore RoleSwitchMode=2` → `function mode` → link 恢复；用户确认控制中心
+  外设模式/连接电脑切换测试正常（`RoleSwitchMode=2`, `DesiredRole=2`）。
 - 控制中心（WinUI 3）实机验证：四页导航/卡片/Settings 风格；充电开关
   UIA 切换 → `ChargeLimitEnable` 0→1→0 正常写入；刷新率 120→144 均返回
   “已应用 … 硬件时序”；屏幕常亮关闭→开启后 `powercfg` AC/DC `VIDEOIDLE`
@@ -262,9 +272,9 @@ schtasks /Run /TN MjtLinkUpd
 
 | 产物 | sha256 |
 |---|---|
-| `mojito_link.c`（源码快照，手动角色版） | `d8942d497241ed4bd3873296b5dcf157c0168edd042c1ed16a6ac5920e38ea96` |
+| `mojito_link.c`（源码快照，手动角色版，DesiredRole/STOP 修复） | `ef03aa82a892e3955e43430eae514a786c339ea8a3e2eb89d964cc72288e6b85` |
 | `mojitolink.py` | `54a0ecce2d7c716ef5c4e37a2a2d304bab147e0b1d0e15baecc93961fc4e6825` |
 | `build.sh` | `0f0dd66df056c8d9bbc4df0aea512b2574c30fec3e2bf5b210711b08f4f0e998` |
 | 实测 `mojito_link.exe`（28,160 B，动态角色版） | `4e7ac09fea08f7c03df958dbb0f4519ecb2e65ee966b551e190f34998adaf57d` |
 | 旧手动开关版 `mojito_link.exe`（29,184 B，历史） | `7c321682881b1fba3e3f73216e65c543dfb730875363085ea5abfa9a862a7fc8` |
-| 手动角色版 `mojito_link.exe`（21,504 B，已实机验证） | `d98e8429a6fa192f08b35978295444028834393407156d0acdba3195e624bfd4` |
+| 手动角色版 `mojito_link.exe`（21,504 B，已实机验证） | `e7f2104e2e5e9f3d58998277a895a6382d22d127054da705ec130600687dab4d` |

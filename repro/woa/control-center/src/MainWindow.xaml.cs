@@ -1,0 +1,584 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Windowing;
+using Microsoft.Win32;
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using Windows.Graphics;
+
+namespace MojitoControlCenter;
+
+public sealed partial class MainWindow : Window
+{
+    private const string BattKey = @"SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters";
+    private const string UrsKey = @"SYSTEM\CurrentControlSet\Enum\ACPI\QCOM0C8B\0\Device Parameters";
+    private const string LinkDir = @"C:\ProgramData\MojitoLink";
+    private const uint IOCTL_MJTR = 0x222080;
+    private const uint CMD_APPLY = 1;
+    private const uint CMD_STATUS = 2;
+    private const int MB_OK = 0x0, MB_YESNO = 0x4, MB_ICONERROR = 0x10, MB_ICONQUESTION = 0x20, MB_ICONINFORMATION = 0x40, IDYES = 6;
+
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private DispatcherTimer? _chargeDebounce;
+    private bool _loading = true;
+    private bool _updatingSliders;
+    private bool _updatingRate;
+    private IntPtr _hwnd;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        Title = "Mojito 控制中心";
+        try { SystemBackdrop = new MicaBackdrop(); } catch { }
+        try { _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this); } catch { _hwnd = IntPtr.Zero; }
+        try
+        {
+            uint dpi = _hwnd != IntPtr.Zero ? GetDpiForWindow(_hwnd) : 96;
+            if (dpi == 0) dpi = 96;
+            int w = 1200 * (int)dpi / 96;
+            int h = 820 * (int)dpi / 96;
+            AppWindow.Resize(new SizeInt32(w, h));
+            var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            if (area is not null)
+            {
+                var wa = area.WorkArea;
+                AppWindow.Move(new PointInt32(
+                    wa.X + Math.Max(0, (wa.Width - w) / 2),
+                    wa.Y + Math.Max(0, (wa.Height - h) / 2)));
+            }
+        }
+        catch { }
+
+        _loading = true;
+        LoadChargeControls();
+        try
+        {
+            var keep = ReadKeepAwake();
+            KeepAwakeToggle.IsOn = keep;
+            KeepAwakeStatusText.Text = keep ? "已启用：插电与电池都不自动关闭屏幕" : "未启用：由 Windows 电源设置管理";
+        }
+        catch { }
+        _loading = false;
+
+        UpdateChargeControlsEnabled();
+        UpdateChargeValueLabels();
+        UpdateRefreshView(true);
+        RefreshLive();
+        ShowPage("overview");
+
+        _timer.Tick += (_, _) => RefreshLive();
+        _timer.Start();
+    }
+
+    // ---------- navigation ----------
+    private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (Nav is null) return;
+        var tag = (args.SelectedItemContainer?.Tag as string) ?? "overview";
+        ShowPage(tag);
+    }
+
+    private void ShowPage(string tag)
+    {
+        if (PageOverview is null) return;
+        PageOverview.Visibility = tag == "overview" ? Visibility.Visible : Visibility.Collapsed;
+        PageBattery.Visibility = tag == "battery" ? Visibility.Visible : Visibility.Collapsed;
+        PageDisplay.Visibility = tag == "display" ? Visibility.Visible : Visibility.Collapsed;
+        PageUsb.Visibility = tag == "usb" ? Visibility.Visible : Visibility.Collapsed;
+        try { ContentScroller.ChangeView(null, 0, null, true); } catch { }
+    }
+
+    // ---------- registry helpers ----------
+    private static bool TryReadDword(string subkey, string name, out uint value)
+    {
+        value = 0;
+        try
+        {
+            using var k = Registry.LocalMachine.OpenSubKey(subkey, false);
+            if (k?.GetValue(name) is int i) { value = unchecked((uint)i); return true; }
+            if (k?.GetValue(name) is uint u) { value = u; return true; }
+        }
+        catch { }
+        return false;
+    }
+
+    private static uint ReadDword(string subkey, string name, uint def)
+        => TryReadDword(subkey, name, out var v) ? v : def;
+
+    private static bool WriteDword(string subkey, string name, uint value)
+    {
+        try
+        {
+            using var k = Registry.LocalMachine.OpenSubKey(subkey, true);
+            if (k is null) return false;
+            k.SetValue(name, unchecked((int)value), RegistryValueKind.DWord);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    // ---------- battery & charge limit ----------
+    private void LoadChargeControls()
+    {
+        _loading = true;
+        int enable = (int)ReadDword(BattKey, "ChargeLimitEnable", 0);
+        int start = (int)ReadDword(BattKey, "ChargeLimitStart", 75);
+        int end = (int)ReadDword(BattKey, "ChargeLimitEnd", 80);
+        start = Math.Clamp(start, 50, 95);
+        end = Math.Clamp(end, 55, 100);
+        if (start >= end) start = Math.Max(50, end - 5);
+        ChargeToggle.IsOn = enable != 0;
+        StartSlider.Value = start;
+        EndSlider.Value = end;
+        _loading = false;
+    }
+
+    private void UpdateChargeControlsEnabled()
+    {
+        StartSlider.IsEnabled = ChargeToggle.IsOn;
+        EndSlider.IsEnabled = ChargeToggle.IsOn;
+    }
+
+    private void UpdateChargeValueLabels()
+    {
+        if (StartValueText is null) return;
+        StartValueText.Text = $"{(int)StartSlider.Value}%";
+        EndValueText.Text = $"{(int)EndSlider.Value}%";
+    }
+
+    private void ChargeToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        UpdateChargeControlsEnabled();
+        ScheduleChargeSave();
+    }
+
+    private void ChargeSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_loading || _updatingSliders) return;
+        _updatingSliders = true;
+        int s = RoundTo5(StartSlider.Value);
+        int end = RoundTo5(EndSlider.Value);
+        if (s >= end)
+        {
+            if (ReferenceEquals(sender, StartSlider))
+            {
+                end = Math.Min(100, s + 5);
+                EndSlider.Value = end;
+            }
+            else
+            {
+                s = Math.Max(50, end - 5);
+                StartSlider.Value = s;
+            }
+        }
+        StartSlider.Value = s;
+        EndSlider.Value = end;
+        _updatingSliders = false;
+        UpdateChargeValueLabels();
+        ScheduleChargeSave();
+    }
+
+    private static int RoundTo5(double v) => (int)(Math.Round(v / 5.0) * 5);
+
+    private void ScheduleChargeSave()
+    {
+        if (_chargeDebounce is null)
+        {
+            _chargeDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+            _chargeDebounce.Tick += (_, _) =>
+            {
+                _chargeDebounce?.Stop();
+                ApplyChargeSettings();
+            };
+        }
+        ChargeSaveText.Text = "正在保存...";
+        _chargeDebounce.Stop();
+        _chargeDebounce.Start();
+    }
+
+    private void ApplyChargeSettings()
+    {
+        int enable = ChargeToggle.IsOn ? 1 : 0;
+        int start = RoundTo5(StartSlider.Value);
+        int end = RoundTo5(EndSlider.Value);
+        if (start >= end)
+        {
+            ChargeSaveText.Text = "恢复充电电量必须低于停止充电电量";
+            return;
+        }
+        bool ok = WriteDword(BattKey, "ChargeLimitEnable", (uint)enable)
+               && WriteDword(BattKey, "ChargeLimitEnd", (uint)end)
+               && WriteDword(BattKey, "ChargeLimitStart", (uint)start);
+        ChargeSaveText.Text = ok
+            ? $"已保存 {DateTime.Now:HH:mm:ss}，等待驱动应用"
+            : "保存失败：无法写入 mojito_batt 参数（需要管理员权限）";
+        UpdateChargeView();
+    }
+
+    private static string Hex(uint v) => "0x" + v.ToString("X");
+
+    private void UpdateChargeView()
+    {
+        uint en = ReadDword(BattKey, "ChargeLimitEnable", 0);
+        uint limEnd = ReadDword(BattKey, "ChargeLimitEnd", 80);
+        uint limStart = ReadDword(BattKey, "ChargeLimitStart", 75);
+        uint seen = ReadDword(BattKey, "ChargeCtrlSeen", 0);
+        uint lastOk = ReadDword(BattKey, "ChargeLastOk", 0);
+        uint ack = ReadDword(BattKey, "ChargeAck", 0);
+        uint fails = ReadDword(BattKey, "ChargeFails", 0);
+        uint res = ReadDword(BattKey, "ChargeResult", 0);
+        uint cmdEnd = ReadDword(BattKey, "ChargeCmdTarget", unchecked((uint)-1));
+        uint cmdStart = ReadDword(BattKey, "ChargeCmdStart", unchecked((uint)-1));
+        uint ctrlEnd = ReadDword(BattKey, "ChargeCtrlEnd", 0);
+        uint ctrlStart = ReadDword(BattKey, "ChargeCtrlStart", 0);
+
+        var lines = new System.Text.StringBuilder();
+        lines.Append(en != 0 ? $"设置：停止 {limEnd}% / 恢复 {limStart}%\n" : "设置：不限制（充满 100%）\n");
+        if ((seen & 0x06000000) == 0x06000000)
+            lines.Append($"ADSP 回报：停止 {ctrlEnd}% / 恢复 {ctrlStart}%\n");
+        else if (cmdEnd != unchecked((uint)-1))
+            lines.Append($"已下发目标：停止 {cmdEnd}% / 恢复 {cmdStart}%（等待 ADSP 回报）\n");
+        else
+            lines.Append("ADSP 回报：等待驱动读取\n");
+        if (lastOk == 1) lines.Append($"驱动状态：已应用（Ack={ack}）");
+        else if (fails > 0) lines.Append($"驱动状态：下发失败 ×{fails}（Result={Hex(res)}）");
+        else lines.Append($"驱动状态：等待下发（Ack={ack}）");
+        if (ChargeDiagText is not null) ChargeDiagText.Text = lines.ToString();
+        if (OvChargeLimit is not null)
+            OvChargeLimit.Text = en != 0 ? $"上限 {limEnd}% · 恢复 {limStart}%" : "不限制（充满 100%）";
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SystemPowerStatus
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public uint BatteryLifeTime;
+        public uint BatteryFullLifeTime;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hWnd);
+
+    private void UpdateBatteryView()
+    {
+        if (!GetSystemPowerStatus(out var s))
+        {
+            BatBigPct.Text = "--%";
+            BatState.Text = "读取电池失败";
+            return;
+        }
+        int pct = s.BatteryLifePercent <= 100 ? s.BatteryLifePercent : -1;
+        bool charging = (s.BatteryFlag & 8) != 0;
+        string state = charging ? "充电中" : (s.ACLineStatus == 1 ? "已接通电源" : "使用电池");
+        if (s.BatteryFlag == 255) state = s.ACLineStatus == 1 ? "已接通电源" : "使用电池";
+        string pctText = pct >= 0 ? $"{pct}%" : "--%";
+        if (BatBigPct is not null)
+        {
+            BatBigPct.Text = pctText;
+            BatState.Text = state;
+            BatBar.Value = pct >= 0 ? pct : 0;
+            BatDetail.Text = $"{(s.ACLineStatus == 1 ? "已接通电源" : "电池供电")} · 充电上限参考右侧设置";
+            OvBatteryPct.Text = pctText;
+            OvBatteryStatus.Text = state;
+        }
+    }
+
+    // ---------- display / refresh rate ----------
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MjtRefreshReq
+    {
+        public uint Cmd, Rate, Status, HookInstalled, HookMode, HookCalls, LastHookRate;
+        public uint ApplyCalls, LastApplyRate, LastApplyResult, Busy, QcomEntryWord;
+        public uint Dsi0H, Dsi0V, Dsi0Tot, Dsi0Hs, Dsi0Vs;
+        public uint Intf1Ctl, Intf1Hsync, Intf1Period, Intf1Vpulse, Intf1Vstart, Intf1Vend, Intf1Hctl, Intf1Data, Intf1Frame, Intf2Ctl;
+        public uint PllLo, PllMid, PllHi, PllStatus;
+        public uint LastHookMatched, LastHookFrameBefore, LastHookFrameAfter;
+        public uint Reserved0, Reserved1, Reserved2, Reserved3;
+        public ulong QcomBase, HookAddr, HookCtx, HookDisp;
+        public uint HookCtxRefresh, HookD1004, HookD1008, HookD1244, HookD1248, HookD3E0;
+    }
+
+    private readonly record struct TimingMatch(uint Rate, uint H, uint V, uint Tot, uint VPeriod, uint PllLo, uint PllMid, uint PllHi);
+
+    private static readonly TimingMatch[] RateTable =
+    {
+        new(144, 0x02400040u, 0x0a360036u, 0x0a4f0267u, 0x0018d080u, 0xd5u, 0xb8u, 0x02u),
+        new(120, 0x025a005au, 0x0b120112u, 0x0b2b02a9u, 0x001dc338u, 0x48u, 0xabu, 0x02u),
+        new(90,  0x02ea00eau, 0x0a360036u, 0x0a4f03d9u, 0x0027b820u, 0xecu, 0xc3u, 0x02u),
+        new(60,  0x025a005au, 0x0b120112u, 0x165702a9u, 0x003b8670u, 0x48u, 0xabu, 0x02u),
+        new(30,  0x025a005au, 0x0b120112u, 0x2caf02a9u, 0x00770ce0u, 0x48u, 0xabu, 0x02u),
+    };
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(IntPtr h, uint ioctl, ref MjtRefreshReq inBuf, int inSize,
+                                               ref MjtRefreshReq outBuf, int outSize, out int ret, IntPtr overlapped);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr h);
+
+    private static bool RefreshIoctl(ref MjtRefreshReq r)
+    {
+        IntPtr h = CreateFileW(@"\\.\MjtRefresh", 0x80000000u | 0x40000000u, 3u, IntPtr.Zero, 3u, 0x80u, IntPtr.Zero);
+        if (h == new IntPtr(-1))
+        {
+            r.Status = 0xFFFF0000u | ((uint)Marshal.GetLastWin32Error() & 0xFFFFu);
+            return false;
+        }
+        bool ok = DeviceIoControl(h, IOCTL_MJTR, ref r, Marshal.SizeOf<MjtRefreshReq>(), ref r, Marshal.SizeOf<MjtRefreshReq>(), out _, IntPtr.Zero);
+        if (!ok) r.Status = 0xFFFF0000u | ((uint)Marshal.GetLastWin32Error() & 0xFFFFu);
+        CloseHandle(h);
+        return ok;
+    }
+
+    private static uint DetectRate(in MjtRefreshReq r)
+    {
+        foreach (var m in RateTable)
+        {
+            if (r.Dsi0H == m.H && r.Dsi0V == m.V && r.Dsi0Tot == m.Tot &&
+                r.Intf1Period == m.VPeriod && r.PllLo == m.PllLo && r.PllMid == m.PllMid && r.PllHi == m.PllHi)
+                return m.Rate;
+        }
+        return 0;
+    }
+
+    private static uint ReadHardwareRate(out uint status)
+    {
+        var r = new MjtRefreshReq { Cmd = CMD_STATUS };
+        status = 0;
+        if (!RefreshIoctl(ref r)) { status = r.Status; return 0; }
+        status = r.Status;
+        return DetectRate(r);
+    }
+
+    private void ApplyRefreshRate(uint rate)
+    {
+        var r = new MjtRefreshReq { Cmd = CMD_APPLY, Rate = rate };
+        if (RefreshIoctl(ref r) && r.Status == 0)
+        {
+            RefreshStatusText.Text = $"已应用 {rate} Hz 硬件时序（Windows 桌面模式保持 144 Hz）";
+            RefreshCurrentText.Text = $"{rate} Hz";
+            OvRefreshRate.Text = $"{rate} Hz";
+        }
+        else
+        {
+            RefreshStatusText.Text = $"切换失败（status=0x{r.Status:X8}）；请确认 mojito_refresh 驱动在运行";
+        }
+    }
+
+    private void Rate_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading || _updatingRate || sender is not RadioButton rb) return;
+        if (uint.TryParse(rb.Tag as string, out var rate)) ApplyRefreshRate(rate);
+    }
+
+    private void UpdateRefreshView(bool initial)
+    {
+        uint rate = ReadHardwareRate(out uint status);
+        if (rate == 0)
+        {
+            if (initial) RefreshStatusText.Text = $"读取硬件刷新率失败（status=0x{status:X8}）";
+            return;
+        }
+        if (RefreshCurrentText is not null)
+        {
+            RefreshCurrentText.Text = $"{rate} Hz";
+            OvRefreshRate.Text = $"{rate} Hz";
+        }
+        _updatingRate = true;
+        Rate30.IsChecked = rate == 30;
+        Rate60.IsChecked = rate == 60;
+        Rate90.IsChecked = rate == 90;
+        Rate120.IsChecked = rate == 120;
+        Rate144.IsChecked = rate == 144;
+        _updatingRate = false;
+        if (initial && string.IsNullOrEmpty(RefreshStatusText.Text))
+            RefreshStatusText.Text = "已读取当前硬件时序";
+    }
+
+    // ---------- keep display awake ----------
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr schemeGuid);
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerReadACValueIndex(IntPtr root, ref Guid scheme, ref Guid subGroup, ref Guid setting, out uint value);
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerReadDCValueIndex(IntPtr root, ref Guid scheme, ref Guid subGroup, ref Guid setting, out uint value);
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerWriteACValueIndex(IntPtr root, ref Guid scheme, ref Guid subGroup, ref Guid setting, uint value);
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerWriteDCValueIndex(IntPtr root, ref Guid scheme, ref Guid subGroup, ref Guid setting, uint value);
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerSetActiveScheme(IntPtr root, ref Guid scheme);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr h);
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, UIntPtr wParam, IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+
+    private static readonly Guid SubVideo = new("7516b95f-f776-4464-8c53-06167f40cc99");
+    private static readonly Guid VideoIdle = new("3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e");
+
+    private static bool TryGetScheme(out Guid scheme)
+    {
+        scheme = Guid.Empty;
+        if (PowerGetActiveScheme(IntPtr.Zero, out var p) != 0 || p == IntPtr.Zero) return false;
+        try { scheme = Marshal.PtrToStructure<Guid>(p); return true; }
+        finally { LocalFree(p); }
+    }
+
+    private static bool ReadKeepAwake()
+    {
+        if (!TryGetScheme(out var scheme)) return false;
+        var sub = SubVideo; var idle = VideoIdle;
+        if (PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref idle, out var ac) != 0) return false;
+        if (PowerReadDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref idle, out var dc) != 0) return false;
+        return ac == 0 && dc == 0;
+    }
+
+    private static bool SetKeepAwake(bool enabled)
+    {
+        if (!TryGetScheme(out var scheme)) return false;
+        var sub = SubVideo; var idle = VideoIdle;
+        uint v = enabled ? 0u : 300u;
+        if (PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref idle, v) != 0) return false;
+        if (PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref idle, v) != 0) return false;
+        return PowerSetActiveScheme(IntPtr.Zero, ref scheme) == 0;
+    }
+
+    private void KeepAwake_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        bool ok = SetKeepAwake(KeepAwakeToggle.IsOn);
+        KeepAwakeStatusText.Text = ok
+            ? (KeepAwakeToggle.IsOn ? "已启用：插电与电池都不自动关闭屏幕" : "已关闭常亮：屏幕 5 分钟后自动关闭")
+            : "设置电源超时失败";
+        if (!ok)
+        {
+            _loading = true;
+            KeepAwakeToggle.IsOn = !KeepAwakeToggle.IsOn;
+            _loading = false;
+        }
+    }
+
+    // ---------- USB mode ----------
+    private static uint ReadUsbRole() => ReadDword(UrsKey, "RoleSwitchMode", 2) == 1 ? 1u : 2u;
+
+    private static bool ServiceRunning()
+    {
+        try { return Process.GetProcessesByName("mojito_link").Length > 0; }
+        catch { return false; }
+    }
+
+    private void UpdateUsbView()
+    {
+        uint role = ReadUsbRole();
+        bool svc = ServiceRunning();
+        string mode = role == 1 ? "外设模式（USB Host）" : "连接电脑（USB 设备）";
+        if (UsbCurrentRoleText is not null)
+        {
+            UsbCurrentRoleText.Text = mode;
+            UsbServiceStatus.Text = svc ? "服务：运行中" : "服务：未运行";
+            OvUsbMode.Text = role == 1 ? "外设模式" : "连接电脑";
+            OvUsbSub.Text = role == 1 ? "鼠标 / 手机可用；PC link 关闭" : "PC link 可用（1209:8752）";
+        }
+    }
+
+    private void SwitchUsbMode(bool wantHost)
+    {
+        uint current = ReadUsbRole();
+        uint target = wantHost ? 1u : 2u;
+        string targetName = wantHost ? "外设模式（USB Host）" : "连接电脑（USB 设备）";
+        if (!ServiceRunning())
+        {
+            MessageBoxW(_hwnd, "MojitoLink 服务未运行，无法切换 USB 模式。", "Mojito 控制中心", MB_OK | MB_ICONERROR);
+            return;
+        }
+        if (current == target)
+        {
+            int r0 = MessageBoxW(_hwnd, $"当前已经是{targetName}。\n\n是否重启设备以重新初始化 USB 连接？", "Mojito 控制中心", MB_YESNO | MB_ICONQUESTION);
+            if (r0 == IDYES) RebootNow();
+            return;
+        }
+        string msg = wantHost
+            ? "将切换到外设模式（USB Host）：鼠标、手机可用，PC link 关闭。\n\n切换需要重启设备，是否继续？"
+            : "将切换到连接电脑（USB 设备）：PC link 可用，鼠标/手机不可用。\n\n切换需要重启设备，是否继续？";
+        if (MessageBoxW(_hwnd, msg, "Mojito 控制中心", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+        try
+        {
+            Directory.CreateDirectory(LinkDir);
+            string flag = wantHost ? "force_host.flag" : "force_function.flag";
+            string other = wantHost ? "force_function.flag" : "force_host.flag";
+            try { File.Delete(Path.Combine(LinkDir, other)); } catch { }
+            File.WriteAllText(Path.Combine(LinkDir, flag), "control-center");
+            MessageBoxW(_hwnd, $"已请求切换到{targetName}，设备将在几秒内重启。", "Mojito 控制中心", MB_OK | MB_ICONINFORMATION);
+            Close();
+        }
+        catch (Exception ex)
+        {
+            MessageBoxW(_hwnd, "写入切换请求失败：" + ex.Message, "Mojito 控制中心", MB_OK | MB_ICONERROR);
+        }
+    }
+
+    private void RebootNow()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("shutdown.exe", "/r /t 2 /f")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+            MessageBoxW(_hwnd, "设备将在几秒内重启。", "Mojito 控制中心", MB_OK | MB_ICONINFORMATION);
+            Close();
+        }
+        catch (Exception ex)
+        {
+            MessageBoxW(_hwnd, "请求重启失败：" + ex.Message, "Mojito 控制中心", MB_OK | MB_ICONERROR);
+        }
+    }
+
+    private void ConnectPc_Click(object sender, RoutedEventArgs e) => SwitchUsbMode(false);
+    private void HostMode_Click(object sender, RoutedEventArgs e) => SwitchUsbMode(true);
+    private void RebootDevice_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBoxW(_hwnd, "将重启设备以重新初始化 USB 与硬件状态。\n请先保存工作，是否继续？", "Mojito 控制中心", MB_YESNO | MB_ICONQUESTION) == IDYES)
+            RebootNow();
+    }
+
+    // ---------- quick actions & timers ----------
+    private void SleepDisplay_Click(object sender, RoutedEventArgs e)
+    {
+        SendMessageTimeoutW(new IntPtr(0xFFFF), 0x0112, new UIntPtr(0xF170), new IntPtr(2), 2, 1000, out _);
+    }
+
+    private void OpenDisplaySettings_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("ms-settings:display") { UseShellExecute = true }); }
+        catch { }
+    }
+
+    private void RefreshAll_Click(object sender, RoutedEventArgs e) => RefreshLive(true);
+
+    private void RefreshLive(bool readChargeControls = false)
+    {
+        UpdateBatteryView();
+        UpdateChargeView();
+        UpdateRefreshView(false);
+        UpdateUsbView();
+    }
+}

@@ -348,13 +348,20 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 > 连续出现 `restart URS timeout`，说明 PnP 重启已卡死，重启 Windows 是可靠
 > 恢复方式；详见 [`../link/README.md`](../link/README.md) §8。
 >
+> **2026-12-25 桌面控制中心**：`repro/woa/control-center/` 提供 WinUI 3
+> `Mojito 控制中心`（充电阈值、刷新率/常亮、USB 手动模式），需在 Windows 用
+> .NET 8 SDK 发布；将 `out/` 与 `install.ps1` 放到
+> `C:\Windows\Temp\deploy\control-center\` 后，`install_manual_switch.ps1`
+> 会优先安装它并清理旧 `MojitoLink` / `充电阈值` / `Mojito Refresh` 快捷方式；
+> 未放入时回退到旧单页 Win32 `MojitoLink`（Linux-only 构建的兜底）。
+>
 > **2026-12-25 起 §6.1–6.2 的自动化入口是 `src/install_all.ps1`**：
 > `-Phase Stage` 导入证书、复制固件、在设备上重签所有 catalog、把 PnP 驱动
 > 加入 DriverStore（不做 live `/install`）并创建 kernel service；重启后再
 > `-Phase Devices` 创建 root 设备、配置 `QcomSensors` 与 `MojitoSensorsLive`；
 > 最后运行 `src/configure_cleanroom.ps1`（其中会调用
-> `src/install_manual_switch.ps1` 安装桌面/开始菜单 `MojitoLink 连接电脑`
-> 手动重连快捷方式并设置服务恢复策略）。以下分项是手工兜底与原理说明。
+> `src/install_manual_switch.ps1` 安装桌面/开始菜单控制中心或兜底
+> `MojitoLink` 快捷方式并设置服务恢复策略）。以下分项是手工兜底与原理说明。
 > 二进制不随仓库分发，使用自己的合法包/测试证书；`C:\Windows\Temp\deploy`
 > 是设备上的暂存根目录。
 

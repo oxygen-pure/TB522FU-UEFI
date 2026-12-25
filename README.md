@@ -90,7 +90,7 @@ flowchart LR
 | 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.9.0.8（音频桥不变；cleanroom 已加载端点，未复测出声） |
 | 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows 后摄 `mojito_cam` 1.0.0.3 + 前摄 `mojito_cam_front` 1.0.6.0 预览/拍照，视频录制受 MF 管线限制 |
 | 传感器 | ⚠️ | ✅ | Linux accel/环境光/proximity 走 iio、gyro/计步走 D-Bus，未标定；Windows `mojito_sensors` 1.0.0.6 VHF HID + 开机 SSC 客户端：环境光/陀螺仪/加速度计 + Simple Device Orientation 自动旋转，ADS610X0 ToF 未接入 |
-| Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；Windows 驱动/协议栈已装并可连接 Wi‑Fi，但 `qcom_wlan` 仍会间歇掉线（NCSI Bad L3→WLAN AutoConfig→重连失败，已加抑制标志）；蓝牙 `nxbt` transport（`Baud=0`，键鼠配对未验证） |
+| Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；**dev 分支**新增开源 `qcom_wlan` 26.12.19.10 源码驱动：双频 RadioCap 修复后 5 GHz 160 MHz 802.11ax 链路 2402 Mbps（原 Erhai 二进制仅 802.11ac/173.3 Mbps）；1 ms RX 轮询使网关 ping 从 ~100 ms 降至 1–4 ms（19.9 实测，19.10 自适应待复测），100 MB 单流 HTTP 163.6 Mbps / 4 路 209.2 Mbps；间歇掉线缓解与长期稳定性继续验证；蓝牙 `nxbt` transport（`Baud=0`，键鼠配对未验证） |
 | 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复），原生 UCSI/PD；PD 快充遥测修复，**Mojito 控制中心** 电池与充电页可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证） |
 | USB | ✅ 设备模式 | 🟡 手动角色 | Linux NCM + SSH；Windows `MojitoLink`（`1209:8752`，SYSTEM shell/文件读写）只做 PC link；**Mojito 控制中心 → USB 连接** 手动切换 function / 外设（Host）并重启生效，不再自动切换、不在运行时调用 `pnputil`；已知重启后偶尔 link 不枚举，可在设备管理器重启 `Synopsys USB 3.0 Dual-Role Controller` 或用控制中心重启；Linux host/DP alt 未验证 |
 | 电源模式 | ✅ | ✅ | Linux tuned-ppd；Windows `mojito_pwr` SCMI 三档 CPU 频率 + 原生设置卡片 |
@@ -108,6 +108,11 @@ flowchart LR
 - **USB host / DP alt / microSD / 磁吸键盘**：端口/驱动在位，缺外设验证。
 - **Windows Wi‑Fi 间歇掉线**：NCSI Bad L3 → WLAN AutoConfig 恢复 → `qcom_wlan`
   重连失败；已设 WlanSvc 断连抑制标志与 `MojitoWiFiWatch` 取证，长期稳定待验证。
+- **Windows Wi‑Fi 开源源码驱动（dev 分支）**：AnyLaySys `qcom_wlan`
+  26.12.19.10 已修复双频 RadioCap 与 RX 轮询延迟（ping 1–4 ms），但有
+  临时 Diag 诊断代码、19.10 自适应轮询尚未设备复测；更彻底的中断方案
+  需要在 UEFI WCN0 SSDT 添加 `GIC_SPI 141` 中断资源并重刷固件。详见
+  [`repro/woa/wcn/qcom-wlan/README.md`](repro/woa/wcn/qcom-wlan/README.md)。
 - **Windows 相机视频录制**：受 Media Foundation 编码/D3D 类型管线限制。
 - **Windows 睡眠/休眠、蓝牙键鼠配对/Baud=0x11**：未完成（电源键短按熄屏/长按 5 秒 Win+X 菜单已生效）。
 - **Windows ADS610X0 ToF 距离传感器**：尚未接入 SSC 客户端与 HID。

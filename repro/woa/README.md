@@ -61,7 +61,7 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 | [touch-winpe/](touch-winpe/README.md) | 历史 WinPE Setup 触屏 WDM + `SendInput` relay |
 | [keys-hid/](keys-hid/README.md) | 实体音量/电源键 KMDF+VHF 驱动 `mojito_keys` |
 | [link/](link/README.md) | USB 设备模式 PC 直连 `MojitoLink`（SYSTEM shell + 文件读写） |
-| [wcn/](wcn/README.md) | WCN7861 Wi‑Fi（`qcom_smmu`/`qcom_wlan` 安装与 catalog）与蓝牙 `nxbt` |
+| [wcn/](wcn/README.md) | WCN7861 Wi‑Fi（`qcom_smmu`/`qcom_wlan` 安装与 catalog；dev 分支新增开源 `qcom-wlan/` 驱动源码/构建）与蓝牙 `nxbt` |
 | [gpu/](gpu/README.md) | `qcom_gpu` 26.12.4.137、144v8/144v14 补丁脚本与 D3D 验证 |
 | [backlight/](backlight/README.md) | KTZ8869A/B 背光驱动 `mojito_bl` |
 | [refresh/](refresh/README.md) | 刷新率内核驱动 `mojito_refresh`（旧 `Mojito Refresh.exe` 已淘汰，UI 在 `control-center/`）与 26300 已知问题 |

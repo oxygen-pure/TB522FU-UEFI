@@ -6,7 +6,10 @@
 后续 cleanroom 已配置 Wi‑Fi 连接 `ImmortalWrt`，但 `qcom_wlan` 存在间歇
 掉线（2026-12-23 trace：NCSI Bad L3 → WLAN AutoConfig 恢复 → 重连失败
 RSSI 255，已加 WlanSvc 抑制标志与 `MojitoWiFiWatch` 取证，长期稳定性待
-验证）；蓝牙键鼠配对未验证。**
+验证）；蓝牙键鼠配对未验证。2026-12-25 **dev 分支**新增开源 `qcom_wlan`
+26.12.19.10 源码驱动实验（双频 RadioCap 修复已实机 2402 Mbps/802.11ax，
+RX 轮询延迟修复使 ping 1–4 ms；尚未合并 main，详见
+[`qcom-wlan/README.md`](qcom-wlan/README.md)）。**
 本目录保存本仓库自有的
 Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys` /
 `qcom_wlan.sys` 及其测试证书）**不随仓库分发**，需从自己的设备提取固件
@@ -23,6 +26,7 @@ Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys
 | `src/build.sh` | 用 clang-19 + lld-link + WDK/WDF 1.33 构建 `nxbt.sys`，osslsigncode 签名，调用 `../ufs-winpe/src/make_cat.py` 生成 catalog |
 | `src/sign_windows_cat.py` | 重签 Windows `New-FileCatalog` 生成的未签名 catalog（用于修改过的 `qcom_wlan.inf`） |
 | `scripts/wifi_watch.ps1` | `MojitoWiFiWatch` 取证脚本：每 5 s 观察 `WLAN` 状态，掉线后保存 WLAN/NDIS 事件、WLAN report、适配器/PnP/注册表快照到 `C:\ProgramData\MojitoDiag\wifi\`（保留最近 5 次） |
+| `qcom-wlan/` | **dev 分支实验**：AnyLaySys `woa_oneplus_ace5_pro` 的 `src/qcom-wlan` 源码快照（pinned `edf7227…`）+ 双频 RadioCap/RX 轮询/省电修复与 Linux 交叉构建脚本；详见 [`qcom-wlan/README.md`](qcom-wlan/README.md) |
 
 不包含：
 - Wi‑Fi / 蓝牙芯片固件（来自本机 stock modem/bluetooth 分区，见下表）；
@@ -151,6 +155,26 @@ Mojito 的 `phy_ucode20.elf`（不是上游 WCN7850 或其他机型的同名文�
 - 扫描无结果：检查 `WlanSvc`、定位权限、`lfsvc`、七件套文件大小/哈希。
 - `System` 启动顺序：`qcom_smmu` 为 Boot 服务，`qcom_wlan` 依赖它；
   安装顺序或重启后可用 `pnputil /restart-device "ACPI\HMRW7861\0"`。
+
+### 3.4 dev 分支：开源 qcom_wlan 源码驱动（2026-12-25）
+
+main/cleanroom 现有安装路径仍使用 Erhai 参考包的闭源 `qcom_wlan.sys`：
+在 5 GHz ch36 160 MHz 802.11ax AP（同 AP 主机 2161 Mbps）上只枚举
+802.11ac、`LinkSpeed` 173.3 Mbps、实测约 45.9 Mbps，且禁止换用其 WCN
+固件。dev 分支新增 [`qcom-wlan/`](qcom-wlan/README.md)：从 AnyLaySys
+`woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的 26.12.19.10 驱动，已完成：
+
+- 修正 `WcnRadioCaps()` 选择双频 `Bands=3` 条目，实机链路
+  `Up 2.4 Gbps / 802.11ax / 5 GHz ch36 / 160 MHz / WPA3 H2E`；
+- 关闭 TWT 并下发 WMI 省电关闭命令；
+- 确认 WCN0 SSDT 没有中断资源导致 `qcom_wlan` ISR/DPC 从不触发、只能
+  100 ms 轮询；19.9 把轮询降到 1 ms 后网关 ping 1–4 ms（平均 17 ms，
+  一次 152 ms 异常），100 MB 单流 163.6 Mbps / 4 路并发 209.2 Mbps；
+  19.10 改为 1 ms 活跃/50 ms 空闲自适应并去掉周期诊断写注册表，构建并
+  暂存到 DriverStore (`oem28.inf`)，设备端复测未完成；
+- 该驱动仍保留 dev 诊断 `HKLM\SYSTEM\CurrentControlSet\Services\qcom_wlan\Diag`
+  写值，合并 main 前需移除；更彻底方案是给 UEFI 动态 WCN0 SSDT 添加
+  `GIC_SPI 141`（pcie0 msi0）中断资源并去掉轮询，需要重刷 UEFI。
 
 ## 4. 蓝牙：nxbt
 

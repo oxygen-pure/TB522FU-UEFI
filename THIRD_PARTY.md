@@ -151,6 +151,22 @@ IOCTL 兼容接口。`repro/woa/gpu/patch_qcom_gpu_144.py`、
 `qcom_gpu.sys`（26.12.4.137）的偏移、指令字与接口事实，不包含或分发其
 二进制、UMD、证书或固件。
 
+## AnyLaySys qcom-wlan（WCN7861 Wi‑Fi 开源源码驱动，dev 分支）
+
+来源：[AnyLaySys/woa_oneplus_ace5_pro](https://github.com/AnyLaySys/woa_oneplus_ace5_pro)，
+pinned 提交 `edf722772aba19589a64fef9eeff7a3cd40d2cad`（上游仓库 `LICENSE`
+为 AGPL‑3.0，原文随 dev 分支源码放在
+`repro/woa/wcn/qcom-wlan/LICENSE-UPSTREAM-AGPL-3.0.txt`）。
+
+| 本仓库文件 | 原路径 | 许可 | 改动 |
+|---|---|---|---|
+| `repro/woa/wcn/qcom-wlan/src/`（57 个文件） | `src/qcom-wlan/` | 仓库级 AGPL‑3.0；其中 33 个文件带 `SPDX-License-Identifier: BSD-3-Clause-Clear` | 版本 `26.12.19.10`；`capabilities.c` 的 `WcnRadioCaps()` 优先选双频 `Bands=3` radio cap；`stage7.c` 关闭 TWT 并在 Authorized 后发送 `WcnStationPower(FALSE)`；`driver.c` 加自适应 RX 轮询（1 ms 活跃 / 50 ms 空闲）；保留临时 `WcnDiag` 诊断 instrumentation；新增 `compat.S`；`kmdf/qcom_wlan.inx` DriverVer 升级 |
+| `repro/woa/wcn/qcom-wlan/qcom-smmu/client.h`、`abi.h` | `src/qcom-smmu/` | 仓库级 AGPL‑3.0 | 原样复制（`pcie.c` 的 `../qcom-smmu/client.h` 引用） |
+| `repro/woa/wcn/qcom-wlan/build.sh` | 本项目新写 | GPL-2.0 | Linux clang‑19/lld‑link + WDK/WDF 1.33 交叉构建、签名、生成 catalog；构建时生成 WDF 头副本与 `TLVGeneratorParser.hpp` 符号链接 |
+
+dev 分支实验性引入，尚未合并 main；本项目不重新许可上游文件。AGPL‑3.0
+与本仓库 GPL‑2.0 的兼容性请在合并/对外分发前复核。
+
 ## Mu-Silicium / EDK2 / Project Mu
 
 构建依赖（不随本仓库分发）：BSD-2-Clause-Patent 为主，文件级许可见其仓库。

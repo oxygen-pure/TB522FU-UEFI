@@ -16,6 +16,7 @@ public sealed partial class MainWindow : Window
     private const string BattKey = @"SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters";
     private const string UrsKey = @"SYSTEM\CurrentControlSet\Enum\ACPI\QCOM0C8B\0\Device Parameters";
     private const string LinkDir = @"C:\ProgramData\MojitoLink";
+    private const string CcKey = @"SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters";
     private const uint IOCTL_MJTR = 0x222080;
     private const uint CMD_APPLY = 1;
     private const uint CMD_STATUS = 2;
@@ -66,6 +67,7 @@ public sealed partial class MainWindow : Window
         UpdateChargeControlsEnabled();
         UpdateChargeValueLabels();
         UpdateRefreshView(true);
+        ApplySavedRefreshIfNeeded();
         RefreshLive();
         ShowPage("overview");
 
@@ -113,6 +115,18 @@ public sealed partial class MainWindow : Window
         try
         {
             using var k = Registry.LocalMachine.OpenSubKey(subkey, true);
+            if (k is null) return false;
+            k.SetValue(name, unchecked((int)value), RegistryValueKind.DWord);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static bool WriteDwordCreate(string subkey, string name, uint value)
+    {
+        try
+        {
+            using var k = Registry.LocalMachine.CreateSubKey(subkey);
             if (k is null) return false;
             k.SetValue(name, unchecked((int)value), RegistryValueKind.DWord);
             return true;
@@ -371,13 +385,32 @@ public sealed partial class MainWindow : Window
         var r = new MjtRefreshReq { Cmd = CMD_APPLY, Rate = rate };
         if (RefreshIoctl(ref r) && r.Status == 0)
         {
-            RefreshStatusText.Text = $"已应用 {rate} Hz 硬件时序（Windows 桌面模式保持 144 Hz）";
+            bool saved = WriteDwordCreate(CcKey, "RefreshRate", rate);
+            RefreshStatusText.Text = $"已应用 {rate} Hz 硬件时序（Windows 桌面模式保持 144 Hz）" + (saved ? " · 已记住，下次启动自动应用" : " · 保存失败");
             RefreshCurrentText.Text = $"{rate} Hz";
             OvRefreshRate.Text = $"{rate} Hz";
         }
         else
         {
             RefreshStatusText.Text = $"切换失败（status=0x{r.Status:X8}）；请确认 mojito_refresh 驱动在运行";
+        }
+    }
+
+    private static int ReadSavedRefreshRate()
+    {
+        uint v = ReadDword(CcKey, "RefreshRate", 0);
+        return (v == 30 || v == 60 || v == 90 || v == 120 || v == 144) ? (int)v : 0;
+    }
+
+    private void ApplySavedRefreshIfNeeded()
+    {
+        int saved = ReadSavedRefreshRate();
+        if (saved == 0) return;
+        uint cur = ReadHardwareRate(out _);
+        if (cur != 0 && cur != (uint)saved)
+        {
+            ApplyRefreshRate((uint)saved);
+            UpdateRefreshView(false);
         }
     }
 

@@ -146,10 +146,11 @@ catalog 重签步骤。使用者需自行取得合法副本并遵守其许可；
 按 KTZ8869A/B 硬件事实与 Linux `ktz8866.c`/mojito DTS 编写的 GPL-2.0
 驱动（未复制 Erhai `erhai_bl.sys` 二进制），仅实现其 `\Device\ErhaiBacklight`
 IOCTL 兼容接口。`repro/woa/gpu/patch_qcom_gpu_144.py`、
-`patch_qcom_gpu_multimode.py` 与 `repro/woa/refresh/src/mojito_refresh.c`、
-`mojito_rate_ui.c` 均为本项目编写的 GPL-2.0 补丁/代码，只记录对用户自备
+`patch_qcom_gpu_multimode.py` 与 `repro/woa/refresh/src/mojito_refresh.c`
+均为本项目编写的 GPL-2.0 补丁/代码，只记录对用户自备
 `qcom_gpu.sys`（26.12.4.137）的偏移、指令字与接口事实，不包含或分发其
-二进制、UMD、证书或固件。
+二进制、UMD、证书或固件；旧 `Mojito Refresh.exe`/`mojito_rate_ui.c` 已淘汰
+并从仓库移除。
 
 ## AnyLaySys qcom-wlan（WCN7861 Wi‑Fi 开源源码驱动，dev 分支）
 

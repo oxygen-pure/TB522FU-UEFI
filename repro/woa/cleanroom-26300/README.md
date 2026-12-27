@@ -69,7 +69,7 @@
 | `src/prepare_cleanroom_media.sh` | 从官方 ISO 一键生成 WinPE WIM、9 GiB install 镜像并组装 helper ESP（自动修复 4Kn FAT 目录/长文件名） |
 | `src/stage_external.sh` | 把 Erhai 参考驱动、设备固件、补丁后的 `qcom_sensors.exe` 与 `devcon.exe` 放入 `build_all.sh` 的 deploy 树 |
 | `src/install_all.ps1` | 两阶段部署：Stage（证书/固件/catalog/DriverStore/kernel service）→ 重启 → Devices（root 设备/QcomSensors/MojitoSensorsLive） |
-| `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | post-install 配置（nxbt/WLAN/定位/Wi-Fi 抑制/watch/充电阈值/UI/刷新工具）与只读检查 |
+| `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | post-install 配置（nxbt/WLAN/定位/Wi‑Fi 抑制/watch/充电阈值参数/`mojito_refresh` 服务并清理旧 UI，界面统一由 `Mojito 控制中心` 提供）与只读检查 |
 | `src/edl_flash_cleanroom.sh` | EDL 刷写 GPT/ESP/win_install；可选 `FLASH_BOOT_A=1 BOOT_IMG=...` 备份并回读校验 `boot_a` |
 | `../../woa/build_all.sh` | 构建全部自写驱动/工具，产出 `deploy/`（设备部署树）与 `stage/`（WinPE helper 输入） |
 
@@ -169,8 +169,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
   `mojito_sensors` 1.0.0.6 + `mojito_sensors_live.exe` / `mojito_bl` /
   `mojito_pwr` / `mojito_refresh` 的构建产物；
-- 充电阈值 UI（可选）：`repro/woa/battery/charge-limit/` 的
-  `install.ps1` / `MojitoChargeLimit.ps1` / `.vbs`。
+- 充电阈值/刷新率/USB 手动角色 UI：`Mojito 控制中心`（在 Windows 上按
+  `../control-center/README.md` 发布 `out/`，随 `install_manual_switch.ps1`
+  部署）；旧 `repro/woa/battery/charge-limit/` 仅历史归档，默认不再安装。
 
 ## 2. 从官方 ISO 生成 WinPE 安装镜像
 
@@ -467,9 +468,11 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `sc create mojito_pwr type= kernel start= auto binPath=
   C:\Windows\System32\drivers\mojito_pwr.sys`。
 - **触摸/UFS**：已由 helper 离线注入（cleanroom WIM 内为 `mojito_touch`
-  1.2.0.0；`mojito_ufs` 为启动必需）。2026-12-23 设备上已升级到
-  `mojito_touch` 1.3.11.0（增加手写笔 HID Report ID 4；120Hz 可用、144Hz
-  受 OEM/TDDI 限制，见 [`../touch-hid/README.md`](../touch-hid/README.md)）。
+  1.2.0.0；`mojito_ufs` 为启动必需）。`build_all.sh` 当前构建
+  `mojito_touch` 1.3.15.0（ContactCount/ScanTime 修复，用户实测触摸正常；
+  120Hz 手写笔可用、144Hz 不支持、90/60/30 暂不跟进），由
+  `install_all.ps1 -Phase Devices` 升级绑定，见
+  [`../touch-hid/README.md`](../touch-hid/README.md)。
 - 运行 `src/configure_cleanroom.ps1` 完成按键/电源按钮动作（`PowerEnable=1`、
   `LongPressMs=5000`、`PowerButtonAction=4`）、nxbt/WLAN/定位、Wi-Fi 抑制标志
   （`NoDisconnectForLimitDetection`/`NoDisableEnableForLimitDetection`/
@@ -480,7 +483,7 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   自动启动并清理旧 `Mojito Refresh.exe`/`MojitoRefreshDriver`；刷新率 UI
   统一由 `Mojito 控制中心` 提供（见 6.3）。
 
-### 6.3 Windows 26300 刷新率切换：独立工具可用，原生设置待完善
+### 6.3 Windows 26300 刷新率切换：控制中心可用，原生设置待完善
 
 2026-12-22 上午旧版 `mojito_refresh.sys` 在 26300 登录时因自动安装
 qcom_gpu hook+skip 补丁触发 `dwm.exe` 栈溢出（`0xc00000fd`），随后改为

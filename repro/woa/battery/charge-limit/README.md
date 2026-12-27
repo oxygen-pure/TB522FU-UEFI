@@ -1,3 +1,8 @@
+> **历史归档（2026-12-25）：** 本目录的独立充电阈值 UI 已淘汰，功能并入
+> `repro/woa/control-center/` 的 `Mojito 控制中心`；`configure_cleanroom.ps1`
+> 默认清理旧的 `充电阈值` 快捷方式/`MojitoChargeLimitUI` 任务。仅保留此目录
+> 作为旧版复现记录；除非显式 `-EnableLegacyChargeUI`，不要在新 cleanroom 安装。
+
 # Mojito 充电阈值 UI（Windows）
 
 配套 [`../src/mojito_batt.c`](../src/mojito_batt.c) **0.8.6.0+（当前 0.9.0.8）**

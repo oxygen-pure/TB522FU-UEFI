@@ -45,6 +45,12 @@ Recovery 路径不被替换，Fedora 与 Windows 各自使用独立分区。
   @144Hz、亮度、Wi‑Fi/蓝牙、真实电池、原生 USB-C/PD、电源模式、扬声器/
   麦克风、前后摄预览/拍照、环境光/陀螺仪/加速度计与自动旋转均有实机验证。详见
   [WOA cleanroom 文档](repro/woa/cleanroom-26300/README.md)。
+- **Mojito 控制中心（WinUI 3 设备管理软件）**：自包含 WinUI 3（Windows App
+  SDK 1.8，Windows 11 设置风格）应用，统一管理充电阈值、显示刷新率
+  （30/60/90/120/144 Hz、屏幕常亮/立即息屏）、USB 手动角色（连接电脑/外设并
+  重启）以及电池/刷新率/USB 状态概览；替代旧 `MojitoLink` / `充电阈值` /
+  `Mojito Refresh` 独立 UI，cleanroom 部署时优先安装。源码、构建与安装见
+  [`repro/woa/control-center/`](repro/woa/control-center/README.md)。
 - **统一 UEFI 核心**：同一份产品 FD 同时用于合体 BOOT、SimpleInit 菜单
   与 Windows/WinPE 交接，当前快照为 acpi221（EbsMarkerDxe 支持旧
   winload 26100.6584、官方 26300 的 26100.9444 与 Windows 更新
@@ -92,7 +98,7 @@ flowchart LR
 | 传感器 | ⚠️ | ✅ | Linux accel/环境光/proximity 走 iio、gyro/计步走 D-Bus，未标定；Windows `mojito_sensors` 1.0.0.6 VHF HID + 开机 SSC 客户端：环境光/陀螺仪/加速度计 + Simple Device Orientation 自动旋转，ADS610X0 ToF 未接入 |
 | Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；**dev 分支**新增开源 `qcom_wlan` 26.12.19.10 源码驱动：双频 RadioCap 修复后 5 GHz 160 MHz 802.11ax 链路 2402 Mbps（原 Erhai 二进制仅 802.11ac/173.3 Mbps）；1 ms RX 轮询使网关 ping 从 ~100 ms 降至 1–4 ms（19.9 实测，19.10 自适应待复测），100 MB 单流 HTTP 163.6 Mbps / 4 路 209.2 Mbps；间歇掉线缓解与长期稳定性继续验证；蓝牙 `nxbt` transport（`Baud=0`，键鼠配对未验证） |
 | 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复），原生 UCSI/PD；PD 快充遥测修复，**Mojito 控制中心** 电池与充电页可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证） |
-| USB | ✅ 设备模式 | 🟡 手动角色 | Linux NCM + SSH；Windows `MojitoLink`（`1209:8752`，SYSTEM shell/文件读写）只做 PC link；**Mojito 控制中心 → USB 连接** 手动切换 function / 外设（Host）并重启生效，不再自动切换、不在运行时调用 `pnputil`；已知重启后偶尔 link 不枚举，可在设备管理器重启 `Synopsys USB 3.0 Dual-Role Controller` 或用控制中心重启；Linux host/DP alt 未验证 |
+| USB | ✅ 设备模式 / ❌ Host | 🟡 手动角色 | **Fedora**：USB-NCM/SSH 设备模式可用；**USB Host/OTG 实测不可用**（接鼠标/手机均无充电、无数据；`pmic_glink_altmode`/xHCI 在位于不代表可用），USB-C DP alt 未验证。**Windows**：`MojitoLink`（`1209:8752`，SYSTEM shell/文件读写）只做 PC link；**Mojito 控制中心 → USB 连接** 手动切换 function / 外设（Host）并重启生效，外设模式下鼠标/手机可用，不再自动切换、不在运行时调用 `pnputil`；已知重启后偶尔 link 不枚举，可在设备管理器重启 `Synopsys USB 3.0 Dual-Role Controller` 或用控制中心重启 |
 | 电源模式 | ✅ | ✅ | Linux tuned-ppd；Windows `mojito_pwr` SCMI 三档 CPU 频率 + 原生设置卡片 |
 
 逐项验证记录、指纹与未验证项见 [项目状态](docs/status.md) 与
@@ -105,7 +111,8 @@ flowchart LR
   （面板无 Linux 可用复位）。Windows 睡眠未做。
 - **NPU**：Linux CDSP 在 DTS 中 `disabled`，缺少 Linux QNN 运行时；Windows
   侧没有 CDSP/QNN/HTP 驱动栈与 ARM64 QNN 运行时，基本不可行，暂挂。
-- **USB host / DP alt / microSD / 磁吸键盘**：端口/驱动在位，缺外设验证。
+- **Fedora USB Host/OTG**：用户实测接鼠标/手机均无充电、无数据，结论为不可用（不是未验证）；USB-C DP alt 未验证。Windows 外设角色（手动切换）可接鼠标/手机，见上表。
+- **microSD / 磁吸键盘**：无硬件/配件未验证。
 - **Windows Wi‑Fi 间歇掉线**：NCSI Bad L3 → WLAN AutoConfig 恢复 → `qcom_wlan`
   重连失败；已设 WlanSvc 断连抑制标志与 `MojitoWiFiWatch` 取证，长期稳定待验证。
 - **Windows Wi‑Fi 开源源码驱动（dev 分支）**：AnyLaySys `qcom_wlan`
@@ -238,6 +245,11 @@ python3 tools/mojito_boot_combined.py --fd <fd> --out <combined.img>
 [WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md)。各驱动源码与
 复现说明在 `repro/woa/<主题>/`，阶段记录在 `repro/uefi/stages/`。
 
+驱动部署同时安装 **Mojito 控制中心**（WinUI 3 设备管理软件）：先在 Windows 上
+用 .NET 8 SDK 按 [`repro/woa/control-center/README.md`](repro/woa/control-center/README.md)
+发布自包含 `out/`，cleanroom 的 `install_manual_switch.ps1` 会优先安装它；负责
+充电阈值、显示刷新率/常亮、USB 手动角色和设备状态概览。
+
 ### 刷入与恢复
 
 合体镜像写 `boot_a`（EDL LUN 4），写入后必须回读校验；恢复时写回备份的
@@ -261,6 +273,7 @@ LICENSE        本项目许可（GPL-2.0）
 [设计说明](docs/设计说明.md) · [刷入与恢复](docs/刷入与恢复.md) ·
 [硬件能力矩阵](docs/硬件能力矩阵.md) · [WOA 进展](docs/WOA-进展.md) ·
 [WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md) ·
+[Mojito 控制中心](repro/woa/control-center/README.md) ·
 [UEFI 复现](repro/uefi/README.md) · [WOA 复现索引](repro/woa/README.md) ·
 [阶段存档](repro/uefi/stages/README.md) · [完整复现指南](repro/REPRODUCE.md) ·
 [运行手册](repro/RUNBOOK.md) · [验证清单](repro/verify/README.md) ·

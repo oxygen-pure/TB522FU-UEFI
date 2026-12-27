@@ -81,7 +81,7 @@ _详细证据见 [硬件能力矩阵](硬件能力矩阵.md)。最近整机验�
 | 传感器 | ⚠️ | accel/方向、环境光、proximity 走 iio；gyro/计步由 `org.mojito.Sensors` D-Bus；无指南针；未标定 |
 | 电源 / 电池 | ✅ / ⚠️ | `qcom-battmgr` 遥测、PD 快充、5% 步进充电阈值、睡眠 target 已 mask；USB-C/UCSI 输入功率不可读 |
 | 熄屏 / 唤醒 | ✅ | 面板保持供电（`keep_panel_on=1`），DSI/DPU 断电上电 + 补发 `SET_DISPLAY_ON` |
-| suspend / NPU / USB host | ❌ / ❌ / ❓ | s2idle 挂死、deep 不可行；CDSP disabled、无 Linux QNN；USB host/DP alt 未接外设验证 |
+| suspend / NPU / USB host | ❌ / ❌ / ❌ | s2idle 挂死、deep 不可行；CDSP disabled、无 Linux QNN；Fedora USB Host/OTG 实测不可用（用户接鼠标/手机均无充电、无数据；Type-C port0/xHCI 在位不代表可用）；USB-C DP alt 未验证 |
 | RTC / 磁吸键盘 / SD | ❌ / ❓ / ➖ | PMIC RTC 对 AP 只读（NTP + fake-hwclock）；键盘未购置；microSD 无硬件 |
 | 系统状态 | ✅ | 无振动（设备事实）；无蜂窝/GPS/NFC/指纹 |
 
@@ -139,6 +139,6 @@ Sensor 均为 `OK`。下列状态为 2026-12-24 复核后的结果。
   USB-C PD 插拔（充电与 PD 快充已在电池阈值测试中验证）、Android/Fedora
   启动；`mojito_refresh` hookless + `Mojito 控制中心` 已在 26300 实测（控制
   中心自包含发布、旧 Refresh/充电阈值 UI 已清理）。
-- **Linux/硬件**：suspend、NPU、USB host/DP alt、相机/传感器标定、
-  RTC 持久化、磁吸键盘、microSD、HDR/游戏基准等见
-  [硬件能力矩阵](硬件能力矩阵.md)。
+- **Linux/硬件**：suspend、NPU、Fedora USB Host/OTG（用户实测接鼠标/手机
+  无充电无数据，不可用；DP alt 未验证）、相机/传感器标定、RTC 持久化、
+  磁吸键盘、microSD、HDR/游戏基准等见 [硬件能力矩阵](硬件能力矩阵.md)。

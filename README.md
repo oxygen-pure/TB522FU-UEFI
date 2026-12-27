@@ -138,6 +138,62 @@ Windows WinPE/OOBE → `install_all.ps1 -Phase Stage/Devices` →
 [RUNBOOK](repro/RUNBOOK.md)。2026-12-24 已实机走通并验证 8 次启动；
 ABI/A-B 槽修补由 `fix_boot_slot.py` 自动完成。
 
+### 参考方案 B：纯 WOA（Windows-only，无 Fedora / 无 Android 用户数据）
+
+从**纯 stock 076 GPT**（先用 9008 QFIL 076 全量包恢复，设备仍在 9008）开始，
+保留 1–15 平台分区（仅供原厂 bootloader/AVB 链），清空原 16 `userdata`，
+构造连续的 B 布局；**没有 Android `userdata` 与 Fedora root**。2026-12-24
+纯 9008 实测完成，Windows 默认直启：
+
+| # | 分区 | 大小 | 说明 |
+|---|---|---|---|
+| 16 | `sunuefi_esp` | 1 GiB | 磁盘尾部固定位置/GUID；WinPE 与 Windows 启动文件 |
+| 17 | `win_install` | 9 GiB | 4Kn NTFS 载荷，内含官方 26300 `install.wim`（GPT BIT1） |
+| 18 | MSR | 16 MiB | Microsoft reserved |
+| 19 | `Windows` | **436.984 GiB** | Windows 11 ARM64（GPT BIT1） |
+| 20–32 | — | — | 清空，不能保留空洞 |
+
+前置差异（相对 A 方案）：
+
+- 准备使用 **B 专用**的 UEFI 合体 BOOT（内置 SimpleInit 静态配置
+  `boot.default="prober-0"`、`boot.timeout=0`、`boot.uefi_bootmenu=false`，
+  linux 项 `show=false/enabled=false`；实测 `boot_a` `189cd784…`、FD
+  `c43b6b24…`、SimpleInit `9ae2e6ba…`）。只靠 persist 配置无效——UEFI 下
+  persist 为只读 ext4，`FILE_FLAG_CREATE` 会返回 `EROFS`，所以默认目标必须
+  编进固件。
+- WinPE helper ESP 的 `diskpart` 使用 B 分区号（ESP/`win_install`/Windows =
+  16/17/19）；`BOOT_IMG` 必须是默认 `prober-0` Windows 的 `boot_a`，否则
+  SimpleInit 仍走旧 Linux/菜单。
+- 刷写前把动态读取的 stock GPT 备份（`p_hdr.bin`/`p_ent.bin`/`b_hdr.bin`/
+  `b_ent.bin`）和 ESP/`persist_clean.img` 放到 `$WORK`，然后：
+
+```bash
+# 0) 先完成纯 stock 076 的 9008 QFIL 恢复（设备仍在 9008），动态备份 stock GPT/ESP/persist：
+#    $WORK/backup/{p_hdr,p_ent,b_hdr,b_ent}.bin、esp_current.img、persist_clean.img
+
+# 1) 生成连续 B 布局（16 ESP / 17 win_install 9G / 18 MSR / 19 Windows ≈437G）
+python3 repro/woa/cleanroom-26300/src/gpt_resize_win.py --plan b \
+  --p-hdr "$WORK/backup/p_hdr.bin" --p-ent "$WORK/backup/p_ent.bin" \
+  --b-ent "$WORK/backup/b_ent.bin" --b-hdr "$WORK/backup/b_hdr.bin" \
+  --outdir "$WORK/gpt_new"
+
+# 2) 刷写 boot_a（LUN4）+ B GPT/ESP/win_install（LUN0），回读校验
+YARP_ROOT=/path/to/YARP WORK="$WORK" LAYOUT_PLAN=b \
+FLASH_BOOT_A=1 BOOT_IMG=/path/to/wrapped_boot_b_win.img \
+ESP_IMG="$WORK/esp_install_26300_v2.img" \
+PERSIST_IMG="$WORK/persist_clean.img" \
+  bash repro/woa/cleanroom-26300/src/edl_flash_cleanroom.sh
+```
+
+随后 SimpleInit 默认进入 Windows WinPE 安装（diskpart→apply `install.wim`→
+BCD/证书/`mojito_ufs`/`mojito_touch`→自动重启→OOBE），再按
+`install_all.ps1 -Phase Stage/Devices` → `configure_cleanroom.ps1` →
+`check_cleanroom.ps1` 完成部署与检查。完整步骤、指纹与排错见
+[WOA cleanroom 26300 §3.1](repro/woa/cleanroom-26300/README.md)；
+`gpt_resize_win.py`/`edl_backup.sh` 会按主/备 GPT 头动态读取 stock 备份表，
+`fix_boot_slot.py` 自动修补 Android A/B 槽属性。B 方案实测 C: 436.984 GiB、
+`check_cleanroom.ps1` 无 BAD 设备/PnP 错误。
+
 ### 准备与备份
 
 - 设备：TB522FU（`mojito`），SM8750P，UFS 4K 逻辑扇区；

@@ -42,6 +42,21 @@
   144 Hz 不支持；90/60/30 Hz 暂未支持，用户决定短期不跟进。源码已清理
   1.3.16 临时 `DbgSeq` 调试通道并回到 1.3.15.0（指纹见
   [`repro/woa/touch-hid/README.md`](../repro/woa/touch-hid/README.md)）。
+- **Wi‑Fi 开源源码驱动（仅 `dev` 分支实验，未合并 main）**：从
+  AnyLaySys `woa_oneplus_ace5_pro`（pin `edf7227…`）的 `src/qcom-wlan`
+  交叉构建 26.12.19.10，替代只枚举 802.11ac/173.3 Mbps 的 Erhai 闭源包。
+  修复 `WcnRadioCaps()` 选双频 `Bands=3` 条目后，stock 076 固件实机
+  `WLAN Up 2.4 Gbps / 802.11ax / 5 GHz ch36 / 160 MHz HE`；确认 WCN0
+  动态 SSDT `_CRS` 无中断资源（`WdfInterruptGetInfo` `Vector=0`、
+  `MessageSignaled=0`、`IrqCount/DpcCount=0`），工作线程只能
+  `WcnWait(Dev,100)` 轮询，19.9 改 1 ms 后网关 ping 从 ~100 ms 降至
+  1–4 ms（平均 17 ms；一次 152 ms），100 MB 单流 HTTP 163.6 Mbps / 4 路
+  209.2 Mbps；19.10 自适应轮询（1 ms 活跃/50 ms 空闲）与去周期诊断写已
+  构建并暂存 `oem28.inf`，设备复测未完成。`dev` 源码保留临时 `Diag`
+  instrumentation，上游许可为 AGPL-3.0（33 文件 SPDX BSD-3-Clause-Clear，
+  见 `THIRD_PARTY.md`）；彻底方案需给 UEFI WCN0 SSDT 添加 `GIC_SPI 141`
+  中断资源并重刷固件。详见
+  [`repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)。
 - **文档审计**：`README.md`、`docs/status.md`、`repro/REPRODUCE.md`、
   `repro/RUNBOOK.md`、`repro/woa/README.md`、`repro/woa/refresh/README.md`、
   `repro/woa/control-center/README.md`、`repro/woa/cleanroom-26300/README.md`
@@ -1027,7 +1042,10 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
 > `mojito_ucsi` 0.1.3.0、`mojito_pwr`、`mojito_bl`、`mojito_refresh` hookless、
 > `qcom_gpu` 144v14、`qcom_wlan`/`qcom_smmu`、`nxbt`；Wi‑Fi 可用但 `qcom_wlan`
 > 偶发掉线（NCSI Bad L3→WLAN AutoConfig→重连失败 RSSI 255，已加抑制标志与
-> `MojitoWiFiWatch` 取证，长期稳定性待验证）；自包含 WinUI 3 `Mojito 控制中心`
+> `MojitoWiFiWatch` 取证，长期稳定性待验证；**dev 分支**开源 `qcom_wlan`
+> 26.12.19.10 已修复双频 RadioCap 与 RX 轮询延迟，尚未合并 main，详见
+> [`repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)）；
+> 自包含 WinUI 3 `Mojito 控制中心`
 > 提供充电阈值、30/60/90/120/144 刷新率与 USB 手动角色（旧独立
 > `Mojito Refresh.exe`/充电阈值 UI 已淘汰），Windows 原生设置切换仍黑屏回滚
 > （待完善）；相机视频录制、Windows 电源键/睡眠、蓝牙键鼠配对、ADS610X0 ToF

@@ -37,11 +37,12 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
 `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复 + 传感器 GLINK/FastRPC 传输）、
 `mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、`mojito_cam` 1.0.0.3、
 `mojito_cam_front` 1.0.6.0、`mojito_sensors` 1.0.0.6、`mojito_bl`、
-`mojito_pwr`、`mojito_refresh` hookless）重装后所有目标 PnP 设备 OK，
-显示 3840×2560@144、Wi‑Fi/PD 快充、电池充电与充电阈值（80/75 物理停充/
-恢复，`充电阈值` 桌面 UI）、蓝牙 transport、音频端点加载（cleanroom 未
-复测出声）、前后摄预览/拍照、环境光/陀螺仪/加速度计 + Simple Device
-Orientation 自动旋转已实测。Wi‑Fi 仍偶发掉线，详见 `docs/status.md`。`mojito_refresh` hookless 版已解决 26300 登录 DWM 崩溃，
+`mojito_pwr`、`mojito_refresh` hookless、`mojito_touch` 1.3.15.0）重装后
+所有目标 PnP 设备 OK，显示 3840×2560@144、Wi‑Fi/PD 快充、电池充电与充电
+阈值（80/75 物理停充/恢复；旧 `充电阈值` 桌面 UI 已淘汰，功能并入
+`Mojito 控制中心`）、蓝牙 transport、音频端点加载（cleanroom 未复测出声）、
+前后摄预览/拍照、环境光/陀螺仪/加速度计 + Simple Device Orientation
+自动旋转已实测。Wi‑Fi 仍偶发掉线，详见 `docs/status.md`。`mojito_refresh` hookless 版已解决 26300 登录 DWM 崩溃，
 `Mojito 控制中心`（旧 `Mojito Refresh.exe` 已淘汰）支持 30/60/90/120/144 硬件时序切换；Windows
 原生“设置 → 高级显示”刷新率切换仍黑屏回滚（无钩子对照确认原厂
 `qcom_gpu` 自身也会失败，待完善）。
@@ -677,7 +678,7 @@ EDID 取模式。
   历史验证环境：`mojito_audio` 1.1.0.6、`mojito_batt` 0.9.0.8（电池类
   0.8.7.0 修复；音频/相机历史验证环境 0.7.2.0/0.8.5.0）、`mojito_cam`
   1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_sensors` 1.0.0.6、
-  `mojito_ucsi` 0.1.3.0、`mojito_pwr`、`mojito_bl`、`mojito_touch` 1.3.11.0、
+  `mojito_ucsi` 0.1.3.0、`mojito_pwr`、`mojito_bl`、`mojito_touch` 1.3.15.0、
   `mojito_keys`、`nxbt`、`qcom_gpu` 144v14；早期 26200 实机细节保留在各
   README 与 [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
 - 阶段存档：[`uefi/stages/`](uefi/stages/)（acpi160–acpi221）。

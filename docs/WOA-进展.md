@@ -10,7 +10,43 @@
 > [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) 为准；
 > 当前固件为 **acpi221**（2026-12-22 夜间；UBR 10253 沿用 10248 布局），
 > Windows 为官方 26300 ISO cleanroom（Windows Update 已升到 26100.10253 /
-> UBR 10253），传感器/手写笔/前后摄已接入。
+> UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
+> 2026-12-25 与 2026-12-24 条目。
+
+## 2026-12-25：Mojito 控制中心自包含、旧 UI 退役、触摸 `1.3.15.0` 修复
+
+- **Mojito 控制中心自包含**：`MojitoControlCenter.csproj` 将
+  `WindowsAppSDKSelfContained` 改为 `true`（本机发布 325 文件、约 226 MB），
+  cleanroom 不再依赖系统预装 Windows App Runtime 1.8；在 26300 重发布并
+  安装，控制中心启动正常。`install.ps1` 会停止旧 `Mojito Refresh` 进程并
+  清理 `Mojito Refresh.exe`、`MojitoLink`、`充电阈值` 的旧程序/快捷方式/
+  启动项/任务（含 `MojitoRefreshDriver`、`MojitoChargeLimitUI`、
+  `C:\ProgramData\MojitoChargeLimit`），只在公共桌面与开始菜单保留一个
+  `Mojito 控制中心.lnk`；同时确保 `MojitoLink` 与 `mojito_refresh` 自动启动，
+  并注册 `MojitoRefreshRestore`（SYSTEM，开机 +20 s 运行
+  `MojitoRefreshApply.exe` 应用保存刷新率）。
+- **旧刷新/充电 UI 退役**：删除 `repro/woa/refresh/src/mojito_rate_ui.c`、
+  `build_ui.sh` 与 `build_all.sh` 的 `refresh_ui` 目标；`refresh/README.md`
+  说明 `mojito_refresh` 内核驱动与 IOCTL，UI 统一迁入控制中心；
+  `battery/charge-limit/` 保留为历史归档，默认不再安装。
+- **cleanroom 脚本同步**：`configure_cleanroom.ps1` 移除旧 `-EnableRefresh`
+  分支，总是启用 hookless `mojito_refresh` 并清理旧 Refresh；旧充电 UI 仅在
+  显式 `-EnableLegacyChargeUI` 时安装；`check_cleanroom.ps1` 检查任务更新为
+  `MojitoSensorsLive,MojitoWiFiWatch,MojitoRefreshRestore`；cleanroom README
+  补充全新复现 USB 角色冲突警告（Stage/Devices 期间保持连接电脑/function
+  模式，勿对 `ACPI\QCOM0C8B\0` 执行 `pnputil /disable-device`）。
+- **触摸驱动 `mojito_touch` 1.3.15.0（用户实测触摸正常）**：HID
+  `ContactCount` 改为整帧 contact record 总数（含 `TipSwitch=0` 释放记录），
+  `ScanTime` 改用 `KeQueryPerformanceCounter` 计算真实帧间隔；保留 8 ms
+  worker 轮询（2/4 ms 会触发 NT36536 FD/FE 固件 WDT）。120 Hz 手写笔可用，
+  144 Hz 不支持；90/60/30 Hz 暂未支持，用户决定短期不跟进。源码已清理
+  1.3.16 临时 `DbgSeq` 调试通道并回到 1.3.15.0（指纹见
+  [`repro/woa/touch-hid/README.md`](../repro/woa/touch-hid/README.md)）。
+- **文档审计**：`README.md`、`docs/status.md`、`repro/REPRODUCE.md`、
+  `repro/RUNBOOK.md`、`repro/woa/README.md`、`repro/woa/refresh/README.md`、
+  `repro/woa/control-center/README.md`、`repro/woa/cleanroom-26300/README.md`
+  已同步控制中心/触摸/旧 UI 退役状态；`battery/charge-limit` 标为历史归档，
+  `THIRD_PARTY.md` 移除已删除的 `mojito_rate_ui.c` 引用。
 
 ## 2026-12-24：USB-C host/function 动态角色 + cleanroom 标准化部署脚本
 
@@ -978,22 +1014,24 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
   与 `repro/woa/touch-hid/src/mojito_touch.c`（`792b473e…`）、
   `mojito_touch.inf`（`fdbcb595…`）。
 
-## 当前状态（2026-12-24：acpi221 + Windows 11 Pro 26300 UBR 10253 / Fedora 45）
+## 当前状态（2026-12-25：acpi221 + Windows 11 Pro 26300 UBR 10253 / Fedora 45）
 
-> **最新（2026-12-24）**：官方 26300 ISO cleanroom 的 Windows 11 专业版
+> **最新（2026-12-25）**：官方 26300 ISO cleanroom 的 Windows 11 专业版
 > 26300（UFS 21 号分区，UBR 10253，acpi221）所有目标 PnP 设备 OK；驱动栈为
 > `mojito_batt` 0.9.0.8（电池类沿用 0.8.7.0 修复，新增 GLINK IPCRTR/FastRPC
 > 传感器传输）、`mojito_sensors` 1.0.0.6 VHF HID 传感器驱动（环境光/陀螺仪/
 > 加速度计 + Simple Device Orientation，WinRT 实测读数正常）、`mojito_touch`
-> 1.3.11.0（120Hz 手写笔可用、144Hz 不支持）、`mojito_cam` 1.0.0.3 +
+> 1.3.15.0（ContactCount/ScanTime 修复，用户实测触摸正常；120Hz 手写笔可用、
+> 144Hz 不支持、90/60/30 暂不跟进）、`mojito_cam` 1.0.0.3 +
 > `mojito_cam_front` 1.0.6.0（前后摄预览/拍照）、`mojito_audio` 1.1.0.6、
 > `mojito_ucsi` 0.1.3.0、`mojito_pwr`、`mojito_bl`、`mojito_refresh` hookless、
 > `qcom_gpu` 144v14、`qcom_wlan`/`qcom_smmu`、`nxbt`；Wi‑Fi 可用但 `qcom_wlan`
 > 偶发掉线（NCSI Bad L3→WLAN AutoConfig→重连失败 RSSI 255，已加抑制标志与
-> `MojitoWiFiWatch` 取证，长期稳定性待验证）；独立 `Mojito Refresh.exe` 五档
-> 硬件时序切换可用，Windows 原生设置切换仍黑屏回滚（待完善）；相机视频录制、
-> Windows 电源键/睡眠、蓝牙键鼠配对、ADS610X0 ToF 未完成；cleanroom 未复测
-> 音频出声。详见 [项目状态](status.md) 与
+> `MojitoWiFiWatch` 取证，长期稳定性待验证）；自包含 WinUI 3 `Mojito 控制中心`
+> 提供充电阈值、30/60/90/120/144 刷新率与 USB 手动角色（旧独立
+> `Mojito Refresh.exe`/充电阈值 UI 已淘汰），Windows 原生设置切换仍黑屏回滚
+> （待完善）；相机视频录制、Windows 电源键/睡眠、蓝牙键鼠配对、ADS610X0 ToF
+> 未完成；cleanroom 未复测音频出声。详见 [项目状态](status.md) 与
 > [cleanroom 26300](../repro/woa/cleanroom-26300/README.md)。
 
 **以下为 2026-12-22 凌晨阶段总结（历史版本/细节，保留作过程记录）**
@@ -1337,9 +1375,9 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
 | 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机/传感器） | ⚠️ 显示/GPU + 触摸/手写笔 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 前后摄预览/拍照 + 环境光/陀螺仪/加速度计与自动旋转可用；键盘/USB host/电源键/ToF 待做；相机视频录制受 MF D3D 管线限制 |
-| Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；3840×2560，D3D11 硬件 FL 11_0；`mojito_refresh` hookless + 独立 `Mojito Refresh.exe` 在 26200/26300 实测 30/60/90/120/144 硬件时序切换、登录 DWM 稳定；Windows 原生“设置 → 高级显示”切换仍黑屏回滚（无钩子对照确认原厂 `qcom_gpu` 自身也会失败，待完善）；HDR/基准未测） |
+| Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；3840×2560，D3D11 硬件 FL 11_0；`mojito_refresh` hookless + `Mojito 控制中心`（旧独立 `Mojito Refresh.exe` 已淘汰）在 26200/26300 实测 30/60/90/120/144 硬件时序切换、登录 DWM 稳定；Windows 原生“设置 → 高级显示”切换仍黑屏回滚（无钩子对照确认原厂 `qcom_gpu` 自身也会失败，待完善）；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
-| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复）SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置，`充电阈值` 桌面 UI），完整停充/恢复周期通过；0.8.6 加固启动期电源管理器通知，修复偶发任务栏电池图标消失/`GetSystemPowerStatus` 128/255；未测长期拔线续航） |
+| Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复）SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置；旧 `充电阈值` 桌面 UI 已淘汰，由 `Mojito 控制中心` 提供），完整停充/恢复周期通过；0.8.6 加固启动期电源管理器通知，修复偶发任务栏电池图标消失/`GetSystemPowerStatus` 128/255；未测长期拔线续航） |
 | Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.9.0.8（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
 | Windows 音频（扬声器 + 麦克风） | ✅ 已通（2026-12-22：`mojito_batt` 0.9.0.8（AudioReach GPR 桥与开机重放修复保留）+ `mojito_audio` 1.1.0.6 纯 WDM PortCls WaveRT；扬声器经图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；WCD9390 SoundWire 采集经图 0x4009/0x4003 + SWR2/TX macro 输入 WASAPI，AAC 录音/并行播放实测；初始化偶发静音由重试规避；音量/静音由拓扑属性触发 16-bit PCM 软件缩放，440 Hz 回采验证 50% 与 mute 生效） |
 | Windows 相机（OV02B10 + SC820ACS） | ✅ 预览/拍照已通（后摄 `mojito_cam` 1.0.0.3，1600×1200 NV12，驱动内 180° 旋转；前摄 `mojito_cam_front` 1.0.6.0，1600×1200 NV12 RGGB；2026-12-23 cleanroom 26300 Camera 应用预览/拍照/切换正常，用户确认方向；视频录制仍失败，受 MF 视频编码/D3D 类型管线限制，非麦克风问题；无图像标定） |

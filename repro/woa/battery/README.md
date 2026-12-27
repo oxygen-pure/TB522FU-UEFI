@@ -15,8 +15,9 @@ ADSP GLINK IPCRTR + FastRPC 传感器传输，见 §3.5，电池类行为沿用 
 `BattInitSt/BattNotifySt/BattUpdateSt=0`，任务栏电池显示恢复。0.8.6.0
 （`oem6.inf`，`mojito_batt.sys` 41,496 B `21e67c55…`）保留为历史回退包。
 阈值配置 `ChargeLimitEnable/End/Start = 1/80/75`，ADSP 回读 `75/80`；
-桌面工具 `充电阈值.lnk` 与 `MojitoChargeLimitUI` 计划任务见
-[`charge-limit/`](charge-limit/)。
+旧桌面工具 `充电阈值.lnk` 与 `MojitoChargeLimitUI` 计划任务已淘汰（目录
+[`charge-limit/`](charge-limit/) 仅历史归档）；当前充电阈值/刷新率/USB
+角色 UI 统一由 `../control-center/` 的 `Mojito 控制中心` 提供。
 0.4.0.0 在 0.3.0.0 基础上增加 UCSI bridge，供
 [`../usbc/`](../usbc/README.md) 的 `UcmUcsiCx` 标准 USB-C/PD 驱动使用；电池
 遥测链路不变。本机
@@ -319,8 +320,10 @@ Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
 - `ChargeLimitEnable`（DWORD，1 启用 / 0 关闭；键不存在时驱动不做任何充电控制）；
 - `ChargeLimitEnd`（55–100，默认 80，停止充电电量）；
 - `ChargeLimitStart`（50–95，默认 75，恢复充电电量，必须小于 End；固件按 5% 步进量化）。
-- 驱动每 ~5 s sweep 读取一次，修改后无需重启；用户界面见
-  [`charge-limit/`](charge-limit/)。Windows 设置没有此设备的 OEM 充电上限页面。
+- 驱动每 ~5 s sweep 读取一次，修改后无需重启；当前界面由
+  [`../control-center/`](../control-center/README.md) 的 `Mojito 控制中心`
+  提供（旧 [`charge-limit/`](charge-limit/) 仅历史归档，已淘汰）。Windows
+  设置没有此设备的 OEM 充电上限页面。
 
 **两层机制（实测结论）**：
 
@@ -360,7 +363,7 @@ Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
 | 0.8.4 | 96/95 完整周期 | 96% 停充 `I 1286→58→0 mA`、`V=4402 mV`、`usbI 600–970 mA`、`rate=0`；拔 PD 放电至 92–93%（≤95）自动恢复 prop10；14:24:36 重插 PD 恢复快充 `raw I=-5100 mA`；充回 96% 于 14:27:21 自动停充（`I=0`、`V=4421 mV`、`rem 46127 flat`） |
 | 0.8.5（最终） | 清理调试通道后，固定 80/75 | 绑定 `oem22.inf`、sys `1f86334f…`；`ChargeCtrl 75/80`、`ChargeLimitStopped=1`、`ChargeLimitCmd=0`、`ChargeLimitAck=59`、`Fails=0`、`LastOk=1`；电量 88% 高于 80 停止阈值时 WMI `PowerOnline=True/Charging=False/ChargeRate=0` |
 
-**桌面 UI / 复现安装**：[`charge-limit/MojitoChargeLimit.ps1`](charge-limit/MojitoChargeLimit.ps1)
+**桌面 UI（历史归档，已淘汰）/ 复现安装**：[`charge-limit/MojitoChargeLimit.ps1`](charge-limit/MojitoChargeLimit.ps1)
 为 WinForms 工具（显示电量、`root\wmi BatteryStatus` 充放电与功率、设置值与
 ADSP 回读、Ack/失败计数；写入上述三个注册表值）；`MojitoChargeLimit.vbs`
 通过隐藏计划任务启动以避开 UAC 提示和控制台窗口；

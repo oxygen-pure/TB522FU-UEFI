@@ -1,6 +1,5 @@
 #Requires -RunAsAdministrator
 param(
-  [switch]$EnableRefresh,
   [ValidateRange(55,100)][int]$ChargeLimitEnd = 80,
   [ValidateRange(50,95)][int]$ChargeLimitStart = 75,
   [switch]$SkipChargeLimit,

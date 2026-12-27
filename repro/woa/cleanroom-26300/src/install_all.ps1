@@ -329,7 +329,7 @@ function Do-Devices() {
   Write-Log '=== Phase: Devices ==='
   Ensure-UserProvisioning
   # The WinPE helper injects mojito_touch 1.2.0.0; update the bound touch driver
-  # to the current package (1.3.11.0+) now that it is in DriverStore.
+  # to the current package (1.3.15.0+) now that it is in DriverStore.
   # pnputil may return 259 (ERROR_NO_MORE_ITEMS) when the package is already
   # current while still reporting the device update; do not treat it as fatal.
   $touchInf = Join-Path $Deploy 'mojito_touch\mojito_touch.inf'

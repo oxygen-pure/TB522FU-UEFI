@@ -330,8 +330,9 @@ bash hwcheck.sh     # 设备上 root
 ## 附录 A：从 9008 全量（历史手动路径 → 2026-12-24 A 方案脚本）
 
 **2026-12-24 起推荐直接用 A 方案脚本**（纯 9008 实机验证通过）：
-9008 `tools/edl.sh qfil rawprogram_save_persist_unsparse0.xml,rawprogram1..5.xml patch0..5.xml image/`
-→ `edl_flash_cleanroom.sh`（`FLASH_BOOT_A=1 BOOT_IMG=... FEDORA_IMG=...`；
+先按 [`docs/WOA-预9008与QFIL-076标准流程.md`](../docs/WOA-预9008与QFIL-076标准流程.md)
+进入 9008 并做 QFIL 076（完整 XML 列表 + 绝对 `image/` 路径 + stock GPT 读取），
+再 `edl_flash_cleanroom.sh`（`FLASH_BOOT_A=1 BOOT_IMG=... FEDORA_IMG=...`；
 内部完成新 GPT 128G/24G/285G、Fedora root、ESP、`win_install` 与
 `fix_boot_slot.py` 槽修补）→ 见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md) 的 Fedora

@@ -25,6 +25,8 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
   [`docs/WOA-qcom_wlan-更新说明.md`](../../docs/WOA-qcom_wlan-更新说明.md)。
 - [`cleanroom-26300/src/prepare_cleanroom_media.sh`](cleanroom-26300/src/prepare_cleanroom_media.sh)：
   官方 ISO → WinPE WIM / 9 GiB install 镜像 / helper ESP。
+- **9008 前与 QFIL 076**：进入 9008、原厂 076 QFIL 全量恢复、纯 B 方案 stock GPT
+  读取的手工标准化步骤见 [`docs/WOA-预9008与QFIL-076标准流程.md`](../../docs/WOA-预9008与QFIL-076标准流程.md)。
 - `install_all.ps1`（Stage→重启→Devices）+ `configure_cleanroom.ps1` +
   `check_cleanroom.ps1`：设备端两阶段驱动部署与 post-install 配置/检查；
   `configure_cleanroom.ps1` 自动调用 `install_dwm_patch.ps1 -Auto` 安排 DWM

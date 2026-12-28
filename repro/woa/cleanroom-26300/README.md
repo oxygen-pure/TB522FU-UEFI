@@ -84,6 +84,11 @@ B 为主路径，A 通过 `--plan a` / `LAYOUT_PLAN=a` 及对应 ESP/boot_a/Fedo
 
 ### 1.1 标准流程（2026-12-25 起）
 
+> **第 0 步（9008 入口与 QFIL 076 原厂基线）**：本流程从“设备已在 9008”开始；
+> 进入 9008、纯 076 QFIL 全量恢复（含纯 stock GPT 备份读取）的标准手工步骤见
+> [`docs/WOA-预9008与QFIL-076标准流程.md`](../../../docs/WOA-预9008与QFIL-076标准流程.md)。
+> 纯 B 方案请先按该文档 §2 做 QFIL 076、§3 读 stock GPT，再从本文 §3.1 继续。
+
 前提：已完成 UEFI/Fedora 基线（19/20/21 分区与含 `/FW`、Fedora UKI 的 ESP
 备份，见 [`../../RUNBOOK.md`](../../RUNBOOK.md)），并合法取得 Erhai 参考包 +
 本机 stock 固件 dump。

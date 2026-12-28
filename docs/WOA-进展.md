@@ -46,8 +46,10 @@
   电池且保存 144 Hz 时 8 s 无输入降 60 Hz、最近输入升 120 Hz（手写笔可用），
   模拟输入验证 60→120→60、AC 恢复 144；控制中心显示页新增“电池动态刷新”
   开关（UIA 验证 1→0→1 写回）；DC 电源计划改为 ASPM moderate / Wi‑Fi medium
-  省电 / CPU 能效 overlay（AC 保持全性能）；nxbt/qcom_wlan 驱动级省电待继续
-  （nxbt 实测改动后仍出现原有 `bt-rampatch-failed`，已回退源码，待冷复位排查）。
+  省电 / CPU 能效 overlay（AC 保持全性能）；`qcom_wlan` 19.19 移除强制关闭
+  Wi‑Fi 省电（TWT 仍未启用），ImmortalWrt 上 ping 30/30 2–29 ms 平均 8.3 ms；
+  nxbt 驱动级省电改动实测仍出现原有 `bt-rampatch-failed`，已回退源码，后续
+  重启后恢复原版 `Phase=transport`（冷启动时序/偶发待继续观察）。
 - 触摸 `mojito_touch` 1.3.15.0 绑定与 `check_cleanroom` 设备状态正常；
   临时构建/测试脚本与任务已清理，设备仅保留生产任务与 `deploy` 部署树。
 

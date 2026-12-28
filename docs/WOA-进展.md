@@ -48,8 +48,26 @@
   开关（UIA 验证 1→0→1 写回）；DC 电源计划改为 ASPM moderate / Wi‑Fi medium
   省电 / CPU 能效 overlay（AC 保持全性能）；`qcom_wlan` 19.19 移除强制关闭
   Wi‑Fi 省电（TWT 仍未启用），ImmortalWrt 上 ping 30/30 2–29 ms 平均 8.3 ms；
-  nxbt 驱动级省电改动实测仍出现原有 `bt-rampatch-failed`，已回退源码，后续
-  重启后恢复原版 `Phase=transport`（冷启动时序/偶发待继续观察）。
+- **蓝牙/电池驱动省电修复（2026-12-28 晚）**：
+  - `nxbt` 0.1.46.0（`oem29.inf`）：rampatch 在 `Baud=0`（115200）下约 22 s，
+    偶发中后段 TX 超时/末段 CC 超时导致 `bt-rampatch-failed`；`Download()`
+    收发等待/超时提至 10 s，`BtSetup()` 失败自动 `BtPowerCycle`+`UartInit`
+    整轮重试最多 3 次（`SetupAttempts`/`SetupRetry`）。setup 保留 1 ms timer；
+    transport 空闲 200 tick 后释放 `ExSetTimerResolution` 并改 10 ms 轮询，
+    有 HCI I/O 立刻恢复 1 ms；`StatTimer` 默认写盘间隔 2 s→30 s。实测在线
+    更新首次失败自动第 2 次成功（`SetupAttempts=2`），冷启动一次成功
+    （`SetupAttempts=1`）、`Phase=transport`、Bluetooth Radio OK；空闲
+    `TimerOn=0/PollFast=0/WStep=4`、约 81 tick/s（原 ~1000/s）。`Mode=0`
+    对照重启后系统 timer resolution 仍 `5000`（0.5 ms），`qcom_gpu.sys` 导入
+    `ExSetTimerResolution`，系统 0.5 ms 请求仍有其它来源，nxbt 已不再持有。
+  - `mojito_batt` 0.9.0.9（`DriverBuild=0x0909`）：删除 0.8.6 遗留的
+    `NotifyPulse`/`Flip` 开机伪拔插与 60 次通知脉冲，只保留 `StartDevice`
+    占位电池注册和真实状态变化通知。cleanroom 实测 71.5 s 电池状态稳定
+    `AC=1 Flag=10`、`BattNotifyCnt=3/BattUpdateCnt=1`，无周期性 AC 翻转。
+    实时部署用 `System32\drivers\mojito_batt_099.sys` + 服务 `ImagePath`
+    （避免在线重启电池 PnP）；DriverStore 已 Stage `oem27.inf` 0.9.0.9。
+  - 设备旧 nxbt 测试包（oem5/23/24/25/28）已删除；临时构建/测试脚本已清理，
+    `C:\Windows\Temp\deploy` 树内 nxbt/mojito_batt 已更新为新包。
 - 触摸 `mojito_touch` 1.3.15.0 绑定与 `check_cleanroom` 设备状态正常；
   临时构建/测试脚本与任务已清理，设备仅保留生产任务与 `deploy` 部署树。
 

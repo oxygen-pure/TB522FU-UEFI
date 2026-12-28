@@ -1,10 +1,16 @@
 # Windows 电池（ADSP pmic_glink + `mojito_batt.sys`）
 
-**状态：2026-12-23 电池类验证（26300 / UBR 10253，`mojito_batt` 0.8.7.0 /
-`oem59.inf`）；2026-12-24 设备运行 0.9.0.8（`mojito_batt_098.sys`，新增
-ADSP GLINK IPCRTR + FastRPC 传感器传输，见 §3.5，电池类行为沿用 0.8.7.0）。
-当前源码/安装包为 0.9.0.8。** 0.8.7.0 在 0.8.6.0 的电源管理器通知加固
-之上修复启动期电池被 Windows 电源管理器标记为 **Abandoned** 的问题
+**状态：2026-12-28 设备运行 `mojito_batt` 0.9.0.9（源码/安装包版本；
+`DriverBuild=0x0909`）。0.9.0.9 在 0.9.0.8 基础上**删除 0.8.6 遗留的开机
+伪拔插/通知脉冲**（`NotifyPulse`、`Flip` 及反复 `SendChargingUpdate`），
+只保留 `StartDevice` 占位电池注册 + 真实状态变化通知；2026-12-28 在
+cleanroom 26300 / acpi221 上连续 71.5 s 采样电池稳定 `AC=1 Flag=10`、
+`BattNotifyCnt=3/BattUpdateCnt=1`，无周期性 AC/电流翻转。现网通过
+`C:\Windows\System32\drivers\mojito_batt_099.sys` + 服务 `ImagePath`
+加载（避免在线重启电池 PnP）；DriverStore 已 Stage `oem27.inf` 0.9.0.9，
+新鲜 cleanroom 可由 Stage 流程直接绑定。0.9.0.8 的电池类历史验证（2026-12-23，
+`oem59.inf`，新增 ADSP GLINK IPCRTR + FastRPC 传感器传输，见 §3.5，电池类
+行为沿用 0.8.7.0）见下文；0.8.7.0 修复启动期电池被 Windows 电源管理器标记为 **Abandoned** 的问题
 （`Kernel-Power` 521 `ValidBatteryCount=0 / AbandonedBatteryCount=1`，
 `GetSystemPowerStatus` 返回 128/255，任务栏电池图标/百分比消失而
 `Win32_Battery` 仍正常）。0.8.6 的 60 次 post-boot 通知脉冲无法恢复已 Abandoned
@@ -191,7 +197,7 @@ status 24（`AR_EDUPLICATE`），播放驱动初始化失败并导致重启后�
 `GprTxSeq` 现值、`PcmLoadedSeq` 设为 `PcmLoadSeq` 现值，只接受之后新的 host
 写入；实测重启后 `Graph0Status=0`、`Graph40Status=0`、`GraphRsp=2`。
 
-## 3. Windows 驱动（`mojito_batt.sys` 0.9.0.8 / 电池类 0.8.7.0）
+## 3. Windows 驱动（`mojito_batt.sys` 0.9.0.9 / 电池类 0.8.7.0）
 
 源码：[`src/mojito_batt.c`](src/mojito_batt.c)，INF：
 [`src/mojito_batt.inf`](src/mojito_batt.inf)，构建脚本：
@@ -261,7 +267,7 @@ GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/O
 SDK_PKG=/path/to/sdk/pkg \
 CLANG_BIN=/path/to/clang-19/bin CERT=/path/mjt.crt KEY=/path/mjt.key \
   bash repro/woa/battery/src/build.sh /path/to/YARP /tmp/batt_out
-# -> mojito_batt.sys（约 63,000 B 签名后，0.9.0.8）、mojito_batt.inf
+# -> mojito_batt.sys（约 62,488 B 签名后，0.9.0.9）、mojito_batt.inf
 
 # 2) Windows 上生成可被 pnputil 接受的 catalog（离线 make_cat.py 布局会被拒：
 #    "hash for INF not present in catalog"）
@@ -277,7 +283,7 @@ pnputil /add-driver C:\Windows\Temp\batt\mojito_batt.inf /install
 # 安装/更新后重启 Windows（让 ADSP GLINK 重新握手）
 ```
 
-INF `DriverVer = 12/23/2026,0.9.0.8`（电池类行为保持 0.8.7.0 修复）；
+INF `DriverVer = 12/28/2026,0.9.0.9`（电池类行为保持 0.8.7.0 修复，0.9.0.9 移除开机伪拔插脉冲）；
 catalog 需要用本地测试证书重签，测试证书/私钥不随仓库分发。
 
 **多版本并存/回退注意**：DriverStore 中保留旧 `mojito_batt.inf_arm64_*`
@@ -291,7 +297,7 @@ pnputil /scan-devices
 Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
   -KeyName DEVPKEY_Device_DriverInfPath   # 以实际发布的 oemXX.inf 为准
 Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
-  -KeyName DEVPKEY_Device_DriverVersion   # 应为 0.9.0.8
+  -KeyName DEVPKEY_Device_DriverVersion   # 应为 0.9.0.9（现网暂存方式时 PnP 元数据仍可能是 oem7/0.9.0.8）
 # 现网也可用暂存方式：C:\Windows\System32\drivers\mojito_batt_098.sys
 # （service ImagePath 指向该文件），升级后确认 sc qc mojito_batt。
 # 重启 Windows 完成旧包卸载/GLINK 重新握手
@@ -300,14 +306,17 @@ Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
 从 0.8.1–0.8.4 升级时，注册表 `Parameters` 下可能残留 `Dbg*` 调试值；
 0.8.5 已不再写入，但不会自动删除旧值，可手动清理。
 
-**源码/产物指纹（0.9.0.8，2026-12-24）**：`mojito_batt.c`
-`543c9e2789b0cc78b40dc6fbac16724dfc5f4ce6096ba16ada7143d546bdba1d`；
-`mojito_batt.inf` `a070073091b872893e1c161742eb14f3996bc784d8c9422c7a148b9fef303510`；
-`src/build.sh` 重建（`mjt.crt` 自签）`mojito_batt.sys` 63,000 B
-`4ff24d2d587cd959a04580c52e6d6f44ca0a49aa8159cafa6527892ffcaa2b50`；
-设备现网暂存签名件 `C:\Windows\System32\drivers\mojito_batt_098.sys`
-63,000 B `14c3c92dbf027bee29546882979ad8f3b22ccac5c65cba4a45a955e9190b0469`
+**源码/产物指纹（0.9.0.9，2026-12-28）**：`mojito_batt.c`
+`1caa2ac5bb89789d0a15c0a1c86ba55ae51486a58cc0f73bc85047fb031aa5f7`；
+`mojito_batt.inf` `7c8b4694497bc7322e84f89c757aeb0189c6517114c6def57c82bbaac7dee648`；
+`src/build.sh` 重建（`mjt.crt` 自签）`mojito_batt.sys` 62,488 B
+`0791afdf9050e9d1a32987284a7ac91c94a4f17b64986dbabd37d3a2e9d8c518`；
+设备现网 `C:\Windows\System32\drivers\mojito_batt_099.sys` 同哈希
 （`build.sh` 重建时 PE TimeDateStamp/签名时刻不同，代码节一致）。
+历史 0.9.0.8：`mojito_batt.c`
+`543c9e2789b0cc78b40dc6fbac16724dfc5f4ce6096ba16ada7143d546bdba1d`、
+`mojito_batt.inf` `a0700730…`、sys 63,000 B `4ff24d2d…`（设备暂存件
+`mojito_batt_098.sys` `14c3c92d…`）。
 历史 0.8.7.0：`mojito_batt.c`
 `a8c80489392fbf9d0bff777fc44c94519a16286fcc7cd7f65dcb80b7a673f103`，
 `mojito_batt.inf` `22784667…`，cat `e3c67d94…`，sys 42,008 B `a1c77c08…`；
@@ -400,6 +409,18 @@ pulse 48/36/24/12 时重放伪拔线/恢复脉冲，确保至少一次通知在�
 实测重启后 `ValidBatteryCount=1 / AbandonedBatteryCount=0`、
 `GetSystemPowerStatus=AC=1 Flag=8 Pct=52`、`Win32_Battery` 53%，
 任务栏电池图标与百分比恢复。诊断寄存器仍为 `BattInitSt/BattNotifySt/BattUpdateSt=0`。
+
+**0.9.0.9 移除开机伪拔插脉冲（2026-12-28）**：0.8.6 遗留的 `NotifyPulse=60`
+（约每 4 s 一次 `BatteryClassStatusNotify`、每 6 次 `SendChargingUpdate`、
+每 12 次 `Flip` 伪造一次 AC→电池切换，持续约 4 分钟）在 0.8.7.0 占位注册
+修复后已无必要，却带来周期性假拔插功耗/状态抖动。0.9.0.9 删除
+`NotifyPulse`/`Flip` 逻辑，仅在 `StartDevice` 占位注册电池、在真实状态/
+USB/电量变化时通知；`DriverBuild=0x0909` 标记新二进制。实测 cleanroom
+26300（AC 充电中）71.5 s 内电池状态稳定、`BattNotifyCnt=3`（仅占位→真实
+状态及一次电量变化）、`BattUpdateCnt=1`（首次 AC 在线），无周期性翻转，
+`BattInitSt/BattNotifySt/BattUpdateSt=0`。部署时未用在线电池 PnP 更新，
+而是复制到 `System32\drivers\mojito_batt_099.sys` 并把服务 `ImagePath`
+指向该文件后重启；PnP 设备元数据暂仍显示旧 `oem7.inf`/0.9.0.8。
 
 ### 3.5 传感器传输扩展（0.9.0.0–0.9.0.8，2026-12-24）
 

@@ -26,7 +26,7 @@ Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys
 
 | 文件 | 说明 |
 |---|---|
-| `src/nxbt.c` | 改编自 `devnotcc/nx789j-woa @88cff07` 的 MIT `ui/bt/nxbt/nxbt.c`；仅 1 处改动：`BtPowerCycle()` 允许 PMIC BT_EN 初始值 `0x00`（mojito 无 `nxkeys` 预拉高），仍写 `0x00→0x80` |
+| `src/nxbt.c` | 改编自 `devnotcc/nx789j-woa @88cff07` 的 MIT `ui/bt/nxbt/nxbt.c`：`BtPowerCycle()` 允许 PMIC BT_EN 初始值 `0x00`（mojito 无 `nxkeys` 预拉高）并写 `0x00→0x80`；0.1.46.0 增加空闲自适应轮询/释放 timer resolution、rampatch/NVM 10 s 超时、失败后 BT_EN 整轮重试、统计写盘默认 30 s |
 | `src/nxbt.inf` | KMDF 1.33 总线驱动，绑定 `ACPI\HMRB7861` / `ACPI\VEN_HMRB&DEV_7861`，子设备 `MS_BTHX_BTHMINI` |
 | `src/build.sh` | 用 clang-19 + lld-link + WDK/WDF 1.33 构建 `nxbt.sys`，osslsigncode 签名，调用 `../ufs-winpe/src/make_cat.py` 生成 catalog |
 | `src/sign_windows_cat.py` | 重签 Windows `New-FileCatalog` 生成的未签名 catalog（用于修改过的 `qcom_wlan.inf`） |
@@ -212,12 +212,13 @@ OSSLSIGNCODE=osslsigncode \
 ```
 
 产物在 `/tmp/nxbt_out/package/`：`nxbt.sys`、`nxbt.inf`、`nxbt.cat`
-（`build.sh` 会打印哈希）。作者机实测：`nxbt.sys` 64,528 B，
-sha256 `61b2391e577a471cc657637a9dca912909f0b8fcc0e6d3c6f736a789d2aa369e`、
+（`build.sh` 会打印哈希）。作者机 0.1.46.0 实测：`nxbt.sys` 65,552 B，
+sha256 `a962297995f1a460bcee03700bbfe977361d7ef255a9094d9239fa74f2629a9e`、
 `nxbt.inf`
-`296ec7f3c10c2d97953c9efc53d81fd96d7298f12bee81381dcf065b37c002a6`；
+`eee02469fa4479f12d6be4f94517be279d306d0520eb6e83cfd3cfa9d6aa656f`；
 同源码重建时 PE 时间戳/签名时间变化会导致 `nxbt.sys`/`nxbt.cat` 哈希不同，
-不要求逐字节一致。`build.sh` 使用的编译/签名参数固定，`/include:NxRelocAnchor`
+不要求逐字节一致（旧 0.1.41 作者机 `nxbt.sys` 64,528 B
+`61b2391e…` 仅作历史对照）。`build.sh` 使用的编译/签名参数固定，`/include:NxRelocAnchor`
 保留重定位锚点，`/include:_load_config_used` 提供 ARM64 内核要求的
 load config 目录（链接库提供），入口 `FxDriverEntry`。
 
@@ -230,8 +231,9 @@ load config 目录（链接库提供），入口 `FxDriverEntry`。
    ```bat
    pnputil /add-driver C:\path\to\nxbt.inf /install
    ```
-   作者机为 `oem5.inf`。如旧版在运行，先停止设备/服务或
-   `pnputil /delete-driver oemN.inf /uninstall /force` 后重装并重启。
+   作者机 0.1.46.0 为 `oem29.inf`（旧版测试包已删除；0.1.41 历史为
+   `oem5.inf`）。`pnputil /add-driver ... /install` 可直接在线更新并重启
+   `ACPI\HMRB7861\0`，不影响 MojitoLink；也可仅 Stage 后重启。
 3. 设置注册表 `HKLM\SYSTEM\CurrentControlSet\Services\nxbt\Parameters`：
    - `Mode` = `3`（完整蓝牙）
    - `FwDir` = `\??\C:\Windows\System32\drivers\wcn7861-bt\`
@@ -262,8 +264,31 @@ Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters |
   BTHBRB/RFCOMM/PAN，全部状态 OK；`bthserv`/`BTAGService`/`BthAvctpSvc`
   运行中。
 
+**0.1.46.0 省电与稳定性修复（2026-12-28，cleanroom 26300 / acpi221 实测）**：
+- **启动重试**：`Baud=0`（115200）下 rampatch 下载约需 22 s，控制器偶尔在
+  中后段（`DnldTxFailSeg` 0x3bc–0x3c7 附近）或最后一段 CC 处超时，造成
+  间歇性 `bt-rampatch-failed`。0.1.46.0 把 `Download()` 的发送/等待 CC
+  超时提高到 10 s，并在 `BtSetup()` 失败后 `BtPowerCycle()` + `UartInit()`
+  整轮重试最多 3 次（`SetupAttempts`/`SetupRetry`）。实测在线更新后的首次
+  尝试失败可自动在第 2 次成功（`SetupAttempts=2`、`Phase=transport`），
+  冷启动一次成功（`SetupAttempts=1`）。
+- **空闲省电**：setup 阶段保留 1 ms timer resolution；进入 transport 后，
+  无 HCI I/O 持续 `FastHoldTicks`（默认 200）就把轮询降到 `IdlePollMs`
+  （默认 10 ms）并 `ExSetTimerResolution(0, FALSE)` 释放请求，有读写/收包
+  时立刻恢复到 1 ms。实测空闲 `TimerOn=0/PollFast=0/WStep=4`，统计 tick
+  约 81/s（原 1 ms 轮询约 1000/s）；`StatTimer` 默认写盘间隔由 2 s 延长到
+  `StatMs=30000`。
+- **Timer resolution 说明**：本机系统空闲时仍报告 `cur=5000`（0.5 ms），
+  把 nxbt `Mode=0` 重启（完全不请求 timer）后仍为 5000，且 `powercfg
+  /energy` 仍有 1 个 5000 请求；`qcom_gpu.sys` 导入
+  `ExSetTimerResolution`，说明另有核心/显示驱动请求 0.5 ms，nxbt 的释放
+  不是系统 0.5 ms 警告的唯一来源，未改动 `qcom_gpu`。
+- **部署**：`qcom_wlan`/`mojito_batt` 等其它驱动保持不变；旧 nxbt 测试包
+  oem5/23/24/25/28 已从设备 DriverStore 删除，仅保留当前 `oem29.inf`。
+
 **未验证/限制**：尚未实测蓝牙键鼠配对与输入；`Baud=0x11` 高速波特率切换
-仍会卡在 `bt-baud`/`bt-baud-no-answer`，当前以 `Baud=0`（115200）工作正常。
+仍会卡在 `bt-baud`/`bt-baud-no-answer`，当前以 `Baud=0`（115200）工作正常
+（rampatch 约 22 s，启动重试可覆盖偶发失败）。
 
 ### 4.5 排错
 
@@ -272,6 +297,10 @@ Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters |
   期望 `BtEnCyclePhase=9`、`v0|v1<<8|v2<<16 = 0x800000`（BT_EN 成功拉高）。
 - `Phase=bt-baud` / `bt-baud-no-answer`：将 `Baud` 设为 `0` 并重启设备；
   这是当前已知问题。
+- `Phase=bt-rampatch-failed`：0.1.46.0 会自动重试 3 次；看 `SetupAttempts`、
+  `SetupRetry`、`TxTimeouts`、`DnldTxFailSeg`/`DnldFailSeg`、`TxStuck*`。
+  若 3 次均失败，重启设备（不要反复手动改 `Baud`）；启动后确认
+  `Phase=transport`、`SetupAttempts<=3`。
 - `CM_PROB_FAILED_START`/`Code 10`：检查测试签名、证书时间、`nxbt.cat`
   与 INF 是否匹配；`pnputil /enum-drivers` 对照原 INF 名与 oemN。
 - 没有 `Bluetooth Radio`：确认 `nxbt` 已创建 `MS_BTHX_BTHMINI` 子设备
@@ -284,12 +313,12 @@ Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters |
 
 | 文件 | sha256 |
 |---|---|
-| `src/nxbt.c` | `dcc73ee6ff440ec5c573b42b9d3eb761e9599031a08429a96a2b83c2bb543a0b` |
-| `src/nxbt.inf` | `296ec7f3c10c2d97953c9efc53d81fd96d7298f12bee81381dcf065b37c002a6` |
+| `src/nxbt.c` (0.1.46.0) | `ca53cc3af478e2340b0b1a79e7202493edfa8d758306c23c6611aadec6c647ed` |
+| `src/nxbt.inf` (0.1.46.0) | `eee02469fa4479f12d6be4f94517be279d306d0520eb6e83cfd3cfa9d6aa656f` |
 | `src/build.sh` | `9f9b4632c75163ad6e5dcb4008476554c2a229aa6c086f9364b11bbb1648e156` |
 | `src/sign_windows_cat.py` | `6f278867a95597220ab7b115e3f155606a30c3c87622b39786e3c55fdd80aec1` |
-| 作者机 `nxbt.sys`（64,528 B） | `61b2391e577a471cc657637a9dca912909f0b8fcc0e6d3c6f736a789d2aa369e` |
-| 作者机 `nxbt.cat`（2,117 B） | `6eea93a9…`（签名时间敏感；重建哈希会变） |
+| 作者机 `nxbt.sys` 0.1.46.0（65,552 B） | `a962297995f1a460bcee03700bbfe977361d7ef255a9094d9239fa74f2629a9e` |
+| 作者机 `nxbt.cat`（设备 New-FileCatalog 重建） | 哈希随签名/时间变化，以构建输出为准 |
 
 ## 6. 参考与许可
 

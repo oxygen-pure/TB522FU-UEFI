@@ -30,12 +30,12 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 - 当前固件 **acpi221**（EbsMarkerDxe 三套 winload 布局，支持 Windows
   更新 26100.10248/10251/10253）；cleanroom 26300
   已部署 `qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
-  `mojito_batt` 0.9.0.8、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
+  `mojito_batt` 0.9.0.9、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
   `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_bl`、`mojito_pwr`、`mojito_refresh`
   （hookless 修复版）并验证设备/服务状态；Wi‑Fi 连接、PD 快充遥测与
   `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过；桌面 `充电阈值`/
   `Mojito Refresh` 旧 UI、启动项和任务已淘汰，统一由 WinUI 3 `Mojito 控制中心`
-  提供充电阈值、五档硬件刷新率（已实测、持久化）与 USB 手动角色。2026-12-24 部署 `mojito_batt` 0.9.0.8（电池类保持 0.8.7.0 修复，
+  提供充电阈值、五档硬件刷新率（已实测、持久化）与 USB 手动角色。2026-12-24 部署 `mojito_batt` 0.9.0.9（电池类保持 0.8.7.0 修复，
   新增 ADSP GLINK IPCRTR/FastRPC 传感器传输）+ `mojito_sensors` 1.0.0.6
   VHF HID 传感器驱动：Windows 原生环境光/陀螺仪/加速度计与 Simple Device
   Orientation 自动旋转已实测可用（见 [`sensors-win/`](sensors-win/README.md)）。
@@ -66,7 +66,7 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 | [backlight/](backlight/README.md) | KTZ8869A/B 背光驱动 `mojito_bl` |
 | [refresh/](refresh/README.md) | 刷新率内核驱动 `mojito_refresh`（旧 `Mojito Refresh.exe` 已淘汰，UI 在 `control-center/`）与 26300 已知问题 |
 | [control-center/](control-center/README.md) | WinUI 3 `Mojito 控制中心`（充电阈值、刷新率/常亮、USB 手动角色；`WindowsAppSDKSelfContained=true` 自包含发布） |
-| [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复 + UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充 + GLINK IPCRTR/FastRPC 传感器传输）；旧 `charge-limit/` 仅历史归档，UI 已并入控制中心 |
+| [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.9.0.9（电池类 0.8.7.0 修复 + UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充 + GLINK IPCRTR/FastRPC 传感器传输）；旧 `charge-limit/` 仅历史归档，UI 已并入控制中心 |
 | [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（0.3.1.0 UcmCx 轮询，导出 Type-C 状态供动态 USB 角色） |
 | [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |
 | [audio/](audio/README.md) | `mojito_audio` 扬声器 + WCD9390 麦克风（WaveRT）与 ACF/拓扑生成 |

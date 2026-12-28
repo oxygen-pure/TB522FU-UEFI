@@ -148,6 +148,7 @@ typedef struct _NXBT {
     UCHAR QiLog[8][20];   // GUID + Size(2) + Version(2)
     volatile LONG QiLogN;
     volatile LONG WStep, Ticks, ChildD0, ChildD0Exit, ThreadStuck;
+    volatile LONG TimerOn, PollFast;
     WDFTIMER Timer;
 } NXBT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(NXBT, GetBt)
@@ -778,17 +779,22 @@ static BOOLEAN Download(NXBT *b, UCHAR *d, ULONG n, BOOLEAN Patch)
     ULONG off = 0, segs = 0;
     ULONG gapUs = RegRd(L"SegGapUs", 0);
     if (gapUs > 20000) gapUs = 20000;
+    LONGLONG oldTimeout = b->TxTimeout100ns;
     if (Patch && n >= 4 + 18) mode = d[4 + 10];   // tlv_type_patch.download_mode
     RegDw(Patch ? L"PatchDnldMode" : L"NvmDnldMode", mode);
+    /* At Baud=0 (115200) the patch download takes >20 s.  The controller
+       occasionally pauses CTS >2 s while committing/flow-controlling near the
+       tail, and final-CC processing can be slow; use 10 s during download. */
+    b->TxTimeout100ns = 100000000LL;
     while (off < n) {
         ULONG sz = n - off > 243 ? 243 : n - off, rl = sizeof(rp);
         BOOLEAN last = (off + sz >= n) || sz < 243;
         seg[0] = 0x1E; seg[1] = (UCHAR)sz;
         RtlCopyMemory(seg + 2, d + off, sz);
-        if (!SendCmd(b, 0xFC00, seg, (UCHAR)(sz + 2))) { RegDw(L"DnldTxFailSeg", segs); return FALSE; }
+        if (!SendCmd(b, 0xFC00, seg, (UCHAR)(sz + 2))) { RegDw(L"DnldTxFailSeg", segs); b->TxTimeout100ns = oldTimeout; return FALSE; }
         if (last || !(mode == 1 || mode == 3)) {
-            if (!WaitCcT(b, 0xFC00, 0x1E, rp, &rl, 3000)) { RegDw(L"DnldFailSeg", segs); return FALSE; }
-            if (rl >= 2 && (rp[0] != 0 || rp[1] != 0x1E)) { RegDw(L"DnldBadResp", rp[0] | (rp[1] << 8)); RegDw(L"DnldFailSeg", segs); return FALSE; }
+            if (!WaitCcT(b, 0xFC00, 0x1E, rp, &rl, 10000)) { RegDw(L"DnldFailSeg", segs); b->TxTimeout100ns = oldTimeout; return FALSE; }
+            if (rl >= 2 && (rp[0] != 0 || rp[1] != 0x1E)) { RegDw(L"DnldBadResp", rp[0] | (rp[1] << 8)); RegDw(L"DnldFailSeg", segs); b->TxTimeout100ns = oldTimeout; return FALSE; }
         } else {
             Pump(b);
             if (gapUs) KeStallExecutionProcessor(gapUs);
@@ -798,6 +804,7 @@ static BOOLEAN Download(NXBT *b, UCHAR *d, ULONG n, BOOLEAN Patch)
     }
     RegDw(Patch ? L"PatchSegs" : L"NvmSegs", segs);
     RegDw(Patch ? L"PatchCtsDe" : L"NvmCtsDe", b->CtsDeassert);
+    b->TxTimeout100ns = oldTimeout;
     return TRUE;
 }
 
@@ -1188,7 +1195,7 @@ static VOID Worker(PVOID Ctx)
     NXBT *b = Ctx;
     ULONG delay = RegRd(L"StartDelayMs", 8000);
 
-    RegDw(L"Version", 0x00010027);
+    RegDw(L"Version", 0x0001002E);
     Phase(L"worker-start");
     SleepMs(delay);   // let nxkeys raise BT_EN and nxtouch finish its RPMh votes
     if (b->Stop) goto out;
@@ -1269,8 +1276,28 @@ static VOID Worker(PVOID Ctx)
         goto out;
     }
 
+    BOOLEAN timerOn = FALSE;
+    BOOLEAN setupOk = FALSE;
+    ULONG attempt;
     (void)ExSetTimerResolution(10000, TRUE);
-    if (!BtSetup(b)) { RegDw(L"Stray", b->Stray); RegDw(L"Overruns", b->Overruns); goto res; }
+    timerOn = TRUE;
+    InterlockedExchange(&b->TimerOn, 1); InterlockedExchange(&b->PollFast, 1);
+    /* The controller occasionally drops a rampatch segment/CC at 115200 baud
+       (~1 in 3 boots in cleanroom tests).  Toggle BT_EN, reset the GENI/UART
+       state and retry the whole bring-up from the boot ROM instead of leaving
+       Bluetooth dead until the next reboot. */
+    for (attempt = 0; attempt < 3 && !setupOk; attempt++) {
+        if (attempt) {
+            RegDw(L"SetupRetry", attempt);
+            b->PState = 0; b->PHave = 0; b->PNeed = 0; b->PHdr = 0;
+            b->SetupHead = b->SetupTail = 0;
+            if (b->Mode == 3) BtPowerCycle();
+            if (!UartInit(b)) continue;
+        }
+        setupOk = BtSetup(b);
+    }
+    RegDw(L"SetupAttempts", attempt);
+    if (!setupOk) { RegDw(L"Stray", b->Stray); RegDw(L"Overruns", b->Overruns); goto res; }
 
     // hand over to the Windows Bluetooth stack
     b->Ring = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(PKT) * RING_SLOTS, 'tbxn');
@@ -1285,16 +1312,41 @@ static VOID Worker(PVOID Ctx)
     }
     Phase(L"transport");
     {
+        /* Idle power: keep 1 ms polling/timer resolution only during setup and
+           short active bursts.  Bluetooth HCI is low bandwidth (115200 baud
+           here), so idle polling at 10 ms (actual tick when the system timer is
+           back at default) is ample; any I/O or RX packet boosts back to 1 ms
+           for FastHoldMs.  ExSetTimerResolution is always balanced/released. */
+        ULONG idlePoll = RegRd(L"IdlePollMs", 10);
+        ULONG fastHold = RegRd(L"FastHoldTicks", 200);
+        ULONG idle = 0, lastIo = (ULONG)b->IoTotal, lastRx = b->RxPkts, lastTx = b->Writes;
+        if (idlePoll < 2) idlePoll = 2; if (idlePoll > 100) idlePoll = 100;
+        if (fastHold < 10) fastHold = 10;
         while (!b->Stop) {
             b->WStep = 1; Pump(b);
             b->WStep = 2; TryDeliver(b);
-            b->WStep = 3; SleepMs(1);
+            if ((ULONG)b->IoTotal != lastIo || b->RxPkts != lastRx || b->Writes != lastTx) {
+                lastIo = (ULONG)b->IoTotal; lastRx = b->RxPkts; lastTx = b->Writes;
+                idle = 0;
+            } else if (idle < 0x7FFFFFFFUL) idle++;
+            if (!timerOn && idle == 0) {
+                (void)ExSetTimerResolution(10000, TRUE);
+                timerOn = TRUE; InterlockedExchange(&b->TimerOn, 1); InterlockedExchange(&b->PollFast, 1);
+            } else if (timerOn && idle >= fastHold) {
+                (void)ExSetTimerResolution(0, FALSE);
+                timerOn = FALSE; InterlockedExchange(&b->TimerOn, 0); InterlockedExchange(&b->PollFast, 0);
+            }
+            b->WStep = timerOn ? 3 : 4;
+            SleepMs(timerOn ? 1 : idlePoll);
             InterlockedIncrement(&b->Ticks);
         }
         b->WStep = 9;
     }
 res:
-    (void)ExSetTimerResolution(0, FALSE);
+    if (timerOn) {
+        (void)ExSetTimerResolution(0, FALSE);
+        InterlockedExchange(&b->TimerOn, 0); InterlockedExchange(&b->PollFast, 0);
+    }
 out:
     RegDw(L"RxBytes", b->RxBytes); RegDw(L"TxBytes", b->TxBytes);
     PsTerminateSystemThread(STATUS_SUCCESS);
@@ -1442,7 +1494,9 @@ static VOID CmdDbDump(void)
 static VOID StatTimer(WDFTIMER Timer)
 {
     NXBT *b = GetBt(WdfTimerGetParentObject(Timer));
+    ULONG ms = RegRd(L"StatMs", 30000);
     RegDw(L"Ticks", (ULONG)b->Ticks); RegDw(L"WStep", (ULONG)b->WStep);
+    RegDw(L"TimerOn", (ULONG)b->TimerOn); RegDw(L"PollFast", (ULONG)b->PollFast);
     RegDw(L"RxBytes", b->RxBytes); RegDw(L"TxBytes", b->TxBytes);
     RegDw(L"RxPkts", b->RxPkts); RegDw(L"Dropped", b->Dropped);
     RegDw(L"EvtDelivered", b->EvtDelivered); RegDw(L"AclDelivered", b->AclDelivered);
@@ -1453,7 +1507,8 @@ static VOID StatTimer(WDFTIMER Timer)
     if (b->IoLogN) RegBin(L"IoLog", b->IoLog, (ULONG)b->IoLogN * 16);
     if (b->PnpLogN) RegBin(L"PnpLog", b->PnpLog, (ULONG)(b->PnpLogN > 48 ? 48 : b->PnpLogN));
     if (b->QiLogN) RegBin(L"QiLog", b->QiLog, (ULONG)(b->QiLogN > 8 ? 8 : b->QiLogN) * 20);
-    (void)WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS(2000));
+    if (ms < 1000) ms = 1000;
+    if (ms <= 3600000) (void)WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS(ms));
 }
 
 static NTSTATUS ChildD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Prev)

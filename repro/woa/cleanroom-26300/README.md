@@ -165,7 +165,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
 - Erhai 参考驱动包中的 `qcom_gpu` / `qcom_wlan` / `qcom_smmu` 及其证书、
   `qcom-gpu` GPU 固件；
 - 从本机 stock 固件提取的 WCN7861 Wi-Fi 七件套与 WCN7861 蓝牙固件；
-- 自写驱动 `mojito_keys` / `mojito_batt` 0.9.0.8 / `mojito_ucsi` 0.3.1.0 /
+- 自写驱动 `mojito_keys` / `mojito_batt` 0.9.0.9（0.9.0.8 的传感器传输保持；0.9.0.9 移除开机伪拔插脉冲）/ `mojito_ucsi` 0.3.1.0 /
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
   `mojito_sensors` 1.0.0.6 + `mojito_sensors_live.exe` / `mojito_bl` /
   `mojito_pwr` / `mojito_refresh` 的构建产物；
@@ -430,23 +430,24 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   保持 ACL 可被 `Users`/`ALL APPLICATION PACKAGES` 读取，再重签 catalog；
   开机 Commit 约 8.27→5.18 GB；2026-12-22 WebGL 3200×1800「毒蘑菇」压力测试通过
 （内存 7.0/14.7 GB 稳定、无泄漏/TDR；详见 [`../gpu/README.md`](../gpu/README.md) §0）。
-- **蓝牙**：`nxbt`（`ACPI\HMRB7861`），注册表
+- **蓝牙**：`nxbt` 0.1.46.0（`ACPI\HMRB7861`，`oem29.inf`），注册表
   `HKLM\SYSTEM\CurrentControlSet\Services\nxbt\Parameters`：
   `Mode=3`、`FwDir=\??\C:\Windows\System32\drivers\wcn7861-bt\`、
-  `BtEnCycle=1`、`StartDelayMs=3000`、`Baud=0`。
+  `BtEnCycle=1`、`StartDelayMs=3000`、`Baud=0`。0.1.46.0 空闲自适应轮询
+  10 ms/释放 timer resolution、rampatch 10 s 超时与失败自动 BT_EN 重试。
 - **按键**：`mojito_keys`（`ACPI\MJT4B59`）；v2 长按 5 秒 Win+X。
   `configure_cleanroom.ps1` 会写入 `Status\PowerEnable=1`、
   `Status\LongPressMs=5000`，解除隐藏并把电源按钮动作设为「关闭显示器」
   （`PowerButtonAction=4`，AC+DC），然后重启 `ACPI\MJT4B59\0` 让驱动重读；
   可用 `-SkipPowerKey` 跳过。驱动默认 `PowerEnable=0`，不执行此步骤则
   电源键无动作。
-- **电池/充电**：`mojito_batt` 0.9.0.8（`ACPI\MJTB0001`；电池类行为为
-  0.8.7.0 的 Placeholder ClassInit + PD 快充/充电阈值/电源通知修复，0.9.0.8
+- **电池/充电**：`mojito_batt` 0.9.0.9（`ACPI\MJTB0001`；电池类行为为
+  0.8.7.0 的 Placeholder ClassInit + PD 快充/充电阈值/电源通知修复，0.9.0.9 删除 0.8.6 遗留的 60 次伪拔插/通知脉冲；0.9.0.8
   增加 ADSP GLINK IPCRTR + FastRPC 传感器传输）。**严禁在运行中的系统上对
   `mojito_batt.inf` 执行 `pnputil /add-driver ... /install` 或重启
   `ACPI\MJTB0001\0`**（已知会触发秒卡徽标）；`install_all.ps1 -Phase Stage`
   只做 `pnputil /add-driver` 入 DriverStore，重启时由 PnP 绑定。现网升级
-  也可用暂存方式 `C:\Windows\System32\drivers\mojito_batt_098.sys`
+  也可用暂存方式 `C:\Windows\System32\drivers\mojito_batt_099.sys`
   （service ImagePath 指向该文件），详见
   [`../battery/README.md`](../battery/README.md) §3.3/§3.4/§3.5。默认
   80/75 阈值由 `configure_cleanroom.ps1` 配置；阈值与刷新率 UI 统一由
@@ -456,7 +457,7 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `mojito_batt`）。
 - **音频（不测声）**：`mojito_audio` 1.1.0.6（`ROOT\MojitoAudio`，INF
   声明硬编码 id，需用 `devcon.exe install ...\mojito_audio.inf
-  ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0+（当前 0.9.0.8）。
+  ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0+（当前 0.9.0.9）。
 - **相机**：后摄 `mojito_cam` 1.0.0.3（`Root\MojitoCam`）、前摄
   `mojito_cam_front` 1.0.6.0（`Root\MojitoCamFront`）；重新签名
   `mojito_cam*_unsigned.sys` 并重签 catalog，再 `devcon.exe install
@@ -465,7 +466,7 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `C:\Windows\System32\mojito_sensors_live.exe`（计划任务
   `MojitoSensorsLive`，SYSTEM、开机延迟 15 s）+ `QcomSensors` 服务
   （`C:\Windows\System32\qcom_sensors.exe`，使用精简配置归档，依赖
-  `mojito_batt`）；需先部署 `mojito_batt` 0.9.0.8。安装/验证步骤见
+  `mojito_batt`）；需先部署 `mojito_batt` 0.9.0.9。安装/验证步骤见
   [`../sensors-win/README.md`](../sensors-win/README.md)。
 - **背光**：`mojito_bl` 为无 INF 内核服务：
   `copy mojito_bl.sys C:\Windows\System32\drivers\` +

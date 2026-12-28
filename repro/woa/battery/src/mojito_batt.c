@@ -247,9 +247,8 @@ typedef struct {
     ULONG Valid, Tag;
     ULONG SProp[BM_PROP_MAX], SUsb[8];
     ULONG Rounds;
-    ULONG LastPowerState, LastUsbOnline, LastPercent, NotifyPulse;
+    ULONG LastPowerState, LastUsbOnline, LastPercent;
     ULONG NotifyActive, NotifyPowerState, NotifyLow, NotifyHigh;
-    ULONG Flip;
     ULONG BattInitSt, BattNotifySt, BattUpdateSt, BattNotifyCnt, BattUpdateCnt;
     /* UCSI PPM bridge for mojito_ucsi (owner 0x800B) */
     UCHAR Ucsi[300]; ULONG UcsiLen, UcsiResp, UcsiWResp, UcsiWRet;
@@ -1649,8 +1648,6 @@ static void Publish(MJB *x)
         /* SM8750 ADSP reports fast-charge current as negative while charging;
            do not demote charging state on negative current (Linux battmgr
            normalizes the sign instead). */
-        /* one fake unplug after class registration refreshes the taskbar icon */
-        if (x->Flip) { x->Flip--; usb0 = 0; st0 = 2; }
         if (usb0) ps |= BATTERY_POWER_ON_LINE;
         if (st0 == 1) ps |= BATTERY_CHARGING;
         else if (!usb0) ps |= BATTERY_DISCHARGING;
@@ -1675,19 +1672,6 @@ static void Publish(MJB *x)
             x->BattInitSt = (ULONG)ClassInit(x);
             RegDword(L"BattInitSt", x->BattInitSt);
             notify = 1;
-            if (x->Class) x->NotifyPulse = 60;
-            if (x->Class && x->Usb[0]) x->Flip = 1;
-        }
-        if (x->Class && x->NotifyPulse) {
-            x->NotifyPulse--;
-            notify = 1;
-            /* Power Manager/Power service can initialize after the first boot
-               burst; repeat AC/DC transitions and BatteryClassUpdateData for
-               ~5 minutes so at least one lands after it is ready. */
-            if (x->Usb[0] && (x->NotifyPulse == 48 || x->NotifyPulse == 36 ||
-                              x->NotifyPulse == 24 || x->NotifyPulse == 12))
-                x->Flip = 1;
-            if ((x->NotifyPulse % 6) == 0) SendChargingUpdate(x, usb0);
         }
         if (notify && x->Class) {
             NTSTATUS ns = BatteryClassStatusNotify(x->Class);
@@ -2237,6 +2221,7 @@ static VOID Worker(PVOID Ctx)
 {
     MJB *x = (MJB *)Ctx;
     PHYSICAL_ADDRESS pa;
+    RegDword(L"DriverBuild", 0x0909);   /* 0.9.0.9: boot fake-unplug pulses removed */
     pa.QuadPart = SMEM_PA;  x->Smem = (volatile UCHAR *)MmMapIoSpaceEx(pa, SMEM_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
     pa.QuadPart = MUTEX_PA; x->Mutex = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
     pa.QuadPart = IPCC_PA;  x->Ipcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
@@ -2448,7 +2433,6 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
                 KeReleaseSpinLock(&x->Lock, q);
                 x->BattInitSt = (ULONG)ClassInit(x);
                 RegDword(L"BattInitSt", x->BattInitSt);
-                if (x->Class) x->NotifyPulse = 60;
             }
             KeClearEvent(&x->Stop);
             if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Worker, x))) {

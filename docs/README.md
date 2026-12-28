@@ -11,6 +11,7 @@ Fedora 45 与 Windows 11（WOA）当前可用范围与未完成项。
 | [硬件能力矩阵](硬件能力矩阵.md) | 逐项硬件证据与 Fedora 45 实测（含未标定/未验证项） |
 | [WOA 进展](WOA-进展.md) | Windows/WinPE 线按时间倒序的调试日志、根因与指纹 |
 | [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) | 官方 26300 ISO cleanroom 的标准流程、脚本与实测结果 |
+| [交接 2026-12-28 WOA](交接-2026-12-28-woa.md) | WOA 线阶段收尾：当前设备状态、DWM 修复、蓝牙/功耗遗留、宿主机迁移交接 |
 
 ## 我想安装、刷入或恢复
 

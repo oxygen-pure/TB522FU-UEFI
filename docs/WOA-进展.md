@@ -34,6 +34,16 @@
   复现脚本/说明见 [`repro/woa/dwm-stack-patch/`](../repro/woa/dwm-stack-patch/README.md)。
   另：本机 `WmiMonitorBrightness.CurrentBrightness` 曾回读 0 而实际亮度约 40%，
   是回读不准，不可据此修改用户亮度。
+- **WOA 线阶段收尾/交接（2026-12-28 晚）**：用户确认设备达到日常可用，
+  WOA 线暂停。最终状态、已完成修复、DWM 补丁更新注意、蓝牙高速未完成
+  实验记录、亮度 WMI 回读不可靠、功耗/其他遗留与 Linux→Windows 宿主机
+  迁移提示见 [`docs/交接-2026-12-28-woa.md`](交接-2026-12-28-woa.md)。
+  当前设备（`main`/`dev`=`df678b4` 之后文档提交）：Windows 26300 UBR 10251，
+  Plan B 纯 WOA/acpi221；DWM `dwmredir.dll` 补丁哈希 `e1c06362…` 生效且
+  16:24:30 以后无 DWM `0xc00000fd`；`nxbt` 本次运行因高速实验停在
+  `bt-rampatch-failed`，注册表已恢复 `Baud=0`、下次重启恢复 transport；
+  临时脚本清理、`LocalDumps` 删除、`WerSvc` 恢复 Manual/Stopped、
+  App/Explorer 正常、电池约 29% 充电、WLAN Up 2.4 Gbps。
 - **2026-12-28 晚 dev 分支审计与合并**：`main`（`e57b1c3`）是 dev 的祖先，dev 上
   共 13 个提交（开源 `qcom_wlan` 26.12.19.19 + `nxbt`/`mojito_batt` 修复 +
   控制中心动态刷新/省电策略 + 文档）；审计确认改动仅含源码/脚本/文档/许可文本，

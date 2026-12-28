@@ -288,8 +288,14 @@ Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters |
   oem5/23/24/25/28 已从设备 DriverStore 删除，仅保留当前 `oem29.inf`。
 
 **未验证/限制**：尚未实测蓝牙键鼠配对与输入；`Baud=0x11` 高速波特率切换
-仍会卡在 `bt-baud`/`bt-baud-no-answer`，当前以 `Baud=0`（115200）工作正常
-（rampatch 约 22 s，启动重试可覆盖偶发失败）。
+仍未完成。2026-12-28 晚实验：`Baud=0x11` + `BaudVerify=0` + 默认 Peri
+0x31 路径能切到 3.2M 且 rampatch 下载成功（`PatchSegs=1043`，`BaudVia=2`），
+但 NVM 第一段等待 CC 超时（`Phase=bt-nvm-failed`、`DnldFailSeg=0`）；
+921600 同样在 NVM 第一段失败；`BaudPeri=0`（HCI `0xFC48`）在 3.2M 无响应
+（`bt-baud-no-answer`）；关闭 PeriArb/PeriWake 后 rampatch 末段失败
+（`bt-rampatch-failed`，`DnldFailSeg=1042`）。当前以 `Baud=0`（115200）
+工作正常（rampatch 约 22 s，启动重试可覆盖偶发失败），测试参数已恢复
+`Baud=0`，后续重启后恢复。详见 [`docs/交接-2026-12-28-woa.md`](../../../docs/交接-2026-12-28-woa.md)。
 
 ### 4.5 排错
 

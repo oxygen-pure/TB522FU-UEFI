@@ -19,7 +19,11 @@ VOID WcnAggregationReceivePeer(PWCN_DEVICE D,PWCN_JOIN_AP Peer,WCN_BA *Ba,const 
         if(A->Active&&A->Token==B[2]&&A->Ssn==Ssn){if(A->Amsdu!=((Params&1)!=0))return;A->Phase=6;A->Attempts=0;return;}
         Limit=Peer->He?S7_RX_BA_MAX:64u;
         A->Amsdu=(Params&1)!=0;A->Token=B[2];A->Ssn=Ssn;A->Window=(USHORT)(Window&&Window<Limit?Window:Limit);A->Attempts=0;A->Stop=FALSE;
-        A->Status=(Params&2)?0:37;A->Phase=A->Status?4:1;
+        /* Bit 1 of the ADDBA Parameter Set is Block Ack Policy (0=immediate,
+           1=delayed), not an A-MPDU capability bit. Accept both policies and
+           reply with immediate Block Ack; rejecting policy=0 refused every
+           normal AP request and disabled RX A-MPDU aggregation. */
+        A->Status=0;A->Phase=1;
     }else if(B[1]==2){
         if(N!=6)return;Params=Jle16(B+2);if((Params&0x7ff)||!(Params&0x800))return;Tid=Params>>12;A=&Ba[Tid];A->Stop=TRUE;
         if(!A->Phase){A->Window=1;A->Ssn=65535;A->Phase=1;}
@@ -60,7 +64,7 @@ VOID WcnAggregationServicePeer(PWCN_DEVICE D,ULONG Vdev,PWCN_JOIN_AP Peer,WCN_BA
         if(A->Stop){A->Window=1;A->Ssn=65535;A->Phase=1;return;}
         if(Busy)return;
         B[0]=3;B[1]=1;B[2]=A->Token;Jputle16(B+3,A->Status);
-        Jputle16(B+5,2u|(A->Amsdu&&!A->Status?1u:0)|(Tid<<2)|((ULONG)A->Window<<6));
+        Jputle16(B+5,(A->Amsdu&&!A->Status?1u:0)|(Tid<<2)|((ULONG)A->Window<<6));
         Jputle16(B+7,0);St=(Vdev==1?WcnHotspotActionSend(D,B,sizeof(B)):WcnStage7ActionSend(D,WcnTdlsPeer(D,Vdev,Mac)?WcnTdlsPeer(D,Vdev,Mac):WcnStation(D,Vdev),B,sizeof(B)));if(St==STATUS_DEVICE_BUSY)return;
         if(!NT_SUCCESS(St)){Bfail(D,Vdev,Mac);return;}A->Phase=5;return;
     case 5:

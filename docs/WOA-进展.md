@@ -13,7 +13,7 @@
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
 > 2026-12-28、2026-12-25 与 2026-12-24 条目。
 
-## 2026-12-28：B 方案纯 WOA cleanroom 恢复；控制中心发布修复；qcom_wlan 19.11
+## 2026-12-28：B 方案纯 WOA cleanroom 恢复；控制中心发布修复；qcom_wlan 19.18
 
 - 从 9008 QFIL 076 重新执行 B 方案纯 WOA cleanroom（1–15 平台分区保留，
   16 ESP / 17 win_install / 18 MSR / 19 Windows 436.984 GiB，boot_a B 方案
@@ -25,13 +25,18 @@
   删除 `bin/obj` 后标准 `dotnet publish` 生成 1.36 MB 完整 PRI（内嵌
   XBF），安装 500 个文件（无散装 XBF），UIA 验证四页正常、充电回读
   `Ack=2`、144 Hz、USB 连接电脑。
-- **`qcom_wlan` 19.10 → 19.11**：19.10 的 1 ms/50 ms 自适应在 cleanroom
-  复测中空闲 ping ~52 ms，重启后偶发 700 ms 尖峰/10% 丢包、下载仅
-  25–30 Mbps；19.11 改回固定 1 ms 轮询并移除 LastActivity 跟踪，空闲
-  ping 2–4 ms、30 次 100 ms 间隔全部 2–7 ms，通过设备端重签 catalog
-  + `pnputil /add-driver … /install` 一次切换到 `oem15.inf`。当前测试
-  主机 Wi‑Fi 退化至 -62 dBm，下载 39.6 Mbps/4 流 29.4 Mbps、上传 70 Mbps，
-  吞吐待良好主机链路复测。
+- **`qcom_wlan` 19.10 → 19.18**：19.10 自适应轮询在 cleanroom 中空闲
+  ping ~52 ms、重启后偶发 700 ms 尖峰/10% 丢包，19.11 改回固定 1 ms 后
+  空闲 2–4 ms、30 次 100 ms 间隔 2–7 ms；19.12 busy-poll 实验吞吐仍
+  ~24 Mbps（System CPU 100%），否定轮询休眠假说并撤销。进一步对比手机
+  WPA3‑SAE 热点与诊断发现下载卡 ~25–40 Mbps 的根因是 RX ADDBA 协商失败：
+  AP 的受保护 action frame 为 49 字节（24 头 + 8 CCMP 头 + 9 ADDBA 体 +
+  8 MIC），`JmgmtRx` 未剥离 MIC 导致 ADDBA 请求长度 17≠9 被拒；同时
+  `aggregation.c` 把 ADDBA Parameter 的 Block Ack Policy 位（bit1）误作
+  A-MPDU 能力位而拒绝 immediate BA。19.18 修复两处后 `BaActive=1`（TID3/
+  Window256），手机 5 GHz 80 MHz 热点实测 100 MB 单流 6.20 s = 135 Mbps
+  (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)、加载 ping 8–11 ms，安装为
+  `oem22.inf`，重启后保持。
 - 触摸 `mojito_touch` 1.3.15.0 绑定与 `check_cleanroom` 设备状态正常；
   临时构建/测试脚本与任务已清理，设备仅保留生产任务与 `deploy` 部署树。
 
@@ -66,19 +71,22 @@
   [`repro/woa/touch-hid/README.md`](../repro/woa/touch-hid/README.md)）。
 - **Wi‑Fi 开源源码驱动（仅 `dev` 分支实验，未合并 main）**：从
   AnyLaySys `woa_oneplus_ace5_pro`（pin `edf7227…`）的 `src/qcom-wlan`
-  交叉构建 26.12.19.11，替代只枚举 802.11ac/173.3 Mbps 的 Erhai 闭源包。
+  交叉构建 26.12.19.18，替代只枚举 802.11ac/173.3 Mbps 的 Erhai 闭源包。
   修复 `WcnRadioCaps()` 选双频 `Bands=3` 条目后，stock 076 固件实机
-  `WLAN Up 2.4 Gbps / 802.11ax / 5 GHz ch36 / 160 MHz HE`；确认 WCN0
-  动态 SSDT `_CRS` 无中断资源（`WdfInterruptGetInfo` `Vector=0`、
-  `MessageSignaled=0`、`IrqCount/DpcCount=0`），工作线程只能轮询；19.9
-  改 1 ms 后网关 ping 从 ~100 ms 降至 1–4 ms，100 MB 单流 HTTP
-  163.6 Mbps / 4 路 209.2 Mbps。19.10 自适应 1 ms/50 ms 在 2026-12-28
-  cleanroom 复测失败（空闲 ping ~52 ms、重启后偶发 700 ms 尖峰），19.11
-  改回固定 1 ms，cleanroom 空闲 2–4 ms、30 次 100 ms 间隔 2–7 ms，安装为
-  `oem15.inf`；当前主机链路退化 -62 dBm，吞吐待良好主机链路复测。`dev`
-  源码保留临时 `Diag` instrumentation，上游许可为 AGPL-3.0（33 文件
-  SPDX BSD-3-Clause-Clear，见 `THIRD_PARTY.md`）；彻底方案需给 UEFI WCN0
-  SSDT 添加 `GIC_SPI 141` 中断资源并重刷固件。详见
+  `WLAN Up 2.4 Gbps / 802.11ax / 5 GHz HE`；确认 WCN0 动态 SSDT `_CRS`
+  无中断资源（`WdfInterruptGetInfo` `Vector=0`、`MessageSignaled=0`、
+  `IrqCount/DpcCount=0`），工作线程只能轮询；19.9 改 1 ms 后网关 ping
+  从 ~100 ms 降至 1–4 ms。19.10 自适应 1 ms/50 ms 在 2026-12-28 cleanroom
+  复测失败（空闲 ping ~52 ms、偶发 700 ms 尖峰）；19.11 改回固定 1 ms
+  后空闲 2–4 ms、30 次 100 ms 间隔 2–7 ms。19.12 busy-poll 实验吞吐仍
+  ~24 Mbps（System CPU 100%），排除轮询休眠。最终定位并修复 WPA3‑SAE/PMF
+  下 RX ADDBA/A‑MPDU 协商（Block Ack Policy 位误判 + 受保护 action frame
+  8 字节 CCMP MIC 未剥离），19.18 安装为 `oem22.inf`；手机 5 GHz 80 MHz
+  热点实测单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)、加载
+  ping 8–11 ms，重启后保持。`dev` 源码保留临时 `Diag` instrumentation，
+  上游许可为 AGPL-3.0（33 文件 SPDX BSD-3-Clause-Clear，见
+  `THIRD_PARTY.md`）；彻底方案需给 UEFI WCN0 SSDT 添加 `GIC_SPI 141`
+  中断资源并重刷固件。详见
   [`repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)。
 - **文档审计**：`README.md`、`docs/status.md`、`repro/REPRODUCE.md`、
   `repro/RUNBOOK.md`、`repro/woa/README.md`、`repro/woa/refresh/README.md`、
@@ -1066,7 +1074,8 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
 > `qcom_gpu` 144v14、`qcom_wlan`/`qcom_smmu`、`nxbt`；Wi‑Fi 可用但 `qcom_wlan`
 > 偶发掉线（NCSI Bad L3→WLAN AutoConfig→重连失败 RSSI 255，已加抑制标志与
 > `MojitoWiFiWatch` 取证，长期稳定性待验证；**dev 分支**开源 `qcom_wlan`
-> 26.12.19.11 已修复双频 RadioCap 与 RX 轮询延迟（固定 1 ms），尚未合并 main，详见
+> 26.12.19.18 已修复双频 RadioCap、固定 1 ms RX 轮询与 ADDBA/A‑MPDU
+> （手机热点单流 135 Mbps/4 流 346.6 Mbps），尚未合并 main，详见
 > [`repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)）；
 > 自包含 WinUI 3 `Mojito 控制中心`
 > 提供充电阈值、30/60/90/120/144 刷新率与 USB 手动角色（旧独立

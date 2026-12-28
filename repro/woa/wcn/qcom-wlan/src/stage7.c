@@ -166,7 +166,12 @@ static VOID JmgmtRx(PWCN_DEVICE Dev,PWCN_JOIN J,const UCHAR *P,ULONG N)
     }
     if(((Fc&0xfc)==0xa0||(Fc&0xfc)==0xc0||(Fc&0xfc)==0xd0)&&J->Ap.Pmf){
         ULONG Off;if(!WcnPmfReceive(Dev,J,F,Size,&Off))return;
-        if((Fc&0xfc)==0xd0){if(WcnPhyChannelChanged(Dev,J,F,Size,Off)){WcnStage7Fail(J);return;}WcnStage8ActionReceive(Dev,J,F+Off,Size-Off);if(Size>=Off+2&&F[Off]==3)WcnAggregationReceive(Dev,J,F+Off,Size-Off);if(Size>=Off+4&&F[Off]==8&&F[Off+1]==0){J->SaQueryPending=TRUE;RtlCopyMemory(J->SaQueryId,F+Off+2,2);}return;}
+        if((Fc&0xfc)==0xd0){
+            ULONG Body=Size-Off;if((Fc&0x4000)&&Body>8)Body-=8; /* strip CCMP MIC */
+            if(WcnPhyChannelChanged(Dev,J,F,Size,Off)){WcnStage7Fail(J);return;}
+            WcnStage8ActionReceive(Dev,J,F+Off,Body);
+            if(Body>=2&&F[Off]==3)WcnAggregationReceive(Dev,J,F+Off,Body);
+            if(Body>=4&&F[Off]==8&&F[Off+1]==0){J->SaQueryPending=TRUE;RtlCopyMemory(J->SaQueryId,F+Off+2,2);}return;}
         if(Size>=Off+2){WcnStage7Fail(J);}return;
     }
     if(Fc&0x4000)return;

@@ -7,11 +7,13 @@
 掉线（2026-12-23 trace：NCSI Bad L3 → WLAN AutoConfig 恢复 → 重连失败
 RSSI 255，已加 WlanSvc 抑制标志与 `MojitoWiFiWatch` 取证，长期稳定性待
 验证）；蓝牙键鼠配对未验证。2026-12-25 **dev 分支**新增开源 `qcom_wlan`
-源码驱动实验，2026-12-28 Plan B cleanroom 复测升级为 26.12.19.11：
-双频 RadioCap 修复已实机 2402 Mbps/802.11ax；19.10 自适应 1 ms/50 ms
-轮询因空闲 ping ~52 ms/偶发 700 ms 尖峰废弃，19.11 固定 1 ms 后空闲
-ping 2–4 ms、30 次 100 ms 间隔全部 2–7 ms；当前主机链路退化 -62 dBm，
-吞吐待良好主机链路复测。尚未合并 main，详见
+源码驱动实验，2026-12-28 Plan B cleanroom 复测升级为 26.12.19.18：
+双频 RadioCap 修复已实机 2402 Mbps/802.11ax；19.10 自适应因空闲
+~52 ms/700 ms 尖峰废弃，19.11 固定 1 ms 空闲 2–4 ms；19.12 busy-poll
+确认轮询休眠非瓶颈；19.18 修复 WPA3‑SAE/PMF 下 ADDBA 协商（Block Ack
+Policy 位误判 + action frame 8 字节 CCMP MIC 未剥离），手机 5 GHz 80 MHz
+热点实测 100 MB 单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)、
+加载 ping 8–11 ms。尚未合并 main，详见
 [`qcom-wlan/README.md`](qcom-wlan/README.md)）。**
 本目录保存本仓库自有的
 Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys` /
@@ -165,7 +167,7 @@ main/cleanroom 现有安装路径仍使用 Erhai 参考包的闭源 `qcom_wlan.s
 在 5 GHz ch36 160 MHz 802.11ax AP（同 AP 主机 2161 Mbps）上只枚举
 802.11ac、`LinkSpeed` 173.3 Mbps、实测约 45.9 Mbps，且禁止换用其 WCN
 固件。dev 分支新增 [`qcom-wlan/`](qcom-wlan/README.md)：从 AnyLaySys
-`woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的 26.12.19.11 驱动，已完成：
+`woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的 26.12.19.18 驱动，已完成：
 
 - 修正 `WcnRadioCaps()` 选择双频 `Bands=3` 条目，实机链路
   `Up 2.4 Gbps / 802.11ax / 5 GHz ch36 / 160 MHz / WPA3 H2E`；
@@ -176,9 +178,12 @@ main/cleanroom 现有安装路径仍使用 Erhai 参考包的闭源 `qcom_wlan.s
   19.10 的 1 ms 活跃/50 ms 空闲自适应在 2026-12-28 cleanroom 复测中
   空闲 ping ~52 ms、重启后偶发 700 ms 尖峰/10% 丢包，下载仅 25–30 Mbps；
   19.11 改回固定 1 ms 轮询并移除 LastActivity 跟踪，cleanroom 空闲
-  ping 2–4 ms、30 次 100 ms 间隔 2–7 ms，安装为 `oem15.inf`；当前测试
-  主机 Wi‑Fi 退化 -62 dBm（下载 39.6/4 流 29.4 Mbps、上传 70 Mbps），
-  吞吐待良好主机链路复测；
+  ping 2–4 ms、30 次 100 ms 间隔 2–7 ms；19.12 busy-poll 实验吞吐仍
+  ~24 Mbps（System CPU 100%），排除轮询休眠；19.18 修复 WPA3‑SAE/PMF
+  下 RX ADDBA/A‑MPDU 协商（`aggregation.c` 的 Block Ack Policy 位误判、
+  `stage7.c` 未剥离受保护 action frame 尾部 8 字节 CCMP MIC），手机
+  5 GHz 80 MHz 热点实测单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps
+  (43.3 MB/s)、加载 ping 8–11 ms，安装为 `oem22.inf`；
 - 该驱动仍保留 dev 诊断 `HKLM\SYSTEM\CurrentControlSet\Services\qcom_wlan\Diag`
   写值，合并 main 前需移除；更彻底方案是给 UEFI 动态 WCN0 SSDT 添加
   `GIC_SPI 141`（pcie0 msi0）中断资源并去掉轮询，需要重刷 UEFI。

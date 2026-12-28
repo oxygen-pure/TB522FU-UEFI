@@ -95,9 +95,12 @@
 - **驱动更新注意**：在线 `pnputil /add-driver … /install` 替换正在运行的
   `qcom_wlan` 可能长时间停在停止旧驱动，WLAN 变 Disabled，甚至让关机挂起；
   出现该状态需强制重启后从 DriverStore 新版本启动。2026-12-28 cleanroom
-  安全流程：先 `Disable-NetAdapter -Name WLAN -Confirm:$false`，再
-  `pnputil /add-driver … /install`，一次成功切到 `oem15.inf`；仍应保留旧包/
-  备份并准备强制重启预案，每次只操作一个版本。
+  先 `Disable-NetAdapter -Name WLAN -Confirm:$false` 再
+  `pnputil /add-driver … /install`，一次成功切到 `oem15.inf`；但注意该禁用
+  状态会被保留，重启后设备可能停在 `CM_PROB_DISABLED`，需
+  `pnputil /enable-device ACPI\HMRW7861\0` 启用（启用后二次重启保持 OK）。
+  更稳妥是不依赖 `Disable-NetAdapter`，但仍保留旧包/备份和强制重启预案，
+  每次只操作一个版本。
 
 ## 构建
 

@@ -63,6 +63,7 @@ Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有
 | [link/](link/README.md) | USB 设备模式 PC 直连 `MojitoLink`（SYSTEM shell + 文件读写） |
 | [wcn/](wcn/README.md) | WCN7861 Wi‑Fi（`qcom_smmu`/`qcom_wlan` 安装与 catalog；含开源 `qcom-wlan/` 驱动源码/构建（已合入 `main`））与蓝牙 `nxbt` |
 | [gpu/](gpu/README.md) | `qcom_gpu` 26.12.4.137、144v8/144v14 补丁脚本与 D3D 验证 |
+| [dwm-stack-patch/](dwm-stack-patch/README.md) | DWM `0xc00000fd` 根因修复：`dwmredir.dll` LPC Port Thread 栈 128 KiB→1 MiB 补丁、安装/回滚脚本与 minidump 分析 |
 | [backlight/](backlight/README.md) | KTZ8869A/B 背光驱动 `mojito_bl` |
 | [refresh/](refresh/README.md) | 刷新率内核驱动 `mojito_refresh`（旧 `Mojito Refresh.exe` 已淘汰，UI 在 `control-center/`）与 26300 已知问题 |
 | [control-center/](control-center/README.md) | WinUI 3 `Mojito 控制中心`（充电阈值、刷新率/常亮、USB 手动角色；`WindowsAppSDKSelfContained=true` 自包含发布） |

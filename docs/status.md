@@ -96,7 +96,7 @@ Sensor 均为 `OK`。下列状态为 2026-12-24 复核后的结果。
 | 功能 | 当前状态 | 说明 |
 | --- | --- | --- |
 | 系统版本 | ✅ | Windows 11 专业版 `10.0.26300` ARM64，cleanroom 来源仅官方 ISO 26300.9457；账户 `mojito` |
-| 显示 / GPU | ✅（144Hz） | Adreno 830 `qcom_gpu` 26.12.4.137（144v14 补丁），3840×2560@144，WDDM 3.1，D3D11 硬件 FL 11_0；`dwm`/`explorer` 正常 |
+| 显示 / GPU | ✅（144Hz） | Adreno 830 `qcom_gpu` 26.12.4.137（144v14 补丁），3840×2560@144，WDDM 3.1，D3D11 硬件 FL 11_0；`dwm`/`explorer` 正常。**DWM `0xc00000fd`（老毛病）根因已定位并修复（2026-12-28）**：DWM LPC Port Thread（128 KiB 栈）调用 D3D11→Adreno UMD→`vulkan_freedreno.dll` shader 编译函数（72 KiB 栈帧）导致栈溢出；`dwmredir.dll` `CreateThread` 栈预留 0x20000→0x100000（SHA-256 原版 `77b03cf2…` → 补丁 `e1c06362…`），两次重启/20+ 分钟无新崩溃，见 [`repro/woa/dwm-stack-patch/README.md`](../repro/woa/dwm-stack-patch/README.md) |
 | 内存 / GPU 固定占用 | ✅ 已修复（重负载通过） | 2026-12-22：`a830_umd_arm64.dll` descriptor pool 8192→512 sets + slab 32→8 MiB（`patch_a830_umd_memory.py`）；空 D3D11 设备固定占用 216→~27 MiB，开机 Commit 8.27→5.18 GB（可用 9.2 GB），3840×2560@144、DWM/Explorer/Notepad 正常；WebGL 3200×1800「毒蘑菇」压力测试通过：GPU 3D 峰值 120–134%（82°C），CPU 2–13%，内存 7.0/14.7 GB（48%）稳定无泄漏，无 TDR/WHEA/DWM 重启；大型游戏/3DMark 未测，轻量 KMD 无 GPU 频率/功耗读数 |
 | 刷新率切换 | ⚠️ 待完善 | 独立 `Mojito 控制中心`（WinUI 3）显示页通过 `mojito_refresh`（hookless `bdf4cd18…`，17,944 B）支持 30/60/90/120/144 硬件时序切换，Windows 保持 144，26300 登录 DWM 稳定；旧 `Mojito Refresh.exe`/启动项/`MojitoRefreshDriver` 任务已淘汰，刷新率选择由控制中心持久化并在开机 +20 s 恢复；用笔前需切 120Hz（OEM 全局手写笔 120Hz 限制；90/60/30 暂不跟进）；Windows 原生“设置 → 高级显示”刷新率切换仍黑屏约 15 秒后回滚。2026-12-22 无钩子对照测试确认原厂 `qcom_gpu` 自身也会失败（Windows 报 120 但 MDSS 时序未变、SSPP 切黑色缓冲）；CommitVidPn 钩子尝试（17b0ce0 `b757e6b1…`）未解决特殊 Blt Present 路径，已回退 hookless。详见 `repro/woa/refresh/README.md` §6 |
 | 背光 | ✅ | `mojito_bl` Running/System，KTZ8869A/B `PrimaryOk=1`/`SecondaryOk=1`；通过 Windows WMI 亮度接口调节 |

@@ -15,6 +15,25 @@
 
 ## 2026-12-28：B 方案纯 WOA cleanroom 恢复；控制中心发布修复；qcom_wlan 19.18
 
+- **DWM `0xc00000fd`（“老毛病”）根因定位与修复（2026-12-28 晚）**：WER
+  minidump（14:05、15:09）+ LocalDumps 全dump（15:51）显示崩溃线程固定为
+  **DWM LPC Port Thread**（栈预留约 128 KiB）；调用链
+  `dwmredir → uDWM → dcomp → d2d1 → d3d11 → a830_umd_arm64.dll+0xc7d34 →
+  vulkan_freedreno.dll+0x1cfa4c`，Mesa shader 编译函数 RVA `0x1cf9c8` 序言
+  `sub sp, sp, #0x11a00`（72,192 B 栈帧）叠加 DWM 已有调用栈后溢出，最终在
+  ntdll 堆分配路径触发 `STATUS_STACK_OVERFLOW`。修复为 `dwmredir.dll` RVA
+  `0x28648`（文件偏移 `0x27a48`）`mov x1,#0x20000` → `mov x1,#0x100000`
+  （LPC Port Thread 栈预留 128 KiB→1 MiB）；原版 SHA-256 `77b03cf2…`、
+  补丁版 `e1c06362…`，备份在 `C:\ProgramData\MojitoDiag\backup\dwmredir.dll.orig`
+  （部署时临时 `.wrpbak` 已清理）。部署注意：pending rename
+  需两段式（旧→`.wrpbak`、新→目标），且新文件必须继承 `dwmcore.dll` 的 ACL
+  （含 Users/ALL APPLICATION PACKAGES 读取）并授予 `SYSTEM:F` 供 SMSS 替换；
+  仅替换 ACL 错误会导致 `dwm.exe` `0xc0000022` 黑屏。验证：打补丁前当天
+  18 次 DWM 崩溃（最后 16:24:09），打补丁后 16:29、16:48 两次重启均正常，
+  至 16:53 超过 20 分钟无新崩溃；电池 23% 充电，屏幕由用户自行使用。
+  复现脚本/说明见 [`repro/woa/dwm-stack-patch/`](../repro/woa/dwm-stack-patch/README.md)。
+  另：本机 `WmiMonitorBrightness.CurrentBrightness` 曾回读 0 而实际亮度约 40%，
+  是回读不准，不可据此修改用户亮度。
 - **2026-12-28 晚 dev 分支审计与合并**：`main`（`e57b1c3`）是 dev 的祖先，dev 上
   共 13 个提交（开源 `qcom_wlan` 26.12.19.19 + `nxbt`/`mojito_batt` 修复 +
   控制中心动态刷新/省电策略 + 文档）；审计确认改动仅含源码/脚本/文档/许可文本，

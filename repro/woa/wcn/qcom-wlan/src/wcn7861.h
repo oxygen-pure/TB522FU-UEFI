@@ -404,7 +404,7 @@ typedef struct _WCN_JOIN_AP {
     USHORT VhtMcs;UCHAR Akm,FtMode;BOOLEAN TdlsProhibited,TdlsSwitchProhibited,Tdls,HasPmkid;UCHAR Pmkid[16];
 } WCN_JOIN_AP, *PWCN_JOIN_AP;
 typedef struct _WCN_BA {
-    UCHAR Phase, Token, Attempts;BOOLEAN Active, Stop,Amsdu;
+    UCHAR Phase, Token, Attempts, Ext;BOOLEAN Active, Stop,Amsdu;
     USHORT Window, Ssn, Status;
     LONGLONG At;
 } WCN_BA;

@@ -13,10 +13,12 @@
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
 > 2026-12-28、2026-12-25 与 2026-12-24 条目。
 
-## 2026-12-28：B 方案纯 WOA cleanroom 恢复；控制中心发布修复；qcom_wlan 19.18/19.19；蓝牙 nxbt 0.1.62
+## 2026-12-28：B 方案纯 WOA cleanroom 恢复；控制中心发布修复；qcom_wlan 19.18/19.19/19.24；蓝牙 nxbt 0.1.62
+
+- **Wi‑Fi 主路由 160 MHz RX 修复（2026-12-28 晚，qcom_wlan 26.12.19.24，`oem25.inf`）**：用户反馈主路由稍远下载 <1 MB/s、同位置主机 22 MB/s。诊断发现主路由 ImmortalWrt 的 ADDBA Request 尾部带 3 字节 **ADDBA Extension element（EID 159, len 1, data 1）**，旧代码 `if (N != 9) return` 把全部请求丢弃（`BaActive=0`、主路由下载仅 ~3 MB/s；手机热点不带扩展所以正常）。`aggregation.c` 解析并接受该 element、HE 链路响应中也回带 EID 159；同时按 Linux ath12k 修正 HE160 `band_center_freq1/2`（5210/5250）与 `WMI_VDEV_START_LDPC_RX_ENABLED`，HE peer 80/160 flags 不再依赖 VHT IE。验证：160 MHz `WLAN Up 2.4 Gbps`、`LiveBaMask=9`/`BaActiveTid=3/Window=256`，清华镜像下载稳定 **~30 MB/s**（29.8/30.0/30.2 MB/s，同位置主机 29.8 MB/s）、上传 23.6 MB/s；80 MHz 对照 8.5 MB/s。清理了测试诊断/开关并删除旧 qcom_wlan DriverStore 包（仅保留 `oem25.inf`）；详见 [`../repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)。
 
 - **蓝牙高速修复完成（2026-12-28 19:10）**：`nxbt` 0.1.62（`oem40.inf`，Version `0x1003E`）按 Linux `hci_qca` 完整实现 WCN7861 Peripheral 初始化（wake/version/8M 切速/arbitrate → `brhperifw20.tlv` 86 段 + `brhperinv20.bin` 4 段 + reset → TME `tmel_peach_20.elf` 263 段 → activate），随后在 8 Mbaud 下无 pacing 完成 rampatch 1043 段 + NVM 59 段；修复 GENI RX `UartStopRx/StartRx` 后 partial-word 卡住（切速时保持 RX 命令存活，用 manual RFR 暂停芯片）以及 Peripheral/HCI 传输态 `0xFD→0xFC` wake 应答（否则 TME 超时、`BthMini` Code 43）。`StartDelayMs=500`、`Baud=0x15`、`SegGapUs=0`；`Phase=transport`、`BaudActive=8000000`、`ChildD0=1`、`PhaseMs≈3.3–3.6 s`（冷启动 3610 ms）；`Bluetooth Radio` + Enumerator/LE/BTHBRB/RFCOMM/PAN 全部 OK，`bthserv`/`BTAGService`/`BthAvctpSvc` Running，HCI Writes/Reads/EvtDelivered 增长。需 5 个 BT 固件（新增 `brhperifw20.tlv`/`brhperinv20.bin`/`tmel_peach_20.elf`）；旧 nxbt DriverStore 包已删除，仅剩 `oem40.inf`；键鼠/耳机配对仍未实测。
-- **Cleanroom 自动化补全（2026-12-28 晚，承接用户“自动化好了”）**：`repro/woa/build_all.sh` 默认新增 `qcom_wlan` 组件，直接构建开源 26.12.19.19 到 `deploy/pkg_wlan/`；`cleanroom-26300/src/stage_external.sh --erhai-pack` 检测到已构建 `pkg_wlan` 就保留，不再用 Erhai 闭源 Wi-Fi 覆盖（缺失才 fallback 告警）。`dwm-stack-patch/install_dwm_patch.ps1` 增加 `-Auto` 设备端自补丁（校验 stock `dwmredir.dll` SHA-256、设备上改 4 字节、备份/ACL/两段式 pending rename，幂等且未知版本拒绝），由 `configure_cleanroom.ps1` 默认调用（`-SkipDwmPatch` 可关闭）；`check_cleanroom.ps1` 输出 dwmredir SHA/状态；`build_all.sh` 另支持 `CONTROL_CENTER_OUT` staging 预构建 WinUI 控制中心（XAML 仍为 Windows-only）。方案 A/B 共享这些自动化脚本，B 为主用路径、A 可用 `--plan a` 按同一流程复现；已用 Linux 实际构建 qcom_wlan（`63224932…` sys）并在设备验证脚本语法与 DWM 补丁算法/幂等路径。
+- **Cleanroom 自动化补全（2026-12-28 晚，承接用户“自动化好了”）**：`repro/woa/build_all.sh` 默认新增 `qcom_wlan` 组件，直接构建开源 26.12.19.24 到 `deploy/pkg_wlan/`；`cleanroom-26300/src/stage_external.sh --erhai-pack` 检测到已构建 `pkg_wlan` 就保留，不再用 Erhai 闭源 Wi-Fi 覆盖（缺失才 fallback 告警）。`dwm-stack-patch/install_dwm_patch.ps1` 增加 `-Auto` 设备端自补丁（校验 stock `dwmredir.dll` SHA-256、设备上改 4 字节、备份/ACL/两段式 pending rename，幂等且未知版本拒绝），由 `configure_cleanroom.ps1` 默认调用（`-SkipDwmPatch` 可关闭）；`check_cleanroom.ps1` 输出 dwmredir SHA/状态；`build_all.sh` 另支持 `CONTROL_CENTER_OUT` staging 预构建 WinUI 控制中心（XAML 仍为 Windows-only）。方案 A/B 共享这些自动化脚本，B 为主用路径、A 可用 `--plan a` 按同一流程复现；已用 Linux 实际构建 qcom_wlan（`63224932…` sys）并在设备验证脚本语法与 DWM 补丁算法/幂等路径。
 - **DWM `0xc00000fd`（“老毛病”）根因定位与修复（2026-12-28 晚）**：WER
   minidump（14:05、15:09）+ LocalDumps 全dump（15:51）显示崩溃线程固定为
   **DWM LPC Port Thread**（栈预留约 128 KiB）；调用链
@@ -146,7 +148,7 @@
   [`repro/woa/touch-hid/README.md`](../repro/woa/touch-hid/README.md)）。
 - **Wi‑Fi 开源源码驱动（2026-12-28 已合并 main）**：从
   AnyLaySys `woa_oneplus_ace5_pro`（pin `edf7227…`）的 `src/qcom-wlan`
-  交叉构建 26.12.19.19，替代只枚举 802.11ac/173.3 Mbps 的 Erhai 闭源包。
+  交叉构建 26.12.19.24，替代只枚举 802.11ac/173.3 Mbps 的 Erhai 闭源包。
   修复 `WcnRadioCaps()` 选双频 `Bands=3` 条目后，stock 076 固件实机
   `WLAN Up 2.4 Gbps / 802.11ax / 5 GHz HE`；确认 WCN0 动态 SSDT `_CRS`
   无中断资源（`WdfInterruptGetInfo` `Vector=0`、`MessageSignaled=0`、
@@ -1149,7 +1151,7 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
 > `qcom_gpu` 144v14、`qcom_wlan`/`qcom_smmu`、`nxbt`；Wi‑Fi 可用但 `qcom_wlan`
 > 偶发掉线（NCSI Bad L3→WLAN AutoConfig→重连失败 RSSI 255，已加抑制标志与
 > `MojitoWiFiWatch` 取证，长期稳定性待验证；开源 `qcom_wlan`
-> 26.12.19.19 已修复双频 RadioCap、固定 1 ms RX 轮询与 ADDBA/A‑MPDU
+> 26.12.19.24 已修复双频 RadioCap、固定 1 ms RX 轮询、ADDBA/A‑MPDU（含主路由 ADDBA Extension EID 159）、HE160 中心频率与 LDPC RX；26.12.19.19 已修复双频 RadioCap、固定 1 ms RX 轮询与 ADDBA/A‑MPDU
 > （手机热点单流 135 Mbps/4 流 346.6 Mbps），2026-12-28 已合并 main，详见
 > [`repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)）；
 > 自包含 WinUI 3 `Mojito 控制中心`

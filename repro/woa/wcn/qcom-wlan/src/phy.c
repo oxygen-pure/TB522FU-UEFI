@@ -23,7 +23,10 @@ BOOLEAN WcnWidthAllowed(PWCN_DEVICE D,ULONG Center,ULONG Width)
 VOID WcnPhyChannelCenters(const WCN_JOIN_AP *A,struct ath12k_wmi_channel_params *Channel)
 {
     Channel->band_center_freq1=A->CenterFrequency;
-    if(A->Eht&&A->Width==160){
+    /* Linux ath12k sends both HE160 and EHT160 as primary-80 center in
+       band_center_freq1 plus the 160 MHz center in band_center_freq2; only
+       VHT160 uses the single 160 MHz center in band_center_freq1. */
+    if((A->He||A->Eht)&&A->Width==160){
         Channel->band_center_freq2=A->CenterFrequency;
         Channel->band_center_freq1=A->Frequency<A->CenterFrequency?A->CenterFrequency-40:A->CenterFrequency+40;
     }
@@ -174,6 +177,7 @@ NTSTATUS WcnPhyPeer(PWCN_DEVICE Dev,PWCN_JOIN_AP A,const UCHAR Peer[6],ULONG Vde
         C->num_peer_ht_rates=A->HtRateCount;
     }
     if(A->Vht){ULONG Max=(1u<<(13+((Jle32(A->VhtCap)>>23)&7)))-1;C->peer_flags|=0x02000000u|(A->Width>=80?0x04000000u:0)|(A->Width==160?0x40000000u:0);C->peer_vht_caps=Jle32(A->VhtCap);if(Max>C->peer_max_mpdu)C->peer_max_mpdu=Max;}
+    if(A->He)C->peer_flags|=(A->Width>=80?0x04000000u:0)|(A->Width==160?0x40000000u:0);
 
     WcnPhyAdvancedPeer(A,C);
     if(A->Width==160)C->peer_bw_rxnss_override=0x80000000u|(A->Nss-1);

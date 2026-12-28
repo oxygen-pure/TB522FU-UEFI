@@ -4,7 +4,7 @@
 [`AnyLaySys/woa_oneplus_ace5_pro`](https://github.com/AnyLaySys/woa_oneplus_ace5_pro)
 的 `src/qcom-wlan`（pinned 提交 `edf722772aba19589a64fef9eeff7a3cd40d2cad`，
 上游版本 `26.12.19.3`）替换只枚举 802.11ac、链路 173.3 Mbps 的 Erhai 闭源
-`qcom_wlan.sys`。本快照版本 `26.12.19.19`，在 stock 076 固件 / Windows 11
+`qcom_wlan.sys`。本快照版本 `26.12.19.24`，在 stock 076 固件 / Windows 11
 26300 ARM64 / acpi221 上验证：2026-12-28 在全新 Plan B 纯 WOA cleanroom
 中复测，先确认 19.10 自适应轮询会带来 ~52 ms 空闲 RTT/偶发 700 ms 尖峰
 （19.11 固定 1 ms 后空闲 2–4 ms），再定位下载长期卡在 ~25–40 Mbps 的真正
@@ -15,13 +15,21 @@ A-MPDU 正常建立（`BaActive=1/TID3/Window=256`）：手机 5 GHz 80 MHz 热�
 （WPA3‑SAE，RSSI -34 dBm，RxMcs 11）下 100 MB 单流 **135 Mbps
 (16.9 MB/s)**，4 流合计 **346.6 Mbps (43.3 MB/s)**，加载 ping 8–11 ms。
 19.12 的 busy-poll 实验确认轮询休眠不是下载瓶颈（吞吐仍 ~24 Mbps 而
-System CPU 占满一核），已撤销。
+System CPU 占满一核），已撤销。19.23/19.24 进一步定位并修复主路由
+ImmortalWrt（5 GHz 160 MHz 802.11ax）专属问题：该 AP 在 ADDBA
+Request/Response 后附加 3 字节 **ADDBA Extension element（EID 159, len 1,
+data 1）**，旧代码 `if (N != 9) return` 把请求全部丢弃，导致
+`BaActive=0`、主路由下载仅 ~3 MB/s；解析并回带 extension 后 160 MHz
+`BaActiveTid=3/Window=256`，主路由清华镜像下载稳定 **~30 MB/s**
+（与同位置主机 29.8 MB/s 一致），上传 23.6 MB/s。同时按 Linux ath12k
+修正 HE160 `band_center_freq1/2`（5210/5250）与
+`WMI_VDEV_START_LDPC_RX_ENABLED`。
 
 ## 目录
 
 | 路径 | 说明 |
 |---|---|
-| `src/` | 上游 `src/qcom-wlan/` 源码快照 + 本项目改动 + `compat.S`（ARM64 MSVC `/GS`/interlocked/byteswap 辅助）；`src/kmdf/qcom_wlan.inx` 的 `DriverVer` 已升到 `12/28/2026,26.12.19.19` |
+| `src/` | 上游 `src/qcom-wlan/` 源码快照 + 本项目改动 + `compat.S`（ARM64 MSVC `/GS`/interlocked/byteswap 辅助）；`src/kmdf/qcom_wlan.inx` 的 `DriverVer` 已升到 `12/28/2026,26.12.19.24` |
 | `qcom-smmu/client.h`、`abi.h` | 上游 `src/qcom-smmu/` 的 SMMU 客户端头文件（`pcie.c` 通过 `../qcom-smmu/client.h` 引用） |
 | `build.sh` | 用 clang‑19/lld‑link + WDK/WDF 1.33 构建、签名 `qcom_wlan.sys` 并生成签名 catalog；构建时在 `$OUT/overlay` 生成 WDF 头副本（仅 `wdfrequest.h` 补 `: int` 枚举底层类型）与 `TLVGeneratorParser.hpp` 大小写兼容符号链接 |
 | `LICENSE-UPSTREAM-AGPL-3.0.txt` | 上游仓库 `LICENSE` 原文（见“许可”） |
@@ -58,7 +66,7 @@ System CPU 占满一核），已撤销。
      空闲 ping 2–4 ms，30 次 100 ms 间隔 ping 全部 2–7 ms；
    - 19.12：临时 busy-poll（`WcnWait(Dev,0)`）实验吞吐仍 ~24 Mbps、System
      占满一核，否定了“轮询休眠导致 RX 慢”的猜测，已撤销。
-4. **RX A-MPDU/ADDBA 修复（`src/aggregation.c`、`src/stage7.c`，19.18 实机验证）**
+4. **RX A-MPDU/ADDBA 修复（`src/aggregation.c`、`src/stage7.c`，19.18/19.24 实机验证）**
    手机 WPA3‑SAE 热点下 `Join.RxFrames` 约 2200 帧/s、`RxMcs=11`、
    `RSSI=-34 dBm` 但吞吐仅 ~25 Mbps；临时 Diag 抓到 AP 的受保护 action
    frame 为 49 字节（24 头 + 8 CCMP 头 + 9 ADDBA 体 + 8 MIC），修复两处：
@@ -72,6 +80,17 @@ System CPU 占满一核），已撤销。
      `WcnAggregationReceivePeer`，使 ADDBA Request 恢复为 9 字节并被接受。
    修复后 `BaReqLen=9`、`BaRespStatus=0`、`BaActive=1`（TID 3/Window 256），
    下载吞吐从 ~25 Mbps 跳升到单流 135 Mbps、4 流 346.6 Mbps。
+   - 19.24 补充：HE AP 可在固定 9 字节请求后追加 ADDBA Extension
+     element（EID 159）；主路由 ImmortalWrt 实测 `BaReqLen=12`（`... 9f 01 01`）。
+     `aggregation.c` 现在校验并解析尾部 element、保存 NO_FRAG/buffer-size，
+     并在 HE 链路响应中也回带 EID 159（12 字节响应，与 Linux mac80211
+     `ieee80211_add_addbaext` 一致）。修复后主路由 160 MHz `LiveBaMask=9`、
+     `BaActiveTid=3/Window=256`，主路由下载 ~30 MB/s。
+   - 19.24 同时按 Linux ath12k 修正：HE160 的 `band_center_freq1` 发主 80
+     MHz 中心、`band_center_freq2` 发 160 MHz 中心（`src/phy.c`），
+     `Jstart` 加 `WMI_VDEV_START_LDPC_RX_ENABLED`（bit 3）且 preferred
+     Tx/Rx streams 用实际 RF chain 数（`src/stage7.c`），HE peer 的
+     80/160 flags 不再依赖 VHT IE。
 5. **保留的诊断 instrumentation（非周期性）**
    `WcnDiag/WcnDiagBlob` 在初始化/扫描/关联 select 路径把 radio cap、扫描/PHY 结果、MSI 计数等写到
    `HKLM\SYSTEM\CurrentControlSet\Services\qcom_wlan\Diag`；不在数据路径周期写，
@@ -103,10 +122,12 @@ System CPU 占满一核），已撤销。
 | 26.12.19.13–17 | 诊断确认 `RxMcs=11/RSSI=-34 dBm/2200 fps`；19.14 修正 ADDBA Policy 位判断，19.17 剥离受保护 action frame 的 CCMP MIC 后 BA 建立；单流 130 Mbps、4 流 341 Mbps（临时诊断版） |
 | 26.12.19.18 | 移除临时诊断、保留两处 ADDBA/PMF 修复；2026-12-28 cleanroom 重启后 `oem22.inf` 实测手机 5 GHz 80 MHz WPA3‑SAE 热点：100 MB 单流 6.20 s = 135 Mbps (16.9 MB/s)，4 流合计 346.6 Mbps (43.3 MB/s)，加载 ping 8–11 ms，profile `vivo x300` 自动连接 |
 | 26.12.19.19 | 移除强制 `WcnStationPower(FALSE)`，保留固件 Wi‑Fi 省电；ImmortalWrt 上 `oem26.inf` 链路 2.4 Gbps，30 次快速 ping 2–29 ms 平均 8.3 ms（较长尾），已与动态刷新/电池电源策略一起部署；TWT 与长时间稳定性待验证 |
+| 26.12.19.23 | 诊断版（带 Live* Diag）：修复主路由 ADDBA Extension EID 159、HE160 中心频率、LDPC RX；80 MHz 下 `LiveBaMask=9`，下载 8.5 MB/s |
+| 26.12.19.24 | 清理诊断/测试开关后的最终版：主路由 160 MHz `WLAN Up 2.4 Gbps`、`BaActiveTid=3/Window=256`，清华镜像下载稳定 ~30 MB/s（29.8/30.0/30.2，主机同位置 29.8 MB/s）、上传 23.6 MB/s；`oem25.inf`，保留固件 Wi‑Fi 省电；TWT 仍未启用；长时间稳定性待继续观察 |
 
 ### 已明确的边界/下一步
 
-- **未验证/未完成**：19.19 长时间稳定性/间歇掉线复测；更高 AP/6 GHz
+- **未验证/未完成**：19.24 长时间稳定性/间歇掉线复测；更高 AP/6 GHz
   吞吐上限未测（手机 5 GHz 80 MHz 热点 4 流 346.6 Mbps 已接近手机实测
   30–50 MB/s）；与 WlanSvc 掉线抑制标志的配合；`WcnDiag` 诊断后续可按需
   精简（当前仅 setup/join 期写）。
@@ -146,10 +167,11 @@ legacy fallback 并告警）。cleanroom 标准流程无需单独手动构建。
 
 产物在 `/tmp/qcom_wlan_out/package/`：`qcom_wlan.sys`（已用 osslsigncode
 签名）、`qcom_wlan.inf`（由 `src/kmdf/qcom_wlan.inx` 展开 `$ARCH$`/
-`$KMDFVERSION$`，`DriverVer=12/28/2026,26.12.19.19`）、`qcom_wlan.cat`
+`$KMDFVERSION$`，`DriverVer=12/28/2026,26.12.19.24`）、`qcom_wlan.cat`
 （`make_cat.py` 生成并签名）。构建时间戳/签名时间变化会使 `.sys`/`.cat`
-哈希变化，不要求逐字节一致；作者机 19.18 构建的 `.sys` 约 416,784 B
-（19.9/19.10 约 417,296 B）。**注意**：2026-12-28 设备端 `pnputil /add-driver`
+哈希变化，不要求逐字节一致；作者机 19.24 清理版 `.sys` 416,784 B、sha256
+`edceea6510a8e16ad335b7818f54c323d2369276be9151a0439ddbcfa1ade107`
+（19.18 同尺寸；19.9/19.10 约 417,296 B）。**注意**：2026-12-28 设备端 `pnputil /add-driver`
 拒绝过 Linux 侧生成的 `.cat`（`文件的哈希值不在指定的目录文件中`）；干净
 部署仍由 cleanroom `install_all.ps1` 的 `Ensure-Catalog` 在 Windows 上用
 `New-FileCatalog` + `Set-AuthenticodeSignature` 重签，或手动按同法重签。
@@ -165,7 +187,7 @@ fwpkclnt netio bufferoverflowfastfailk ntoskrnl hal`。
 2. `pnputil /add-driver C:\Windows\Temp\qcom_wlan_dbgN\qcom_wlan.inf /install`
    （需在设备上按 `install_all` 约定用 `New-FileCatalog` + 自签证书或可被
    Windows 接受的 `.cat`；安装后确认
-   `DEVPKEY_Device_DriverVersion=26.12.19.19`、`DriverInfPath=oem26.inf`，
+   `DEVPKEY_Device_DriverVersion=26.12.19.24`、`DriverInfPath=oem25.inf`，
    服务 `qcom_wlan` Running；若用 `Disable-NetAdapter` 先禁用再安装，重启后
    需 `pnputil /enable-device ACPI\HMRW7861\0`）。
 3. 验证：`Get-NetAdapter -Name WLAN` 应为 `Up 2.4 Gbps`；`ping 192.168.1.1`

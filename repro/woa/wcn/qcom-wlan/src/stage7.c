@@ -60,8 +60,10 @@ static NTSTATUS Jstart(PWCN_DEVICE Dev,PWCN_JOIN J,BOOLEAN Restart)
     struct ath12k_wmi_channel_params *Ch;ULONG *End,Power,Gain;
     RtlZeroMemory(J->Wire,sizeof(J->Wire));JHDR(C,S7_WMI_TAG_VDEV_START_REQUEST_CMD);
 
-    C->flags=A->Pmf?2:0;C->vdev_id=J->Vdev;C->requestor_id=0;C->beacon_interval=A->BeaconInterval;C->dtim_period=1;
-    C->preferred_tx_streams=A->Nss;C->preferred_rx_streams=A->Nss;C->mbssid_flags=1;
+    C->flags=(Restart?0:(A->Pmf?2:0))|8u; /* WMI_VDEV_START_LDPC_RX_ENABLED */
+    C->vdev_id=J->Vdev;C->requestor_id=0;C->beacon_interval=A->BeaconInterval;C->dtim_period=1;
+    {ULONG Streams=Dev->Ce.NumRfChains?Dev->Ce.NumRfChains:A->Nss;
+     C->preferred_tx_streams=Streams;C->preferred_rx_streams=Streams;}C->mbssid_flags=1;
     C->he_ops=A->He?A->HeOps&0xffffffu:0;
     if(A->Eht)C->punct_bitmap=~(ULONG)A->Punctured;
     C->ssid.ssid_len=J->SsidLength;RtlCopyMemory(C->ssid.ssid,J->Ssid,J->SsidLength);

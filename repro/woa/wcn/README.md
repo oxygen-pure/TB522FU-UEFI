@@ -7,13 +7,17 @@
 掉线（2026-12-23 trace：NCSI Bad L3 → WLAN AutoConfig 恢复 → 重连失败
 RSSI 255，已加 WlanSvc 抑制标志与 `MojitoWiFiWatch` 取证，长期稳定性待
 验证）；蓝牙键鼠配对未验证。2026-12-25 新增开源 `qcom_wlan`
-源码驱动实验，2026-12-28 Plan B cleanroom 复测升级为 26.12.19.19：
+源码驱动实验，2026-12-28 Plan B cleanroom 复测升级为 26.12.19.24：
 双频 RadioCap 修复已实机 2402 Mbps/802.11ax；19.10 自适应因空闲
 ~52 ms/700 ms 尖峰废弃，19.11 固定 1 ms 空闲 2–4 ms；19.12 busy-poll
 确认轮询休眠非瓶颈；19.18 修复 WPA3‑SAE/PMF 下 ADDBA 协商（Block Ack
 Policy 位误判 + action frame 8 字节 CCMP MIC 未剥离），手机 5 GHz 80 MHz
 热点实测 100 MB 单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)、
-加载 ping 8–11 ms。2026-12-28 已随 dev 分支审计合并到 main，详见
+加载 ping 8–11 ms。2026-12-28 晚 19.24 进一步修复主路由 160 MHz 802.11ax
+的 **ADDBA Extension element（EID 159）** 被 `N!=9` 丢弃导致 `BaActive=0`
+的问题（同时按 Linux ath12k 修正 HE160 中心频率与 `LDPC_RX_ENABLED`），
+主路由 160 MHz 下 `BaActiveTid=3/Window=256`，清华镜像下载 ~30 MB/s
+（与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s。已随 dev 分支审计合并到 main，详见
 [`qcom-wlan/README.md`](qcom-wlan/README.md)）。2026-12-28 晚蓝牙高速打通：
 `nxbt` 0.1.62 完整移植 WCN7861 Peripheral 初始化与 8 Mbaud 运行（0ms pacing、
 500ms 启动延时），启动约 3.3–3.6 s，`Bluetooth Radio`/BTH 服务全部正常；
@@ -170,11 +174,11 @@ main/cleanroom 现有安装路径仍使用 Erhai 参考包的闭源 `qcom_wlan.s
 在 5 GHz ch36 160 MHz 802.11ax AP（同 AP 主机 2161 Mbps）上只枚举
 802.11ac、`LinkSpeed` 173.3 Mbps、实测约 45.9 Mbps，且禁止换用其 WCN
 固件。[`qcom-wlan/`](qcom-wlan/README.md) 为新增开源驱动：从 AnyLaySys
-`woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的 26.12.19.19 驱动，已完成：
+`woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的 26.12.19.24 驱动，已完成：
 
 - 修正 `WcnRadioCaps()` 选择双频 `Bands=3` 条目，实机链路
   `Up 2.4 Gbps / 802.11ax / 5 GHz ch36 / 160 MHz / WPA3 H2E`；
-- 关闭 TWT 并下发 WMI 省电关闭命令；
+- 关闭 TWT（19.19 起不再强制下发关省电命令，保留固件 Wi‑Fi 省电）；
 - 确认 WCN0 SSDT 没有中断资源导致 `qcom_wlan` ISR/DPC 从不触发、只能
   100 ms 轮询；19.9 把轮询降到 1 ms 后网关 ping 1–4 ms（平均 17 ms，
   一次 152 ms 异常），100 MB 单流 163.6 Mbps / 4 路并发 209.2 Mbps；
@@ -188,6 +192,10 @@ main/cleanroom 现有安装路径仍使用 Erhai 参考包的闭源 `qcom_wlan.s
   5 GHz 80 MHz 热点实测单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps
   (43.3 MB/s)、加载 ping 8–11 ms，安装为 `oem22.inf`；
 - 19.19 移除了 join 后强制 `WcnStationPower(FALSE)`，保留固件 Wi‑Fi 省电（TWT 仍未启用）；
+- 19.24 修复主路由 HE AP 的 ADDBA Extension element（EID 159）解析/响应
+  （`aggregation.c`，HE 链路回带 12 字节响应），并修正 HE160
+  `band_center_freq1/2` 与 `WMI_VDEV_START_LDPC_RX_ENABLED`；
+  主路由 160 MHz 实测下载 ~30 MB/s、上传 23.6 MB/s，`oem25.inf`；
 - 该驱动保留 setup/join 期 `HKLM\SYSTEM\CurrentControlSet\Services\qcom_wlan\Diag`
   诊断写值（非周期性，不影响空闲）；后续可按需精简；更彻底方案是给 UEFI
   动态 WCN0 SSDT 添加 `GIC_SPI 141`（pcie0 msi0）中断资源并去掉轮询，需要重刷 UEFI。

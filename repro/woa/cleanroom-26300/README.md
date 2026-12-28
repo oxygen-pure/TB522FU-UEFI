@@ -94,7 +94,7 @@ YARP_ROOT=/path/to/YARP
 OUT=/path/to/woa-out
 WORK=/path/to/cleanroom-work
 
-# 1) 构建自写驱动/工具（含开源 qcom_wlan 26.12.19.19、nxbt 0.1.62），产出 deploy/ 与 stage/
+# 1) 构建自写驱动/工具（含开源 qcom_wlan 26.12.19.24、nxbt 0.1.62），产出 deploy/ 与 stage/
 #    控制中心是 Windows-only WinUI 构建：先按 ../control-center/README.md 在 Windows
 #    dotnet publish；把输出目录给 CONTROL_CENTER_OUT（或放 $OUT/control-center）
 CONTROL_CENTER_OUT=/path/to/control-center-publish-out \
@@ -373,8 +373,9 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 > **2026-12-28 cleanroom 复测**：全新 B 方案 cleanroom 中在设备上清空
 > `bin/obj` 后按标准 `dotnet publish` 得到完整 PRI（1.36 MB，内嵌 XBF）
 > 并安装 500 文件，UIA 四页/充电/144 Hz/USB 验证通过；`qcom_wlan` dev
-> 已升级到 26.12.19.19（固定 1 ms 轮询 + WPA3‑SAE/PMF 下 ADDBA/A‑MPDU
-> 修复；手机 5 GHz 80 MHz 热点单流 135 Mbps / 4 流 346.6 Mbps，见
+> 已升级到 26.12.19.24（固定 1 ms 轮询 + WPA3‑SAE/PMF 下 ADDBA/A‑MPDU
+> 修复 + HE AP ADDBA Extension EID 159/HE160/LDPC；主路由 160 MHz 下载
+> ~30 MB/s、手机 80 MHz 热点单流 135 Mbps / 4 流 346.6 Mbps，见
 > [`../wcn/qcom-wlan/README.md`](../wcn/qcom-wlan/README.md)）。
 >
 > **全新复现的 USB 角色冲突警告（2026-12-25）**：`MojitoLink` 的手动方案
@@ -512,7 +513,7 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 ### 6.2.1 自动化补充（2026-12-28 晚）
 
 - **最新 Wi-Fi 驱动**：`build_all.sh` 默认包含 `qcom_wlan` 组件（
-  `repro/woa/wcn/qcom-wlan/build.sh`，26.12.19.19），输出
+  `repro/woa/wcn/qcom-wlan/build.sh`，26.12.19.24），输出
   `deploy/pkg_wlan/{qcom_wlan.sys,qcom_wlan.inf,qcom_wlan.cat}`；
   `stage_external.sh --erhai-pack` 会保留该包而不被 Erhai 闭源 `pkg_wlan`
   覆盖（只有未构建时才 fallback 并告警）。

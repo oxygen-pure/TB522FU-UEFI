@@ -259,7 +259,7 @@ if selected static; then
 External inputs NOT produced by build_all.sh (see cleanroom-26300/README.md):
   certs/erhai_test.cer, certs/erhai_driver_codesign.cer   from Erhai reference pack
   pkg_smmu/   qcom_smmu.{inf,sys,cat}                     from Erhai reference pack
-  pkg_wlan/   qcom_wlan.{inf,sys,cat}                     built by build_all.sh (open-source 26.12.19.19)
+  pkg_wlan/   qcom_wlan.{inf,sys,cat}                     built by build_all.sh (open-source 26.12.19.24)
   pkg_gpu/    Erhai pkg_gpu + 144v14 qcom_gpu.sys/cat     from Erhai reference pack + patch scripts
   firmware/qcom-gpu/   gen80000_{gmu.bin,sqe.fw,aqe.fw}   from your own device stock firmware
   firmware/wcn7861/    amss.bin board.bin m3.bin tmel.bin aux_ucode.bin regdb.bin qdss_trace_config.bin

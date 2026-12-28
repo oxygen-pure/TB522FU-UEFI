@@ -9,16 +9,30 @@ NTSTATUS WcnAggregationConfigure(PWCN_DEVICE D,ULONG Vdev)
 {ULONG B[]={Jtlv(526,16),Vdev,0,0,0x14};return WcnWmiSend(D,0x5019,B,sizeof(B));}
 static VOID Bfail(PWCN_DEVICE D,ULONG Vdev,const UCHAR Mac[6])
 {if(Vdev==1)WcnHotspotFail(D);else{PWCN_JOIN J=WcnTdlsPeer(D,Vdev,Mac);WcnStage7Fail(J?J:WcnStation(D,Vdev));}}
+static BOOLEAN BaExtParse(const UCHAR *P,ULONG N,UCHAR *Data)
+{
+    ULONG I=0;*Data=0;
+    while(I<N){
+        if(N-I<2||I+2+P[I+1]>N)return FALSE;
+        if(P[I]==159&&P[I+1]>=1)*Data=P[I+2];
+        I+=2+P[I+1];
+    }
+    return TRUE;
+}
 VOID WcnAggregationReceivePeer(PWCN_DEVICE D,PWCN_JOIN_AP Peer,WCN_BA *Ba,const UCHAR *B,ULONG N)
 {
-    WCN_BA *A;UNREFERENCED_PARAMETER(D);ULONG Tid,Params,Window,Limit;USHORT Ssn;
+    WCN_BA *A;UNREFERENCED_PARAMETER(D);ULONG Tid,Params,Window,Limit;USHORT Ssn;UCHAR Ext=0;
     if(!Peer->Ht||N<2||B[0]!=3)return;
     if(B[1]==0){
-        if(N!=9)return;Params=Jle16(B+3);Tid=(Params>>2)&15;Window=Params>>6;Ssn=Jle16(B+7)>>4;A=&Ba[Tid];
+        if(N<9)return;
+        /* HE/Wi-Fi 7 APs may append the 3-byte ADDBA Extension element
+           (EID 159) after the fixed 9-byte ADDBA Request body. */
+        if(N>9&&!BaExtParse(B+9,N-9,&Ext))return;
+        Params=Jle16(B+3);Tid=(Params>>2)&15;Window=Params>>6;Ssn=Jle16(B+7)>>4;A=&Ba[Tid];
         if(A->Phase)return;
-        if(A->Active&&A->Token==B[2]&&A->Ssn==Ssn){if(A->Amsdu!=((Params&1)!=0))return;A->Phase=6;A->Attempts=0;return;}
+        if(A->Active&&A->Token==B[2]&&A->Ssn==Ssn){if(A->Amsdu!=((Params&1)!=0))return;A->Ext=Ext;A->Phase=6;A->Attempts=0;return;}
         Limit=Peer->He?S7_RX_BA_MAX:64u;
-        A->Amsdu=(Params&1)!=0;A->Token=B[2];A->Ssn=Ssn;A->Window=(USHORT)(Window&&Window<Limit?Window:Limit);A->Attempts=0;A->Stop=FALSE;
+        A->Amsdu=(Params&1)!=0;A->Token=B[2];A->Ssn=Ssn;A->Window=(USHORT)(Window&&Window<Limit?Window:Limit);A->Ext=Ext;A->Attempts=0;A->Stop=FALSE;
         /* Bit 1 of the ADDBA Parameter Set is Block Ack Policy (0=immediate,
            1=delayed), not an A-MPDU capability bit. Accept both policies and
            reply with immediate Block Ack; rejecting policy=0 refused every
@@ -38,7 +52,7 @@ static NTSTATUS Afw(PWCN_DEVICE D,ULONG Vdev,const UCHAR Peer[6],ULONG64 Reo,ULO
 }
 VOID WcnAggregationServicePeer(PWCN_DEVICE D,ULONG Vdev,PWCN_JOIN_AP Peer,WCN_BA *Ba,const UCHAR Mac[6],ULONG64 Reo,BOOLEAN Busy,ULONG Status)
 {
-    ULONG Tid;WCN_BA *A;NTSTATUS St;UCHAR B[9];
+    ULONG Tid;WCN_BA *A;NTSTATUS St;UCHAR B[12];ULONG Len;
     if(!Peer->Ht||(D->Runtime.ReoPending&&(D->Runtime.ReoOwner!=Vdev||D->Runtime.ReoBase!=Reo)))return;
     if(D->Runtime.ReoPending)Tid=D->Runtime.ReoTid;
     else{for(Tid=0;Tid<16;Tid++)if(Ba[Tid].Phase>=2&&Ba[Tid].Phase<=5)break;
@@ -65,7 +79,14 @@ VOID WcnAggregationServicePeer(PWCN_DEVICE D,ULONG Vdev,PWCN_JOIN_AP Peer,WCN_BA
         if(Busy)return;
         B[0]=3;B[1]=1;B[2]=A->Token;Jputle16(B+3,A->Status);
         Jputle16(B+5,(A->Amsdu&&!A->Status?1u:0)|(Tid<<2)|((ULONG)A->Window<<6));
-        Jputle16(B+7,0);St=(Vdev==1?WcnHotspotActionSend(D,B,sizeof(B)):WcnStage7ActionSend(D,WcnTdlsPeer(D,Vdev,Mac)?WcnTdlsPeer(D,Vdev,Mac):WcnStation(D,Vdev),B,sizeof(B)));if(St==STATUS_DEVICE_BUSY)return;
+        Jputle16(B+7,0);Len=9;
+        if(Peer->He){
+            /* HE links carry the ADDBA Extension element in the response
+               (Linux mac80211 sends it whenever the peer supports HE). */
+            UCHAR Ext=1;if(A->Ext)Ext&=A->Ext;Ext|=(UCHAR)(((A->Window>>10)&7)<<5);
+            B[9]=159;B[10]=1;B[11]=Ext;Len=12;
+        }
+        St=(Vdev==1?WcnHotspotActionSend(D,B,Len):WcnStage7ActionSend(D,WcnTdlsPeer(D,Vdev,Mac)?WcnTdlsPeer(D,Vdev,Mac):WcnStation(D,Vdev),B,Len));if(St==STATUS_DEVICE_BUSY)return;
         if(!NT_SUCCESS(St)){Bfail(D,Vdev,Mac);return;}A->Phase=5;return;
     case 5:
         if(Busy)return;

@@ -4,14 +4,14 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
 **当前标准流程是官方 26300 ISO cleanroom**：见
 [cleanroom-26300/README.md](cleanroom-26300/README.md)。方案 B（纯 WOA）为主用
 路径，方案 A（三系统）保留同一自动化流程可复现；2026-12-28 自动化已覆盖
-开源 `qcom_wlan 26.12.19.19` 构建、`nxbt 0.1.62`、DWM `dwmredir.dll` 补丁
+开源 `qcom_wlan 26.12.19.24` 构建、`nxbt 0.1.62`、DWM `dwmredir.dll` 补丁
 （`configure_cleanroom.ps1` 自动应用，重启生效）与控制中心 staging。
 
 ## 标准化构建/部署入口（2026-12-25）
 
 - [`build_all.sh`](build_all.sh)：构建全部自写驱动/工具（`mojito_ufs`/`touch`/
   `keys`/`batt`/`ucsi`/`audio`/前后摄/传感器/`bl`/`pwr`/`refresh`/`nxbt`/
-  **`qcom_wlan 26.12.19.19`**/`mojito_link`/`mjt_init`），产出设备部署树
+  **`qcom_wlan 26.12.19.24`**/`mojito_link`/`mjt_init`），产出设备部署树
   `deploy/` 与 WinPE helper stage `stage/`；可选
   `QCOM_SENSORS_ORIG`/`SENSOR_CONFIG_DIR`/`SENSOR_PERSIST_DIR` 生成补丁后的
   `qcom_sensors.exe`；`CONTROL_CENTER_OUT=<dotnet publish 输出目录>` 自动 staging

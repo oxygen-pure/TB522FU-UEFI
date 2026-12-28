@@ -8,7 +8,8 @@ param(
   [switch]$SkipChargeUI,
   [switch]$EnableLegacyChargeUI,
   [switch]$SkipPowerKey,
-  [string]$ChargeUIUser = 'mojito'
+  [string]$ChargeUIUser = 'mojito',
+  [switch]$SkipDwmPatch
 )
 
 # Post-install configuration for the cleanroom 26300 Windows image.
@@ -199,6 +200,26 @@ if (Test-Path -LiteralPath $manualSwitch) {
   else { Log 'installed MojitoLink manual reconnect shortcut' }
 } else {
   Log "WARN: $manualSwitch absent; skipping MojitoLink manual switch"
+}
+
+# DWM stack-overflow fix (dwmredir.dll LPC Port Thread stack 128 KiB -> 1 MiB).
+# Run on-device byte patch, preserve ACL, schedule a two-step boot-time replace.
+# The caller must reboot after configure_cleanroom.ps1 for the patch to apply.
+if (-not $SkipDwmPatch) {
+  $dwmScript = 'C:\Windows\Temp\deploy\scripts\install_dwm_patch.ps1'
+  if (Test-Path -LiteralPath $dwmScript) {
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dwmScript -Auto 2>&1 | Out-String
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) {
+      Log ("WARN: DWM stack patch rc=$rc " + ($out -replace '\s+',' ').Trim())
+    } else {
+      Log ("DWM stack patch: " + ($out -replace '\s+',' ').Trim() + " (reboot required to apply)")
+    }
+  } else {
+    Log "WARN: $dwmScript absent; skipping DWM stack patch"
+  }
+} else {
+  Log 'skipping DWM stack patch (-SkipDwmPatch)'
 }
 
 Write-Output 'CONFIGURE_OK'

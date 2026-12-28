@@ -1,7 +1,9 @@
 # 官方 Windows 11 ARM64 26300 ISO cleanroom（TB522FU / mojito）
 
-**状态：2026-12-24 第三轮纯 9008 实测完成（A 方案 128G/24G/~285G；之后项目状态见
-[`docs/status.md`](../../../docs/status.md)）。**
+**状态：2026-12-24 第三轮纯 9008 实测完成（A 方案 128G/24G/~285G；2026-12-28 B 方案为主用路径并复测，之后项目状态见
+[`docs/status.md`](../../../docs/status.md)）。方案 A/B 共用同一套构建/部署/配置
+自动化（`build_all.sh` + `cleanroom-26300/src/*`），最新 WOA 特性只维护一份；
+B 为主路径，A 通过 `--plan a` / `LAYOUT_PLAN=a` 及对应 ESP/boot_a/Fedora 镜像复现。**
 
 > **2026-12-24 B 方案（纯 WOA）纯 9008 实测通过**：先用 9008 QFIL 076 全量包恢复
 > stock GPT/平台分区/LUN1–5 固件，再从刚恢复的纯 stock GPT 生成**连续**的 B 布局：
@@ -92,14 +94,19 @@ YARP_ROOT=/path/to/YARP
 OUT=/path/to/woa-out
 WORK=/path/to/cleanroom-work
 
-# 1) 构建自写驱动/工具，产出 deploy/ 与 stage/
-bash "$KIT/repro/woa/build_all.sh" "$YARP_ROOT" "$OUT"
+# 1) 构建自写驱动/工具（含开源 qcom_wlan 26.12.19.19、nxbt 0.1.62），产出 deploy/ 与 stage/
+#    控制中心是 Windows-only WinUI 构建：先按 ../control-center/README.md 在 Windows
+#    发布到 $OUT/control-center，或设 CONTROL_CENTER_OUT=<publish 目录> 再运行
+CONTROL_CENTER_OUT=/path/to/control-center-out \
+  bash "$KIT/repro/woa/build_all.sh" "$YARP_ROOT" "$OUT"
 
 # 2) 放入外部输入（Erhai 包、本机固件、补丁后的 qcom_sensors.exe、devcon）
 bash "$KIT/repro/woa/cleanroom-26300/src/stage_external.sh" "$OUT/deploy" \
   --erhai-pack /path/to/ErhaiPack \
   --gpu-fw /path/to/gpu-fw --wcn-fw /path/to/wcn-fw --bt-fw /path/to/bt-fw \
   --sensors-exe /path/to/qcom_sensors.exe --devcon /path/to/devcon.exe
+
+#    stage_external 会保留 build_all 的开源 pkg_wlan，不再用 Erhai 闭源 pkg_wlan 覆盖
 
 # 3) 备份当前 GPT/ESP；用官方 ISO 生成 WIM、win_install 与 helper ESP
 YARP_ROOT="$YARP_ROOT" WORK="$WORK" \
@@ -124,7 +131,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
 # 重启 Windows（SimpleInit 再选一次启动 Windows），让电池/UCSI/GPU/触摸/SMMU/WLAN/蓝牙/按键绑定
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_all.ps1 -Phase Devices
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\configure_cleanroom.ps1
-# 建议重启；然后用 check_cleanroom.ps1 与 sensors-win/scripts/verify_sensors.ps1 验证
+# 必须重启：configure_cleanroom.ps1 会自动安排 DWM dwmredir.dll 补丁（PendingFileRenameOperations）
+# 重启后确认 dwmredir.dll 为 e1c06362…，再用 check_cleanroom.ps1 与 sensors-win/scripts/verify_sensors.ps1 验证
 ```
 
 注意：
@@ -151,9 +159,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   口令 `mojito`）自动重签，避免 Linux 生成的 catalog 被 Windows 拒绝。
 - `stage_external.sh` 默认用 `patch_qcom_gpu_multimode.py`（144v14）和
   `patch_a830_umd_memory.py` 处理 Erhai `pkg_gpu`；`--no-gpu-patch` 可关闭。
-- 仍需自备/不可分发的输入不变：官方 ISO、Erhai 驱动/证书、本机固件 dump、
-  `devcon.exe`、补丁后的 `qcom_sensors.exe`；`devcon` 与 `qcom_sensors.exe`
-  的放置由 `stage_external.sh` 完成。
+- 仍需自备/不可分发的输入不变：官方 ISO、Erhai 参考包中的 `pkg_smmu`/`pkg_gpu`
+  与证书（`pkg_wlan` 已由 `build_all.sh` 从 `repro/woa/wcn/qcom-wlan` 构建，
+  不再采用 Erhai 闭源 Wi-Fi；仅当未构建 qcom_wlan 时才 fallback 并告警）、
+  本机固件 dump、`devcon.exe`、补丁后的 `qcom_sensors.exe`、预构建的
+  WinUI 3 控制中心发布目录；`devcon` 与 `qcom_sensors.exe` 的放置由
+  `stage_external.sh` 完成。
 
 不随仓库分发、需自备的二进制/固件：
 - `mjt.crt` / `mjt.key` 自签测试证书；
@@ -497,6 +508,27 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   配置。`configure_cleanroom.ps1` 总是启用 `mojito_refresh`（hookless）
   自动启动并清理旧 `Mojito Refresh.exe`/`MojitoRefreshDriver`；刷新率 UI
   统一由 `Mojito 控制中心` 提供（见 6.3）。
+
+### 6.2.1 自动化补充（2026-12-28 晚）
+
+- **最新 Wi-Fi 驱动**：`build_all.sh` 默认包含 `qcom_wlan` 组件（
+  `repro/woa/wcn/qcom-wlan/build.sh`，26.12.19.19），输出
+  `deploy/pkg_wlan/{qcom_wlan.sys,qcom_wlan.inf,qcom_wlan.cat}`；
+  `stage_external.sh --erhai-pack` 会保留该包而不被 Erhai 闭源 `pkg_wlan`
+  覆盖（只有未构建时才 fallback 并告警）。
+- **DWM 栈补丁自动化**：`build_all.sh` 把 `install_dwm_patch.ps1` 复制到
+  `deploy/scripts/`；`configure_cleanroom.ps1` 默认调用
+  `install_dwm_patch.ps1 -Auto`，在设备上把原版 `dwmredir.dll`
+  （`77b03cf2…`）补成 `e1c06362…`、备份原版、套 `dwmcore.dll` ACL 并写
+  **两段式** `PendingFileRenameOperations`（保留其它无关 pending rename 项）；**重启后
+  生效**。已打过则幂等；未知 Windows Update 版会拒绝修改并记录 WARN。
+  `-SkipDwmPatch` 可关闭；`check_cleanroom.ps1` 输出
+  `dwmredir.dll sha256=... state=PATCHED/UNPATCHED/UNKNOWN`。
+- **控制中心**：WinUI 3 的 XAML 编译是 Windows-only，`build_all.sh` 通过
+  `CONTROL_CENTER_OUT`（或 `$OUT/control-center`）接收预发布目录并复制到
+  `deploy/control-center`；缺失时告警并回退旧 `MojitoLink` 单页 UI。
+- **方案 A/B**：以下流程 A/B 共用；B 用 `LAYOUT_PLAN=b` + B 的 ESP helper/
+  `prober-0` boot_a，A 用默认 `--plan a` + `FEDORA_IMG` + A 的 boot_a/ESP。
 
 ### 6.3 Windows 26300 刷新率切换：控制中心可用，原生设置待完善
 

@@ -56,9 +56,26 @@ WER 在 `C:\ProgramData\Microsoft\Windows\WER\Temp` 留下的两个 DWM minidump
 | 文件 | 说明 |
 |---|---|
 | `patch_dwmredir.py` | 主机 Linux/Python 用：校验原版指纹并生成补丁版 `dwmredir.dll` |
-| `install_dwm_patch.ps1` | 设备 Windows 用：安装/回滚、修复 ACL、安排重启替换 |
+| `install_dwm_patch.ps1` | 设备 Windows 用：`-Auto` 设备端自补丁 / `-Patched` 安装 / `-Rollback` 回滚；校验哈希、备份、修复 ACL、两段式 pending rename |
 
-### 安装步骤（实机已验证）
+### cleanroom 自动化（2026-12-28 起）
+
+`repro/woa/build_all.sh` 会把本目录的 `install_dwm_patch.ps1` 复制到
+`deploy/scripts/`；`cleanroom-26300/src/configure_cleanroom.ps1` 在最后自动调用：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_dwm_patch.ps1 -Auto
+```
+
+`-Auto` 在设备上直接读取 `C:\Windows\System32\dwmredir.dll`，校验原版
+SHA-256（`77b03cf2…`）后把偏移 `0x27A48` 的 `41 00 A0 D2` 改成
+`01 02 A0 D2`，验证补丁版 SHA-256（`e1c06362…`），再备份、套 ACL、写两段式
+pending rename；**重启后生效**。已打过补丁时幂等退出；遇到未知哈希（如
+Windows 更新换了 `dwmredir.dll`）会拒绝修改并让 `configure_cleanroom.ps1`
+记录 WARN。`configure_cleanroom.ps1 -SkipDwmPatch` 可关闭。
+`check_cleanroom.ps1` 会输出 `dwmredir.dll sha256=... state=PATCHED/UNPATCHED/UNKNOWN`。
+
+### 手动安装步骤（实机已验证）
 
 1. 从设备取原版 `C:\Windows\System32\dwmredir.dll`，在主机生成补丁版：
    ```bash
@@ -112,5 +129,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install_dwm_patch.ps1 -Rollb
   `explorer`、DWM、MojitoLink 正常；
 
 > 注意：这是针对 **Windows 10.0.26100/26300 ARM64 build `dwmredir.dll`
-> 10.0.26100.1** 的精确补丁；系统更新更换该 DLL 后请重新检查哈希，若变化需
-> 重新定位 `CreateThread` 的 `0x20000` 立即数，不能盲目复用偏移。
+> 10.0.26100.1** 的精确补丁；系统更新更换该 DLL 后 `-Auto` 会检测到未知
+> 哈希并拒绝修改，需重新定位 `CreateThread` 的 `0x20000` 立即数，不能盲目
+> 复用偏移。

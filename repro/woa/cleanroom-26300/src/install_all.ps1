@@ -20,7 +20,8 @@ Run from an elevated PowerShell on the freshly installed cleanroom Windows:
   # charge-limit/sensor settings.
 
 External files not produced by repro/woa/build_all.sh (see EXTERNAL-INPUTS.txt):
-  certs/erhai_*.cer, pkg_smmu/, pkg_wlan/, pkg_gpu/, firmware/{qcom-gpu,wcn7861,wcn7861-bt}/
+  certs/erhai_*.cer, pkg_smmu/, pkg_gpu/, firmware/{qcom-gpu,wcn7861,wcn7861-bt}/
+  (pkg_wlan is built by build_all.sh from repro/woa/wcn/qcom-wlan; legacy fallback only)
   sensors/qcom_sensors.exe (patched), tools/devcon.exe
 
 Options:

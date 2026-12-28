@@ -10,8 +10,9 @@
 #
 # External inputs are NOT redistributed by this repository:
 #   --erhai-pack : Erhai/OnePlus Pad 2 Pro reference package containing
-#                  drivers/01_core/pkg_smmu, drivers/01_core/pkg_wlan,
-#                  drivers/02_suite/pkg_gpu and certs/erhai_*.cer
+#                  drivers/01_core/pkg_smmu, drivers/02_suite/pkg_gpu and
+#                  certs/erhai_*.cer (pkg_wlan from the pack is legacy fallback
+#                  only; build_all.sh builds the open-source qcom_wlan package)
 #   --gpu-fw     : your device's gen80000_{gmu.bin,sqe.fw,aqe.fw}
 #   --wcn-fw     : your device's stock WCN7861 firmware (canonical names or
 #                  amss20.bin / bdwlan.elf / phy_ucode20.elf / tmel_peach_20.elf /
@@ -60,12 +61,19 @@ if [ -n "$ERHAI" ]; then
   SRC_WLAN=$(find "$ERHAI" -type d -name pkg_wlan | head -n1 || true)
   SRC_GPU=$(find "$ERHAI" -type d -name pkg_gpu | head -n1 || true)
   [ -n "$SRC_SMMU" ] || die "pkg_smmu not found under $ERHAI"
-  [ -n "$SRC_WLAN" ] || die "pkg_wlan not found under $ERHAI"
   [ -n "$SRC_GPU" ] || die "pkg_gpu not found under $ERHAI"
-  for pair in "pkg_smmu:$SRC_SMMU" "pkg_wlan:$SRC_WLAN" "pkg_gpu:$SRC_GPU"; do
+  for pair in "pkg_smmu:$SRC_SMMU" "pkg_gpu:$SRC_GPU"; do
     d=${pair%%:*}; s=${pair#*:}; mkdir -p "$DEPLOY/$d"; cp -a "$s"/. "$DEPLOY/$d"/
     log "copied $d ($(find "$DEPLOY/$d" -maxdepth 1 -type f | wc -l) files)"
   done
+  if [ -f "$DEPLOY/pkg_wlan/qcom_wlan.sys" ]; then
+    log "keeping build_all qcom_wlan package (open-source 26.12.19.19); not overwriting with Erhai pkg_wlan"
+  elif [ -n "$SRC_WLAN" ]; then
+    mkdir -p "$DEPLOY/pkg_wlan"; cp -a "$SRC_WLAN"/. "$DEPLOY/pkg_wlan"/
+    log "WARN: copied legacy Erhai pkg_wlan (run build_all.sh incomplete? this is NOT the latest 26.12.19.19 driver)"
+  else
+    die "pkg_wlan missing: run build_all.sh with qcom_wlan or supply Erhai pkg_wlan (legacy fallback)"
+  fi
   for c in erhai_test.cer erhai_driver_codesign.cer; do
     f=$(find "$ERHAI" -type f -name "$c" | head -n1 || true)
     [ -n "$f" ] && { mkdir -p "$DEPLOY/certs"; cp -f "$f" "$DEPLOY/certs/"; log "cert $c"; }

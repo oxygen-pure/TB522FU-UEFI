@@ -139,6 +139,11 @@ OSSLSIGNCODE=/path/osslsigncode \
   bash repro/woa/wcn/qcom-wlan/build.sh /path/YARP /tmp/qcom_wlan_out
 ```
 
+该组件已接入 `repro/woa/build_all.sh`（默认 `qcom_wlan` 组件，输出
+`deploy/pkg_wlan/`）；`stage_external.sh --erhai-pack` 检测到 `deploy/pkg_wlan/
+qcom_wlan.sys` 时会保留它、不再用 Erhai 闭源 `pkg_wlan` 覆盖（仅在缺失时
+legacy fallback 并告警）。cleanroom 标准流程无需单独手动构建。
+
 产物在 `/tmp/qcom_wlan_out/package/`：`qcom_wlan.sys`（已用 osslsigncode
 签名）、`qcom_wlan.inf`（由 `src/kmdf/qcom_wlan.inx` 展开 `$ARCH$`/
 `$KMDFVERSION$`，`DriverVer=12/28/2026,26.12.19.19`）、`qcom_wlan.cat`

@@ -35,6 +35,19 @@ Get-CimInstance Win32_VideoController | ForEach-Object {
 }
 Write-Output '---DWM---'
 Get-Process dwm,explorer -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + ' ' + $_.Id + ' S' + $_.SessionId }
+$dwmDll = Join-Path $env:WINDIR 'System32\dwmredir.dll'
+if (Test-Path -LiteralPath $dwmDll) {
+  $dwmHash = (Get-FileHash -LiteralPath $dwmDll -Algorithm SHA256).Hash.ToLower()
+  $dwmState = if ($dwmHash -eq 'e1c06362dbb3ac0e9fc9d64ffed35bcf1bf86408ea5b33bcb2da478777e0f67a') { 'PATCHED' }
+              elseif ($dwmHash -eq '77b03cf28f83b95d6a98771f074f76dbf30888ce8ce0e8a4a45829485be5792b') { 'UNPATCHED' }
+              else { 'UNKNOWN' }
+  'dwmredir.dll sha256=' + $dwmHash + ' state=' + $dwmState
+  $dwmBak = 'C:\ProgramData\MojitoDiag\backup\dwmredir.dll.orig'
+  if (Test-Path -LiteralPath $dwmBak) {
+    'dwmredir backup sha256=' + (Get-FileHash -LiteralPath $dwmBak -Algorithm SHA256).Hash.ToLower()
+  } else { 'dwmredir backup MISSING' }
+  if (Test-Path -LiteralPath 'C:\Windows\System32\dwmredir.dll.wrpbak') { 'dwmredir .wrpbak still present' }
+}
 Write-Output '---BATTERY---'
 Get-CimInstance Win32_Battery | ForEach-Object {
   $_.Name + ' | status=' + $_.BatteryStatus + ' | ' + $_.EstimatedChargeRemaining + '% | ' + $_.DesignVoltage + 'mV'

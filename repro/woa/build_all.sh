@@ -6,7 +6,7 @@
 #
 # Components (default: all):
 #   ufs touch keys link battery usbc audio cam cam_front bl pwr refresh
-#   wcn sensors sensors_live helper static
+#   wcn qcom_wlan sensors sensors_live helper static
 #
 # Inputs (defaults under <YARP_ROOT>; override with env):
 #   SDK_PKG  = $YARP_ROOT/private/woa/sdk/pkg   (WDK/SDK; see touch-winpe/src/setup_sdk.sh)
@@ -19,6 +19,9 @@
 #   QCOM_SENSORS_ORIG, SENSOR_CONFIG_DIR, SENSOR_PERSIST_DIR
 #              optional; if set, build deploy/sensors/qcom_sensors.exe with
 #              sensors-win/tools/patch_qcom_sensors.py.
+#   CONTROL_CENTER_OUT = prebuilt WinUI 3 publish dir (Windows dotnet publish);
+#              optional; default $OUT/control-center. If absent, cleanroom
+#              configure falls back to legacy MojitoLink UI.
 #
 # Outputs:
 #   $OUT/deploy/...   copy to C:\Windows\Temp\deploy on the device (see
@@ -49,7 +52,7 @@ KIT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p "$OUT/deploy" "$OUT/stage" "$OUT/build" "$OUT/logs" "$OUT/certs"
 OUT=$(cd "$OUT" && pwd)
 YARP_ROOT=$(cd "$YARP_ROOT" && pwd)
-ALL=(ufs touch keys link battery usbc audio cam cam_front bl pwr refresh wcn sensors sensors_live helper static)
+ALL=(ufs touch keys link battery usbc audio cam cam_front bl pwr refresh wcn qcom_wlan sensors sensors_live helper static)
 selected(){
   local c=$1
   if [ -n "$ONLY" ] && [[ ",$ONLY," != *",$c,"* ]]; then return 1; fi
@@ -177,6 +180,10 @@ if selected wcn; then
   run_logged wcn env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/wcn/src/build.sh" "$YARP_ROOT" "$OUT/build/wcn"
   copy_pkg "$OUT/build/wcn/package" "$OUT/deploy/nxbt" nxbt.sys nxbt.inf nxbt.cat
 fi
+if selected qcom_wlan; then
+  run_logged qcom_wlan env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/wcn/qcom-wlan/build.sh" "$YARP_ROOT" "$OUT/build/qcom_wlan"
+  copy_pkg "$OUT/build/qcom_wlan/package" "$OUT/deploy/pkg_wlan" qcom_wlan.sys qcom_wlan.inf qcom_wlan.cat
+fi
 if selected sensors; then
   run_logged sensors env "${COMMON_ENV[@]}" MAKE_CAT="$MAKE_CAT" bash "$KIT/repro/woa/sensors-win/src/build.sh" "$YARP_ROOT" "$OUT/build/sensors"
   copy_pkg "$OUT/build/sensors/package" "$OUT/deploy/mojito_sensors" mojito_sensors.sys mojito_sensors.inf mojito_sensors.cat
@@ -224,6 +231,7 @@ if selected static; then
   cp -f "$KIT/repro/woa/cleanroom-26300/src/configure_cleanroom.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
   cp -f "$KIT/repro/woa/cleanroom-26300/src/install_manual_switch.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
   cp -f "$KIT/repro/woa/cleanroom-26300/src/check_cleanroom.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
+  cp -f "$KIT/repro/woa/dwm-stack-patch/install_dwm_patch.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
   cp -f "$KIT/repro/woa/battery/charge-limit/install.ps1" \
         "$KIT/repro/woa/battery/charge-limit/MojitoChargeLimit.ps1" \
         "$KIT/repro/woa/battery/charge-limit/MojitoChargeLimit.vbs" "$OUT/deploy/charge-limit/" 2>/dev/null || true
@@ -232,11 +240,22 @@ if selected static; then
         "$KIT/repro/woa/sensors-win/scripts/verify_sensors.ps1" \
         "$KIT/repro/woa/sensors-win/scripts/check_sensors.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
   cp -f "$KIT/repro/woa/usbc/scripts/usb_role_status.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
+  # WinUI 3 control center cannot be built on Linux (XAML compiler is Windows-only).
+  # Stage a prebuilt Windows publish directory via CONTROL_CENTER_OUT=... or $OUT/control-center.
+  CC_SRC=${CONTROL_CENTER_OUT:-$OUT/control-center}
+  if [ -d "$CC_SRC" ] && [ -f "$CC_SRC/MojitoControlCenter.exe" ] && [ -f "$CC_SRC/install.ps1" ]; then
+    rm -rf "$OUT/deploy/control-center"
+    mkdir -p "$OUT/deploy/control-center"
+    cp -a "$CC_SRC"/. "$OUT/deploy/control-center"/
+    log "staged control-center from $CC_SRC"
+  else
+    log "WARN: control-center publish dir not supplied (build on Windows per repro/woa/control-center/README.md; set CONTROL_CENTER_OUT=... or place it at $OUT/control-center); configure_cleanroom will fall back to legacy MojitoLink"
+  fi
   cat > "$OUT/deploy/EXTERNAL-INPUTS.txt" <<'TXT'
 External inputs NOT produced by build_all.sh (see cleanroom-26300/README.md):
   certs/erhai_test.cer, certs/erhai_driver_codesign.cer   from Erhai reference pack
   pkg_smmu/   qcom_smmu.{inf,sys,cat}                     from Erhai reference pack
-  pkg_wlan/   qcom_wlan.{inf,sys,cat} (CatalogFile added) from Erhai reference pack
+  pkg_wlan/   qcom_wlan.{inf,sys,cat}                     built by build_all.sh (open-source 26.12.19.19)
   pkg_gpu/    Erhai pkg_gpu + 144v14 qcom_gpu.sys/cat     from Erhai reference pack + patch scripts
   firmware/qcom-gpu/   gen80000_{gmu.bin,sqe.fw,aqe.fw}   from your own device stock firmware
   firmware/wcn7861/    amss.bin board.bin m3.bin tmel.bin aux_ucode.bin regdb.bin qdss_trace_config.bin
@@ -244,6 +263,7 @@ External inputs NOT produced by build_all.sh (see cleanroom-26300/README.md):
                                                          from your own device stock firmware
   sensors/qcom_sensors.exe  patched qcom_sensors.exe      (or set QCOM_SENSORS_ORIG etc.)
   tools/devcon.exe                                           WDK ARM64 devcon.exe
+  control-center/  prebuilt WinUI 3 publish dir (Windows dotnet publish; optional, set CONTROL_CENTER_OUT)
 TXT
 fi
 

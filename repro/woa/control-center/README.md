@@ -25,7 +25,8 @@
   `RefreshRate`；用电池且 `RefreshRate=144`、`DynamicRefresh=1` 时，最近
   `BatteryIdleMs`（默认 8000 ms）内有键鼠/触摸输入则用 `BatteryActiveRate`
   （默认 120 Hz，兼容手写笔），无输入后降到 `BatteryIdleRate`（默认 60 Hz）；
-  手动选 30/60/90/120 时按固定值走。这是基于硬件时序 IOCTL 的软件策略，
+  手动选 30/60/90/120 时按固定值走。显示页提供“电池动态刷新”开关，
+  直接读写 `DynamicRefresh`（UIA 已验证 1→0→1 写回）；这是基于硬件时序 IOCTL 的软件策略，
   不是 Windows 原生 DRR；全屏视频/游戏无输入时也会在 8 s 后降 60 Hz。
   **屏幕保持常亮**（PowerWrite AC/DC `VIDEOIDLE=0`，关闭时恢复 5 分钟）；
   立即息屏；打开 Windows 显示设置。
@@ -122,6 +123,9 @@ Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
   → 8 s 无输入回到 `apply rate=60 ok=1`；移除测试键回到 AC 后
   `apply rate=144 ok=1`。最终二进制 `D3987472…`（5,120 B）以 `MOJITO\mojito`
   Session 1 运行，任务 `AtLogOn +20s / Interactive / Highest / PT0S`。
+  2026-12-28 重建 WinUI 控制中心（500 文件，PRI 1,359,120 B），UIA 确认显示页
+  出现“电池动态刷新”开关：初始 On，切换后 `DynamicRefresh=0`、状态文字变为
+  “已关闭：始终使用上方选择的刷新率”；再切回 On 后注册表恢复 `1`。
 
 ## 边界
 

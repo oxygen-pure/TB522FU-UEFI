@@ -55,6 +55,7 @@ public sealed partial class MainWindow : Window
 
         _loading = true;
         LoadChargeControls();
+        LoadDynamicRefresh();
         try
         {
             var keep = ReadKeepAwake();
@@ -442,6 +443,30 @@ public sealed partial class MainWindow : Window
         _updatingRate = false;
         if (initial && string.IsNullOrEmpty(RefreshStatusText.Text))
             RefreshStatusText.Text = "已读取当前硬件时序";
+    }
+
+    private void LoadDynamicRefresh()
+    {
+        bool on = ReadDword(CcKey, "DynamicRefresh", 1) != 0;
+        DynamicRefreshToggle.IsOn = on;
+        UpdateDynamicRefreshStatus(on);
+    }
+
+    private void UpdateDynamicRefreshStatus(bool on)
+    {
+        DynamicRefreshStatusText.Text = on
+            ? "已开启：用电池且刷新率选 144 Hz 时，8 秒无操作降到 60 Hz，操作时升到 120 Hz"
+            : "已关闭：始终使用上方选择的刷新率";
+    }
+
+    private void DynamicRefresh_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        bool on = DynamicRefreshToggle.IsOn;
+        if (WriteDwordCreate(CcKey, "DynamicRefresh", on ? 1u : 0u))
+            UpdateDynamicRefreshStatus(on);
+        else
+            DynamicRefreshStatusText.Text = "保存动态刷新设置失败";
     }
 
     // ---------- keep display awake ----------

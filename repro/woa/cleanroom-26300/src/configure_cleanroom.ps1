@@ -59,23 +59,29 @@ if (-not $SkipWifiMitigations) {
   }
   Log 'set Wlansvc No*LimitDetection / NoWdiRoam* flags'
 
-  # Disable PCIe ASPM (Link State Power Management) and set Wireless Adapter
-  # Settings to Maximum Performance for both AC and DC.
+  # AC keeps PCIe ASPM off + Wireless Adapter Max Performance for Wi-Fi
+  # stability during driver bring-up. On battery use moderate PCIe ASPM,
+  # medium wireless power saving, and the CPU efficiency overlay (2.4/3.07 GHz
+  # cap + Eco) to reduce drain; controls remain user-changeable in Windows.
   $pcieSub = '501a4d13-42af-4429-9fd1-a8218c268e20'
   $pcieSet = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
   $wifiSub = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
   $wifiSet = '12bbebe6-58d6-4636-95bb-3217ef867c1a'
   foreach ($cmd in @(
       "setacvalueindex SCHEME_CURRENT $pcieSub $pcieSet 0",
-      "setdcvalueindex SCHEME_CURRENT $pcieSub $pcieSet 0",
+      "setdcvalueindex SCHEME_CURRENT $pcieSub $pcieSet 1",
       "setacvalueindex SCHEME_CURRENT $wifiSub $wifiSet 0",
-      "setdcvalueindex SCHEME_CURRENT $wifiSub $wifiSet 0",
+      "setdcvalueindex SCHEME_CURRENT $wifiSub $wifiSet 2",
       'setactive SCHEME_CURRENT')) {
     $pcArgs = $cmd.Split(' ')
     $out = & powercfg.exe @pcArgs 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { Log ("WARN powercfg $cmd rc=$LASTEXITCODE $($out.Trim())") }
   }
-  Log 'applied powercfg ASPM=Off / wireless power saving=Max Performance (AC+DC)'
+  $psKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes'
+  New-Item -Path $psKey -Force | Out-Null
+  Set-ItemProperty -Path $psKey -Name 'ActiveOverlayDcPowerScheme' -Type String -Force `
+    -Value '{961cc777-2547-4f9d-8174-7d86181b8a7a}' | Out-Null
+  Log 'applied battery powercfg: AC ASPM off/wifi max; DC ASPM moderate/wifi medium + CPU efficiency overlay'
 }
 
 # Wi-Fi drop capture task (writes to C:\ProgramData\MojitoDiag\wifi).

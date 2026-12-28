@@ -44,7 +44,10 @@
   不睡是 Windows Update USO Worker/NGEN/DismHost 阻塞。新增软件动态刷新：
   `MojitoRefreshApply.exe` 改为登录后 +20 s 交互任务常驻，插电保持保存值，
   电池且保存 144 Hz 时 8 s 无输入降 60 Hz、最近输入升 120 Hz（手写笔可用），
-  模拟输入验证 60→120→60、AC 恢复 144；驱动级 nxbt/qcom_wlan 省电待继续。
+  模拟输入验证 60→120→60、AC 恢复 144；控制中心显示页新增“电池动态刷新”
+  开关（UIA 验证 1→0→1 写回）；DC 电源计划改为 ASPM moderate / Wi‑Fi medium
+  省电 / CPU 能效 overlay（AC 保持全性能）；nxbt/qcom_wlan 驱动级省电待继续
+  （nxbt 实测改动后仍出现原有 `bt-rampatch-failed`，已回退源码，待冷复位排查）。
 - 触摸 `mojito_touch` 1.3.15.0 绑定与 `check_cleanroom` 设备状态正常；
   临时构建/测试脚本与任务已清理，设备仅保留生产任务与 `deploy` 部署树。
 

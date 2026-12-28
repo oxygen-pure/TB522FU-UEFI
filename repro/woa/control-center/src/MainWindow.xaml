@@ -230,6 +230,25 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="电池动态刷新" Style="{StaticResource CardTitle}" />
+                                        <TextBlock Text="用电池且刷新率选择 144 Hz 时自动切换（空闲 60 Hz / 操作 120 Hz）"
+                                                   Style="{StaticResource Body}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="DynamicRefreshToggle" Grid.Column="1"
+                                                  OnContent="开" OffContent="关"
+                                                  Toggled="DynamicRefresh_Toggled" VerticalAlignment="Center" />
+                                </Grid>
+                                <TextBlock x:Name="DynamicRefreshStatusText" Text="" Style="{StaticResource Body}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2">
                                         <TextBlock Text="屏幕保持常亮" Style="{StaticResource CardTitle}" />
                                         <TextBlock Text="插电和使用电池时都不自动关闭显示器" Style="{StaticResource Body}" />
                                     </StackPanel>

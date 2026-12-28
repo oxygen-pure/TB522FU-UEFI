@@ -9,7 +9,7 @@ IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
 `MojitoRefreshRestore` 任务（`MOJITO\<User>` 交互会话）运行
 `MojitoRefreshApply.exe`：插电应用保存值；用电池且保存 144/`DynamicRefresh=1`
 时按最近输入在 120 Hz（活跃，兼容手写笔）与 60 Hz（空闲 8 s）间自动切换
-（软件动态刷新，非 Windows 原生 DRR）。Windows 原生“设置 → 显示 → 高级显示”
+（软件动态刷新，非 Windows 原生 DRR；控制中心显示页有开关）。Windows 原生“设置 → 显示 → 高级显示”
 刷新率切换仍黑屏后回滚，未修复（待完善）。
 
 在 acpi217 固件、`qcom_gpu` 144v14 五模式补丁（见

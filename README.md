@@ -96,7 +96,7 @@ flowchart LR
 | 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.9.0.9（音频桥不变；cleanroom 已加载端点，未复测出声） |
 | 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows 后摄 `mojito_cam` 1.0.0.3 + 前摄 `mojito_cam_front` 1.0.6.0 预览/拍照，视频录制受 MF 管线限制 |
 | 传感器 | ⚠️ | ✅ | Linux accel/环境光/proximity 走 iio、gyro/计步走 D-Bus，未标定；Windows `mojito_sensors` 1.0.0.6 VHF HID + 开机 SSC 客户端：环境光/陀螺仪/加速度计 + Simple Device Orientation 自动旋转，ADS610X0 ToF 未接入 |
-| Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；开源源码驱动 `qcom_wlan` 26.12.19.19（已合入 `main`）：双频 RadioCap 修复后 5 GHz 160 MHz 802.11ax 链路 2402 Mbps（原 Erhai 二进制仅 802.11ac/173.3 Mbps）；修复 WPA3‑SAE/PMF 下 RX A‑MPDU/ADDBA 协商两处 bug（Block Ack Policy 位误判 + 受保护 action frame 未剥 8 字节 CCMP MIC），手机 5 GHz 80 MHz 热点实测 **100 MB 单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)**、加载 ping 8–11 ms；19.11 固定 1 ms 轮询空闲 ping 2–4 ms（19.10 自适应因 ~52 ms/700 ms 尖峰废弃）；19.19 移除强制关闭 Wi‑Fi 省电，ImmortalWrt ping 2–29 ms 平均 8.3 ms；间歇掉线缓解与长期稳定性继续验证；蓝牙 `nxbt` 0.1.46.0 transport（`Baud=0`，自适应空闲轮询+释放 timer+启动重试，键鼠配对未验证） |
+| Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；开源源码驱动 `qcom_wlan` 26.12.19.19（已合入 `main`）：双频 RadioCap 修复后 5 GHz 160 MHz 802.11ax 链路 2402 Mbps（原 Erhai 二进制仅 802.11ac/173.3 Mbps）；修复 WPA3‑SAE/PMF 下 RX A‑MPDU/ADDBA 协商两处 bug（Block Ack Policy 位误判 + 受保护 action frame 未剥 8 字节 CCMP MIC），手机 5 GHz 80 MHz 热点实测 **100 MB 单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)**、加载 ping 8–11 ms；19.11 固定 1 ms 轮询空闲 ping 2–4 ms（19.10 自适应因 ~52 ms/700 ms 尖峰废弃）；19.19 移除强制关闭 Wi‑Fi 省电，ImmortalWrt ping 2–29 ms 平均 8.3 ms；间歇掉线缓解与长期稳定性继续验证；蓝牙 `nxbt` 0.1.62 transport（完整 WCN7861 Peripheral 初始化 + 8 Mbaud 无 pacing + 500 ms 启动延时，`PhaseMs≈3.3–3.6 s`，Bluetooth Radio/BTH 服务正常，键鼠配对未验证） |
 | 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.9.0.9（电池类 0.8.7.0 修复，0.9.0.9 移除开机伪拔插脉冲），原生 UCSI/PD；PD 快充遥测修复，**Mojito 控制中心** 电池与充电页可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证） |
 | USB | ✅ 设备模式 / ❌ Host | 🟡 手动角色 | **Fedora**：USB-NCM/SSH 设备模式可用；**USB Host/OTG 实测不可用**（接鼠标/手机均无充电、无数据；`pmic_glink_altmode`/xHCI 在位于不代表可用），USB-C DP alt 未验证。**Windows**：`MojitoLink`（`1209:8752`，SYSTEM shell/文件读写）只做 PC link；**Mojito 控制中心 → USB 连接** 手动切换 function / 外设（Host）并重启生效，外设模式下鼠标/手机可用，不再自动切换、不在运行时调用 `pnputil`；已知重启后偶尔 link 不枚举，可在设备管理器重启 `Synopsys USB 3.0 Dual-Role Controller` 或用控制中心重启 |
 | 电源模式 | ✅ | ✅ | Linux tuned-ppd；Windows `mojito_pwr` SCMI 三档 CPU 频率 + 原生设置卡片 |
@@ -125,7 +125,7 @@ flowchart LR
   `GIC_SPI 141` 中断资源并重刷固件。详见
   [`repro/woa/wcn/qcom-wlan/README.md`](repro/woa/wcn/qcom-wlan/README.md)。
 - **Windows 相机视频录制**：受 Media Foundation 编码/D3D 类型管线限制。
-- **Windows 睡眠/休眠、蓝牙键鼠配对/Baud=0x11**：未完成（电源键短按熄屏/长按 5 秒 Win+X 菜单已生效）。
+- **Windows 睡眠/休眠、蓝牙键鼠/耳机配对**：未完成（高速波特率 8 Mbaud 已修复；电源键短按熄屏/长按 5 秒 Win+X 菜单已生效）。
 - **Windows ADS610X0 ToF 距离传感器**：尚未接入 SSC 客户端与 HID。
 - **相机标定、Linux 传感器标定、HDR/游戏基准、任务栏电池图标视觉**：未完成。
 - 当前 A 方案 Fedora root 为 24 GiB；Android 128G `userdata` 在 cleanroom 后尚未

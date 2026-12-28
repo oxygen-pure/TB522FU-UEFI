@@ -14,7 +14,10 @@ RSSI 255，已加 WlanSvc 抑制标志与 `MojitoWiFiWatch` 取证，长期稳�
 Policy 位误判 + action frame 8 字节 CCMP MIC 未剥离），手机 5 GHz 80 MHz
 热点实测 100 MB 单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)、
 加载 ping 8–11 ms。2026-12-28 已随 dev 分支审计合并到 main，详见
-[`qcom-wlan/README.md`](qcom-wlan/README.md)）。**
+[`qcom-wlan/README.md`](qcom-wlan/README.md)）。2026-12-28 晚蓝牙高速打通：
+`nxbt` 0.1.62 完整移植 WCN7861 Peripheral 初始化与 8 Mbaud 运行（0ms pacing、
+500ms 启动延时），启动约 3.3–3.6 s，`Bluetooth Radio`/BTH 服务全部正常；
+键鼠/耳机配对仍未实测。**
 本目录保存本仓库自有的
 Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys` /
 `qcom_wlan.sys` 及其测试证书）**不随仓库分发**，需从自己的设备提取固件
@@ -26,7 +29,7 @@ Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys
 
 | 文件 | 说明 |
 |---|---|
-| `src/nxbt.c` | 改编自 `devnotcc/nx789j-woa @88cff07` 的 MIT `ui/bt/nxbt/nxbt.c`：`BtPowerCycle()` 允许 PMIC BT_EN 初始值 `0x00`（mojito 无 `nxkeys` 预拉高）并写 `0x00→0x80`；0.1.46.0 增加空闲自适应轮询/释放 timer resolution、rampatch/NVM 10 s 超时、失败后 BT_EN 整轮重试、统计写盘默认 30 s |
+| `src/nxbt.c` | 改编自 `devnotcc/nx789j-woa @88cff07` 的 MIT `ui/bt/nxbt/nxbt.c`：`BtPowerCycle()` 允许 PMIC BT_EN 初始值 `0x00` 并写 `0x00→0x80`；0.1.46.0 增加空闲自适应轮询/释放 timer resolution、rampatch/NVM 超时、失败后 BT_EN 整轮重试、统计写盘默认 30 s；0.1.62 完整移植 WCN7861 Peripheral 初始化、8 Mbaud 无 pacing rampatch/NVM、GENI RX 保持不重启、HCI IBS `0xFD→0xFC` 应答、默认 `Baud=0x15`/`StartDelayMs=500` |
 | `src/nxbt.inf` | KMDF 1.33 总线驱动，绑定 `ACPI\HMRB7861` / `ACPI\VEN_HMRB&DEV_7861`，子设备 `MS_BTHX_BTHMINI` |
 | `src/build.sh` | 用 clang-19 + lld-link + WDK/WDF 1.33 构建 `nxbt.sys`，osslsigncode 签名，调用 `../ufs-winpe/src/make_cat.py` 生成 catalog |
 | `src/sign_windows_cat.py` | 重签 Windows `New-FileCatalog` 生成的未签名 catalog（用于修改过的 `qcom_wlan.inf`） |
@@ -193,14 +196,22 @@ main/cleanroom 现有安装路径仍使用 Erhai 参考包的闭源 `qcom_wlan.s
 
 ### 4.1 固件
 
-放入 `C:\Windows\System32\drivers\wcn7861-bt\`：
+放入 `C:\Windows\System32\drivers\wcn7861-bt\`（全部来自本机 stock 固件，
+固件二进制不随仓库分发）：
 - `brhbtfw20.tlv` ← stock `brhbtfw20.device.tlv`，253,428 B，
   sha256 `1d55257cab6b5002463f9271f2d7285b67b22473d78503ab3805559c6b823334`；
 - `brhbtnv20.bin` ← stock NVM，14,139 B，sha256
-  `34450975983f8a26a32ab067489e3f7bcdd55378ce322271921918491a42b284`。
+  `34450975983f8a26a32ab067489e3f7bcdd55378ce322271921918491a42b284`；
+- `brhperifw20.tlv` ← stock Peripheral 固件，20,724 B，sha256
+  `a17b3a674df2c2536cd71fb6a3fabf230612d42dd8cc33d851bb0eb27632abb4`；
+- `brhperinv20.bin` ← stock Peripheral NVM，741 B，sha256
+  `d962f191b175e3daba56497ff1a3be436b1db336cef444717441be259093caa2`；
+- `tmel_peach_20.elf` ← stock non-HLOS TME 固件，63,780 B，sha256
+  `bdd87062361ba7e786847ee5e762ab0e940869ad23abf43e6655028a579a3d70`。
 
-不要复制/公开 `address.bin` 或设备蓝牙地址；`nxbt` 不读 `address.bin`，地址
-在运行时从芯片/NVM 读取。
+后三个文件是 8 Mbaud Peripheral 初始化必需（`cleanroom-26300/src/stage_external.sh
+--bt-fw` 会递归查找并复制这 5 个文件）。不要复制/公开 `address.bin` 或设备
+蓝牙地址；`nxbt` 不读 `address.bin`，地址在运行时从芯片/NVM 读取。
 
 ### 4.2 构建与签名
 
@@ -213,34 +224,40 @@ OSSLSIGNCODE=osslsigncode \
 ```
 
 产物在 `/tmp/nxbt_out/package/`：`nxbt.sys`、`nxbt.inf`、`nxbt.cat`
-（`build.sh` 会打印哈希）。作者机 0.1.46.0 实测：`nxbt.sys` 65,552 B，
-sha256 `a962297995f1a460bcee03700bbfe977361d7ef255a9094d9239fa74f2629a9e`、
-`nxbt.inf`
-`eee02469fa4479f12d6be4f94517be279d306d0520eb6e83cfd3cfa9d6aa656f`；
-同源码重建时 PE 时间戳/签名时间变化会导致 `nxbt.sys`/`nxbt.cat` 哈希不同，
-不要求逐字节一致（旧 0.1.41 作者机 `nxbt.sys` 64,528 B
-`61b2391e…` 仅作历史对照）。`build.sh` 使用的编译/签名参数固定，`/include:NxRelocAnchor`
-保留重定位锚点，`/include:_load_config_used` 提供 ARM64 内核要求的
-load config 目录（链接库提供），入口 `FxDriverEntry`。
+（`build.sh` 会打印哈希）。作者机 0.1.62 实测：`nxbt.sys` 83,984 B，
+sha256 `2d3b7edc503b4e2f0be43902522c94c5450d14e312a985055155933cff228dbf`、
+`nxbt.inf` sha256
+`9571b43793dca44de924a7f171d04f933ba37868dc1a4c200f7c0ae1570bb58d`；
+同源码重建时 PE 时间戳/签名时间变化会导致 `nxbt.sys`/`nxbt.cat` 哈希不同。
+`build.sh` 使用的编译/签名参数固定，`/include:NxRelocAnchor` 保留重定位锚点，
+`/include:_load_config_used` 提供 ARM64 内核要求的 load config 目录（链接库
+提供），入口 `FxDriverEntry`。若目标机 `pnputil` 报“文件哈希值不在指定目录
+文件中”，在设备上按 cleanroom 流程用 `New-FileCatalog -CatalogVersion 2.0`
+重新生成 catalog 并用本地测试证书 `Set-AuthenticodeSignature` 签名后再安装
+（`install_all.ps1` 已自动执行）。
 
 ### 4.3 安装与配置
 
-1. 复制 `nxbt.inf`/`nxbt.sys`/`nxbt.cat` 与两个固件文件到目标 Windows
-   （临时目录或 `C:\Windows\System32\drivers\wcn7861-bt\`）。测试证书已
-   导入 Root/TrustedPublisher；`Set-Date` 到 2026 年。
+1. 复制 `nxbt.inf`/`nxbt.sys` 与 4.1 的 5 个固件文件到目标 Windows；测试
+   证书已导入 Root/TrustedPublisher；`Set-Date` 到 2026 年。若需要重签
+   catalog，按 cleanroom 流程在设备上生成并签名 `nxbt.cat`。
 2. 安装/更新：
    ```bat
    pnputil /add-driver C:\path\to\nxbt.inf /install
    ```
-   作者机 0.1.46.0 为 `oem29.inf`（旧版测试包已删除；0.1.41 历史为
-   `oem5.inf`）。`pnputil /add-driver ... /install` 可直接在线更新并重启
+   0.1.62 在作者机为 `oem40.inf`（旧测试包已删除）。
+   `pnputil /add-driver ... /install` 可直接在线更新并重启
    `ACPI\HMRB7861\0`，不影响 MojitoLink；也可仅 Stage 后重启。
 3. 设置注册表 `HKLM\SYSTEM\CurrentControlSet\Services\nxbt\Parameters`：
    - `Mode` = `3`（完整蓝牙）
    - `FwDir` = `\??\C:\Windows\System32\drivers\wcn7861-bt\`
    - `BtEnCycle` = `1`（mojito 无 `nxkeys`，由 nxbt 写 BT_EN `0x00→0x80`）
-   - `StartDelayMs` = `3000`
-   - `Baud` = `0`（**必须**：跳过失败的高速波特率切换，保持 115200）
+   - `StartDelayMs` = `500`（源码默认也是 500）
+   - `Baud` = `0x15`（8 Mbaud；源码默认也是 0x15）
+   - `BaudPeri` = `1`、`PeriFull` = `1`（默认即开）
+   - `SegGapUs` = `0`（完整 Peripheral 初始化后不需要 rampatch 段间 pacing）
+   - 不要设置 0.1.46 时代的失败测试参数（`BaudVerify`、`BaudPeri=0`、
+     `NvmDelayMs`、`DnldWaitMs`、`PeriArb/PeriWake/PeriActivate` 等）。
 4. 确认 `bthserv` 为 Automatic 并启动（作者机还运行 `BTAGService`、
    `BthAvctpSvc`）。
 
@@ -251,65 +268,67 @@ Get-PnpDevice | Where-Object { $_.InstanceId -match 'HMRB7861|NXBT|BTH' } |
   Select Status,Class,FriendlyName,InstanceId,Problem
 Get-Service nxbt,bthserv,BTAGService,BthAvctpSvc
 Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters |
-  Select Mode,FwDir,Baud,BtEnCycle,StartDelayMs,Phase,PatchSegs,NvmSegs,BtBoardId,NvmFile,ChildD0,Writes,Reads,EvtDelivered,Dropped,Overruns,Stray
+  Select Mode,FwDir,Baud,BaudActive,BtEnCycle,StartDelayMs,Phase,PhaseMs,PatchSegs,NvmSegs,ChildD0,Writes,Reads,EvtDelivered,Dropped,Overruns,Stray
 ```
 
-作者机 acpi201 结果（2026-12-17）：
+作者机 2026-12-28 实测（cleanroom 26300 / acpi221，Plan B）：
 - `ACPI\HMRB7861\0` = `Mojito WCN7861 Bluetooth UART bus`，状态 OK，`nxbt`
-  Running；
-- `Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`BtBoardId=0`、
-  `NvmFile=brhbtnv20.bin`、`ChildD0=1`、`Writes`/`Reads`/`EvtDelivered`
-  随流量增长（初始验收值 `0x33`/`0x36`/`0x33`）、`Dropped/Overruns/Stray=0`；
+  Running，`Version=0x1003E`（0.1.62）、`oem40.inf`；
+- `Phase=transport`、`BaudActive=8000000`、`PatchSegs=1043`（0x413）、
+  `NvmSegs=59`（0x3b）、`SetupAttempts=1`、`ChildD0=1`、`Writes`/`Reads`/
+  `EvtDelivered` 持续增长，`Overruns=0`；
+- **启动耗时**：`PhaseMs≈3.3–3.6 s`（含 500ms 启动延时）；同一配置冷启动
+  实测 `3610 ms`；此前 115200 路径 rampatch 约 22 s（且偶发重试到 60–90 s）；
 - Windows 设备树出现 `Bluetooth Radio`（`NXBT\BTHMINI\...`）、
   `Microsoft Bluetooth Enumerator`、`Microsoft Bluetooth LE Enumerator`、
   BTHBRB/RFCOMM/PAN，全部状态 OK；`bthserv`/`BTAGService`/`BthAvctpSvc`
   运行中。
 
-**0.1.46.0 省电与稳定性修复（2026-12-28，cleanroom 26300 / acpi221 实测）**：
-- **启动重试**：`Baud=0`（115200）下 rampatch 下载约需 22 s，控制器偶尔在
-  中后段（`DnldTxFailSeg` 0x3bc–0x3c7 附近）或最后一段 CC 处超时，造成
-  间歇性 `bt-rampatch-failed`。0.1.46.0 把 `Download()` 的发送/等待 CC
-  超时提高到 10 s，并在 `BtSetup()` 失败后 `BtPowerCycle()` + `UartInit()`
-  整轮重试最多 3 次（`SetupAttempts`/`SetupRetry`）。实测在线更新后的首次
-  尝试失败可自动在第 2 次成功（`SetupAttempts=2`、`Phase=transport`），
-  冷启动一次成功（`SetupAttempts=1`）。
-- **空闲省电**：setup 阶段保留 1 ms timer resolution；进入 transport 后，
-  无 HCI I/O 持续 `FastHoldTicks`（默认 200）就把轮询降到 `IdlePollMs`
-  （默认 10 ms）并 `ExSetTimerResolution(0, FALSE)` 释放请求，有读写/收包
-  时立刻恢复到 1 ms。实测空闲 `TimerOn=0/PollFast=0/WStep=4`，统计 tick
-  约 81/s（原 1 ms 轮询约 1000/s）；`StatTimer` 默认写盘间隔由 2 s 延长到
-  `StatMs=30000`。
-- **Timer resolution 说明**：本机系统空闲时仍报告 `cur=5000`（0.5 ms），
-  把 nxbt `Mode=0` 重启（完全不请求 timer）后仍为 5000，且 `powercfg
-  /energy` 仍有 1 个 5000 请求；`qcom_gpu.sys` 导入
-  `ExSetTimerResolution`，说明另有核心/显示驱动请求 0.5 ms，nxbt 的释放
-  不是系统 0.5 ms 警告的唯一来源，未改动 `qcom_gpu`。
-- **部署**：`qcom_wlan`/`mojito_batt` 等其它驱动保持不变；旧 nxbt 测试包
-  oem5/23/24/25/28 已从设备 DriverStore 删除，仅保留当前 `oem29.inf`。
-
-**未验证/限制**：尚未实测蓝牙键鼠配对与输入；`Baud=0x11` 高速波特率切换
-仍未完成。2026-12-28 晚实验：`Baud=0x11` + `BaudVerify=0` + 默认 Peri
-0x31 路径能切到 3.2M 且 rampatch 下载成功（`PatchSegs=1043`，`BaudVia=2`），
-但 NVM 第一段等待 CC 超时（`Phase=bt-nvm-failed`、`DnldFailSeg=0`）；
-921600 同样在 NVM 第一段失败；`BaudPeri=0`（HCI `0xFC48`）在 3.2M 无响应
-（`bt-baud-no-answer`）；关闭 PeriArb/PeriWake 后 rampatch 末段失败
-（`bt-rampatch-failed`，`DnldFailSeg=1042`）。当前以 `Baud=0`（115200）
-工作正常（rampatch 约 22 s，启动重试可覆盖偶发失败），测试参数已恢复
-`Baud=0`，后续重启后恢复。详见 [`docs/交接-2026-12-28-woa.md`](../../../docs/交接-2026-12-28-woa.md)。
+**0.1.62 高速/WCN7861 Peripheral 修复（2026-12-28 晚，实机验证）**：
+- **完整 Peripheral 初始化**：按 Linux `hci_qca` 逻辑在 HCI setup 前执行
+  wake → 版本查询 → Peripheral 切速（8 Mbaud，命令 `0x31 00 F1 FF 02 02 15`）
+  → arbitrate；`PeriArbStatus=0` 时下载 `brhperifw20.tlv` 86 段 +
+  `brhperinv20.bin` 4 段（tag 17 baud=0x15，tag 27 bit0）→ reset 并等待
+  patch 通知 → wake → TME 查询/版本 → 下载 `tmel_peach_20.elf` 263 段并等
+  TME 通知 → activate；随后在 8 Mbaud 下做 HCI version、rampatch TLV
+  （1043 段 mode 3）、NVM（59 段 mode 0）、HCI_Reset 与 BD_ADDR，最后
+  `Phase=transport`。
+- **关键 bug 1（GENI RX partial word）**：原 `ChangeBaud`/切速路径调用
+  `UartStopRx`+`UartStartRx` 后，GENI RX 只交付 4 字节对齐的前缀，包尾
+  1–3 字节会卡住，直到下一次发包/应答才被带出；导致 Peripheral 命令响应
+  永远等不到完整包。修复：切速时不重启 RX 命令（仅用 `SE_UART_MANUAL_RFR`
+  暂停芯片、改 SE 时钟/分频，再恢复 RFR），HCI/Peripheral 双方均可收全包。
+- **关键 bug 2（HCI IBS wake indication）**：TME 下载末段后芯片发 `0xFD`
+  wake indication，Peripheral 扫描器与 HCI 解析器都需要回 `0xFC`；否则
+  TME 响应等不到，进入 transport 后 `BthMini` 发 HCI 命令会超时并出现
+  `Stray` 暴涨。0.1.62 在 setup 与 transport（持 `TxLock`）都处理
+  `0xFD→0xFC`；`Phase=transport` 后 Bluetooth Radio/BTH 服务一次通过。
+- **无 pacing rampatch/NVM**：完整 Peripheral 初始化后 `SegGapUs=0` 即可在
+  8 Mbaud 完成 1043 段 rampatch + 59 段 NVM，无需 Linux 的 24–25ms 段间
+  pacing；总 setup 约 2.8–3.1s。旧 0.1.46.0 的空闲自适应轮询/释放 timer
+  resolution、10s 超时与失败 BT_EN 重试仍保留。
+- **限制**：尚未实测蓝牙键鼠/耳机配对与输入；旧 `Baud=0` 115200 路径仍保留
+  在源码作为排错回退（`Baud=0` 且关闭 `PeriFull`），但默认/生产配置为
+  8 Mbaud 完整 Peripheral 路径。
 
 ### 4.5 排错
 
-- `Phase=bt-version-no-answer`、无字节：检查 `FwDir`/固件文件名、`Baud=0`、
+- `Phase=bt-peri-failed`：看 `PeriFail`（1 wake / 2 version / 3 clk /
+  4 baud switch / 5-6 arbitrate / 7 reset / 8-9 wake2 / 10-13 TME /
+  14-17 activate）、`PeriArbStatus`、`PeriLastPkt`、`PeriFwLen/Segs`, `PeriResetResp/Notif`, `PeriTmelLen/Segs/Notif`,
+  `PeriActStatus/Notif`。最常见是缺少
+  `brhperifw20.tlv`/`brhperinv20.bin`/`tmel_peach_20.elf`（检查 `FwDir`），
+  或 `Baud` 没设 `0x15`/`BaudPeri=0`。
+- `Phase=bt-version-no-answer`、无字节：检查 `FwDir`/固件文件名、`Baud=0x15`、
   `BtEnCycle=1`；看 `BtEnCyclePhase`/`BtEnCycleBefore`/`BtEnCycleVals`：
   期望 `BtEnCyclePhase=9`、`v0|v1<<8|v2<<16 = 0x800000`（BT_EN 成功拉高）。
-- `Phase=bt-baud` / `bt-baud-no-answer`：将 `Baud` 设为 `0` 并重启设备；
-  这是当前已知问题。
-- `Phase=bt-rampatch-failed`：0.1.46.0 会自动重试 3 次；看 `SetupAttempts`、
-  `SetupRetry`、`TxTimeouts`、`DnldTxFailSeg`/`DnldFailSeg`、`TxStuck*`。
-  若 3 次均失败，重启设备（不要反复手动改 `Baud`）；启动后确认
-  `Phase=transport`、`SetupAttempts<=3`。
-- `CM_PROB_FAILED_START`/`Code 10`：检查测试签名、证书时间、`nxbt.cat`
-  与 INF 是否匹配；`pnputil /enum-drivers` 对照原 INF 名与 oemN。
+- `Phase=bt-baud-failed`/`PeriFail=4`：确认 `BaudPeri=1`、`PeriFull=1`；
+  不要用旧 `BaudPeri=0`（HCI `0xFC48`）路径，本芯片该路径无响应。
+- `Phase=bt-rampatch-failed`：看 `SetupAttempts`、`SetupRetry`、
+  `PatchSegs`/`DnldFailSeg`、`Stray`；若 `Stray` 很大且 `BthMini` Code 43，
+  检查 `0xFD→0xFC` 应答是否生效（`WakeIndAckHci`）。源码默认最多重试 3 次。
+- `CM_PROB_FAILED_START`/`Code 10`/`Code 43`：检查测试签名、证书时间、
+  `nxbt.cat` 与 INF 是否匹配；`pnputil /enum-drivers` 对照原 INF 名与 oemN。
 - 没有 `Bluetooth Radio`：确认 `nxbt` 已创建 `MS_BTHX_BTHMINI` 子设备
   （`ChildD0=1`）、`bthserv` 自动启动；必要时 `pnputil /restart-device
   "ACPI\HMRB7861\0"`。
@@ -320,19 +339,20 @@ Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters |
 
 | 文件 | sha256 |
 |---|---|
-| `src/nxbt.c` (0.1.46.0) | `ca53cc3af478e2340b0b1a79e7202493edfa8d758306c23c6611aadec6c647ed` |
-| `src/nxbt.inf` (0.1.46.0) | `eee02469fa4479f12d6be4f94517be279d306d0520eb6e83cfd3cfa9d6aa656f` |
+| `src/nxbt.c` (0.1.62) | `7e71bd08a39fa2494ca7723b413bee4d56d3ed5bd5835eee2db71fc1ec63f839` |
+| `src/nxbt.inf` (0.1.62) | `9571b43793dca44de924a7f171d04f933ba37868dc1a4c200f7c0ae1570bb58d` |
 | `src/build.sh` | `9f9b4632c75163ad6e5dcb4008476554c2a229aa6c086f9364b11bbb1648e156` |
 | `src/sign_windows_cat.py` | `6f278867a95597220ab7b115e3f155606a30c3c87622b39786e3c55fdd80aec1` |
-| 作者机 `nxbt.sys` 0.1.46.0（65,552 B） | `a962297995f1a460bcee03700bbfe977361d7ef255a9094d9239fa74f2629a9e` |
-| 作者机 `nxbt.cat`（设备 New-FileCatalog 重建） | 哈希随签名/时间变化，以构建输出为准 |
+| 作者机 `nxbt.sys` 0.1.62（83,984 B） | `2d3b7edc503b4e2f0be43902522c94c5450d14e312a985055155933cff228dbf` |
+| 作者机 `nxbt.cat`（设备 New-FileCatalog 重建） | `925e4ee648fc4256879d5d2b6e6eb4f89e026340e02461dad219095cc5ad2a60`（重签时随签名/时间变化） |
 
 ## 6. 参考与许可
 
 - `nxbt.c` 改编自 MIT 许可的
   [`devnotcc/nx789j-woa`](https://github.com/devnotcc/nx789j-woa) `@88cff07`
-  的 `ui/bt/nxbt/nxbt.c`（文件头保留版权/许可说明；本仓库改动仅在
-  `BtPowerCycle` 一处）。
+  的 `ui/bt/nxbt/nxbt.c`（文件头保留版权/许可说明；本仓库在
+  `BtPowerCycle`、空闲轮询/重试、WCN7861 Peripheral 初始化、GENI RX/HCI
+  IBS 处理等处扩展）。
 - PCIe0/WCN7861 的 UEFI 寄存器序列与硬件事实参考自 SM8750 厂商 DT/
   内核模块及公开参考项目（Project-SunUEFI、haotian 资料等）；未复制
   第三方驱动源码。

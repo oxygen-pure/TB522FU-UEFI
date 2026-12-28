@@ -177,7 +177,15 @@ static VOID RegSz(PCWSTR Name, PCWSTR s)
     (void)RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, PARAMS, Name, REG_SZ, (PVOID)s,
                                 (ULONG)((wcslen(s) + 1) * sizeof(WCHAR)));
 }
-static VOID Phase(PCWSTR s) { RegSz(L"Phase", s); }
+static LARGE_INTEGER g_PhaseStart;
+static VOID Phase(PCWSTR s)
+{
+    LARGE_INTEGER now;
+    RegSz(L"Phase", s);
+    KeQuerySystemTimePrecise(&now);
+    if (g_PhaseStart.QuadPart)
+        RegDw(L"PhaseMs", (ULONG)((now.QuadPart - g_PhaseStart.QuadPart) / 10000LL));
+}
 
 static NTSTATUS QueryCb(PWSTR ValueName, ULONG ValueType, PVOID ValueData, ULONG ValueLength, PVOID Context, PVOID EntryContext)
 {
@@ -566,7 +574,19 @@ static VOID ParseByte(NXBT *b, UCHAR c)
         if (c == HCI_EVT_PKT) { b->PType = c; b->PHdr = 2; }
         else if (c == HCI_ACL_PKT) { b->PType = c; b->PHdr = 4; }
         else if (c == HCI_SCO_PKT) { b->PType = c; b->PHdr = 3; }
-        else { if (b->Stray < sizeof(b->StrayBuf)) b->StrayBuf[b->Stray] = c; b->Stray++; return; }   // IBS bytes (0xFC/0xFD/0xFE) or noise
+        else if (c == 0xFD) {
+            UCHAR ack = 0xFC;
+            if (!b->Transport) {
+                (void)UartTx(b, &ack, 1);
+            } else {
+                ExAcquireFastMutex(&b->TxLock);
+                (void)UartTx(b, &ack, 1);
+                ExReleaseFastMutex(&b->TxLock);
+            }
+            RegDw(L"WakeIndAckHci", RegRd(L"WakeIndAckHci", 0) + 1);
+            return;
+        }
+        else { if (b->Stray < sizeof(b->StrayBuf)) b->StrayBuf[b->Stray] = c; b->Stray++; return; }   // IBS bytes or noise
         b->PHave = 0; b->PState = 1;
         return;
     case 1:
@@ -778,7 +798,10 @@ static BOOLEAN Download(NXBT *b, UCHAR *d, ULONG n, BOOLEAN Patch)
     UCHAR mode = 0, seg[2 + 243], rp[16];
     ULONG off = 0, segs = 0;
     ULONG gapUs = RegRd(L"SegGapUs", 0);
-    if (gapUs > 20000) gapUs = 20000;
+    if (gapUs > 40000) gapUs = 40000;
+    ULONG waitMs = RegRd(L"DnldWaitMs", 10000);
+    if (waitMs < 1000) waitMs = 1000;
+    if (waitMs > 60000) waitMs = 60000;
     LONGLONG oldTimeout = b->TxTimeout100ns;
     if (Patch && n >= 4 + 18) mode = d[4 + 10];   // tlv_type_patch.download_mode
     RegDw(Patch ? L"PatchDnldMode" : L"NvmDnldMode", mode);
@@ -793,11 +816,12 @@ static BOOLEAN Download(NXBT *b, UCHAR *d, ULONG n, BOOLEAN Patch)
         RtlCopyMemory(seg + 2, d + off, sz);
         if (!SendCmd(b, 0xFC00, seg, (UCHAR)(sz + 2))) { RegDw(L"DnldTxFailSeg", segs); b->TxTimeout100ns = oldTimeout; return FALSE; }
         if (last || !(mode == 1 || mode == 3)) {
-            if (!WaitCcT(b, 0xFC00, 0x1E, rp, &rl, 10000)) { RegDw(L"DnldFailSeg", segs); b->TxTimeout100ns = oldTimeout; return FALSE; }
+            if (!WaitCcT(b, 0xFC00, 0x1E, rp, &rl, waitMs)) { RegDw(L"DnldFailSeg", segs); b->TxTimeout100ns = oldTimeout; return FALSE; }
             if (rl >= 2 && (rp[0] != 0 || rp[1] != 0x1E)) { RegDw(L"DnldBadResp", rp[0] | (rp[1] << 8)); RegDw(L"DnldFailSeg", segs); b->TxTimeout100ns = oldTimeout; return FALSE; }
         } else {
             Pump(b);
-            if (gapUs) KeStallExecutionProcessor(gapUs);
+            if (gapUs >= 2000) SleepMs((gapUs + 999) / 1000);
+            else if (gapUs) KeStallExecutionProcessor(gapUs);
         }
         off += sz;
         segs++;
@@ -920,17 +944,389 @@ static BOOLEAN ChangeBaud(NXBT *b, UCHAR Idx, ULONG Baud, ULONG ClkHz)
     return TRUE;
 }
 
+
+// ---------------------------------------------------------------- WCN7861 peripheral bring-up
+// Linux hci_qca.c qca_peripheral_setup equivalence: the shared UART/Peripheral core must be
+// woken, switched to the operating baud, patched (brhperifw20.tlv + brhperinv20.bin), reset,
+// TME-loaded (tmel_peach_20.elf) and activated before HCI setup at the high rate.
+typedef struct { UCHAR d[2048]; ULONG n; } PERIRX;
+
+static VOID PeriNvmPatch(UCHAR *d, ULONG n, UCHAR BaudIdx)
+{
+    ULONG off = 4;
+    if (n < 16) return;
+    while (off + 12 <= n) {
+        UCHAR *t = d + off;
+        ULONG id = t[0] | (t[1] << 8), len = t[2] | (t[3] << 8);
+        if (off + 12 + len > n) break;
+        if (id == 17 && len >= 2) {
+            RegDw(L"PeriNvmHciOrig", t[12] | (t[13] << 8));
+            t[13] = BaudIdx;
+        }
+        if (id == 27 && len >= 2) {
+            RegDw(L"PeriNvmDeepOrig", t[12] | (t[13] << 8));
+            t[13] |= 0x01;
+        }
+        off += 12 + len;
+    }
+}
+
+static ULONG g_PeriPktLog;
+static BOOLEAN PeriNext(NXBT *b, PERIRX *r, ULONG timeoutMs, UCHAR *pkt, ULONG *pktLen)
+{
+    ULONG waited = 0;
+    for (;;) {
+        ULONG off = 0, total = 0;
+        BOOLEAN found = FALSE;
+        while (off + 4 <= r->n) {
+            if (r->d[off] == 0x34 && r->d[off + 1] == 0x00 && r->d[off + 2] == 0xFF) {
+                ULONG len = r->d[off + 3];
+                if (len >= 4 && len <= 260) {
+                    if (off + 4 + len <= r->n) {
+                        if (r->d[off + 4] == 0xF0) { found = TRUE; total = 4 + len; break; }
+                    } else break;
+                }
+            }
+            off++;
+        }
+        if (found) {
+            ULONG cp = total < 280 ? total : 280;
+            RtlCopyMemory(pkt, r->d + off, cp);
+            *pktLen = total;
+            if (off + total < r->n) RtlMoveMemory(r->d, r->d + off + total, r->n - off - total);
+            r->n -= off + total;
+            return TRUE;
+        }
+        if (off > 0) {
+            ULONG q;
+            for (q = 0; q < off; q++) {
+                if (r->d[q] == 0xFD) {
+                    UCHAR ack = 0xFC;
+                    (void)UartTx(b, &ack, 1);
+                    RegDw(L"PeriWakeIndAck", RegRd(L"PeriWakeIndAck", 0) + 1);
+                }
+            }
+            RtlMoveMemory(r->d, r->d + off, r->n - off); r->n -= off;
+        }
+        if (r->n >= sizeof(r->d) - 4) return FALSE;
+        if (waited >= timeoutMs) return FALSE;
+        {
+            ULONG got = UartRx(b, r->d + r->n, sizeof(r->d) - r->n);
+            if (got) r->n += got; else SleepMs(1);
+            waited++;
+        }
+    }
+}
+
+static BOOLEAN PeriWaitResp(NXBT *b, PERIRX *r, USHORT ExpOp, UCHAR ExpSub, ULONG TimeoutMs,
+                            BOOLEAN AllowKind0, UCHAR *Status, UCHAR *Raw, ULONG *RawLen)
+{
+    LARGE_INTEGER t0, now;
+    KeQuerySystemTimePrecise(&t0);
+    for (;;) {
+        UCHAR pkt[280]; ULONG pl = 0, elapsed;
+        KeQuerySystemTimePrecise(&now);
+        elapsed = (ULONG)((now.QuadPart - t0.QuadPart) / 10000LL);
+        if (elapsed >= TimeoutMs) return FALSE;
+        if (!PeriNext(b, r, TimeoutMs - elapsed, pkt, &pl)) return FALSE;
+        RegBin(L"PeriLastPkt", pkt, pl > 64 ? 64 : pl);
+        RegDw(L"PeriLastPlen", pl);
+        if (g_PeriPktLog < 16) {
+            WCHAR nm[24];
+            (void)RtlStringCbPrintfW(nm, sizeof(nm), L"PeriPkt%02lu", g_PeriPktLog++);
+            RegBin(nm, pkt, pl > 64 ? 64 : pl);
+        }
+        if (pl >= 6 && pkt[4] == 0xF0) {
+            UCHAR kind = pkt[5];
+            if (kind == 1 && pl >= 11) {
+                USHORT op = pkt[7] | (pkt[8] << 8);
+                if (op == ExpOp && pkt[10] == ExpSub) {
+                    if (Status) *Status = pkt[9];
+                    if (Raw && RawLen) { ULONG n = pl < *RawLen ? pl : *RawLen; RtlCopyMemory(Raw, pkt, n); *RawLen = n; }
+                    return TRUE;
+                }
+            } else if (AllowKind0 && kind == 0 && pl >= 10) {
+                USHORT op = pkt[8] | (pkt[9] << 8);
+                if (op == ExpOp) {
+                    if (Status) *Status = pkt[6];
+                    if (Raw && RawLen) { ULONG n = pl < *RawLen ? pl : *RawLen; RtlCopyMemory(Raw, pkt, n); *RawLen = n; }
+                    return TRUE;
+                }
+            }
+        }
+    }
+}
+
+static BOOLEAN PeriWake(NXBT *b, PERIRX *r, ULONG TimeoutMs)
+{
+    UCHAR w = 0xFD, raw[64];
+    ULONG got = 0, t, i, seen = 0, quiet = 0;
+    r->n = 0;
+    for (t = 0; t < 3 && !seen; t++) {
+        if (t) SleepMs(20);
+        (void)UartTx(b, &w, 1);
+        // Linux waits up to 100 ms for the IBS wake ack; keep reading through a short quiet gap
+        for (i = 0; i < (TimeoutMs ? TimeoutMs : 100); i++) {
+            UCHAR tmp[32];
+            ULONG g = UartRx(b, tmp, sizeof(tmp)), j;
+            for (j = 0; j < g; j++) {
+                if (got < sizeof(raw)) raw[got++] = tmp[j];
+                if (tmp[j] == 0xFC) seen = 1;
+            }
+            if (g) quiet = 0; else quiet++;
+            if (seen && quiet >= 5) break;
+            SleepMs(1);
+        }
+    }
+    RegDw(L"PeriWakeTries", t);
+    RegDw(L"PeriWakeBytes", got);
+    if (got) RegBin(L"PeriWakeRaw", raw, got > 32 ? 32 : got);
+    if (seen) SleepMs(5);
+    return seen || (TimeoutMs == 0);
+}
+
+static BOOLEAN PeriDownload(NXBT *b, PERIRX *r, const UCHAR *fw, ULONG fwLen, BOOLEAN Nvm, BOOLEAN Tme)
+{
+    UCHAR cmd[8 + 243];
+    ULONG off = 0, segs = 0;
+    while (off < fwLen) {
+        ULONG len = fwLen - off > 243 ? 243 : fwLen - off;
+        BOOLEAN last = (off + len >= fwLen);
+        UCHAR status = 0xFF;
+        cmd[0] = 0x31; cmd[1] = 0x00; cmd[2] = 0xF0; cmd[3] = 0xFF;
+        cmd[4] = (UCHAR)(len + 3); cmd[5] = 6; cmd[6] = Tme ? 3 : 0; cmd[7] = (UCHAR)len;
+        RtlCopyMemory(cmd + 8, fw + off, len);
+        if (!UartTx(b, cmd, len + 8)) { RegDw(Tme ? L"PeriTmelTxFail" : L"PeriDnldTxFail", segs); return FALSE; }
+        if (Nvm || last) {
+            if (!PeriWaitResp(b, r, 0xFFF0, 6, 3000, FALSE, &status, NULL, NULL)) {
+                RegDw(Tme ? L"PeriTmelFailSeg" : (Nvm ? L"PeriNvmFailSeg" : L"PeriFwFailSeg"), segs);
+                RegDw(L"PeriFailRxLen", r->n);
+                if (r->n) RegBin(L"PeriFailRxRaw", r->d, r->n > 64 ? 64 : r->n);
+                return FALSE;
+            }
+            if (status != 0) { RegDw(L"PeriDnldStatus", status); RegDw(L"PeriDnldFailSeg", segs); return FALSE; }
+        }
+        off += len; segs++;
+    }
+    RegDw(Nvm ? L"PeriNvmSegs" : (Tme ? L"PeriTmelSegs" : L"PeriFwSegs"), segs);
+    return TRUE;
+}
+
+static BOOLEAN PeriSetup(NXBT *b, UCHAR Idx, ULONG TargetBaud, ULONG TargetClk, UCHAR *FwDir)
+{
+    PERIRX r;
+    UCHAR *fw = NULL;
+    ULONG fwLen = 0;
+    UCHAR status = 0xFF;
+    NTSTATUS st;
+    BOOLEAN patched = FALSE;
+    UNREFERENCED_PARAMETER(FwDir);
+    r.n = 0;
+    g_PeriPktLog = 0;
+    Phase(L"bt-peri");
+    {
+        UCHAR junk[64]; ULONG i, g = 0;
+        for (i = 0; i < 20; i++) { ULONG x = UartRx(b, junk, sizeof(junk)); g += x; if (!x) SleepMs(1); }
+        RegDw(L"PeriDrain", g);
+    }
+    if (!PeriWake(b, &r, 100)) { RegDw(L"PeriFail", 1); Phase(L"bt-peri-wake-fail"); return FALSE; }
+    {
+        UCHAR v[7] = { 0x31, 0x00, 0xF0, 0xFF, 0x02, 0x05, 0x00 };
+        if (!UartTx(b, v, sizeof(v)) || !PeriWaitResp(b, &r, 0xFFF0, 0x05, 1000, FALSE, &status, NULL, NULL) || status != 0) {
+            RegDw(L"PeriFail", 2); RegDw(L"PeriStatus", status); Phase(L"bt-peri-ver-fail"); return FALSE;
+        }
+    }
+    {
+        UCHAR v[7] = { 0x31, 0x00, 0xF1, 0xFF, 0x02, 0x02, 0x00 };
+        UCHAR raw[64];
+        ULONG got = 0, i;
+        v[6] = Idx;
+        RegDw(L"BaudVia", 3);
+        r.n = 0;
+        // drain the old rate before switching, then hold RFR while both sides move to the new rate
+        for (i = 0; i < 20; i++) { got += UartRx(b, raw, sizeof(raw)); SleepMs(1); }
+        RegDw(L"BaudDrainBytes", got);
+        if (RegRd(L"BaudRfr", 1)) Wr(b->Se, SE_UART_MANUAL_RFR, (1UL << 31) | (1UL << 1));
+        if (!UartTx(b, v, sizeof(v))) return FALSE;
+        SleepMs(RegRd(L"BaudPreMs", 20));
+        got = UartRx(b, raw, sizeof(raw));
+        RegDw(L"BaudPreBytes", got);
+        if (got) RegBin(L"BaudPreRaw", raw, got > 32 ? 32 : got);
+        // Keep the secondary RX command running across the clock change: restarting it
+        // after a stop makes GENI deliver only 4-byte-aligned prefixes (packet tails stall).
+        if (!SetSeClock(b, TargetClk)) { RegDw(L"PeriFail", 3); Phase(L"bt-peri-clk-fail"); return FALSE; }
+        UartSetBaud(b, TargetBaud);
+        b->PState = 0;
+        Wr(b->Se, SE_UART_MANUAL_RFR, 0);
+        {
+            ULONG i2;
+            for (i2 = 0; i2 < 300; i2++) {
+                ULONG g2 = UartRx(b, r.d + r.n, sizeof(r.d) - r.n);
+                if (g2) r.n += g2; else SleepMs(1);
+            }
+            RegDw(L"BaudPostBytes", r.n);
+            if (r.n) RegBin(L"BaudPostRaw", r.d, r.n > 64 ? 64 : r.n);
+            RegDw(L"BaudFifoSt", Rd(b->Se, SE_GENI_RX_FIFO_STATUS));
+            RegDw(L"BaudSIrq", Rd(b->Se, SE_GENI_S_IRQ_STATUS));
+            {
+                ULONG i3;
+                for (i3 = 0; i3 < 200; i3++) {
+                    ULONG g3 = UartRx(b, r.d + r.n, sizeof(r.d) - r.n);
+                    if (g3) { r.n += g3; RegDw(L"BaudLateBytes", r.n); if (r.n > 64) break; }
+                    else SleepMs(1);
+                }
+                RegDw(L"BaudFifoSt2", Rd(b->Se, SE_GENI_RX_FIFO_STATUS));
+            }
+        }
+        if (!PeriWaitResp(b, &r, 0xFFF1, 0x02, 1500, FALSE, &status, NULL, NULL) || status != 1) {
+            RegDw(L"PeriFail", 4); RegDw(L"PeriStatus", status); Phase(L"bt-peri-baud-fail"); return FALSE;
+        }
+        RegDw(L"BaudActive", TargetBaud);
+    }
+    {
+        UCHAR v[8] = { 0x31, 0x00, 0xF0, 0xFF, 0x03, 0x08, 0x00, 0x00 };
+        if (!UartTx(b, v, sizeof(v)) || !PeriWaitResp(b, &r, 0xFFF0, 0x08, 1000, FALSE, &status, NULL, NULL)) {
+            RegDw(L"PeriFail", 5); Phase(L"bt-peri-arb-fail"); return FALSE;
+        }
+        RegDw(L"PeriArbStatus", status);
+        if (status == 0x17) patched = TRUE;
+        else if (status != 0) { RegDw(L"PeriFail", 6); Phase(L"bt-peri-arb-status"); return FALSE; }
+    }
+    if (!patched) {
+        st = LoadFile(L"brhperifw20.tlv", &fw, &fwLen);
+        if (!NT_SUCCESS(st) || fwLen < 24 || fw[0] != 1) { RegDw(L"PeriFwLoad", (ULONG)st); Phase(L"bt-peri-fw-missing"); return FALSE; }
+        RegDw(L"PeriFwLen", fwLen);
+        if (!PeriDownload(b, &r, fw, fwLen, FALSE, FALSE)) { ExFreePool(fw); Phase(L"bt-peri-fw-failed"); return FALSE; }
+        ExFreePool(fw); fw = NULL;
+        st = LoadFile(L"brhperinv20.bin", &fw, &fwLen);
+        if (!NT_SUCCESS(st) || fwLen < 24 || fw[0] != 2) { RegDw(L"PeriNvmLoad", (ULONG)st); Phase(L"bt-peri-nvm-missing"); return FALSE; }
+        PeriNvmPatch(fw, fwLen, Idx);
+        RegDw(L"PeriNvmLen", fwLen);
+        if (!PeriDownload(b, &r, fw, fwLen, TRUE, FALSE)) { ExFreePool(fw); Phase(L"bt-peri-nvm-failed"); return FALSE; }
+        ExFreePool(fw); fw = NULL;
+        {
+            UCHAR rst[6] = { 0x31, 0x00, 0xF1, 0xFF, 0x01, 0x03 };
+            BOOLEAN resp = FALSE, notif = FALSE;
+            UCHAR rstat = 0xFF;
+            LARGE_INTEGER t0, now;
+            KeQuerySystemTimePrecise(&t0);
+            if (!UartTx(b, rst, sizeof(rst))) return FALSE;
+            while (!(resp && notif)) {
+                UCHAR pkt[280]; ULONG pl = 0;
+                KeQuerySystemTimePrecise(&now);
+                if ((ULONG)((now.QuadPart - t0.QuadPart) / 10000LL) >= 3000) break;
+                if (!PeriNext(b, &r, 3000, pkt, &pl)) break;
+                if (pl >= 6 && pkt[4] == 0xF0) {
+                    if (pkt[5] == 1 && pl >= 11 && (pkt[7] | (pkt[8] << 8)) == 0xFFF1 && pkt[10] == 3) {
+                        rstat = pkt[9]; resp = (rstat == 0);
+                    }
+                    if (pkt[5] == 3 && pl >= 8 && pkt[6] == 0 && pkt[7] == 0) notif = TRUE;
+                }
+            }
+            RegDw(L"PeriResetResp", resp ? 1 : 0); RegDw(L"PeriResetNotif", notif ? 1 : 0); RegDw(L"PeriResetStatus", rstat);
+            if (!resp || !notif) { RegDw(L"PeriFail", 7); Phase(L"bt-peri-reset-failed"); return FALSE; }
+        }
+        if (!PeriWake(b, &r, 100)) { RegDw(L"PeriFail", 8); Phase(L"bt-peri-wake2-failed"); return FALSE; }
+    } else {
+        if (!PeriWake(b, &r, 100)) { RegDw(L"PeriFail", 9); Phase(L"bt-peri-wake2-failed"); return FALSE; }
+    }
+    {
+        UCHAR v[8] = { 0x31, 0x00, 0xF0, 0xFF, 0x03, 0x08, 0x03, 0x00 };
+        if (!UartTx(b, v, sizeof(v)) || !PeriWaitResp(b, &r, 0xFFF0, 0x08, 1000, FALSE, &status, NULL, NULL)) {
+            RegDw(L"PeriFail", 10); Phase(L"bt-peri-tme-fail"); return FALSE;
+        }
+        RegDw(L"PeriTmeStatus", status);
+        if (status == 0 || status == 0x17) {
+            BOOLEAN tmePatched = (status == 0x17);
+            UCHAR tv[7] = { 0x31, 0x00, 0xF0, 0xFF, 0x02, 0x05, 0x03 };
+            if (!UartTx(b, tv, sizeof(tv)) || !PeriWaitResp(b, &r, 0xFFF0, 0x05, 1000, FALSE, &status, NULL, NULL)) {
+                RegDw(L"PeriFail", 11); Phase(L"bt-peri-tme-ver-fail"); return FALSE;
+            }
+            RegDw(L"PeriTmeVerStatus", status);
+            if (status != 0) { RegDw(L"PeriFail", 12); Phase(L"bt-peri-tme-ver-status"); return FALSE; }
+            if (!tmePatched) {
+                st = LoadFile(L"tmel_peach_20.elf", &fw, &fwLen);
+                if (!NT_SUCCESS(st) || fwLen < 16 || fw[0] != 0x7F || fw[1] != 'E' || fw[2] != 'L' || fw[3] != 'F') {
+                    RegDw(L"PeriTmelLoad", (ULONG)st); Phase(L"bt-peri-tmel-missing"); return FALSE;
+                }
+                RegDw(L"PeriTmelLen", fwLen);
+                if (!PeriDownload(b, &r, fw, fwLen, FALSE, TRUE)) { ExFreePool(fw); Phase(L"bt-peri-tmel-failed"); return FALSE; }
+                ExFreePool(fw); fw = NULL;
+                {
+                    BOOLEAN notif = FALSE;
+                    LARGE_INTEGER t0, now;
+                    KeQuerySystemTimePrecise(&t0);
+                    while (!notif) {
+                        UCHAR pkt[280]; ULONG pl = 0;
+                        KeQuerySystemTimePrecise(&now);
+                        if ((ULONG)((now.QuadPart - t0.QuadPart) / 10000LL) >= 3000) break;
+                        if (!PeriNext(b, &r, 3000, pkt, &pl)) break;
+                        if (pl >= 8 && pkt[4] == 0xF0 && pkt[5] == 3 && pkt[6] == 0 && pkt[7] == 3) notif = TRUE;
+                    }
+                    RegDw(L"PeriTmelNotif", notif ? 1 : 0);
+                    if (!notif) { RegDw(L"PeriFail", 13); Phase(L"bt-peri-tmel-notif"); return FALSE; }
+                }
+            }
+        } else if (status != 5 && status != 6) { RegDw(L"PeriFail", 14); Phase(L"bt-peri-tme-status"); return FALSE; }
+    }
+    {
+        UCHAR v[8] = { 0x31, 0x00, 0xF1, 0xFF, 0x03, 0x00, 0x01, 0x01 };
+        if (!UartTx(b, v, sizeof(v)) || !PeriWaitResp(b, &r, 0xFFF1, 0x00, 1500, TRUE, &status, NULL, NULL)) {
+            RegDw(L"PeriFail", 15); Phase(L"bt-peri-act-fail"); return FALSE;
+        }
+        RegDw(L"PeriActStatus", status);
+        if (status == 0) {
+            BOOLEAN notif = FALSE;
+            LARGE_INTEGER t0, now;
+            KeQuerySystemTimePrecise(&t0);
+            while (!notif) {
+                UCHAR pkt[280]; ULONG pl = 0;
+                KeQuerySystemTimePrecise(&now);
+                if ((ULONG)((now.QuadPart - t0.QuadPart) / 10000LL) >= 3000) break;
+                if (!PeriNext(b, &r, 3000, pkt, &pl)) break;
+                if (pl >= 8 && pkt[4] == 0xF0 && pkt[5] == 2 && pkt[6] == 1 && pkt[7] == 1) notif = TRUE;
+            }
+            RegDw(L"PeriActNotif", notif ? 1 : 0);
+            if (!notif) { RegDw(L"PeriFail", 16); Phase(L"bt-peri-act-notif"); return FALSE; }
+        } else if (status != 0x17) { RegDw(L"PeriFail", 17); Phase(L"bt-peri-act-status"); return FALSE; }
+    }
+    Phase(L"bt-peri-done");
+    return TRUE;
+}
+
 static BOOLEAN BtSetup(NXBT *b)
 {
+    static const struct { UCHAR Idx; ULONG Baud, Clk; } fastBt[] = {
+        { 0x0A, 921600, 14745600 }, { 0x0D, 2000000, 32000000 }, { 0x0E, 3000000, 48000000 },
+        { 0x11, 3200000, 51200000 }, { 0x0F, 4000000, 64000000 }, { 0x15, 8000000, 128000000 } };
     UCHAR *fw = NULL, rp[32], bd[6] = { 0x02, 0x4E, 0x58, 0x37, 0x38, 0x39 };
-    ULONG fwLen = 0, rl, bid = 0;
-    UCHAR baudIdx = (UCHAR)RegRd(L"Baud", 0x11);
+    ULONG fwLen = 0, rl, bid = 0, fk;
+    UCHAR baudIdx = (UCHAR)RegRd(L"Baud", 0x15);
     UCHAR nvmBaud = (UCHAR)RegRd(L"NvmBaud", 0);       // 0 = off; else baud index applied via NVM tag 17 + HCI_Reset
     ULONG nvmBaudHz = 0, nvmClk = 0;
     WCHAR nvm[40];
     NTSTATUS st;
     int tries;
+    BOOLEAN fastPeri = FALSE;
 
+    for (fk = 0; fk < ARRAYSIZE(fastBt) && fastBt[fk].Idx != baudIdx; fk++) ;
+    if (baudIdx != 0 && fk < ARRAYSIZE(fastBt) && RegRd(L"BaudPeri", 1) && RegRd(L"PeriFull", 1)) {
+        if (!PeriSetup(b, fastBt[fk].Idx, fastBt[fk].Baud, fastBt[fk].Clk, NULL)) {
+            Phase(L"bt-peri-failed");
+            return FALSE;
+        }
+        b->PState = 0;
+        b->SetupHead = b->SetupTail = 0;
+        SleepMs(10);
+        Phase(L"bt-version");
+        for (tries = 0; tries < 3 && !ReadVersion(b, TRUE); tries++) SleepMs(100);
+        if (tries == 3) { Phase(L"bt-version-no-answer"); return FALSE; }
+        RegDw(L"BaudVia", 3);
+        RegDw(L"BaudActive", fastBt[fk].Baud);
+        fastPeri = TRUE;
+    }
+
+    if (!fastPeri) {
     Phase(L"bt-version");
     for (tries = 0; tries < 3 && !ReadVersion(b, TRUE); tries++) SleepMs(100);
     if (tries == 3) {
@@ -1040,6 +1436,7 @@ baud_done:;
         baudIdx = 0;
         RegDw(L"BaudActive", 115200);
     }
+    }   // !fastPeri
 
 have_version_fast:
     b->TxTimeout100ns = 0;
@@ -1078,6 +1475,7 @@ have_version_fast:
     else if (nvmBaud == 0x0A) { nvmBaudHz = 921600; nvmClk = 14745600; }
     else nvmBaud = 0;
     PatchNvm(fw, fwLen, nvmBaud ? nvmBaud : baudIdx);
+    { ULONG nd = RegRd(L"NvmDelayMs", 0); if (nd) SleepMs(nd); }
     if (!Download(b, fw, fwLen, FALSE)) { ExFreePool(fw); Phase(L"bt-nvm-failed"); return FALSE; }
     ExFreePool(fw);
 
@@ -1193,9 +1591,10 @@ static VOID Probe(NXBT *b)
 static VOID Worker(PVOID Ctx)
 {
     NXBT *b = Ctx;
-    ULONG delay = RegRd(L"StartDelayMs", 8000);
+    ULONG delay = RegRd(L"StartDelayMs", 500);
 
-    RegDw(L"Version", 0x0001002E);
+    RegDw(L"Version", 0x0001003E);
+    KeQuerySystemTimePrecise(&g_PhaseStart);
     Phase(L"worker-start");
     SleepMs(delay);   // let nxkeys raise BT_EN and nxtouch finish its RPMh votes
     if (b->Stop) goto out;
@@ -1286,7 +1685,8 @@ static VOID Worker(PVOID Ctx)
        (~1 in 3 boots in cleanroom tests).  Toggle BT_EN, reset the GENI/UART
        state and retry the whole bring-up from the boot ROM instead of leaving
        Bluetooth dead until the next reboot. */
-    for (attempt = 0; attempt < 3 && !setupOk; attempt++) {
+    { ULONG maxAtt = RegRd(L"MaxAttempts", 3); if (maxAtt < 1) maxAtt = 1; if (maxAtt > 3) maxAtt = 3;
+    for (attempt = 0; attempt < maxAtt && !setupOk; attempt++) {
         if (attempt) {
             RegDw(L"SetupRetry", attempt);
             b->PState = 0; b->PHave = 0; b->PNeed = 0; b->PHdr = 0;
@@ -1296,8 +1696,13 @@ static VOID Worker(PVOID Ctx)
         }
         setupOk = BtSetup(b);
     }
+    }
     RegDw(L"SetupAttempts", attempt);
-    if (!setupOk) { RegDw(L"Stray", b->Stray); RegDw(L"Overruns", b->Overruns); goto res; }
+    if (!setupOk) {
+        RegDw(L"Stray", b->Stray); RegDw(L"Overruns", b->Overruns);
+        if (b->Stray) RegBin(L"StrayRaw", b->StrayBuf, b->Stray < sizeof(b->StrayBuf) ? b->Stray : sizeof(b->StrayBuf));
+        goto res;
+    }
 
     // hand over to the Windows Bluetooth stack
     b->Ring = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(PKT) * RING_SLOTS, 'tbxn');

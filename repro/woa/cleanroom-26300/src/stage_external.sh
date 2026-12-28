@@ -16,7 +16,9 @@
 #   --wcn-fw     : your device's stock WCN7861 firmware (canonical names or
 #                  amss20.bin / bdwlan.elf / phy_ucode20.elf / tmel_peach_20.elf /
 #                  aux_ucode20.elf / regdb / qdss_trace_config_v2.cfg)
-#   --bt-fw      : your device's brhbtfw20.tlv + brhbtnv20.bin
+#   --bt-fw      : your device's stock BT firmware: brhbtfw20.tlv,
+#                  brhbtnv20.bin, brhperifw20.tlv, brhperinv20.bin,
+#                  tmel_peach_20.elf (searched recursively under the directory)
 #   --sensors-exe: patched qcom_sensors.exe (see sensors-win/README.md)
 #   --devcon     : WDK ARM64 devcon.exe (needed for root devices)
 #
@@ -133,6 +135,12 @@ if [ -n "$BT_FW" ]; then
   copy_fw "$f" "$DEPLOY/firmware/wcn7861-bt" brhbtfw20.tlv
   f=$(find_in "$BT_FW" brhbtnv20.bin brhbtnv20.device.bin || true); [ -n "$f" ] || die "missing brhbtnv20.bin under $BT_FW"
   copy_fw "$f" "$DEPLOY/firmware/wcn7861-bt" brhbtnv20.bin
+  f=$(find_in "$BT_FW" brhperifw20.tlv || true); [ -n "$f" ] || die "missing brhperifw20.tlv under $BT_FW (needed for 8 Mbaud WCN7861 bring-up)"
+  copy_fw "$f" "$DEPLOY/firmware/wcn7861-bt" brhperifw20.tlv
+  f=$(find_in "$BT_FW" brhperinv20.bin || true); [ -n "$f" ] || die "missing brhperinv20.bin under $BT_FW (needed for 8 Mbaud WCN7861 bring-up)"
+  copy_fw "$f" "$DEPLOY/firmware/wcn7861-bt" brhperinv20.bin
+  f=$(find_in "$BT_FW" tmel_peach_20.elf || true); [ -n "$f" ] || die "missing tmel_peach_20.elf under $BT_FW (needed for 8 Mbaud WCN7861 bring-up)"
+  copy_fw "$f" "$DEPLOY/firmware/wcn7861-bt" tmel_peach_20.elf
 fi
 
 if [ -n "$SENS_EXE" ]; then

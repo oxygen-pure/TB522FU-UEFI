@@ -406,7 +406,10 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
   24,278 B)、`qdss_trace_config.bin` (`94251904…`, 6,237 B)；
 - `C:\Windows\System32\drivers\wcn7861-bt\`：`brhbtfw20.tlv`
   (`1d55257c…`, 253,428 B，来自 stock `brhbtfw20.device.tlv`)、
-  `brhbtnv20.bin` (`34450975…`, 14,139 B)。
+  `brhbtnv20.bin` (`34450975…`, 14,139 B)、`brhperifw20.tlv`
+  (`a17b3a67…`, 20,724 B)、`brhperinv20.bin` (`d962f191…`, 741 B)、
+  `tmel_peach_20.elf` (`bdd87062…`, 63,780 B)；后三个用于 8 Mbaud
+  Peripheral 初始化。
 
 ### 6.2 驱动安装
 
@@ -430,11 +433,15 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   保持 ACL 可被 `Users`/`ALL APPLICATION PACKAGES` 读取，再重签 catalog；
   开机 Commit 约 8.27→5.18 GB；2026-12-22 WebGL 3200×1800「毒蘑菇」压力测试通过
 （内存 7.0/14.7 GB 稳定、无泄漏/TDR；详见 [`../gpu/README.md`](../gpu/README.md) §0）。
-- **蓝牙**：`nxbt` 0.1.46.0（`ACPI\HMRB7861`，`oem29.inf`），注册表
+- **蓝牙**：`nxbt` **0.1.62**（`ACPI\HMRB7861`，作者机 `oem40.inf`），注册表
   `HKLM\SYSTEM\CurrentControlSet\Services\nxbt\Parameters`：
   `Mode=3`、`FwDir=\??\C:\Windows\System32\drivers\wcn7861-bt\`、
-  `BtEnCycle=1`、`StartDelayMs=3000`、`Baud=0`。0.1.46.0 空闲自适应轮询
-  10 ms/释放 timer resolution、rampatch 10 s 超时与失败自动 BT_EN 重试。
+  `BtEnCycle=1`、`StartDelayMs=500`、`Baud=0x15`、`BaudPeri=1`、
+  `PeriFull=1`、`SegGapUs=0`（`configure_cleanroom.ps1` 自动写入）。0.1.62
+  完整初始化 WCN7861 Peripheral（wake/version/8M 切速/arbitrate/perifw+perinv/
+  reset/TME ELF/activate），8 Mbaud 无 pacing 完成 rampatch/NVM，启动
+  `PhaseMs≈3.3–3.6 s`；修复 GENI RX 重启后 partial-word 与 `0xFD→0xFC`
+  唤醒应答；保留空闲自适应轮询 10 ms/释放 timer resolution、失败 BT_EN 重试。
 - **按键**：`mojito_keys`（`ACPI\MJT4B59`）；v2 长按 5 秒 Win+X。
   `configure_cleanroom.ps1` 会写入 `Status\PowerEnable=1`、
   `Status\LongPressMs=5000`，解除隐藏并把电源按钮动作设为「关闭显示器」
@@ -537,8 +544,9 @@ hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当�
   `PrimaryErrors=0`、`SecondaryErrors=0`。
 - 电池：`Win32_Battery` 75%、充电中；root\wmi `BatteryStatus`
   `Charging=True`、`PowerOnline=True`、`Voltage≈4030mV`。
-- 蓝牙：`nxbt` `Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、
-  `ChildD0=1`、`Dropped/Overruns/Stray=0`。
+- 蓝牙：`nxbt` 0.1.62 `Phase=transport`、`BaudActive=8000000`、
+  `PhaseMs≈3.3–3.6 s`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`、
+  `Bluetooth Radio`/BTH 服务 OK（键鼠配对未测）。
 - 电源模式：`mojito_pwr` `PowerMode=1`、`Sets` 增长、`SetErrors=0`、
   `LastStatus=0`；`Cur0=11/2745 MHz`、`Cur1=15/4473 MHz`。
 - 音频：端点 `Speakers (Mojito TB522FU Speakers (AW88461))` 与麦克风数组

@@ -31,9 +31,15 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt') {
   Set-ItemProperty -Path $p -Name Mode -Value 3 -Type DWord
   Set-ItemProperty -Path $p -Name FwDir -Value '\??\C:\Windows\System32\drivers\wcn7861-bt\' -Type String
   Set-ItemProperty -Path $p -Name BtEnCycle -Value 1 -Type DWord
-  Set-ItemProperty -Path $p -Name StartDelayMs -Value 3000 -Type DWord
-  Set-ItemProperty -Path $p -Name Baud -Value 0 -Type DWord
-  Log 'configured nxbt parameters'
+  Set-ItemProperty -Path $p -Name StartDelayMs -Value 500 -Type DWord
+  Set-ItemProperty -Path $p -Name Baud -Value 0x15 -Type DWord
+  Set-ItemProperty -Path $p -Name BaudPeri -Value 1 -Type DWord
+  Set-ItemProperty -Path $p -Name PeriFull -Value 1 -Type DWord
+  Set-ItemProperty -Path $p -Name SegGapUs -Value 0 -Type DWord
+  foreach ($k in 'BaudVerify','BaudPreMs','NvmBaud','NvmDelayMs','DnldWaitMs','PeriActivate','PeriArb','PeriWake','MaxAttempts') {
+    Remove-ItemProperty -Path $p -Name $k -ErrorAction SilentlyContinue
+  }
+  Log 'configured nxbt parameters (8 Mbaud peripheral path, 500 ms delay, no pacing)'
 }
 
 # WLAN service + location consent (required for scan on Windows 11)

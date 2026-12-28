@@ -13,8 +13,9 @@
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
 > 2026-12-28、2026-12-25 与 2026-12-24 条目。
 
-## 2026-12-28：B 方案纯 WOA cleanroom 恢复；控制中心发布修复；qcom_wlan 19.18
+## 2026-12-28：B 方案纯 WOA cleanroom 恢复；控制中心发布修复；qcom_wlan 19.18/19.19；蓝牙 nxbt 0.1.62
 
+- **蓝牙高速修复完成（2026-12-28 19:10）**：`nxbt` 0.1.62（`oem40.inf`，Version `0x1003E`）按 Linux `hci_qca` 完整实现 WCN7861 Peripheral 初始化（wake/version/8M 切速/arbitrate → `brhperifw20.tlv` 86 段 + `brhperinv20.bin` 4 段 + reset → TME `tmel_peach_20.elf` 263 段 → activate），随后在 8 Mbaud 下无 pacing 完成 rampatch 1043 段 + NVM 59 段；修复 GENI RX `UartStopRx/StartRx` 后 partial-word 卡住（切速时保持 RX 命令存活，用 manual RFR 暂停芯片）以及 Peripheral/HCI 传输态 `0xFD→0xFC` wake 应答（否则 TME 超时、`BthMini` Code 43）。`StartDelayMs=500`、`Baud=0x15`、`SegGapUs=0`；`Phase=transport`、`BaudActive=8000000`、`ChildD0=1`、`PhaseMs≈3.3–3.6 s`（冷启动 3610 ms）；`Bluetooth Radio` + Enumerator/LE/BTHBRB/RFCOMM/PAN 全部 OK，`bthserv`/`BTAGService`/`BthAvctpSvc` Running，HCI Writes/Reads/EvtDelivered 增长。需 5 个 BT 固件（新增 `brhperifw20.tlv`/`brhperinv20.bin`/`tmel_peach_20.elf`）；旧 nxbt DriverStore 包已删除，仅剩 `oem40.inf`；键鼠/耳机配对仍未实测。
 - **DWM `0xc00000fd`（“老毛病”）根因定位与修复（2026-12-28 晚）**：WER
   minidump（14:05、15:09）+ LocalDumps 全dump（15:51）显示崩溃线程固定为
   **DWM LPC Port Thread**（栈预留约 128 KiB）；调用链
@@ -35,15 +36,15 @@
   另：本机 `WmiMonitorBrightness.CurrentBrightness` 曾回读 0 而实际亮度约 40%，
   是回读不准，不可据此修改用户亮度。
 - **WOA 线阶段收尾/交接（2026-12-28 晚）**：用户确认设备达到日常可用，
-  WOA 线暂停。最终状态、已完成修复、DWM 补丁更新注意、蓝牙高速未完成
-  实验记录、亮度 WMI 回读不可靠、功耗/其他遗留与 Linux→Windows 宿主机
+  WOA 线暂停。最终状态、已完成修复、DWM 补丁更新注意、蓝牙高速修复
+  （0.1.62）记录、亮度 WMI 回读不可靠、功耗/其他遗留与 Linux→Windows 宿主机
   迁移提示见 [`docs/交接-2026-12-28-woa.md`](交接-2026-12-28-woa.md)。
-  当前设备（`main`/`dev`=`df678b4` 之后文档提交）：Windows 26300 UBR 10251，
+  当前设备（蓝牙 0.1.62 修复提交后）：Windows 26300 UBR 10251，
   Plan B 纯 WOA/acpi221；DWM `dwmredir.dll` 补丁哈希 `e1c06362…` 生效且
-  16:24:30 以后无 DWM `0xc00000fd`；`nxbt` 本次运行因高速实验停在
-  `bt-rampatch-failed`，注册表已恢复 `Baud=0`、下次重启恢复 transport；
-  临时脚本清理、`LocalDumps` 删除、`WerSvc` 恢复 Manual/Stopped、
-  App/Explorer 正常、电池约 29% 充电、WLAN Up 2.4 Gbps。
+  16:24:30 以后无 DWM `0xc00000fd`；`nxbt` 0.1.62 8 Mbaud 完整 Peripheral
+  路径 `Phase=transport`、`PhaseMs≈3.3–3.6 s`、Bluetooth Radio/BTH 服务
+  正常；旧 nxbt 测试包已删除、临时脚本已清理、`LocalDumps` 删除、`WerSvc`
+  恢复 Manual/Stopped、App/Explorer 正常、WLAN Up 2.4 Gbps。
 - **2026-12-28 晚 dev 分支审计与合并**：`main`（`e57b1c3`）是 dev 的祖先，dev 上
   共 13 个提交（开源 `qcom_wlan` 26.12.19.19 + `nxbt`/`mojito_batt` 修复 +
   控制中心动态刷新/省电策略 + 文档）；审计确认改动仅含源码/脚本/文档/许可文本，
@@ -99,6 +100,9 @@
     `TimerOn=0/PollFast=0/WStep=4`、约 81 tick/s（原 ~1000/s）。`Mode=0`
     对照重启后系统 timer resolution 仍 `5000`（0.5 ms），`qcom_gpu.sys` 导入
     `ExSetTimerResolution`，系统 0.5 ms 请求仍有其它来源，nxbt 已不再持有。
+    2026-12-28 19:10 起由 **0.1.62**（`oem40.inf`）取代：完整 Peripheral
+    初始化 + 8 Mbaud 无 pacing + 500ms 延时，启动 ≈3.3–3.6 s，旧测试包删除；
+    上述空闲省电/重试逻辑保留。
   - `mojito_batt` 0.9.0.9（`DriverBuild=0x0909`）：删除 0.8.6 遗留的
     `NotifyPulse`/`Flip` 开机伪拔插与 60 次通知脉冲，只保留 `StartDevice`
     占位电池注册和真实状态变化通知。cleanroom 实测 71.5 s 电池状态稳定
@@ -1504,7 +1508,7 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
 | Windows 传感器（SSC/VHF HID） | ✅ 已通（2026-12-24：`mojito_batt` 0.9.0.8 GLINK IPCRTR/FastRPC 传输 + `mojito_sensors_live.exe` 开机任务 + `mojito_sensors` 1.0.0.6 VHF HID；Windows 识别 HID Ambient Light / 3D Gyrometer / 3D Accelerometer + Simple Device Orientation；WinRT 实测 accel/gyro/light 读数与自动旋转正常；ALS 色温固定 6500K，ADS610X0 ToF 未接入） |
 | Windows 电源模式（CPU DVFS） | ✅ 已通（`mojito_pwr` SCMI CPU 驱动；最佳能效/平衡/最佳性能实际改变 CPU 频率并空闲回落；驱动补 overlay EPP 设置使原生设置页 Power Mode 可见并可实点切换，重启保持；不改 UEFI/DSDT） |
 | Windows Wi‑Fi（WCN7861/PCIe0） | ⚠️ 可用但会间歇掉线（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；可连接并联网；2026-12-23 trace 定位 NCSI Bad L3 → WLAN AutoConfig 恢复 → `qcom_wlan` 重连失败 RSSI 255，已加 WlanSvc 抑制标志与 `MojitoWiFiWatch` 取证，长期稳定性待验证；6 GHz/Wi‑Fi 7 未专项测） |
-| Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`，`Phase=transport`、`Bluetooth Radio`/LE/BTHBRB 等 OK；`Baud=0` 115200 workaround；键鼠配对未验证） |
+| Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`；2026-12-28 晚 0.1.62 完整 Peripheral + 8 Mbaud、`PhaseMs≈3.3–3.6 s`、`Bluetooth Radio`/LE/BTHBRB 等 OK；键鼠配对未验证） |
 | 完整日用手感（音频/电池/休眠等） | ⬜ 长期工作 |
 
 ## 关键结论（复现时不要重复踩坑）
@@ -1604,11 +1608,15 @@ ExitBootServices 回调会：禁用所有 SPI/PPI、`ArmGicV3DisableInterruptInt
 - mojito 没有用户态 `nxkeys` 预拉高 BT_EN，PMIC POR 为 `0x00`；`nxbt.c`
   仅改一处允许 `0x00` 并写 `0x00→0x80`（SPMI PPID `0x58A`、SID5 GPIO3、
   `DIG_OUT_SOURCE_CTL 0x44`），设 `BtEnCycle=1`。
-- `Baud=0x11` 会在 `bt-version` 后卡 `bt-baud`/`bt-baud-no-answer`；
-  当前设 `Baud=0` 跳过高速切换，115200 下完成 `brhbtfw20.tlv` 与
-  `brhbtnv20.bin` 下载，`Phase=transport`、`ChildD0=1`、蓝牙协议栈正常。
+- `Baud=0x11` 旧简化路径会在 `bt-version` 后卡 `bt-baud`/`bt-baud-no-answer`；
+  2026-12-28 19:10 起 `nxbt` 0.1.62 完整实现 Peripheral 初始化，默认
+  `Baud=0x15`（8 Mbaud）、`SegGapUs=0`、`StartDelayMs=500`，`Phase=transport`、
+  `PhaseMs≈3.3–3.6 s`、`ChildD0=1`、蓝牙协议栈正常；`Baud=0` 115200 路径
+  仍保留作排错回退；另需 `brhperifw20.tlv`/`brhperinv20.bin`/`tmel_peach_20.elf`
+  三个 Peripheral/TME 固件。
 - 固件必须用本机 stock：`brhbtfw20.device.tlv → brhbtfw20.tlv`、
-  `brhbtnv20.bin`（`BtBoardId=0` 回退名）；不要用上游 WCN7850 的 hmt，
+  `brhbtnv20.bin`（`BtBoardId=0` 回退名）、`brhperifw20.tlv`、
+  `brhperinv20.bin`、`tmel_peach_20.elf`；不要用上游 WCN7850 的 hmt，
   也不要复制 `address.bin` 到公开资料。
 
 ## 复现步骤
@@ -1674,8 +1682,8 @@ PC 直连、Wi‑Fi（`qcom_wlan`/`qcom_smmu`）、蓝牙 HCI（`nxbt`）、真�
 `qcom_gpu` 144v8）；2026-12-21 acpi218 修复 Fedora 启动回归，acpi219 接入
 Windows 原生 UCSI/PD 栈，`mojito_pwr` 接通 Windows 电源模式。下一步：
 
-1. **蓝牙实测与外设**：实测蓝牙键鼠配对/输入；调通 `Baud=0x11`
-   高速波特率切换（当前 `Baud=0` 115200 workaround）；继续减少启动延迟。
+1. **蓝牙实测与外设**：实测蓝牙键鼠/耳机配对与输入（0.1.62 已修复 8 Mbaud
+   高速与启动延迟，`PhaseMs≈3.3–3.6 s`）。
 2. **Windows 音频**：WCD9390 + 6× AW88461 + ADSP 音频 DSP/端点驱动；
    当前无音频端点，音量滑块不随动（HID 音量键已通）。
 3. ~~显示/GPU 与亮度~~：已完成（acpi202 `qcom_gpu` + `mojito_bl`，acpi208

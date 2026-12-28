@@ -240,7 +240,8 @@ External inputs NOT produced by build_all.sh (see cleanroom-26300/README.md):
   pkg_gpu/    Erhai pkg_gpu + 144v14 qcom_gpu.sys/cat     from Erhai reference pack + patch scripts
   firmware/qcom-gpu/   gen80000_{gmu.bin,sqe.fw,aqe.fw}   from your own device stock firmware
   firmware/wcn7861/    amss.bin board.bin m3.bin tmel.bin aux_ucode.bin regdb.bin qdss_trace_config.bin
-  firmware/wcn7861-bt/ brhbtfw20.tlv brhbtnv20.bin        from your own device stock firmware
+  firmware/wcn7861-bt/ brhbtfw20.tlv brhbtnv20.bin brhperifw20.tlv brhperinv20.bin tmel_peach_20.elf
+                                                         from your own device stock firmware
   sensors/qcom_sensors.exe  patched qcom_sensors.exe      (or set QCOM_SENSORS_ORIG etc.)
   tools/devcon.exe                                           WDK ARM64 devcon.exe
 TXT

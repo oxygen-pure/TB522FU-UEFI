@@ -62,7 +62,7 @@ foreach ($d in 'qcom-gpu','wcn7861','wcn7861-bt') {
 Write-Output '---BT---'
 if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters') {
   Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters' |
-    Select-Object Phase,PatchSegs,NvmSegs,ChildD0,Writes,Reads,EvtDelivered,Dropped,Overruns,Stray |
+    Select-Object Phase,PhaseMs,Baud,BaudActive,PatchSegs,NvmSegs,ChildD0,Writes,Reads,EvtDelivered,Dropped,Overruns,Stray |
     Format-List | Out-String | Write-Output
 }
 Write-Output '---BL---'

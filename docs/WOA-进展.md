@@ -37,6 +37,14 @@
   Window256），手机 5 GHz 80 MHz 热点实测 100 MB 单流 6.20 s = 135 Mbps
   (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)、加载 ping 8–11 ms，安装为
   `oem22.inf`，重启后保持。
+- **功耗诊断与电池动态刷新**：`powercfg /energy` 指出 802.11 最大性能、
+  PCIe ASPM 关闭、timer resolution 0.5 ms；`nxbt` 永久请求 1 ms timer 并
+  1 ms 轮询 UART，`qcom_wlan` 1 ms 轮询且关闭 Wi‑Fi PS/TWT；睡眠报告确认
+  Modern Standby DRIPS 正常（12:17–12:38 低功耗阶段 99.6%），12:02–12:16
+  不睡是 Windows Update USO Worker/NGEN/DismHost 阻塞。新增软件动态刷新：
+  `MojitoRefreshApply.exe` 改为登录后 +20 s 交互任务常驻，插电保持保存值，
+  电池且保存 144 Hz 时 8 s 无输入降 60 Hz、最近输入升 120 Hz（手写笔可用），
+  模拟输入验证 60→120→60、AC 恢复 144；驱动级 nxbt/qcom_wlan 省电待继续。
 - 触摸 `mojito_touch` 1.3.15.0 绑定与 `check_cleanroom` 设备状态正常；
   临时构建/测试脚本与任务已清理，设备仅保留生产任务与 `deploy` 部署树。
 

@@ -66,16 +66,27 @@ try { Start-Service -Name mojito_refresh -ErrorAction SilentlyContinue } catch {
 $refreshSvc = Get-Service -Name mojito_refresh -ErrorAction SilentlyContinue
 if ($refreshSvc) { Write-Output ('mojito_refresh ' + $refreshSvc.Status + ' ' + $refreshSvc.StartType) }
 
-# Restore the remembered hardware refresh rate shortly after every boot.
+# Apply the remembered hardware refresh rate shortly after logon and keep
+# battery dynamic refresh running in the user session (GetLastInputInfo).
 $helper = Join-Path $dstDir 'MojitoRefreshApply.exe'
+$ccKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters'
+New-Item -Path $ccKey -Force | Out-Null
+if (-not (Get-ItemProperty -Path $ccKey -Name 'RefreshRate' -ErrorAction SilentlyContinue)) {
+    New-ItemProperty -Path $ccKey -Name 'RefreshRate' -Value 144 -PropertyType DWord -Force | Out-Null
+}
+foreach ($kv in @(@('DynamicRefresh',1), @('BatteryIdleRate',60), @('BatteryActiveRate',120), @('BatteryIdleMs',8000))) {
+    if (-not (Get-ItemProperty -Path $ccKey -Name $kv[0] -ErrorAction SilentlyContinue)) {
+        New-ItemProperty -Path $ccKey -Name $kv[0] -Value $kv[1] -PropertyType DWord -Force | Out-Null
+    }
+}
 if (Test-Path -LiteralPath $helper) {
-    $act = New-ScheduledTaskAction -Execute $helper
-    $trg = New-ScheduledTaskTrigger -AtStartup
+    $act = New-ScheduledTaskAction -Execute $helper -WorkingDirectory $dstDir
+    $trg = New-ScheduledTaskTrigger -AtLogOn
     $trg.Delay = 'PT20S'
-    $prin = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+    $prin = New-ScheduledTaskPrincipal -UserId ('MOJITO\' + $User) -LogonType Interactive -RunLevel Highest
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName 'MojitoRefreshRestore' -Action $act -Trigger $trg -Principal $prin -Settings $set -Force | Out-Null
-    Write-Output 'task MojitoRefreshRestore (startup +20s)'
+    Write-Output 'task MojitoRefreshRestore (logon +20s, dynamic refresh)'
 } else {
     Write-Output ('WARN: missing ' + $helper + '; skipping MojitoRefreshRestore task')
 }

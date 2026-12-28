@@ -16,5 +16,5 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
   -isystem "$WDK/Include/10.0.26100.0/shared" -Wall -Wextra \
   -o "$TMP/refresh_apply.obj" "$here/refresh_apply.c"
 "$LD" /subsystem:windows /entry:mainCRTStartup /nodefaultlib /dynamicbase /machine:arm64 /out:"$OUT" \
-  "$TMP/refresh_apply.obj" "/libpath:$LIB" kernel32.Lib AdvAPI32.Lib
+  "$TMP/refresh_apply.obj" "/libpath:$LIB" kernel32.Lib AdvAPI32.Lib User32.Lib
 ls -l "$OUT"; sha256sum "$OUT"

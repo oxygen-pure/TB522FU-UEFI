@@ -5,9 +5,12 @@
 刷新率 UI 统一由 WinUI 3 **`Mojito 控制中心`** 提供（见
 [`../control-center/README.md`](../control-center/README.md)）：它通过本驱动
 IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
-`Services\MojitoControlCenter\Parameters\RefreshRate`，开机 +20 s 由
-`MojitoRefreshRestore` 任务应用。Windows 原生“设置 → 显示 → 高级显示”刷新率
-切换仍黑屏后回滚，未修复（待完善）。
+`Services\MojitoControlCenter\Parameters\RefreshRate`。登录后 +20 s 的
+`MojitoRefreshRestore` 任务（`MOJITO\<User>` 交互会话）运行
+`MojitoRefreshApply.exe`：插电应用保存值；用电池且保存 144/`DynamicRefresh=1`
+时按最近输入在 120 Hz（活跃，兼容手写笔）与 60 Hz（空闲 8 s）间自动切换
+（软件动态刷新，非 Windows 原生 DRR）。Windows 原生“设置 → 显示 → 高级显示”
+刷新率切换仍黑屏后回滚，未修复（待完善）。
 
 在 acpi217 固件、`qcom_gpu` 144v14 五模式补丁（见
 [`../gpu/README.md`](../gpu/README.md)）与 `mojito_refresh.sys` 下：
@@ -144,7 +147,11 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
 
 - 打开 `Mojito 控制中心` → 显示页，选择 30/60/90/120/144 Hz；控制中心
   通过本驱动 IOCTL 切换 MDSS 时序并显示当前硬件刷新率，成功后将选择写入
-  `RefreshRate`，开机由 `MojitoRefreshApply.exe` 自动恢复。
+  `RefreshRate`。登录后任务 `MojitoRefreshRestore` 运行
+  `MojitoRefreshApply.exe`：插电应用 `RefreshRate`；电池 + `RefreshRate=144`
+  + `DynamicRefresh=1` 时 8 s 无输入降到 `BatteryIdleRate`（默认 60），有输入
+  升到 `BatteryActiveRate`（默认 120），参数在
+  `Services\MojitoControlCenter\Parameters` 下。
 - 作者机实测：30/60/90/120/144 五档均能切换，画面/触控正常；
   `Get-CimInstance Win32_VideoController | Select CurrentRefreshRate`
   在硬件时序切换下保持 144；v14 `qcom_gpu` 向 Windows 枚举出 5 个模式

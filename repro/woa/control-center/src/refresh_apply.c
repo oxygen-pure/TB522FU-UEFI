@@ -1,8 +1,9 @@
 /* MojitoRefreshApply: headless helper for the WinUI 3 control center.
- * Reads HKLM\SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters\RefreshRate
+ * Reads HKLM\SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters
  * and applies 30/60/90/120/144 Hz timing through \\.\MjtRefresh (IOCTL 0x222080).
- * Scheduled at startup after login/desktop is ready so the selected rate is
- * restored without opening the control center. */
+ * On AC it applies the saved RefreshRate; on battery with saved RefreshRate=144
+ * and DynamicRefresh=1 it uses BatteryActiveRate while there is recent user
+ * input and BatteryIdleRate after BatteryIdleMs of inactivity. */
 typedef unsigned long DWORD;
 typedef unsigned short WORD;
 typedef unsigned char BYTE;
@@ -36,6 +37,20 @@ typedef struct {
   DWORD HookCtxRefresh, HookD1004, HookD1008, HookD1244, HookD1248, HookD3E0;
 } MJT_REFRESH_REQ;
 
+typedef struct {
+  BYTE ACLineStatus;
+  BYTE BatteryFlag;
+  BYTE BatteryLifePercent;
+  BYTE SystemStatusFlag;
+  DWORD BatteryLifeTime;
+  DWORD BatteryFullLifeTime;
+} SYSTEM_POWER_STATUS;
+
+typedef struct {
+  DWORD cbSize;
+  DWORD dwTime;
+} LASTINPUTINFO;
+
 __declspec(dllimport) long RegOpenKeyExW(HANDLE, LPCWSTR, DWORD, DWORD, HANDLE *);
 __declspec(dllimport) long RegQueryValueExW(HANDLE, LPCWSTR, DWORD *, DWORD *, BYTE *, DWORD *);
 __declspec(dllimport) long RegCloseKey(HANDLE);
@@ -46,6 +61,9 @@ __declspec(dllimport) DWORD GetLastError(void);
 __declspec(dllimport) BOOL CloseHandle(HANDLE);
 __declspec(dllimport) DWORD SetFilePointer(HANDLE, long, long *, DWORD);
 __declspec(dllimport) DWORD GetTickCount(void);
+__declspec(dllimport) BOOL GetSystemPowerStatus(SYSTEM_POWER_STATUS *);
+__declspec(dllimport) BOOL GetLastInputInfo(LASTINPUTINFO *);
+__declspec(dllimport) void Sleep(DWORD);
 __declspec(dllimport) void ExitProcess(DWORD);
 
 static void *memset(void *d, int c, unsigned long n) { BYTE *p = (BYTE *)d; while (n--) *p++ = (BYTE)c; return d; }
@@ -56,28 +74,64 @@ static char *put_u(char *p, DWORD v, int hex) {
   while (n--) *p++ = t[n];
   return p;
 }
-static void log_result(DWORD rate, DWORD status, BOOL ok) {
-  char line[160]; char *p = line;
-  const char *a = "apply rate="; while (*a) *p++ = *a++;
-  p = put_u(p, rate, 0); const char *b = " status=0x"; while (*b) *p++ = *b++;
-  p = put_u(p, status, 1); const char *c = ok ? " ok=1\n" : " ok=0\n"; while (*c) *p++ = *c++;
+static void log_line(const char *tag, DWORD rate, DWORD extra, BOOL ok) {
+  char line[192]; char *p = line;
+  while (*tag) *p++ = *tag++;
+  p = put_u(p, rate, 0); const char *a = " extra="; while (*a) *p++ = *a++;
+  p = put_u(p, extra, 0); const char *b = " ok="; while (*b) *p++ = *b++;
+  *p++ = ok ? '1' : '0'; *p++ = '\n';
   HANDLE h = CreateFileW(L"C:\\Windows\\Temp\\mojito_refresh_apply.log", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, 4 /*OPEN_ALWAYS*/, FILE_ATTRIBUTE_NORMAL, 0);
   if (h != INVALID_HANDLE_VALUE) { DWORD w = 0; SetFilePointer(h, 0, 0, 2); WriteFile(h, line, (DWORD)(p - line), &w, 0); CloseHandle(h); }
 }
-
-void mainCRTStartup(void) {
-  DWORD rate = 0, len = 4, type = 0, status = 0, ret = 0;
-  HANDLE k = 0, h;
-  MJT_REFRESH_REQ r;
-  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\MojitoControlCenter\\Parameters", 0, KEY_READ, &k) != 0 || !k) ExitProcess(0);
-  if (RegQueryValueExW(k, L"RefreshRate", 0, &type, (BYTE *)&rate, &len) != 0 || type != 4) rate = 0;
-  RegCloseKey(k);
-  if (rate != 30 && rate != 60 && rate != 90 && rate != 120 && rate != 144) ExitProcess(0);
+static DWORD reg_dword(HANDLE k, LPCWSTR name, DWORD def) {
+  DWORD v = 0, len = 4, type = 0;
+  if (RegQueryValueExW(k, name, 0, &type, (BYTE *)&v, &len) != 0 || type != 4) return def;
+  return v;
+}
+static BOOL valid_rate(DWORD r) { return r == 30 || r == 60 || r == 90 || r == 120 || r == 144; }
+static BOOL apply_rate(DWORD rate) {
+  MJT_REFRESH_REQ r; DWORD ret = 0, status = 0;
   memset(&r, 0, sizeof(r)); r.Cmd = 1; r.Rate = rate;
-  h = CreateFileW(L"\\\\.\\MjtRefresh", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
-  if (h == INVALID_HANDLE_VALUE) { log_result(rate, GetLastError(), FALSE); ExitProcess(0); }
+  HANDLE h = CreateFileW(L"\\\\.\\MjtRefresh", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if (h == INVALID_HANDLE_VALUE) { log_line("apply rate=", rate, GetLastError(), FALSE); return FALSE; }
   if (!DeviceIoControl(h, 0x222080UL, &r, sizeof(r), &r, sizeof(r), &ret, 0)) status = 0xFFFF0000UL | (GetLastError() & 0xFFFFUL);
   CloseHandle(h);
-  log_result(rate, status, status == 0);
-  ExitProcess(status == 0 ? 0 : 1);
+  log_line("apply rate=", rate, status, status == 0);
+  return status == 0;
+}
+
+void mainCRTStartup(void) {
+  HANDLE k = 0;
+  DWORD current = 0;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\MojitoControlCenter\\Parameters", 0, KEY_READ, &k) != 0 || !k) ExitProcess(0);
+  for (;;) {
+    DWORD saved = reg_dword(k, L"RefreshRate", 0);
+    DWORD dyn = reg_dword(k, L"DynamicRefresh", 1);
+    DWORD idleRate = reg_dword(k, L"BatteryIdleRate", 60);
+    DWORD activeRate = reg_dword(k, L"BatteryActiveRate", 120);
+    DWORD idleMs = reg_dword(k, L"BatteryIdleMs", 8000);
+    DWORD target = 0;
+    if (!valid_rate(saved)) ExitProcess(0);
+    if (!valid_rate(idleRate)) idleRate = 60;
+    if (!valid_rate(activeRate)) activeRate = 120;
+    if (idleMs < 2000) idleMs = 2000;
+    target = saved;
+    {
+      SYSTEM_POWER_STATUS ps;
+      BOOL onAc = TRUE;
+      memset(&ps, 0, sizeof(ps));
+      if (GetSystemPowerStatus(&ps)) onAc = (ps.ACLineStatus == 1);
+      if (!onAc && dyn && saved == 144) {
+        LASTINPUTINFO li; DWORD now = GetTickCount(); DWORD idle;
+        li.cbSize = 8; li.dwTime = now;
+        (void)GetLastInputInfo(&li);
+        idle = now - li.dwTime;
+        target = (idle < idleMs) ? activeRate : idleRate;
+      }
+    }
+    if (target != current) {
+      if (apply_rate(target)) current = target;
+    }
+    Sleep(1000);
+  }
 }

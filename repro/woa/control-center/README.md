@@ -19,9 +19,16 @@
   DSI/INTF/PLL 硬件时序，读回当前时序（与旧刷新率工具相同表和匹配逻辑，
   旧 `mojito_rate_ui.c` 已移除）；成功应用后保存到
   `HKLM\SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters\RefreshRate`。
-  开机 +20 s 的任务 `MojitoRefreshRestore` 运行 `MojitoRefreshApply.exe`
-  自动应用上次选择（控制中心启动时也会补一次）。**屏幕保持常亮**（PowerWrite
-  AC/DC `VIDEOIDLE=0`，关闭时恢复 5 分钟）；立即息屏；打开 Windows 显示设置。
+  登录后 +20 s 的任务 `MojitoRefreshRestore`（`MOJITO\<User>` 交互会话，
+  Highest，无执行时长限制）运行 `MojitoRefreshApply.exe`，启动时应用上次
+  选择并常驻检测输入；**电池动态刷新**（2026-12-28）：插电时应用保存的
+  `RefreshRate`；用电池且 `RefreshRate=144`、`DynamicRefresh=1` 时，最近
+  `BatteryIdleMs`（默认 8000 ms）内有键鼠/触摸输入则用 `BatteryActiveRate`
+  （默认 120 Hz，兼容手写笔），无输入后降到 `BatteryIdleRate`（默认 60 Hz）；
+  手动选 30/60/90/120 时按固定值走。这是基于硬件时序 IOCTL 的软件策略，
+  不是 Windows 原生 DRR；全屏视频/游戏无输入时也会在 8 s 后降 60 Hz。
+  **屏幕保持常亮**（PowerWrite AC/DC `VIDEOIDLE=0`，关闭时恢复 5 分钟）；
+  立即息屏；打开 Windows 显示设置。
 - **USB 连接**：读取 `Services\MojitoLink\Parameters\DesiredRole`（服务持久
   权威，缺失才回退 `RoleSwitchMode`）；两个按钮无论当前显示为何都写
   `C:\ProgramData\MojitoLink\force_function.flag` /
@@ -52,7 +59,8 @@ dotnet publish MojitoControlCenter.csproj -c Release -r win-arm64 `
 > 1.36 MB（内嵌 `App.xbf`/`MainWindow.xbf`），无需散装 XBF 文件。
 
 `MojitoRefreshApply.exe` 是无 CRT 原生 ARM64 小工具（源码 `src/refresh_apply.c`），
-Linux 交叉构建后放进 `out/`：
+Linux 交叉构建后放进 `out/`（链接 kernel32/AdvAPI32/User32，因动态刷新使用
+`GetSystemPowerStatus`/`GetLastInputInfo`）：
 
 ```bash
 SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
@@ -77,9 +85,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
 `MojitoChargeLimitUI`、`C:\ProgramData\MojitoChargeLimit`），只在**公共桌面**
 与开始菜单程序目录建立 **`Mojito 控制中心.lnk`**（不再建用户桌面/启动目录
 重复项），确保 `MojitoLink` 与 `mojito_refresh` 服务自动启动、恢复策略已设，
-并注册 `MojitoRefreshRestore` 任务（SYSTEM，开机 +20 s，运行
-`MojitoRefreshApply.exe` 应用保存的刷新率）。应用 manifest 请求管理员权限
-（写 HKLM 电池参数、Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
+并注册 `MojitoRefreshRestore` 任务（`MOJITO\<User>` 交互会话 Highest，
+登录后 +20 s，无执行时长限制，运行 `MojitoRefreshApply.exe` 应用保存刷新率
+并执行电池动态刷新），同时创建
+`Services\MojitoControlCenter\Parameters` 下的默认值（`RefreshRate=144`、
+`DynamicRefresh=1`、`BatteryIdleRate=60`、`BatteryActiveRate=120`、
+`BatteryIdleMs=8000`）。应用 manifest 请求管理员权限（写 HKLM 电池参数、
+Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
 
 ## 实机验证（2026-12-25）
 
@@ -105,6 +117,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
   生成完整 1.36 MB PRI（内嵌 XBF）；安装 500 个文件（无散装 XBF），UIA
   验证四页正常、充电上限回读 `Ack=2`、当前 144 Hz、USB 连接电脑模式正常，
   重启后从桌面/计划任务手动启动也正常。
+- 2026-12-28 电池动态刷新：临时 `TestForceDc=1`（仅测试构建，最终源码已移除）
+  下 Helper 日志 `apply rate=60 ok=1` → 模拟鼠标输入后 `apply rate=120 ok=1`
+  → 8 s 无输入回到 `apply rate=60 ok=1`；移除测试键回到 AC 后
+  `apply rate=144 ok=1`。最终二进制 `D3987472…`（5,120 B）以 `MOJITO\mojito`
+  Session 1 运行，任务 `AtLogOn +20s / Interactive / Highest / PT0S`。
 
 ## 边界
 
@@ -112,6 +129,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
   设置页的刷新率切换仍不可用，不要用原生页面测试。手写笔目前确认 120 Hz
   硬件时序有笔帧，144 Hz 不支持；30/60/90 Hz 的笔扫描时序问题仍在排查
   （2026-12-25 驱动 `mojito_touch` 1.3.15.0 修复触摸上报，用户实测触摸正常；90/60/30 笔帧暂不跟进）。
+- 电池动态刷新是用户态软件策略（`GetLastInputInfo` + `mojito_refresh` 硬件
+  时序 IOCTL），不是 Windows 原生 DRR：只检测最近输入，不分析画面内容；
+  全屏视频/游戏无输入时会在 8 s 后降到 60 Hz，需要高刷新时可手动在控制中心
+  固定 120/144，或把 `DynamicRefresh` 设为 0。
 - 切换 USB 模式/重新初始化依赖 `MojitoLink` 服务与重启；若开机后主机看不到
   `1209:8752`，可在设备管理器对 `Synopsys USB 3.0 Dual-Role Controller`
   执行“重启设备”（勿选禁用设备），或使用控制中心的“重启设备（重新初始化 USB）”。

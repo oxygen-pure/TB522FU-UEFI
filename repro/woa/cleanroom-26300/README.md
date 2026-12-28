@@ -96,8 +96,8 @@ WORK=/path/to/cleanroom-work
 
 # 1) 构建自写驱动/工具（含开源 qcom_wlan 26.12.19.19、nxbt 0.1.62），产出 deploy/ 与 stage/
 #    控制中心是 Windows-only WinUI 构建：先按 ../control-center/README.md 在 Windows
-#    发布到 $OUT/control-center，或设 CONTROL_CENTER_OUT=<publish 目录> 再运行
-CONTROL_CENTER_OUT=/path/to/control-center-out \
+#    dotnet publish；把输出目录给 CONTROL_CENTER_OUT（或放 $OUT/control-center）
+CONTROL_CENTER_OUT=/path/to/control-center-publish-out \
   bash "$KIT/repro/woa/build_all.sh" "$YARP_ROOT" "$OUT"
 
 # 2) 放入外部输入（Erhai 包、本机固件、补丁后的 qcom_sensors.exe、devcon）
@@ -173,8 +173,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   [`../ufs-winpe/README.md`](../ufs-winpe/README.md)、
   [`../touch-hid/README.md`](../touch-hid/README.md)、
   [`../link/README.md`](../link/README.md)）；
-- Erhai 参考驱动包中的 `qcom_gpu` / `qcom_wlan` / `qcom_smmu` 及其证书、
-  `qcom-gpu` GPU 固件；
+- Erhai 参考驱动包中的 `qcom_gpu` / `qcom_smmu` 及其证书（`qcom_wlan` 已由
+  `build_all.sh` 构建开源版，不再需要 Erhai 闭源包）、`qcom-gpu` GPU 固件；
 - 从本机 stock 固件提取的 WCN7861 Wi-Fi 七件套与 WCN7861 蓝牙固件；
 - 自写驱动 `mojito_keys` / `mojito_batt` 0.9.0.9（0.9.0.8 的传感器传输保持；0.9.0.9 移除开机伪拔插脉冲）/ `mojito_ucsi` 0.3.1.0 /
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
@@ -525,8 +525,9 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `-SkipDwmPatch` 可关闭；`check_cleanroom.ps1` 输出
   `dwmredir.dll sha256=... state=PATCHED/UNPATCHED/UNKNOWN`。
 - **控制中心**：WinUI 3 的 XAML 编译是 Windows-only，`build_all.sh` 通过
-  `CONTROL_CENTER_OUT`（或 `$OUT/control-center`）接收预发布目录并复制到
-  `deploy/control-center`；缺失时告警并回退旧 `MojitoLink` 单页 UI。
+  `CONTROL_CENTER_OUT`（或 `$OUT/control-center`）接收 `dotnet publish` 输出
+  目录并复制到 `deploy/control-center`（自动补入仓库的 `install.ps1`）；
+  缺失时告警并回退旧 `MojitoLink` 单页 UI。
 - **方案 A/B**：以下流程 A/B 共用；B 用 `LAYOUT_PLAN=b` + B 的 ESP helper/
   `prober-0` boot_a，A 用默认 `--plan a` + `FEDORA_IMG` + A 的 boot_a/ESP。
 

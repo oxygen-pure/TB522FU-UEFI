@@ -2,25 +2,31 @@
 
 Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT 固件。
 **当前标准流程是官方 26300 ISO cleanroom**：见
-[cleanroom-26300/README.md](cleanroom-26300/README.md)（2026-12-24 第三轮
-纯 9008 完成：A 方案 128G `userdata` / 24G Fedora 救援 root / ~285G Windows；
-Windows 11 专业版 26300 安装到 UFS 21 号分区、驱动栈重装、所有目标 PnP
-设备 OK、`fix_boot_slot.py` 自动执行并验证 8 次启动）。
+[cleanroom-26300/README.md](cleanroom-26300/README.md)。方案 B（纯 WOA）为主用
+路径，方案 A（三系统）保留同一自动化流程可复现；2026-12-28 自动化已覆盖
+开源 `qcom_wlan 26.12.19.19` 构建、`nxbt 0.1.62`、DWM `dwmredir.dll` 补丁
+（`configure_cleanroom.ps1` 自动应用，重启生效）与控制中心 staging。
 
 ## 标准化构建/部署入口（2026-12-25）
 
 - [`build_all.sh`](build_all.sh)：构建全部自写驱动/工具（`mojito_ufs`/`touch`/
   `keys`/`batt`/`ucsi`/`audio`/前后摄/传感器/`bl`/`pwr`/`refresh`/`nxbt`/
-  `mojito_link`/`mjt_init`），产出设备部署树 `deploy/` 与 WinPE helper stage `stage/`；
-  可选 `QCOM_SENSORS_ORIG`/`SENSOR_CONFIG_DIR`/`SENSOR_PERSIST_DIR` 生成补丁后的
-  `qcom_sensors.exe`。
+  **`qcom_wlan 26.12.19.19`**/`mojito_link`/`mjt_init`），产出设备部署树
+  `deploy/` 与 WinPE helper stage `stage/`；可选
+  `QCOM_SENSORS_ORIG`/`SENSOR_CONFIG_DIR`/`SENSOR_PERSIST_DIR` 生成补丁后的
+  `qcom_sensors.exe`；`CONTROL_CENTER_OUT=<dotnet publish 输出目录>` 自动 staging
+  控制中心（含 `install.ps1`）。
 - [`cleanroom-26300/src/stage_external.sh`](cleanroom-26300/src/stage_external.sh)：
-  放入 Erhai 参考包、设备固件、`devcon.exe`、`qcom_sensors.exe`，默认生成并签名
-  144v14 `qcom_gpu.sys` + UMD 内存补丁。
+  放入 Erhai 参考包中的 `pkg_smmu`/`pkg_gpu` 与证书、设备固件、`devcon.exe`、
+  `qcom_sensors.exe`，默认生成并签名 144v14 `qcom_gpu.sys` + UMD 内存补丁；
+  保留 `build_all.sh` 构建的开源 `pkg_wlan`，不再用 Erhai 旧闭源 Wi-Fi 覆盖。
 - [`cleanroom-26300/src/prepare_cleanroom_media.sh`](cleanroom-26300/src/prepare_cleanroom_media.sh)：
   官方 ISO → WinPE WIM / 9 GiB install 镜像 / helper ESP。
 - `install_all.ps1`（Stage→重启→Devices）+ `configure_cleanroom.ps1` +
-  `check_cleanroom.ps1`：设备端两阶段驱动部署与 post-install 配置/检查。
+  `check_cleanroom.ps1`：设备端两阶段驱动部署与 post-install 配置/检查；
+  `configure_cleanroom.ps1` 自动调用 `install_dwm_patch.ps1 -Auto` 安排 DWM
+  补丁（重启生效，`-SkipDwmPatch` 可关闭），`check_cleanroom.ps1` 检查
+  `dwmredir.dll` SHA/state。
 - 完整命令见 [`cleanroom-26300/README.md`](cleanroom-26300/README.md) §1.1。
 
 ## 当前状态与重要说明

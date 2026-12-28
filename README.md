@@ -152,7 +152,9 @@ Windows WinPE/OOBE → `install_all.ps1 -Phase Stage/Devices` →
 `configure_cleanroom.ps1` → `check_cleanroom.ps1`。详见
 [WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md) 与
 [RUNBOOK](repro/RUNBOOK.md)。2026-12-24 已实机走通并验证 8 次启动；
-ABI/A-B 槽修补由 `fix_boot_slot.py` 自动完成。
+ABI/A-B 槽修补由 `fix_boot_slot.py` 自动完成。2026-12-28 起 `build_all.sh`
+构建开源 `qcom_wlan 19.19` 与 `nxbt 0.1.62`，`configure_cleanroom.ps1` 自动
+应用 DWM 栈补丁（重启生效）；A/B 共用同一套自动化，B 为主用路径。
 
 ### 参考方案 B：纯 WOA（Windows-only，无 Fedora / 无 Android 用户数据）
 
@@ -203,8 +205,8 @@ PERSIST_IMG="$WORK/persist_clean.img" \
 
 随后 SimpleInit 默认进入 Windows WinPE 安装（diskpart→apply `install.wim`→
 BCD/证书/`mojito_ufs`/`mojito_touch`→自动重启→OOBE），再按
-`install_all.ps1 -Phase Stage/Devices` → `configure_cleanroom.ps1` →
-`check_cleanroom.ps1` 完成部署与检查。完整步骤、指纹与排错见
+`install_all.ps1 -Phase Stage/Devices` → `configure_cleanroom.ps1`（自动
+应用 DWM 补丁，需重启）→ `check_cleanroom.ps1` 完成部署与检查。完整步骤、指纹与排错见
 [WOA cleanroom 26300 §3.1](repro/woa/cleanroom-26300/README.md)；
 `gpt_resize_win.py`/`edl_backup.sh` 会按主/备 GPT 头动态读取 stock 备份表，
 `fix_boot_slot.py` 自动修补 Android A/B 槽属性。B 方案实测 C: 436.984 GiB、

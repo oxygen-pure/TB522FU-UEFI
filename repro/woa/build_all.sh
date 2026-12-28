@@ -19,9 +19,10 @@
 #   QCOM_SENSORS_ORIG, SENSOR_CONFIG_DIR, SENSOR_PERSIST_DIR
 #              optional; if set, build deploy/sensors/qcom_sensors.exe with
 #              sensors-win/tools/patch_qcom_sensors.py.
-#   CONTROL_CENTER_OUT = prebuilt WinUI 3 publish dir (Windows dotnet publish);
-#              optional; default $OUT/control-center. If absent, cleanroom
-#              configure falls back to legacy MojitoLink UI.
+#   CONTROL_CENTER_OUT = prebuilt WinUI 3 publish output dir (Windows dotnet
+#              publish; install.ps1 is added automatically); optional; default
+#              $OUT/control-center. If absent, cleanroom configure falls back
+#              to legacy MojitoLink UI.
 #
 # Outputs:
 #   $OUT/deploy/...   copy to C:\Windows\Temp\deploy on the device (see
@@ -243,13 +244,16 @@ if selected static; then
   # WinUI 3 control center cannot be built on Linux (XAML compiler is Windows-only).
   # Stage a prebuilt Windows publish directory via CONTROL_CENTER_OUT=... or $OUT/control-center.
   CC_SRC=${CONTROL_CENTER_OUT:-$OUT/control-center}
-  if [ -d "$CC_SRC" ] && [ -f "$CC_SRC/MojitoControlCenter.exe" ] && [ -f "$CC_SRC/install.ps1" ]; then
+  if [ -d "$CC_SRC" ] && [ -f "$CC_SRC/MojitoControlCenter.exe" ]; then
     rm -rf "$OUT/deploy/control-center"
     mkdir -p "$OUT/deploy/control-center"
     cp -a "$CC_SRC"/. "$OUT/deploy/control-center"/
-    log "staged control-center from $CC_SRC"
+    if [ ! -f "$OUT/deploy/control-center/install.ps1" ]; then
+      cp -f "$KIT/repro/woa/control-center/install.ps1" "$OUT/deploy/control-center/install.ps1"
+    fi
+    log "staged control-center from $CC_SRC (install.ps1 included)"
   else
-    log "WARN: control-center publish dir not supplied (build on Windows per repro/woa/control-center/README.md; set CONTROL_CENTER_OUT=... or place it at $OUT/control-center); configure_cleanroom will fall back to legacy MojitoLink"
+    log "WARN: control-center publish dir not supplied (build on Windows per repro/woa/control-center/README.md; set CONTROL_CENTER_OUT=... to the dotnet publish output dir or place it at $OUT/control-center); configure_cleanroom will fall back to legacy MojitoLink"
   fi
   cat > "$OUT/deploy/EXTERNAL-INPUTS.txt" <<'TXT'
 External inputs NOT produced by build_all.sh (see cleanroom-26300/README.md):

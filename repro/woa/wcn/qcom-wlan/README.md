@@ -1,6 +1,6 @@
-# qcom_wlan（WCN7861 Wi‑Fi 开源源码驱动，dev 分支）
+# qcom_wlan（WCN7861 Wi‑Fi 开源源码驱动）
 
-**状态：2026-12-28 dev 快照（未合并 main；2026-12-25 首次实验 + 2026-12-28 Plan B cleanroom 复测）。** 用开源
+**状态：2026-12-28 已随 dev 分支审计合并到 main（2026-12-25 首次实验 + 2026-12-28 Plan B cleanroom 复测）。** 用开源
 [`AnyLaySys/woa_oneplus_ace5_pro`](https://github.com/AnyLaySys/woa_oneplus_ace5_pro)
 的 `src/qcom-wlan`（pinned 提交 `edf722772aba19589a64fef9eeff7a3cd40d2cad`，
 上游版本 `26.12.19.3`）替换只枚举 802.11ac、链路 173.3 Mbps 的 Erhai 闭源
@@ -72,11 +72,10 @@ System CPU 占满一核），已撤销。
      `WcnAggregationReceivePeer`，使 ADDBA Request 恢复为 9 字节并被接受。
    修复后 `BaReqLen=9`、`BaRespStatus=0`、`BaActive=1`（TID 3/Window 256），
    下载吞吐从 ~25 Mbps 跳升到单流 135 Mbps、4 流 346.6 Mbps。
-5. **临时诊断 instrumentation（dev 快照保留）**
-   `WcnDiag/WcnDiagBlob` 把 radio cap、扫描/PHY 结果、`PsOffStatus`、
-   MSI/IRQ 计数等写到
-   `HKLM\SYSTEM\CurrentControlSet\Services\qcom_wlan\Diag`；合并 main 前应
-   移除（或至少关闭周期性写入）。
+5. **保留的诊断 instrumentation（非周期性）**
+   `WcnDiag/WcnDiagBlob` 在初始化/扫描/关联 select 路径把 radio cap、扫描/PHY 结果、MSI 计数等写到
+   `HKLM\SYSTEM\CurrentControlSet\Services\qcom_wlan\Diag`；不在数据路径周期写，
+   不影响空闲；后续可按需精简。
 6. **构建适配**：`build.sh`、`src/compat.S`、`src/kmdf/qcom_wlan.inx`
    的 DriverVer；上游 `.vcxproj` 不用于 Linux 交叉构建。
 
@@ -86,8 +85,8 @@ System CPU 占满一核），已撤销。
 [`LICENSE-UPSTREAM-AGPL-3.0.txt`](LICENSE-UPSTREAM-AGPL-3.0.txt)）；
 `src/` 中 33 个文件头带 `SPDX-License-Identifier: BSD-3-Clause-Clear`，
 其余文件无文件级 SPDX。本项目不重新许可这些上游文件；`build.sh`、
-`compat.S` 为本项目新增（GPL-2.0）。该目录只用于 dev 分支实验，合并或
-对外分发前请先复核 AGPL/BSD 与本仓库 GPL-2.0 的许可兼容性。
+`compat.S` 为本项目新增（GPL-2.0）。该目录已合并到 main；对外分发或再分发二进制前，
+请按 AGPL‑3.0 履行对应源码义务，并复核 AGPL/BSD 与本仓库 GPL-2.0 的许可兼容性。
 
 ## 实测结果（2026-12-25 首次实验 + 2026-12-28 Plan B cleanroom，stock 076 固件，Windows 26300/acpi221）
 
@@ -107,10 +106,10 @@ System CPU 占满一核），已撤销。
 
 ### 已明确的边界/下一步
 
-- **未验证/未完成**：19.18 长时间稳定性/间歇掉线复测；更高 AP/6 GHz
+- **未验证/未完成**：19.19 长时间稳定性/间歇掉线复测；更高 AP/6 GHz
   吞吐上限未测（手机 5 GHz 80 MHz 热点 4 流 346.6 Mbps 已接近手机实测
-  30–50 MB/s）；与 WlanSvc 掉线抑制标志的配合；合并 main 前移除临时
-  `Diag` instrumentation。
+  30–50 MB/s）；与 WlanSvc 掉线抑制标志的配合；`WcnDiag` 诊断后续可按需
+  精简（当前仅 setup/join 期写）。
 - **更彻底的中断方案（待做）**：给 WCN0 动态 SSDT 的 `_CRS` 添加
   PCIe0 MSI 中断资源（SM8750 DTS `pcie0` 的 `msi0 = GIC_SPI 141`），让
   WDF 连上中断后移除 1 ms 轮询；这需要改

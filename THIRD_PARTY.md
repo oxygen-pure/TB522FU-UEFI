@@ -152,21 +152,21 @@ IOCTL 兼容接口。`repro/woa/gpu/patch_qcom_gpu_144.py`、
 二进制、UMD、证书或固件；旧 `Mojito Refresh.exe`/`mojito_rate_ui.c` 已淘汰
 并从仓库移除。
 
-## AnyLaySys qcom-wlan（WCN7861 Wi‑Fi 开源源码驱动，dev 分支）
+## AnyLaySys qcom-wlan（WCN7861 Wi‑Fi 开源源码驱动）
 
 来源：[AnyLaySys/woa_oneplus_ace5_pro](https://github.com/AnyLaySys/woa_oneplus_ace5_pro)，
 pinned 提交 `edf722772aba19589a64fef9eeff7a3cd40d2cad`（上游仓库 `LICENSE`
-为 AGPL‑3.0，原文随 dev 分支源码放在
+为 AGPL‑3.0，原文随源码放在
 `repro/woa/wcn/qcom-wlan/LICENSE-UPSTREAM-AGPL-3.0.txt`）。
 
 | 本仓库文件 | 原路径 | 许可 | 改动 |
 |---|---|---|---|
-| `repro/woa/wcn/qcom-wlan/src/`（57 个文件） | `src/qcom-wlan/` | 仓库级 AGPL‑3.0；其中 33 个文件带 `SPDX-License-Identifier: BSD-3-Clause-Clear` | 版本 `26.12.19.19`；`capabilities.c` 的 `WcnRadioCaps()` 优先选双频 `Bands=3` radio cap；`stage7.c` 关闭 TWT 并在 Authorized 后发送 `WcnStationPower(FALSE)`、受保护 action frame 剥离 8 字节 CCMP MIC 后交给 ADDBA 解析；`aggregation.c` 修正 ADDBA Block Ack Policy 位判断并回 immediate Block Ack；`driver.c` 使用固定 1 ms RX 轮询（19.10 自适应与 19.12 busy-poll 均已废弃/撤销）；保留临时 `WcnDiag` 诊断 instrumentation；新增 `compat.S`；`kmdf/qcom_wlan.inx` DriverVer 升级 |
+| `repro/woa/wcn/qcom-wlan/src/`（57 个文件） | `src/qcom-wlan/` | 仓库级 AGPL‑3.0；其中 33 个文件带 `SPDX-License-Identifier: BSD-3-Clause-Clear` | 版本 `26.12.19.19`；`capabilities.c` 的 `WcnRadioCaps()` 优先选双频 `Bands=3` radio cap；`stage7.c` 关闭 TWT；19.19 移除强制 `WcnStationPower(FALSE)` 保留固件 Wi‑Fi 省电；受保护 action frame 剥离 8 字节 CCMP MIC 后交给 ADDBA 解析；`aggregation.c` 修正 ADDBA Block Ack Policy 位判断并回 immediate Block Ack；`driver.c` 使用固定 1 ms RX 轮询（19.10 自适应与 19.12 busy-poll 均已废弃/撤销）；保留 setup/join 期 `WcnDiag` 诊断 instrumentation（非周期性）；新增 `compat.S`；`kmdf/qcom_wlan.inx` DriverVer 升级 |
 | `repro/woa/wcn/qcom-wlan/qcom-smmu/client.h`、`abi.h` | `src/qcom-smmu/` | 仓库级 AGPL‑3.0 | 原样复制（`pcie.c` 的 `../qcom-smmu/client.h` 引用） |
 | `repro/woa/wcn/qcom-wlan/build.sh` | 本项目新写 | GPL-2.0 | Linux clang‑19/lld‑link + WDK/WDF 1.33 交叉构建、签名、生成 catalog；构建时生成 WDF 头副本与 `TLVGeneratorParser.hpp` 符号链接 |
 
-dev 分支实验性引入，尚未合并 main；本项目不重新许可上游文件。AGPL‑3.0
-与本仓库 GPL‑2.0 的兼容性请在合并/对外分发前复核。
+2026-12-28 已随 dev 分支审计合并到 main；本项目不重新许可上游文件。AGPL‑3.0
+与本仓库 GPL-2.0 的兼容性请在对外分发/再分发二进制前复核。
 
 ## Mu-Silicium / EDK2 / Project Mu
 

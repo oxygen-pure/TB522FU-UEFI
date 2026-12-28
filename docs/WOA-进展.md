@@ -15,6 +15,16 @@
 
 ## 2026-12-28：B 方案纯 WOA cleanroom 恢复；控制中心发布修复；qcom_wlan 19.18
 
+- **2026-12-28 晚 dev 分支审计与合并**：`main`（`e57b1c3`）是 dev 的祖先，dev 上
+  共 13 个提交（开源 `qcom_wlan` 26.12.19.19 + `nxbt`/`mojito_batt` 修复 +
+  控制中心动态刷新/省电策略 + 文档）；审计确认改动仅含源码/脚本/文档/许可文本，
+  无二进制、私钥、序列号或 `private/` 内容；`git diff --check` 通过；构建过的
+  驱动/控制中心均已在 Plan B cleanroom + acpi221 实机验证。已知遗留：`qcom_wlan`
+  保留 setup/join 期 `WcnDiag`（非周期性）；Wi‑Fi 长期稳定性、TWT、蓝牙键鼠配对
+  未测；`qcom-wlan` 上游 AGPL-3.0/33 文件 BSD-3-Clause-Clear 与新增 GPL-2.0
+  构建文件的对外分发兼容性需继续复核。审计后将 `main` fast-forward 到 dev
+  最新提交，保留 `dev` 分支。
+
 - 从 9008 QFIL 076 重新执行 B 方案纯 WOA cleanroom（1–15 平台分区保留，
   16 ESP / 17 win_install / 18 MSR / 19 Windows 436.984 GiB，boot_a B 方案
   + `fix_boot_slot`），Windows 11 26300 安装、Stage/Devices/configure、
@@ -100,7 +110,7 @@
   144 Hz 不支持；90/60/30 Hz 暂未支持，用户决定短期不跟进。源码已清理
   1.3.16 临时 `DbgSeq` 调试通道并回到 1.3.15.0（指纹见
   [`repro/woa/touch-hid/README.md`](../repro/woa/touch-hid/README.md)）。
-- **Wi‑Fi 开源源码驱动（仅 `dev` 分支实验，未合并 main）**：从
+- **Wi‑Fi 开源源码驱动（2026-12-28 已合并 main）**：从
   AnyLaySys `woa_oneplus_ace5_pro`（pin `edf7227…`）的 `src/qcom-wlan`
   交叉构建 26.12.19.19，替代只枚举 802.11ac/173.3 Mbps 的 Erhai 闭源包。
   修复 `WcnRadioCaps()` 选双频 `Bands=3` 条目后，stock 076 固件实机
@@ -114,7 +124,7 @@
   下 RX ADDBA/A‑MPDU 协商（Block Ack Policy 位误判 + 受保护 action frame
   8 字节 CCMP MIC 未剥离），19.18 安装为 `oem22.inf`；手机 5 GHz 80 MHz
   热点实测单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)、加载
-  ping 8–11 ms，重启后保持。`dev` 源码保留临时 `Diag` instrumentation，
+  ping 8–11 ms，重启后保持。源码保留 setup/join 期 `Diag` instrumentation（非周期性），
   上游许可为 AGPL-3.0（33 文件 SPDX BSD-3-Clause-Clear，见
   `THIRD_PARTY.md`）；彻底方案需给 UEFI WCN0 SSDT 添加 `GIC_SPI 141`
   中断资源并重刷固件。详见
@@ -1104,9 +1114,9 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
 > `mojito_ucsi` 0.1.3.0、`mojito_pwr`、`mojito_bl`、`mojito_refresh` hookless、
 > `qcom_gpu` 144v14、`qcom_wlan`/`qcom_smmu`、`nxbt`；Wi‑Fi 可用但 `qcom_wlan`
 > 偶发掉线（NCSI Bad L3→WLAN AutoConfig→重连失败 RSSI 255，已加抑制标志与
-> `MojitoWiFiWatch` 取证，长期稳定性待验证；**dev 分支**开源 `qcom_wlan`
+> `MojitoWiFiWatch` 取证，长期稳定性待验证；开源 `qcom_wlan`
 > 26.12.19.19 已修复双频 RadioCap、固定 1 ms RX 轮询与 ADDBA/A‑MPDU
-> （手机热点单流 135 Mbps/4 流 346.6 Mbps），尚未合并 main，详见
+> （手机热点单流 135 Mbps/4 流 346.6 Mbps），2026-12-28 已合并 main，详见
 > [`repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)）；
 > 自包含 WinUI 3 `Mojito 控制中心`
 > 提供充电阈值、30/60/90/120/144 刷新率与 USB 手动角色（旧独立

@@ -233,28 +233,16 @@ WcnThread (
         Dev->Firmware = NULL;
     }
 
-    Dev->LastActivityAt = WcnNowMs ();
     while (NT_SUCCESS (Status) && !Dev->Stop) {
         BOOLEAN Woken;
-        ULONG WaitMs;
-        ULONG Activity;
-        LONGLONG Now;
 
-        Now = WcnNowMs ();
-        Activity = Dev->Join.RxFrames + Dev->Join.TxFrames +
-                   Dev->Secondary.RxFrames + Dev->Secondary.TxFrames;
-        if (Dev->P2pClient) {
-            Activity += Dev->P2pJoin.RxFrames + Dev->P2pJoin.TxFrames;
-        }
-        if (Activity != Dev->LastActivityCount) {
-            Dev->LastActivityCount = Activity;
-            Dev->LastActivityAt = Now;
-        }
-        WaitMs = (Now - Dev->LastActivityAt <= 50) ? 1 : 50;
-        Woken = WcnWait (Dev, WaitMs);
+        /* WCN0 currently has no usable MSI/IRQ resource, so the worker owns
+           RX/TX completion polling. Keep the poll interval at 1 ms; the
+           attempted 1 ms/50 ms adaptive scheme added ~50 ms idle RTT and
+           collapsed single-stream RX throughput in cleanroom testing. */
+        Woken = WcnWait (Dev, 1);
         if (Woken) {
             InterlockedIncrement ((LONG *)&Dev->WakeCount);
-            Dev->LastActivityAt = WcnNowMs ();
         } else {
             InterlockedIncrement ((LONG *)&Dev->TimeoutCount);
         }
@@ -269,15 +257,6 @@ WcnThread (
         WcnStage8Service (Dev);
         WcnStage7Service (Dev);
         WcnTdlsService (Dev);
-        Activity = Dev->Join.RxFrames + Dev->Join.TxFrames +
-                   Dev->Secondary.RxFrames + Dev->Secondary.TxFrames;
-        if (Dev->P2pClient) {
-            Activity += Dev->P2pJoin.RxFrames + Dev->P2pJoin.TxFrames;
-        }
-        if (Activity != Dev->LastActivityCount) {
-            Dev->LastActivityCount = Activity;
-            Dev->LastActivityAt = WcnNowMs ();
-        }
         if (Dev->Mhi.SysErr || Dev->Mhi.RddmFailed || Dev->Ce.SourceFailed ||
             Dev->Dp.Failed || Dev->Runtime.Failed) Status = STATUS_DEVICE_HARDWARE_ERROR;
     }

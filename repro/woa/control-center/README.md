@@ -44,6 +44,13 @@ dotnet publish MojitoControlCenter.csproj -c Release -r win-arm64 `
   --self-contained true -p:WindowsAppSDKSelfContained=true -o ..\out
 ```
 
+> **全新 cleanroom 构建注记（2026-12-28）**：如果之前在设备上用过
+> `EnableMsixTooling=false` 或手动生成 PRI，必须删除 `bin/`、`obj/` 后
+> 重新执行上面的标准 `dotnet publish`。否则增量构建可能保留一个 704 B 的
+> 空 `MojitoControlCenter.pri` 且发布目录缺少内嵌 XBF，应用启动即崩在
+> `Microsoft.UI.Xaml.dll`（`0xc000027b`/`0x802b000a`）。正确产物 PRI 约
+> 1.36 MB（内嵌 `App.xbf`/`MainWindow.xbf`），无需散装 XBF 文件。
+
 `MojitoRefreshApply.exe` 是无 CRT 原生 ARM64 小工具（源码 `src/refresh_apply.c`），
 Linux 交叉构建后放进 `out/`：
 
@@ -94,6 +101,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
   `Mojito Refresh.exe`（此前文件被进程占用，删除日志误报已删）以及重复
   快捷方式，桌面/开始菜单只各留一个 `Mojito 控制中心.lnk`，启动目录无
   应用快捷方式。
+- 2026-12-28 全新 B 方案 cleanroom：清空 `bin/obj` 后标准 `dotnet publish`
+  生成完整 1.36 MB PRI（内嵌 XBF）；安装 500 个文件（无散装 XBF），UIA
+  验证四页正常、充电上限回读 `Ack=2`、当前 144 Hz、USB 连接电脑模式正常，
+  重启后从桌面/计划任务手动启动也正常。
 
 ## 边界
 

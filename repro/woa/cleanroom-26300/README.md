@@ -359,6 +359,12 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 > `Mojito 控制中心.lnk`。未放入时回退到旧单页 Win32 `MojitoLink`（仅
 > Linux-only 构建的过渡兜底，不安装旧充值/刷新 UI）。
 >
+> **2026-12-28 cleanroom 复测**：全新 B 方案 cleanroom 中在设备上清空
+> `bin/obj` 后按标准 `dotnet publish` 得到完整 PRI（1.36 MB，内嵌 XBF）
+> 并安装 500 文件，UIA 四页/充电/144 Hz/USB 验证通过；`qcom_wlan` dev
+> 19.10 自适应已由 19.11 固定 1 ms 轮询取代（见
+> [`../wcn/qcom-wlan/README.md`](../wcn/qcom-wlan/README.md)）。
+>
 > **全新复现的 USB 角色冲突警告（2026-12-25）**：`MojitoLink` 的手动方案
 > 现阶段只用于开发/测试。cleanroom 部署（Stage/Devices/驱动安装）期间必须
 > 保持 **连接电脑（function 模式，`DesiredRole=2`）**，不要切到 **外设模式**

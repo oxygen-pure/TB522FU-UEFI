@@ -1,6 +1,6 @@
 # 项目状态
 
-_最后同步：2026-12-25 夜（Mojito 控制中心自包含安装、旧 Refresh/充电阈值 UI 淘汰、触摸驱动 1.3.15.0 修复经用户实测触摸正常、手写笔 90/60/30Hz 暂不跟进；dev 分支新增开源 `qcom_wlan` 26.12.19.10：双频 RadioCap 修复实机 2402 Mbps/802.11ax，1 ms 轮询把网关 ping 降至 1–4 ms，自适应轮询与吞吐待复测；2026-12-24 记录：A 方案三系统 cleanroom：128G `userdata` / 24G Fedora 救援 root / ~285G Windows；同日新增并完成 **B 方案纯 WOA 纯 9008 cleanroom**：16 ESP / 17 `win_install` 9G / 18 MSR / 19 Windows **436.984 GiB**、新 UEFI 默认直启 Windows，官方 26300 ISO 安装+两阶段驱动部署+check_cleanroom 全部通过、PnP 无错误、Wi‑Fi/传感器/144Hz/电池/音频/蓝牙/前后摄正常；`fix_boot_slot.py` 自动修补 + 8 次启动验证；Windows 传感器全链路 + `mojito_batt` 0.9.0.8、Windows 手写笔/OEM 120Hz 限制、Fedora 手写笔持久化配置、acpi221 固件、UBR 10253 布局支持）。_
+_最后同步：2026-12-28（从 9008 QFIL 076 按 B 方案纯 WOA cleanroom 再次恢复并复测：控制中心清空 `bin/obj` 后标准 `dotnet publish` 生成 1.36 MB 完整 PRI，安装 500 文件无散装 XBF，UIA 四页/充电 `Ack=2`/144 Hz/USB 连接电脑均正常；`qcom_wlan` dev 19.10 自适应 cleanroom 复测失败（空闲 ping ~52 ms、偶发 700 ms 尖峰/丢包），19.11 改回固定 1 ms 后空闲 ping 2–4 ms、30 次 100 ms 间隔全部 2–7 ms，安装为 `oem15.inf`；Wi‑Fi 配置跨重启自动连接、`mojito_touch` 1.3.15.0 绑定正常；当前测试主机 Wi‑Fi 退化至 -62 dBm，下载 39.6 Mbps/上传 70 Mbps，吞吐待良好主机链路复测；此前 2026-12-25 夜（Mojito 控制中心自包含安装、旧 Refresh/充电阈值 UI 淘汰、触摸驱动 1.3.15.0 修复经用户实测触摸正常、手写笔 90/60/30Hz 暂不跟进；dev 分支新增开源 `qcom_wlan` 26.12.19.10：双频 RadioCap 修复实机 2402 Mbps/802.11ax，1 ms 轮询把网关 ping 降至 1–4 ms，自适应轮询与吞吐待复测；2026-12-24 记录：A 方案三系统 cleanroom：128G `userdata` / 24G Fedora 救援 root / ~285G Windows；同日新增并完成 **B 方案纯 WOA 纯 9008 cleanroom**：16 ESP / 17 `win_install` 9G / 18 MSR / 19 Windows **436.984 GiB**、新 UEFI 默认直启 Windows，官方 26300 ISO 安装+两阶段驱动部署+check_cleanroom 全部通过、PnP 无错误、Wi‑Fi/传感器/144Hz/电池/音频/蓝牙/前后摄正常；`fix_boot_slot.py` 自动修补 + 8 次启动验证；Windows 传感器全链路 + `mojito_batt` 0.9.0.8、Windows 手写笔/OEM 120Hz 限制、Fedora 手写笔持久化配置、acpi221 固件、UBR 10253 布局支持）。_
 
 本页是 [README](../README.md) 状态表的完整版，按系统与功能列出当前状态。
 逐项硬件证据、未标定/未验证项见 [硬件能力矩阵](硬件能力矩阵.md)；Windows
@@ -32,12 +32,12 @@ _最后同步：2026-12-25 夜（Mojito 控制中心自包含安装、旧 Refres
 - 请求页：`boot_a` 偏移 37,556,224（16 字节 `MOJREQ1\0` + target + seq）；
   当前设备写入 `target=1`（默认 UEFI），清零则默认 Android。
 - 设备当前系统：**Windows 11 专业版 26300**（官方
-  `Windows11_Client_arm64_zh-cn_26300_9457.iso` cleanroom 安装；2026-12-24
-  第三轮纯 9008 cleanroom 为 UBR 9457，尚未跑 Windows Update）。A 方案保留
-  Fedora 45 24 GiB 救援 root 与 ESP UKI；同日完成的 B 方案纯 WOA 从 9008
-  QFIL 076 重刷，只保留平台分区 1–15 与 B 布局 Windows（无 Fedora/Android OS
-  可启动），新 UEFI 默认直启 Windows，PnP/传感器/显示 144 Hz/电池/音频/蓝牙/
-  前后摄/Wi‑Fi 全部验证通过。
+  `Windows11_Client_arm64_zh-cn_26300_9457.iso` cleanroom 安装；2026-12-28
+  再次从 9008 QFIL 076 按 B 方案纯 WOA 干净恢复并复测 dev 栈，见上）。
+  2026-12-24 第三轮纯 9008 cleanroom 为 UBR 9457，尚未跑 Windows Update；
+  A 方案保留 Fedora 45 24 GiB 救援 root 与 ESP UKI；B 方案只保留平台分区
+  1–15 与 B 布局 Windows（无 Fedora/Android OS 可启动），新 UEFI 默认直启
+  Windows，PnP/传感器/显示 144 Hz/电池/音频/蓝牙/前后摄/Wi‑Fi 全部验证通过。
 
 ## 启动与安装
 
@@ -103,7 +103,7 @@ Sensor 均为 `OK`。下列状态为 2026-12-24 复核后的结果。
 | 触摸 / 按键 / 手写笔 | ✅ | `mojito_touch` 1.3.15.0（GPIO162 IRQ，TB522FU 110 字节报告，HID 触摸 + Report ID 4 手写笔）；2026-12-25 修复触摸 `ContactCount=out`（含 TipSwitch=0 释放记录）与真实 ScanTime，用户实测触摸正常；2ms/4ms IRQ 轮询会诱发固件 WDT，已回退 8ms；120Hz 硬件时序下手写笔可用，**144Hz 不支持（OEM 全局手写笔模式强制 120Hz；TDDI 限制）**，90/60/30 暂未支持、短期不跟进，侧键未做；`mojito_keys` 音量键；电源键 `PowerEnable=1`（动作设为关闭显示器）：短按熄屏/亮屏，**长按 5 秒 Win+X 打开电源菜单**（2026-12-24 实机验证，`Status\LongPress` 计数） |
 | USB 设备直连 / host | 🟡 手动角色 | `MojitoLink`（`1209:8752`）提供 SYSTEM shell 与分块文件读写；2026-12-25 起改为**手动角色**：服务启动读 `RoleSwitchMode`，2=function（PC link）/1=host（外设模式，服务空闲），不再自动切换、不在运行时调用 `pnputil /restart-device`；**Mojito 控制中心 → USB 连接** 写 flag 并重启设备切换（同模式可重启重新初始化）。已知：重启后偶尔 link 不枚举，可在设备管理器重启 `Synopsys USB 3.0 Dual-Role Controller` 或用控制中心重启；禁止 `pnputil /disable-device`（见 link README §8） |
 | 蓝牙 | ✅ 驱动/协议栈 | `nxbt` `Phase=transport`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`；`Baud=0`（115200）；键鼠配对未验证 |
-| Wi‑Fi | 🟡 dev 分支修复中 / 主线仍间歇掉线 | **dev 分支**：开源 `qcom_wlan` 26.12.19.10（AnyLaySys 源码）修复 RadioCap 双频选择，实机 5 GHz ch36 160 MHz 802.11ax 链路 2.4 Gbps（原 Erhai 26.12.1.100 仅 ac/173.3 Mbps）；确认 WCN0 SSDT 无中断资源导致 ISR 不触发，19.9 将 100 ms 轮询降到 1 ms 后网关 ping 1–4 ms（平均 17 ms，1 次 152 ms 异常），100 MB 单流 163.6 Mbps / 4 路 209.2 Mbps；19.10 自适应轮询与周期诊断移除已构建并装为 `oem28.inf`，设备复测未完成，临时 Diag 诊断仍在。主线：`qcom_smmu`/`qcom_wlan` Running；26300 可连接 `ImmortalWrt`，但 `qcom_wlan` 26.12.1.100 仍会“驱动断开→无可见 AP/关联失败 RSSI 255”；2026-12-23 trace 定位到 Windows 侧链路：NCSI 报 Bad L3 → WLAN AutoConfig 恢复动作（Roam/DisconnectAndBlock）→ `Upcall_Disconnect` → 驱动重连失败；已设 WlanSvc 断连抑制标志、`NoWdiRoamForLimitDetection=1`、`NoWdiRoamForGatewayUnreachable=1`，关闭 PCIe ASPM、无线节能最高性能、`MojitoWiFiWatch` 自动取证；长期稳定性仍待验证 |
+| Wi‑Fi | 🟡 dev 分支修复中 / 主线仍间歇掉线 | **dev 分支**：开源 `qcom_wlan` 26.12.19.11（AnyLaySys 源码）修复 RadioCap 双频选择，实机 5 GHz ch36 160 MHz 802.11ax 链路 2.4 Gbps（原 Erhai 26.12.1.100 仅 ac/173.3 Mbps）；确认 WCN0 SSDT 无中断资源导致 ISR 不触发，19.9 的 1 ms 轮询使网关 ping 1–4 ms、100 MB 单流 163.6 Mbps / 4 路 209.2 Mbps；19.10 的 1 ms/50 ms 自适应在 2026-12-28 cleanroom 复测失败（空闲 ~52 ms、重启后偶发 700 ms 尖峰/10% 丢包、下载 25–30 Mbps），19.11 改回固定 1 ms 并移除 LastActivity 跟踪，cleanroom 空闲 ping 2–4 ms、30 次 100 ms 间隔全部 2–7 ms，安装为 `oem15.inf`；当前主机 Wi‑Fi 退化（-62 dBm）下下载 39.6 Mbps/4 流 29.4 Mbps、TCP 上传 70 Mbps，吞吐待良好主机链路复测；临时 Diag 诊断仍在。主线：`qcom_smmu`/`qcom_wlan` Running；26300 可连接 `ImmortalWrt`，但 `qcom_wlan` 26.12.1.100 仍会“驱动断开→无可见 AP/关联失败 RSSI 255”；2026-12-23 trace 定位到 Windows 侧链路：NCSI 报 Bad L3 → WLAN AutoConfig 恢复动作（Roam/DisconnectAndBlock）→ `Upcall_Disconnect` → 驱动重连失败；已设 WlanSvc 断连抑制标志、`NoWdiRoamForLimitDetection=1`、`NoWdiRoamForGatewayUnreachable=1`，关闭 PCIe ASPM、无线节能最高性能、`MojitoWiFiWatch` 自动取证；长期稳定性仍待验证 |
 | 电池 / 充电 | ✅ | `mojito_batt` 0.9.0.8（电池类行为为 0.8.7.0 修复，新增 ADSP GLINK IPCRTR/FastRPC 传感器传输；现网暂存 `mojito_batt_098.sys`）+ `BAT0`；PD 快充遥测修复（`Charging=True`、约 32–37 W）、充电阈值 0.8.4–0.8.7 完整停充/恢复周期通过（`BATT_CHG_CTRL_LIM` prop10=0 物理停充，12.4 A 恢复，最终 80/75）；0.8.6 增加启动期通知加固；**0.8.7 将 BatteryClassInitializeDevice 提前到 StartDevice（占位注册）修复启动早期被电源管理器标记 Abandoned 的竞态**（2026-12-23 实测重启后 `ValidBatteryCount=1/AbandonedBatteryCount=0`、`AC=1 Flag=8 Pct=52`、`Win32_Battery 53%`，任务栏电池显示恢复）；**Mojito 控制中心** 电池与充电页（WinUI 3）写入 `ChargeLimitEnable/Start/End` 并显示 ADSP 回读；旧 `充电阈值` 快捷方式已清理 |
 | USB-C / PD | ✅ | `mojito_ucsi` 0.3.1.0（UcmCx 轮询客户端，每秒 `GET_CONNECTOR_STATUS`，无 UcmCx attach/detach）+ `mojito_batt` 0.9.0.8 UCSI bridge；动态 host/function 角色 2026-12-24 实测（鼠标/手机/键盘 + PC 自动回切） |
 | 电源模式 | ✅ | `mojito_pwr` Running/Auto，`SetErrors=0`；原生设置页 Power Mode 三档可用 |
@@ -123,9 +123,11 @@ Sensor 均为 `OK`。下列状态为 2026-12-24 复核后的结果。
   `qcom_wlan` 重连失败（RSSI 255）；已加 WlanSvc 抑制标志与
   `MojitoWiFiWatch` 取证，长期稳定性待验证。
 - **Windows Wi‑Fi 开源源码驱动（dev 分支）**：双频 RadioCap 与 RX 轮询
-  延迟已修复（19.9 ping 1–4 ms），19.10 自适应轮询待复测；保留临时
-  `Diag` 诊断代码，未合并 main；更彻底的中断方案需给 WCN0 SSDT 添加
-  `GIC_SPI 141` 并重刷 UEFI。详见
+  延迟已修复（19.11 固定 1 ms，2026-12-28 cleanroom 空闲 ping 2–4 ms；
+  19.10 自适应因空闲 ~52 ms/偶发 700 ms 尖峰废弃）；保留临时 `Diag`
+  诊断代码，未合并 main；吞吐上限需在良好主机链路复测（当前主机 Wi‑Fi
+  -62 dBm）；更彻底的中断方案需给 WCN0 SSDT 添加 `GIC_SPI 141` 并重刷
+  UEFI。详见
   [`repro/woa/wcn/qcom-wlan/README.md`](repro/woa/wcn/qcom-wlan/README.md)。
 - **Windows 相机视频录制**：Media Foundation 视频编码/D3D 类型管线限制。
 - **Windows ADS610X0 ToF 距离传感器**：尚未接入 SSC 客户端与 HID；

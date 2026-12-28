@@ -471,8 +471,6 @@ typedef struct _WCN_DEVICE {
     ULONG           MsiCap, MsiConfigCtrl, MsiConfigLo, MsiConfigHi, MsiConfigData, MsiDbLo, MsiDbHi;
     volatile ULONG  IrqCount, DpcCount, WakeCount, TimeoutCount, IsrSpurious;
     ULONG           IntVector, IntMessage, IntMsgSig, IntMode, DiagLoops;
-    LONGLONG        LastActivityAt;
-    ULONG           LastActivityCount;
 
     PUCHAR          Firmware;
     SIZE_T          FirmwareSize;

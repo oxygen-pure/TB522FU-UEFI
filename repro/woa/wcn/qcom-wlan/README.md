@@ -1,18 +1,24 @@
 # qcom_wlan（WCN7861 Wi‑Fi 开源源码驱动，dev 分支）
 
-**状态：2026-12-25 实验性 dev 快照（未合并 main）。** 用开源
+**状态：2026-12-28 dev 快照（未合并 main；2026-12-25 首次实验 + 2026-12-28 Plan B cleanroom 复测）。** 用开源
 [`AnyLaySys/woa_oneplus_ace5_pro`](https://github.com/AnyLaySys/woa_oneplus_ace5_pro)
 的 `src/qcom-wlan`（pinned 提交 `edf722772aba19589a64fef9eeff7a3cd40d2cad`，
 上游版本 `26.12.19.3`）替换只枚举 802.11ac、链路 173.3 Mbps 的 Erhai 闭源
-`qcom_wlan.sys`。本快照版本 `26.12.19.10`，在 stock 076 固件 / Windows 11
-26300 ARM64 / acpi221 / 5 GHz ch36 160 MHz 802.11ax WPA3‑H2E AP 上完成
-局部验证；19.10 的自适应轮询尚未复测，详见下文。
+`qcom_wlan.sys`。本快照版本 `26.12.19.11`，在 stock 076 固件 / Windows 11
+26300 ARM64 / acpi221 / 5 GHz ch36 160 MHz 802.11ax WPA3‑H2E AP 上验证。
+2026-12-28 在全新 Plan B 纯 WOA cleanroom 中，19.10 的 1 ms/50 ms 自适应
+把空闲网关 ping 拉回约 52 ms，重启后仍有偶发 700 ms 级尖峰/丢包；19.11
+改回固定 1 ms 轮询后，空闲 ping 12/12 收到为 2–4 ms，100 ms 间隔 30 次
+全部 2–7 ms。当前测试主机 Wi‑Fi 链路退化（-62 dBm，RX 864.6/TX 576.4 Mbps），
+100 MB 单流下载 39.6 Mbps、4 路合计 29.4 Mbps、TCP 上传 70 Mbps；主机侧
+吞吐上限未恢复，不能把当前下载数字当作驱动上限（良好主机链路下 19.9 曾
+测得 163.6/209.2 Mbps）。
 
 ## 目录
 
 | 路径 | 说明 |
 |---|---|
-| `src/` | 上游 `src/qcom-wlan/` 源码快照 + 本项目改动 + `compat.S`（ARM64 MSVC `/GS`/interlocked/byteswap 辅助）；`src/kmdf/qcom_wlan.inx` 的 `DriverVer` 已升到 `12/19/2026,26.12.19.10` |
+| `src/` | 上游 `src/qcom-wlan/` 源码快照 + 本项目改动 + `compat.S`（ARM64 MSVC `/GS`/interlocked/byteswap 辅助）；`src/kmdf/qcom_wlan.inx` 的 `DriverVer` 已升到 `12/28/2026,26.12.19.11` |
 | `qcom-smmu/client.h`、`abi.h` | 上游 `src/qcom-smmu/` 的 SMMU 客户端头文件（`pcie.c` 通过 `../qcom-smmu/client.h` 引用） |
 | `build.sh` | 用 clang‑19/lld‑link + WDK/WDF 1.33 构建、签名 `qcom_wlan.sys` 并生成签名 catalog；构建时在 `$OUT/overlay` 生成 WDF 头副本（仅 `wdfrequest.h` 补 `: int` 枚举底层类型）与 `TLVGeneratorParser.hpp` 大小写兼容符号链接 |
 | `LICENSE-UPSTREAM-AGPL-3.0.txt` | 上游仓库 `LICENSE` 原文（见“许可”） |
@@ -31,16 +37,19 @@
    `State>=9 && Authorized` 后发送一次 `WcnStationPower(Dev,J,FALSE)`
    （WMI `0x9001`，tag `0x6c` `{tlv, vdev, 0}`），重试至多 3 次并写
    `Diag`。该项单独存在时 ping 仍约 100 ms，说明延迟主因不是省电。
-3. **RX 轮询延迟修复（`src/driver.c`，19.9 实机验证；19.10 自适应待复测）**
+3. **RX 轮询延迟修复（`src/driver.c`，19.9/19.11 实机验证）**
    `WcnEvtIsr()` 从未被调用（`IrqCount=0/DpcCount=0`）：WCN0 的动态 SSDT
    `_CRS` 目前只声明 4 个内存窗口，没有中断资源，WDF
    `WdfInterruptGetInfo` 返回 `Vector=0/MessageSignaled=0`。工作线程因此
    只能靠 `WcnWait(Dev,100)` 每 100 ms 轮询一次 DP completion ring，造成
    gateway ping ~100 ms 且单流 TCP 吞吐仅 ~50 Mbps。
    - 19.9：`WcnWait(Dev,1)`，RX 延迟立刻降到 1–4 ms；
-   - 19.10：自适应 1 ms（最近 50 ms 内有 `RxFrames/TxFrames` 活动或
-     `WorkEvent` 唤醒）→ 50 ms 空闲，并去掉每 10 次循环写 5 个注册表值的
-     周期性诊断输出。
+   - 19.10：尝试自适应 1 ms（最近 50 ms 内有活动）→ 50 ms 空闲，并去掉
+     每 10 次循环写 5 个注册表值的周期性诊断输出；cleanroom 复测发现空闲
+     RTT 约 52 ms（50 ms 轮询在请求/回复两侧各等一次），重启后仍有偶发
+     700 ms 尖峰与丢包，已废弃；
+   - 19.11：改回固定 `WcnWait(Dev,1)` 并移除 `LastActivity` 跟踪；cleanroom
+     空闲 ping 2–4 ms，30 次 100 ms 间隔 ping 全部 2–7 ms。
 4. **临时诊断 instrumentation（dev 快照保留）**
    `WcnDiag/WcnDiagBlob` 把 radio cap、扫描/PHY 结果、`PsOffStatus`、
    MSI/IRQ 计数等写到
@@ -58,7 +67,7 @@
 `compat.S` 为本项目新增（GPL-2.0）。该目录只用于 dev 分支实验，合并或
 对外分发前请先复核 AGPL/BSD 与本仓库 GPL-2.0 的许可兼容性。
 
-## 实测结果（2026-12-25，stock 076 固件，Windows 26300/acpi221）
+## 实测结果（2026-12-25 首次实验 + 2026-12-28 Plan B cleanroom，stock 076 固件，Windows 26300/acpi221）
 
 | 版本 | 改动/验证 |
 |---|---|
@@ -67,14 +76,15 @@
 | 26.12.19.7 | 发送 `WcnStationPower(FALSE)` 成功（`PsOff=1/PsOffStatus=0`）但 ping 仍 ~100 ms，排除省电为唯一原因 |
 | 26.12.19.8 | 诊断确认 `IrqCount=0/DpcCount=0`、`IntVector=0/IntMsgSig=0`；`MsiAddrLo=0x40100000`、`MultiMsi=1` |
 | 26.12.19.9 | `WcnWait(1)`：10 次 ping 为 1–4 ms（1 次 152 ms 异常，平均 17 ms）；100 MB 单流 HTTP 163.6 Mbps，4 并发（多线程 HTTP 服务）总吞吐 209.2 Mbps；仍 2.4 Gbps/802.11ax；通过标准 `pnputil /add-driver … /install` 安装为 `oem27.inf` |
-| 26.12.19.10 | 自适应 1 ms/50 ms、去掉周期诊断写；源码构建通过并已尝试安装为 `oem28.inf`，设备端重启/复测未完成（用户结束当晚会话） |
+| 26.12.19.10 | 自适应 1 ms/50 ms、去掉周期诊断写；2026-12-28 cleanroom 复测失败：空闲 ping ~52 ms，重启后偶发 700 ms 尖峰/10% 丢包；已由 19.11 取代 |
+| 26.12.19.11 | 改回固定 `WcnWait(Dev,1)`、移除 LastActivity 跟踪；2026-12-28 cleanroom 安装为 `oem15.inf`，空闲 ping 2–4 ms，30 次 100 ms 间隔全部 2–7 ms；主机链路退化（-62 dBm）下 100 MB 单流 39.6 Mbps / 4 流 29.4 Mbps / 上传 TCP 70 Mbps，吞吐待良好主机链路复测 |
 
 ### 已明确的边界/下一步
 
-- **未验证/未完成**：19.10 设备端验证；长时间稳定性/间歇掉线复测；
-  真实吞吐上限（当前测试可能受 AP 转发/主机 TCP 窗口影响，不能把
-  209 Mbps 当作 2.4 Gbps 链路的驱动上限）；与 WlanSvc 掉线抑制标志
-  的配合。
+- **未验证/未完成**：19.11 长时间稳定性/间歇掉线复测；真实吞吐上限
+  （2026-12-28 主机 Wi‑Fi 链路退化到 -62 dBm/864 Mbps，100 MB 下载
+  39.6 Mbps/4 流 29.4 Mbps，上传 70 Mbps，不能代表设备或驱动上限；需在
+  良好主机链路复测）；与 WlanSvc 掉线抑制标志的配合。
 - **更彻底的中断方案（待做）**：给 WCN0 动态 SSDT 的 `_CRS` 添加
   PCIe0 MSI 中断资源（SM8750 DTS `pcie0` 的 `msi0 = GIC_SPI 141`），让
   WDF 连上中断后移除 1 ms 轮询；这需要改
@@ -84,8 +94,10 @@
   WCN 固件。
 - **驱动更新注意**：在线 `pnputil /add-driver … /install` 替换正在运行的
   `qcom_wlan` 可能长时间停在停止旧驱动，WLAN 变 Disabled，甚至让关机挂起；
-  出现该状态需强制重启后从 DriverStore 新版本启动。更新前保留旧包/备份，
-  每次只操作一个版本。
+  出现该状态需强制重启后从 DriverStore 新版本启动。2026-12-28 cleanroom
+  安全流程：先 `Disable-NetAdapter -Name WLAN -Confirm:$false`，再
+  `pnputil /add-driver … /install`，一次成功切到 `oem15.inf`；仍应保留旧包/
+  备份并准备强制重启预案，每次只操作一个版本。
 
 ## 构建
 
@@ -99,9 +111,13 @@ OSSLSIGNCODE=/path/osslsigncode \
 
 产物在 `/tmp/qcom_wlan_out/package/`：`qcom_wlan.sys`（已用 osslsigncode
 签名）、`qcom_wlan.inf`（由 `src/kmdf/qcom_wlan.inx` 展开 `$ARCH$`/
-`$KMDFVERSION$`，`DriverVer=12/19/2026,26.12.19.10`）、`qcom_wlan.cat`
+`$KMDFVERSION$`，`DriverVer=12/28/2026,26.12.19.11`）、`qcom_wlan.cat`
 （`make_cat.py` 生成并签名）。构建时间戳/签名时间变化会使 `.sys`/`.cat`
-哈希变化，不要求逐字节一致；作者机 19.9/19.10 构建的 `.sys` 约 417,296 B。
+哈希变化，不要求逐字节一致；作者机 19.11 构建的 `.sys` 约 416,784 B
+（19.9/19.10 约 417,296 B）。**注意**：2026-12-28 设备端 `pnputil /add-driver`
+拒绝过 Linux 侧生成的 `.cat`（`文件的哈希值不在指定的目录文件中`）；干净
+部署仍由 cleanroom `install_all.ps1` 的 `Ensure-Catalog` 在 Windows 上用
+`New-FileCatalog` + `Set-AuthenticodeSignature` 重签，或手动按同法重签。
 编译参数固定：`-D_KERNEL_MODE=1 -DNET_VERSION_MAJOR=2 -DNET_VERSION_MINOR=5
 -DWIFI_VERSION_MAJOR=1 -DWIFI_VERSION_MINOR=2`，C++ 使用
 `-std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics`，链接
@@ -112,8 +128,9 @@ fwpkclnt netio bufferoverflowfastfailk ntoskrnl hal`。
 
 1. 测试签名已开启并信任本地测试证书；RTC 先设到 2026 年。
 2. `pnputil /add-driver C:\Windows\Temp\qcom_wlan_dbgN\qcom_wlan.inf /install`
-   （需在设备上按 `install_all` 约定用 `New-FileCatalog` + 自签证书或用
-   `build.sh` 生成的 `.cat`；安装后确认
-   `DEVPKEY_Device_DriverVersion=26.12.19.10`，服务 `qcom_wlan` Running）。
+   （需在设备上按 `install_all` 约定用 `New-FileCatalog` + 自签证书或可被
+   Windows 接受的 `.cat`；安装后确认
+   `DEVPKEY_Device_DriverVersion=26.12.19.11`、`DriverInfPath=oem15.inf`，
+   服务 `qcom_wlan` Running）。
 3. 验证：`Get-NetAdapter -Name WLAN` 应为 `Up 2.4 Gbps`；`ping 192.168.1.1`
    应低延迟；用 `curl` 对同网段主机测试吞吐；`Diag` 仅用于 dev 诊断。

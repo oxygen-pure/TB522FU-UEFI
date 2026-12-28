@@ -50,7 +50,7 @@
   路径 `Phase=transport`、`PhaseMs≈3.3–3.6 s`、Bluetooth Radio/BTH 服务
   正常；旧 nxbt 测试包已删除、临时脚本已清理、`LocalDumps` 删除、`WerSvc`
   恢复 Manual/Stopped、App/Explorer 正常、WLAN Up 2.4 Gbps。
-- **2026-12-28 晚 dev 分支审计与合并**：`main`（`e57b1c3`）是 dev 的祖先，dev 上
+- **2026-12-28 晚 dev 分支审计与合并**：`main`（`49642a9`）是 dev 的祖先，dev 上
   共 13 个提交（开源 `qcom_wlan` 26.12.19.19 + `nxbt`/`mojito_batt` 修复 +
   控制中心动态刷新/省电策略 + 文档）；审计确认改动仅含源码/脚本/文档/许可文本，
   无二进制、私钥、序列号或 `private/` 内容；`git diff --check` 通过；构建过的
@@ -388,7 +388,7 @@ WinRE“选择键盘布局”页；`boot_a`/请求页仍为 acpi220/target=1，E
 ## 2026-12-22（夜间）：原生 Settings 刷新率切换仍未修复 — 无钩子对照 + 回退 hookless
 
 **结论**：2026-12-22 傍晚曾把只用 `CommitVidPn` setter 钩子的方案
-（17b0ce0，`b757e6b1…`）当作“原生设置切换已修复”，但随后用物理
+（1936bb6，`b757e6b1…`）当作“原生设置切换已修复”，但随后用物理
 MDSS/SSPP 扫描内容复核发现：在“设置 → 显示 → 高级显示”选 120 Hz 后，
 约 5 秒 Windows 发出特殊 **Blt Present（Flags=0x1）**，把 SSPP 切到
 黑色内部帧缓冲（源 surface CPU 映射采样全 0、目标全黑），约 15 秒后
@@ -423,7 +423,7 @@ Settings 刷新率切换仍未修复（待完善）；详见
 ## 2026-12-22（傍晚，历史尝试，结论已被夜间对照推翻）：CommitVidPn 钩子版
 
 曾尝试只在 `qcom_gpu` `CommitVidPn` setter 调用点 `0x2a0d8` 安装钩子
-（17b0ce0，`b757e6b1…`，源 `2fd1ff47…`）：先调用原 setter，再以
+（1936bb6，`b757e6b1…`，源 `2fd1ff47…`）：先调用原 setter，再以
 `MjtRefreshHook(ctx, rate)` 重写 MDSS DSI/INTF/PLL 时序，置 `w22=0`
 并跳到清理路径 `0x2a114` 提前返回，不再安装旧 `0x2c34c` skip 补丁。
 当时以 `ChangeDisplaySettingsExW` 全五档返回成功、切 120 保持 17 秒、

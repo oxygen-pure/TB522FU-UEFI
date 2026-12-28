@@ -311,7 +311,7 @@ bash hwcheck.sh     # 设备上 root
 | Cloud 基底 dnf 整笔失败（openh264） | dnf5 对 plain-http 源不读 `http_proxy`，设备此时无 DNS；加 `--setopt=proxy=http://10.42.0.215:8899` |
 | dnf 全部包 `signature is not live` | Cloud 基底无 RTC，时钟停在镜像构建日；Fedora 45 的签名 key 2026-10-16 才生效。`setup-base.sh` 现在先从主机 HTTP `Date` 头对时再跑事务（2026-12-15 实测） |
 | dnf 卡在 openh264 镜像中止 | 仓库 metalink 指向 `codecs`→`ciscobinary`，TLS 经 NCM 中继走不通；`setup-base.sh` 自动回退到 `fedora,updates`，`gstreamer1-plugin-openh264`/`openh264` 被 `--skip-unavailable` 跳过，需要时在主机下好 rpm 后本地安装 |
-| `uresourced` SIGABRT | 本内核上崩溃，core 又让 `drkonqi-coredump-processor@*` 失败；`finish-root-on-device.sh` 已 disable（commit 5f91632） |
+| `uresourced` SIGABRT | 本内核上崩溃，core 又让 `drkonqi-coredump-processor@*` 失败；`finish-root-on-device.sh` 已 disable（commit aa031ee） |
 | 串口没有 root（首启停在 login） | 旧 initramfs 依赖目标 systemd 的 serial-getty，未启动即失联；现由 initramfs 自持救援壳（switch_root 前启动，chroot /proc/1/root），不依赖目标 systemd |
 | 首启 systemd 停在 initializing | 基底没有本内核 zram.ko，`dev-zram0.device` 卡启动队列；解 modules.tar.gz + `depmod` + `modprobe zram` 即恢复，或用串口救援壳直接跑 setup |
 | `mojito-boot-fixes` 203/EXEC | 辅助脚本不随包分发；finish 明确 disable（timer 也禁） |

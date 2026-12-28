@@ -7,7 +7,7 @@
 > 快照、补丁与指纹已更新到 **acpi208（UEFI PAS/PIL ZAP + 动态 GPU0 SSDT）**，
 > 见 [`woa-acpi208-gpu-zap.md`](woa-acpi208-gpu-zap.md)。复现当前固件请用
 > [`../README.md`](../README.md) 的完整顺序；如需逐字节复现本阶段，请从本仓库
-> git 历史（commit `9464a55`）取出当时的 `Dsdt.asl` 与补丁。
+> git 历史（commit `09939a4`）取出当时的 `Dsdt.asl` 与补丁。
 
 
 **状态：2026-12-17 上午实机验证。** 在 acpi201 基础上，acpi202 只在 DSDT

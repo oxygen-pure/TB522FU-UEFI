@@ -188,7 +188,7 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
 - 结论：**原厂 `qcom_gpu` 自己就无法完成原生 Settings 模式切换**，
   黑屏不是 `mojito_refresh` 引入的。
 
-**hook-only 尝试（commit 17b0ce0，`b757e6b1…`）为何未成功**：
+**hook-only 尝试（commit 1936bb6，`b757e6b1…`）为何未成功**：
 CommitVidPn setter 钩子会把 MDSS 时序切到 120，且 T+1…T+5 期间 SSPP
 仍在 DWM 桌面表面、内容正常；但约 5–6 秒后 Windows 发出特殊
 **Blt Present（Flags=0x1）**（源 allocation segment 2 VA `0x280000000`，
@@ -196,7 +196,7 @@ CommitVidPn setter 钩子会把 MDSS 时序切到 120，且 T+1…T+5 期间 SSP
 内部帧缓冲后画面全黑，约 15 秒后自动回滚。源码分析显示该路径的源
 surface CPU 映射采样全 0、目标帧缓冲也被清零；此前尝试修正
 `0x26d30` Present 解析、强制 GPU blit（提交 poll 超时 `0xC00000B5` /
-LiveKernelEvent 141 / `dwm.exe` 崩溃）均无效。17b0ce0 的“原生设置已
+LiveKernelEvent 141 / `dwm.exe` 崩溃）均无效。1936bb6 的“原生设置已
 修复”验证主要依据 `ChangeDisplaySettingsExW` 返回值、UIA 对话框文本和
 GDI 截图，未以物理 SSPP 扫描内容为准，因此结论不成立。
 

@@ -551,7 +551,7 @@ hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当�
   IOCTL 提供 30/60/90/120/144 五档硬件时序切换与持久化（Windows 保持
   3840×2560@144），服务 `mojito_refresh` 自动启动。
 - **Windows 原生“设置 → 显示 → 高级显示”切换仍未修复**：2026-12-22 傍晚
-  曾尝试只用 CommitVidPn setter 钩子（17b0ce0，`b757e6b1…`）提前返回，
+  曾尝试只用 CommitVidPn setter 钩子（1936bb6，`b757e6b1…`）提前返回，
   但 19:33 的无钩子对照测试（诊断驱动 `installed=0 mode=0 qcomBase=0`）
   证明原厂 `qcom_gpu` 自身也会失败：Windows 报告 120 Hz 时 MDSS
   INTF/DSI/PLL 仍停在 144，SSPP 切到黑色缓冲（`ff000000`），约 16 秒后

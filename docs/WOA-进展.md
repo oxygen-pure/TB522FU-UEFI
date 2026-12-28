@@ -82,7 +82,7 @@
   [`repro/woa/touch-hid/README.md`](../repro/woa/touch-hid/README.md)）。
 - **Wi‑Fi 开源源码驱动（仅 `dev` 分支实验，未合并 main）**：从
   AnyLaySys `woa_oneplus_ace5_pro`（pin `edf7227…`）的 `src/qcom-wlan`
-  交叉构建 26.12.19.18，替代只枚举 802.11ac/173.3 Mbps 的 Erhai 闭源包。
+  交叉构建 26.12.19.19，替代只枚举 802.11ac/173.3 Mbps 的 Erhai 闭源包。
   修复 `WcnRadioCaps()` 选双频 `Bands=3` 条目后，stock 076 固件实机
   `WLAN Up 2.4 Gbps / 802.11ax / 5 GHz HE`；确认 WCN0 动态 SSDT `_CRS`
   无中断资源（`WdfInterruptGetInfo` `Vector=0`、`MessageSignaled=0`、
@@ -1085,7 +1085,7 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
 > `qcom_gpu` 144v14、`qcom_wlan`/`qcom_smmu`、`nxbt`；Wi‑Fi 可用但 `qcom_wlan`
 > 偶发掉线（NCSI Bad L3→WLAN AutoConfig→重连失败 RSSI 255，已加抑制标志与
 > `MojitoWiFiWatch` 取证，长期稳定性待验证；**dev 分支**开源 `qcom_wlan`
-> 26.12.19.18 已修复双频 RadioCap、固定 1 ms RX 轮询与 ADDBA/A‑MPDU
+> 26.12.19.19 已修复双频 RadioCap、固定 1 ms RX 轮询与 ADDBA/A‑MPDU
 > （手机热点单流 135 Mbps/4 流 346.6 Mbps），尚未合并 main，详见
 > [`repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)）；
 > 自包含 WinUI 3 `Mojito 控制中心`

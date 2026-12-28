@@ -7,7 +7,7 @@
 掉线（2026-12-23 trace：NCSI Bad L3 → WLAN AutoConfig 恢复 → 重连失败
 RSSI 255，已加 WlanSvc 抑制标志与 `MojitoWiFiWatch` 取证，长期稳定性待
 验证）；蓝牙键鼠配对未验证。2026-12-25 **dev 分支**新增开源 `qcom_wlan`
-源码驱动实验，2026-12-28 Plan B cleanroom 复测升级为 26.12.19.18：
+源码驱动实验，2026-12-28 Plan B cleanroom 复测升级为 26.12.19.19：
 双频 RadioCap 修复已实机 2402 Mbps/802.11ax；19.10 自适应因空闲
 ~52 ms/700 ms 尖峰废弃，19.11 固定 1 ms 空闲 2–4 ms；19.12 busy-poll
 确认轮询休眠非瓶颈；19.18 修复 WPA3‑SAE/PMF 下 ADDBA 协商（Block Ack
@@ -167,7 +167,7 @@ main/cleanroom 现有安装路径仍使用 Erhai 参考包的闭源 `qcom_wlan.s
 在 5 GHz ch36 160 MHz 802.11ax AP（同 AP 主机 2161 Mbps）上只枚举
 802.11ac、`LinkSpeed` 173.3 Mbps、实测约 45.9 Mbps，且禁止换用其 WCN
 固件。dev 分支新增 [`qcom-wlan/`](qcom-wlan/README.md)：从 AnyLaySys
-`woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的 26.12.19.18 驱动，已完成：
+`woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的 26.12.19.19 驱动，已完成：
 
 - 修正 `WcnRadioCaps()` 选择双频 `Bands=3` 条目，实机链路
   `Up 2.4 Gbps / 802.11ax / 5 GHz ch36 / 160 MHz / WPA3 H2E`；

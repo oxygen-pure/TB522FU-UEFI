@@ -4,7 +4,7 @@
 [`AnyLaySys/woa_oneplus_ace5_pro`](https://github.com/AnyLaySys/woa_oneplus_ace5_pro)
 的 `src/qcom-wlan`（pinned 提交 `edf722772aba19589a64fef9eeff7a3cd40d2cad`，
 上游版本 `26.12.19.3`）替换只枚举 802.11ac、链路 173.3 Mbps 的 Erhai 闭源
-`qcom_wlan.sys`。本快照版本 `26.12.19.18`，在 stock 076 固件 / Windows 11
+`qcom_wlan.sys`。本快照版本 `26.12.19.19`，在 stock 076 固件 / Windows 11
 26300 ARM64 / acpi221 上验证：2026-12-28 在全新 Plan B 纯 WOA cleanroom
 中复测，先确认 19.10 自适应轮询会带来 ~52 ms 空闲 RTT/偶发 700 ms 尖峰
 （19.11 固定 1 ms 后空闲 2–4 ms），再定位下载长期卡在 ~25–40 Mbps 的真正
@@ -21,7 +21,7 @@ System CPU 占满一核），已撤销。
 
 | 路径 | 说明 |
 |---|---|
-| `src/` | 上游 `src/qcom-wlan/` 源码快照 + 本项目改动 + `compat.S`（ARM64 MSVC `/GS`/interlocked/byteswap 辅助）；`src/kmdf/qcom_wlan.inx` 的 `DriverVer` 已升到 `12/28/2026,26.12.19.18` |
+| `src/` | 上游 `src/qcom-wlan/` 源码快照 + 本项目改动 + `compat.S`（ARM64 MSVC `/GS`/interlocked/byteswap 辅助）；`src/kmdf/qcom_wlan.inx` 的 `DriverVer` 已升到 `12/28/2026,26.12.19.19` |
 | `qcom-smmu/client.h`、`abi.h` | 上游 `src/qcom-smmu/` 的 SMMU 客户端头文件（`pcie.c` 通过 `../qcom-smmu/client.h` 引用） |
 | `build.sh` | 用 clang‑19/lld‑link + WDK/WDF 1.33 构建、签名 `qcom_wlan.sys` 并生成签名 catalog；构建时在 `$OUT/overlay` 生成 WDF 头副本（仅 `wdfrequest.h` 补 `: int` 枚举底层类型）与 `TLVGeneratorParser.hpp` 大小写兼容符号链接 |
 | `LICENSE-UPSTREAM-AGPL-3.0.txt` | 上游仓库 `LICENSE` 原文（见“许可”） |
@@ -35,11 +35,14 @@ System CPU 占满一核），已撤销。
    `Mode=5/Pdev=2/Bands=2`（仅 5 GHz）。旧 `WcnRadioCaps()` 的 fallback
    选中 Mode5/Pdev1（Occ1），把驱动限制在 20 MHz/VHT；改为优先选择
    `(C->Bands & 3) == 3` 的条目，解锁 160 MHz/HE。
-2. **关闭 TWT/省电（`src/stage7.c`，已实机验证）**
-   `WcnStage7Service()` 不再调用 `WcnTwtService()`；join 进入
-   `State>=9 && Authorized` 后发送一次 `WcnStationPower(Dev,J,FALSE)`
-   （WMI `0x9001`，tag `0x6c` `{tlv, vdev, 0}`），重试至多 3 次并写
-   `Diag`。该项单独存在时 ping 仍约 100 ms，说明延迟主因不是省电。
+2. **Wi‑Fi 省电/TWT（`src/stage7.c`，2026-12-28 调整）**
+   19.18 之前 `WcnStage7Service()` 不再调用 `WcnTwtService()`，并在
+   join `State>=9 && Authorized` 后发送一次 `WcnStationPower(Dev,J,FALSE)`
+   （WMI `0x9001`，tag `0x6c` `{tlv, vdev, 0}`）强制关闭固件省电（旧
+   调试阶段用于排查延迟）。**19.19 已移除这条强制关闭命令**，保留固件
+   默认 Wi‑Fi 省电；TWT 仍未启用（不宣告）。19.19 在 ImmortalWrt 上
+   ping 30/30 收到 2–29 ms（平均 8.3 ms；19.18 为 2–4 ms），链路仍
+   `Up 2.4 Gbps`；长期掉线与实际续航改善待继续验证。
 3. **RX 轮询延迟修复（`src/driver.c`，19.9/19.11 实机验证）**
    `WcnEvtIsr()` 从未被调用（`IrqCount=0/DpcCount=0`）：WCN0 的动态 SSDT
    `_CRS` 目前只声明 4 个内存窗口，没有中断资源，WDF
@@ -100,6 +103,7 @@ System CPU 占满一核），已撤销。
 | 26.12.19.12 | 临时 busy-poll：吞吐仍 ~24 Mbps，System CPU 100%，排除轮询休眠瓶颈；已撤销 |
 | 26.12.19.13–17 | 诊断确认 `RxMcs=11/RSSI=-34 dBm/2200 fps`；19.14 修正 ADDBA Policy 位判断，19.17 剥离受保护 action frame 的 CCMP MIC 后 BA 建立；单流 130 Mbps、4 流 341 Mbps（临时诊断版） |
 | 26.12.19.18 | 移除临时诊断、保留两处 ADDBA/PMF 修复；2026-12-28 cleanroom 重启后 `oem22.inf` 实测手机 5 GHz 80 MHz WPA3‑SAE 热点：100 MB 单流 6.20 s = 135 Mbps (16.9 MB/s)，4 流合计 346.6 Mbps (43.3 MB/s)，加载 ping 8–11 ms，profile `vivo x300` 自动连接 |
+| 26.12.19.19 | 移除强制 `WcnStationPower(FALSE)`，保留固件 Wi‑Fi 省电；ImmortalWrt 上 `oem26.inf` 链路 2.4 Gbps，30 次快速 ping 2–29 ms 平均 8.3 ms（较长尾），已与动态刷新/电池电源策略一起部署；TWT 与长时间稳定性待验证 |
 
 ### 已明确的边界/下一步
 
@@ -138,7 +142,7 @@ OSSLSIGNCODE=/path/osslsigncode \
 
 产物在 `/tmp/qcom_wlan_out/package/`：`qcom_wlan.sys`（已用 osslsigncode
 签名）、`qcom_wlan.inf`（由 `src/kmdf/qcom_wlan.inx` 展开 `$ARCH$`/
-`$KMDFVERSION$`，`DriverVer=12/28/2026,26.12.19.18`）、`qcom_wlan.cat`
+`$KMDFVERSION$`，`DriverVer=12/28/2026,26.12.19.19`）、`qcom_wlan.cat`
 （`make_cat.py` 生成并签名）。构建时间戳/签名时间变化会使 `.sys`/`.cat`
 哈希变化，不要求逐字节一致；作者机 19.18 构建的 `.sys` 约 416,784 B
 （19.9/19.10 约 417,296 B）。**注意**：2026-12-28 设备端 `pnputil /add-driver`
@@ -157,7 +161,7 @@ fwpkclnt netio bufferoverflowfastfailk ntoskrnl hal`。
 2. `pnputil /add-driver C:\Windows\Temp\qcom_wlan_dbgN\qcom_wlan.inf /install`
    （需在设备上按 `install_all` 约定用 `New-FileCatalog` + 自签证书或可被
    Windows 接受的 `.cat`；安装后确认
-   `DEVPKEY_Device_DriverVersion=26.12.19.18`、`DriverInfPath=oem22.inf`，
+   `DEVPKEY_Device_DriverVersion=26.12.19.19`、`DriverInfPath=oem26.inf`，
    服务 `qcom_wlan` Running；若用 `Disable-NetAdapter` 先禁用再安装，重启后
    需 `pnputil /enable-device ACPI\HMRW7861\0`）。
 3. 验证：`Get-NetAdapter -Name WLAN` 应为 `Up 2.4 Gbps`；`ping 192.168.1.1`

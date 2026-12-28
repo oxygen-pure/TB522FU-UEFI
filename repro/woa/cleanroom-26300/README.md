@@ -362,7 +362,7 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 > **2026-12-28 cleanroom 复测**：全新 B 方案 cleanroom 中在设备上清空
 > `bin/obj` 后按标准 `dotnet publish` 得到完整 PRI（1.36 MB，内嵌 XBF）
 > 并安装 500 文件，UIA 四页/充电/144 Hz/USB 验证通过；`qcom_wlan` dev
-> 已升级到 26.12.19.18（固定 1 ms 轮询 + WPA3‑SAE/PMF 下 ADDBA/A‑MPDU
+> 已升级到 26.12.19.19（固定 1 ms 轮询 + WPA3‑SAE/PMF 下 ADDBA/A‑MPDU
 > 修复；手机 5 GHz 80 MHz 热点单流 135 Mbps / 4 流 346.6 Mbps，见
 > [`../wcn/qcom-wlan/README.md`](../wcn/qcom-wlan/README.md)）。
 >

@@ -276,13 +276,9 @@ static VOID Jservice(PWCN_DEVICE Dev,PWCN_JOIN J)
     if(J->Failed)return;
     if(J->KeyUpdate.Slot){WcnStationKeysService(Dev,J);if(J->KeyUpdate.Slot||J->Failed)return;}
     if(J->State>=9&&J->Authorized){
-        if(!J->PsOff){
-            St=WcnStationPower(Dev,J,FALSE);WcnDiag(L"PsOffStatus",(ULONG)St);
-            if(St==STATUS_DEVICE_BUSY)return;
-            if(NT_SUCCESS(St)){J->PsOff=TRUE;WcnDiag(L"PsOff",1);}
-            else {J->PsAttempts++;WcnDiag(L"PsOffAttempts",J->PsAttempts);
-                if(J->PsAttempts>=3){J->PsOff=TRUE;WcnDiag(L"PsOff",2);}else return;}
-        }
+        /* Keep firmware Wi-Fi power-save enabled for battery life. The old
+           explicit WcnStationPower(FALSE) was a latency experiment before RX
+           polling/ADDBA were fixed; retest 19.19 without it. */
         if(J->CsaState<2)WcnAggregationService(Dev,J);if(WcnChannelService(Dev,J))return;
     }
     if(J->SaQueryPending){St=JsaQueryReply(Dev,J);if(St==STATUS_DEVICE_BUSY)return;if(!NT_SUCCESS(St))goto Transport;J->SaQueryPending=FALSE;}

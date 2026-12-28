@@ -161,7 +161,7 @@ pinned 提交 `edf722772aba19589a64fef9eeff7a3cd40d2cad`（上游仓库 `LICENSE
 
 | 本仓库文件 | 原路径 | 许可 | 改动 |
 |---|---|---|---|
-| `repro/woa/wcn/qcom-wlan/src/`（57 个文件） | `src/qcom-wlan/` | 仓库级 AGPL‑3.0；其中 33 个文件带 `SPDX-License-Identifier: BSD-3-Clause-Clear` | 版本 `26.12.19.18`；`capabilities.c` 的 `WcnRadioCaps()` 优先选双频 `Bands=3` radio cap；`stage7.c` 关闭 TWT 并在 Authorized 后发送 `WcnStationPower(FALSE)`、受保护 action frame 剥离 8 字节 CCMP MIC 后交给 ADDBA 解析；`aggregation.c` 修正 ADDBA Block Ack Policy 位判断并回 immediate Block Ack；`driver.c` 使用固定 1 ms RX 轮询（19.10 自适应与 19.12 busy-poll 均已废弃/撤销）；保留临时 `WcnDiag` 诊断 instrumentation；新增 `compat.S`；`kmdf/qcom_wlan.inx` DriverVer 升级 |
+| `repro/woa/wcn/qcom-wlan/src/`（57 个文件） | `src/qcom-wlan/` | 仓库级 AGPL‑3.0；其中 33 个文件带 `SPDX-License-Identifier: BSD-3-Clause-Clear` | 版本 `26.12.19.19`；`capabilities.c` 的 `WcnRadioCaps()` 优先选双频 `Bands=3` radio cap；`stage7.c` 关闭 TWT 并在 Authorized 后发送 `WcnStationPower(FALSE)`、受保护 action frame 剥离 8 字节 CCMP MIC 后交给 ADDBA 解析；`aggregation.c` 修正 ADDBA Block Ack Policy 位判断并回 immediate Block Ack；`driver.c` 使用固定 1 ms RX 轮询（19.10 自适应与 19.12 busy-poll 均已废弃/撤销）；保留临时 `WcnDiag` 诊断 instrumentation；新增 `compat.S`；`kmdf/qcom_wlan.inx` DriverVer 升级 |
 | `repro/woa/wcn/qcom-wlan/qcom-smmu/client.h`、`abi.h` | `src/qcom-smmu/` | 仓库级 AGPL‑3.0 | 原样复制（`pcie.c` 的 `../qcom-smmu/client.h` 引用） |
 | `repro/woa/wcn/qcom-wlan/build.sh` | 本项目新写 | GPL-2.0 | Linux clang‑19/lld‑link + WDK/WDF 1.33 交叉构建、签名、生成 catalog；构建时生成 WDF 头副本与 `TLVGeneratorParser.hpp` 符号链接 |
 

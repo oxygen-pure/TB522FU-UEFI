@@ -132,7 +132,10 @@ Mojito 的 `phy_ucode20.elf`（不是上游 WCN7850 或其他机型的同名文�
      签名后 `qcom_wlan.cat`
      `f075e4911902a75a54c3de4b4f1776a89788bdf9b0aa5650f4c0817122eac110`
      （catalog 含签名时间，重建不逐字节相同）。
-4. 安装 WLAN 驱动：
+4. 安装 WLAN 驱动（**仅限全新干净系统 / `qcom_wlan` 尚未加载时；已有 WLAN
+   正在运行的设备禁止在线执行 `/install qcom_wlan.inf`**，否则会卡停旧驱动，
+   重启后 WLAN Disabled，只能长按电源冷重启；见
+   [`docs/WOA-qcom_wlan-更新说明.md`](../../../docs/WOA-qcom_wlan-更新说明.md)）：
    ```bat
    pnputil /add-driver C:\path\to\pkg_wlan\qcom_wlan.inf /install
    ```

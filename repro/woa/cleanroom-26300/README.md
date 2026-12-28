@@ -516,7 +516,9 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `repro/woa/wcn/qcom-wlan/build.sh`，26.12.19.24），输出
   `deploy/pkg_wlan/{qcom_wlan.sys,qcom_wlan.inf,qcom_wlan.cat}`；
   `stage_external.sh --erhai-pack` 会保留该包而不被 Erhai 闭源 `pkg_wlan`
-  覆盖（只有未构建时才 fallback 并告警）。
+  覆盖（只有未构建时才 fallback 并告警）。**更新纪律：禁止在 WLAN 运行时
+  在线 `pnputil /install qcom_wlan.inf`；统一在 cleanroom Stage 首启前绑定，
+  日后更新/应急恢复见 [`docs/WOA-qcom_wlan-更新说明.md`](../../../docs/WOA-qcom_wlan-更新说明.md)。**
 - **DWM 栈补丁自动化**：`build_all.sh` 把 `install_dwm_patch.ps1` 复制到
   `deploy/scripts/`；`configure_cleanroom.ps1` 默认调用
   `install_dwm_patch.ps1 -Auto`，在设备上把原版 `dwmredir.dll`

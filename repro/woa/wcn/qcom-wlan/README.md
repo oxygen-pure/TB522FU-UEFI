@@ -148,7 +148,10 @@ data 1）**，旧代码 `if (N != 9) return` 把请求全部丢弃，导致
   `pnputil /enable-device ACPI\HMRW7861\0` 启用（启用后重启保持 OK）。
   更稳妥是不依赖 `Disable-NetAdapter`，但仍保留旧包/备份和强制重启预案，
   每次只操作一个版本；安装后必须重启加载新驱动（在线安装后旧驱动可能仍在
-  内存运行）。
+  内存运行）。**2026-12-28 起流程上彻底规避在线更新：`qcom_wlan` 新版本只经
+  cleanroom `Stage`/离线首启绑定，禁止对运行中的 WLAN 现场 `/install`；详细
+  场景、应急流程与验收清单见
+  [`docs/WOA-qcom_wlan-更新说明.md`](../../../../docs/WOA-qcom_wlan-更新说明.md)。**
 
 ## 构建
 
@@ -184,11 +187,13 @@ fwpkclnt netio bufferoverflowfastfailk ntoskrnl hal`。
 ## 安装/验证概要
 
 1. 测试签名已开启并信任本地测试证书；RTC 先设到 2026 年。
-2. `pnputil /add-driver C:\Windows\Temp\qcom_wlan_dbgN\qcom_wlan.inf /install`
-   （需在设备上按 `install_all` 约定用 `New-FileCatalog` + 自签证书或可被
-   Windows 接受的 `.cat`；安装后确认
-   `DEVPKEY_Device_DriverVersion=26.12.19.24`、`DriverInfPath=oem25.inf`，
-   服务 `qcom_wlan` Running；若用 `Disable-NetAdapter` 先禁用再安装，重启后
-   需 `pnputil /enable-device ACPI\HMRW7861\0`）。
+2. **更新统一走 cleanroom 首启/Stage 流程**：`build_all.sh` 构建最新源码 →
+   `stage_external.sh` 保留 `deploy/pkg_wlan` → `install_all.ps1 -Phase Stage`
+   （仅 `pnputil /add-driver`，**不带 `/install`**）→ 重启由 PnP 绑定新驱动。
+   当前基线：`DEVPKEY_Device_DriverVersion=26.12.19.24`、`oem25.inf`。
+   **禁止对正在运行的 WLAN 在线执行 `pnputil /add-driver qcom_wlan.inf /install`**
+   （会卡停旧驱动，普通重启后 WLAN Disabled，只能长按电源强制冷重启恢复）；
+   日后更新流程、应急恢复与验收清单见
+   [`docs/WOA-qcom_wlan-更新说明.md`](../../../../docs/WOA-qcom_wlan-更新说明.md)。
 3. 验证：`Get-NetAdapter -Name WLAN` 应为 `Up 2.4 Gbps`；`ping 192.168.1.1`
-   应低延迟；用 `curl` 对同网段主机测试吞吐；`Diag` 仅用于 dev 诊断。
+   应低延迟；主路由外网镜像下载约 30 MB/s（160 MHz）；`Diag` 仅用于 dev 诊断。

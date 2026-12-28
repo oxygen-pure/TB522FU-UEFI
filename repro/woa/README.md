@@ -20,6 +20,9 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
   放入 Erhai 参考包中的 `pkg_smmu`/`pkg_gpu` 与证书、设备固件、`devcon.exe`、
   `qcom_sensors.exe`，默认生成并签名 144v14 `qcom_gpu.sys` + UMD 内存补丁；
   保留 `build_all.sh` 构建的开源 `pkg_wlan`，不再用 Erhai 旧闭源 Wi-Fi 覆盖。
+  **`qcom_wlan` 更新纪律**：禁止对运行中的 WLAN 在线 `/install`；新版本只经
+  cleanroom Stage/离线首启绑定，日后更新/应急恢复见
+  [`docs/WOA-qcom_wlan-更新说明.md`](../../docs/WOA-qcom_wlan-更新说明.md)。
 - [`cleanroom-26300/src/prepare_cleanroom_media.sh`](cleanroom-26300/src/prepare_cleanroom_media.sh)：
   官方 ISO → WinPE WIM / 9 GiB install 镜像 / helper ESP。
 - `install_all.ps1`（Stage→重启→Devices）+ `configure_cleanroom.ps1` +

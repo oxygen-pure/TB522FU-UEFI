@@ -183,6 +183,7 @@ function Copy-Firmware() {
 
 $script:PnpPackages = @(
   @{ Dir='pkg_smmu';    Inf='qcom_smmu.inf';    Cat='qcom_smmu.cat';    Force=$false },
+  # Stage only: never pnputil /install qcom_wlan while WLAN is running (see docs/WOA-qcom_wlan-更新说明.md)
   @{ Dir='pkg_wlan';    Inf='qcom_wlan.inf';    Cat='qcom_wlan.cat';    Force=$false },
   @{ Dir='pkg_gpu';     Inf='qcom_gpu.inf';     Cat='qcom_gpu.cat';     Force=$false },
   @{ Dir='nxbt';        Inf='nxbt.inf';         Cat='nxbt.cat';         Force=$false },

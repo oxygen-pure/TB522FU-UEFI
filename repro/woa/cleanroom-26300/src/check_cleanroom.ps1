@@ -64,8 +64,14 @@ if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Wlansvc') {
     Select-Object NoDisconnectForLimitDetection,NoDisableEnableForLimitDetection,NoWdiRoamForLimitDetection,NoWdiRoamForGatewayUnreachable |
     Format-List | Out-String | Write-Output
 }
+$wdrv = Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue | Where-Object {
+  $_.DeviceID -eq 'ACPI\HMRW7861\0' -or $_.DeviceName -match 'WCN7861 Wi-Fi'
+} | Select-Object -First 1
+if ($wdrv) { 'qcom_wlan driver=' + $wdrv.DriverVersion + ' inf=' + $wdrv.InfName }
 Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'WCN|Qualcomm|WLAN' -or $_.Name -match '^WLAN' } |
-  ForEach-Object { $_.Name + ' | ' + $_.InterfaceDescription + ' | ' + $_.Status }
+  ForEach-Object { $_.Name + ' | ' + $_.InterfaceDescription + ' | ' + $_.Status + ' | admin=' + $_.AdminStatus + ' | ' + $_.LinkSpeed }
+Get-Process pnputil -ErrorAction SilentlyContinue | ForEach-Object { 'WARN pnputil still running pid=' + $_.Id }
+'update-rule: never live-install qcom_wlan while WLAN is running; see docs/WOA-qcom_wlan-更新说明.md'
 Write-Output '---FIRMWARE---'
 foreach ($d in 'qcom-gpu','wcn7861','wcn7861-bt') {
   $p = Join-Path $env:WINDIR ('System32\drivers\' + $d)

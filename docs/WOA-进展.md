@@ -13,6 +13,29 @@
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
 > 2026-12-28、2026-12-25 与 2026-12-24 条目。
 
+## 2026-12-30：手写笔 BLE 配对（nxbt 0.2.1 手写笔 shim）
+
+- **现象**：Lenovo Tab Pen Pro 2（Maxeye HVE7148T / PARKER-V3）在 Ubuntu BlueZ
+  可见（BLE 扩展广播），Windows 设置/扫描始终看不到；Windows
+  `BluetoothAdapter.IsExtendedAdvertisingSupported=False`。
+- **根因链**：① Windows 只做传统 LE 扫描，收不到扩展广播；② Windows 初始化
+  发出的传统 LE 扫描/广播命令会让本控制器随后以 `Command Disallowed` 拒绝
+  `LE Extended Create Connection`；③ 笔的 HID Report Map 的 Consumer 报表 21 bit
+  未字节对齐，Windows HID 校验失败；④ Windows ATT 长读在笔返回 22 字节 Read
+  Response 时按 MTU−1 跳到 offset 122，漏读中间块。
+- **修复（`repro/woa/wcn/src/nxbt.c` 0.2.1，`PenShim=1` 门控）**：伪造并拦截
+  传统 LE 扫描/广播命令；Windows 扫描时注入传统 ADV_IND；把笔的 LE Create
+  Connection 改写为 LE Extended Create Connection 并回写 Legacy Connection
+  Complete；双向强制 ATT MTU=23；在 ATT Report Map 响应中补 3 bit padding
+  （`95 03 75 01 81 01`）。地址只通过注册表 `PenLo/PenHi`（或 `PenAddr`）提供，
+  不入库。
+- **验证**：用 `DeviceInformation.Pairing.Custom.PairAsync(ConfirmOnly)` 完成配对；
+  Windows 创建 `Bluetooth Low Energy GATT compliant HID device`、`HID-compliant
+  mouse`、`HID-compliant consumer control device`；电量 PnP 属性
+  `{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2 = 100`；重启后触发 401 唤醒，笔自动
+  回连、HID 节点恢复 OK。注意 `PenShim=1` 期间其他 BLE 外设无法被扫描发现，传统
+  蓝牙不受影响；设 `PenShim=0` 并重启蓝牙设备可恢复普通 BLE。
+
 ## 2026-12-29：qcom_gpu 空闲 0.5 ms timer 修复
 
 - **问题**：`qcom_gpu.sys` 在 `StartDevice` 的正常/错误两条路径调用

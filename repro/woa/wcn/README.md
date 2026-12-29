@@ -346,12 +346,66 @@ Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters |
 - 不要安装 Erhai `qcom_bt.sys`：本机测试会在登录界面卡死，且已从
   Windows 卸载；请使用本目录的 `nxbt`。
 
+
+### 4.6 手写笔 BLE shim（0.2.1，2026-12-30）
+
+Lenovo Tab Pen Pro 2（Maxeye HVE7148T / PARKER-V3 V1.38）只发 BLE 扩展广播，
+且需要先由 CPS8601 Qi FSK 401 唤醒（见 `repro/woa/stylus/`）。Windows 在这条
+BTHX 传输上 `BluetoothAdapter.IsExtendedAdvertisingSupported=False`，因此：
+
+1. Windows 只做传统 LE 扫描，看不到扩展广播；
+2. Windows 初始化会发传统 LE 扫描/广播命令（`LE Read Adv TX Power`、
+   `Set Adv Params/Data/Enable`、`Set Scan Params/Enable`）。本控制器在这些
+   命令之后会以 `Command Disallowed (0x0C)` 拒绝之后的扩展命令；
+3. 笔的 HID Report Map 把 Consumer 报表写成 21 bit（未字节对齐），Windows
+   HID 校验拒绝；且 Windows ATT 长读在笔返回 22 字节 Read Response 时按
+   MTU−1 跳偏移，漏读中间块。
+
+0.2.1 在 nxbt 中按注册表开关 `PenShim=1` 做最小 shim（默认关闭；未配置笔地址
+不生效）：
+
+- `PenLo`/`PenHi`（两个 DWORD，或 `PenAddr` REG_BINARY 6 字节，均为 HCI 小端
+  地址顺序）提供笔地址；**地址是私密数据，不写入源码/仓库**；
+- 拦截并伪造完成传统 LE 扫描/广播命令（2006/2007/2008/2009/200A/200B/200C），
+  不转发给控制器；`g_ScanOn` 仍按原命令跟踪；
+- Windows 扫描时由 `MaybeInjectAdv` 每秒注入一条传统 `ADV_IND`（public 地址、
+  flags + HID UUID 0x1812 + 完整名称 "Lenovo Tab Pen Pro 2"），供
+  `BluetoothLEAdvertisementWatcher` / BTHPORT 发现；
+- `LE Create Connection`（0x200D）匹配笔地址 public 时改写为
+  `LE Extended Create Connection`（0x2043，1M PHY），并把 0x2043 的
+  Command Status/Complete 回写为 0x200D、把 `LE Enhanced Connection Complete`
+  （0x3E/0x0A）转为 `LE Connection Complete`（0x3E/0x01）；
+- ATT `Exchange MTU Response`（0x03）双向改为 23，避免长读漏块；
+- 控制器→主机的 ATT Read/Read Blob Response 末尾匹配
+  `0A 24 06 81 06 C0` 时，在最终 C0 前插入 `95 03 75 01 81 01`（3 bit
+  padding）并把 HCI ACL/L2CAP 长度加 6；Windows HID 解析通过，HID mouse +
+  consumer control 创建设备成功、PnP 电量 100%。
+
+配对：当前 Windows 设置扫描不到未配对笔（注入的是传统广播，AEP 列表未验证），
+使用 `repro/woa/stylus/pair` 的 `pair <MAC>`（`DevicePairingKinds.ConfirmOnly`
+自动接受）完成配对；配对前需 401 唤醒且 `PenShim=1`，并用一次短 BLE watcher
+让 BTHPORT 缓存该地址。`unpair` 可解除。
+
+注意事项：
+
+- `PenShim=1` 时传统 LE 扫描/广播不再下发给控制器，**其他 BLE 外设无法被
+  Windows 发现**；传统蓝牙 inquiry 仍正常。设 `PenShim=0` 并重启蓝牙设备即
+  恢复普通 BLE（笔 shim 同时关闭）。
+- shim 只在 `PenShim=1` 且地址匹配时启用；`StatTimer` 仅写诊断键
+  `PenShimActive/PenState/AdvInjected/RepMapPatched/MtuPatched`，不覆盖配置键。
+- 笔身触摸膜手势（BLE HID Report ID 2）仍是非标准 Consumer usage
+  0x0600..0x0624；手势映射、常驻 Qi 充电/电量遥测、与 `mojito_bl` 的 i2c11
+  串行化待后续整理。
+
 ## 5. 指纹（源码/脚本）
 
 | 文件 | sha256 |
 |---|---|
-| `src/nxbt.c` (0.1.62) | `7e71bd08a39fa2494ca7723b413bee4d56d3ed5bd5835eee2db71fc1ec63f839` |
-| `src/nxbt.inf` (0.1.62) | `9571b43793dca44de924a7f171d04f933ba37868dc1a4c200f7c0ae1570bb58d` |
+| `src/nxbt.c` (0.1.62，旧) | `7e71bd08a39fa2494ca7723b413bee4d56d3ed5bd5835eee2db71fc1ec63f839` |
+| `src/nxbt.inf` (0.1.62，旧) | `9571b43793dca44de924a7f171d04f933ba37868dc1a4c200f7c0ae1570bb58d` |
+| `src/nxbt.c` (0.2.1) | `2e8d14b2bfbcd050cfb7484b16ee9ee4f317be2f1c9ae2e690a13a3a9b185d88` |
+| `src/nxbt.inf` (0.2.1) | `8f3ff68be7ccf974a5be2c19d55d80f700750c8a963ecafa2fcd88f9e4422254` |
+| 作者机构建 `nxbt.sys` 0.2.1（87,568 B） | `1ac946a2cf7ea2b008a9f69f7ef55fe2c8e800a2fd8b436bfa6d130bb4e85740` |
 | `src/build.sh` | `9f9b4632c75163ad6e5dcb4008476554c2a229aa6c086f9364b11bbb1648e156` |
 | `src/sign_windows_cat.py` | `6f278867a95597220ab7b115e3f155606a30c3c87622b39786e3c55fdd80aec1` |
 | 作者机 `nxbt.sys` 0.1.62（83,984 B） | `2d3b7edc503b4e2f0be43902522c94c5450d14e312a985055155933cff228dbf` |

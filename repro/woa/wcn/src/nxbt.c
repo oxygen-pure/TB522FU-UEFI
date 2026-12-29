@@ -163,6 +163,26 @@ typedef struct _CHILD_DESC {
 
 static NXBT *gBt;
 
+// ---------------------------------------------------------------------------
+// Lenovo Tab Pen Pro 2 discovery/ATT shim (registry-gated: PenShim=1 + PenLo/PenHi)
+//
+// The pen only advertises with BLE extended advertising, while Windows' Bluetooth
+// stack on this transport reports IsExtendedAdvertisingSupported=false and never
+// enables extended scanning. It also issues legacy LE scan/advertising commands
+// that make this controller reject later extended commands with Command Disallowed.
+// While the shim is enabled (and a pen address has been provisioned), nxbt:
+//   * shadows legacy LE scan/advertising commands with synthetic completions;
+//   * injects a synthetic legacy ADV_IND for the pen while Windows scans;
+//   * translates LE Create Connection for the pen into LE Extended Create Connection;
+//   * keeps ATT MTU at 23 and pads the pen's HID Report Map to byte alignment in
+//     ATT responses so Windows' HID over GATT driver accepts it.
+// No device address is compiled in; PenLo/PenHi (or PenAddr, 6 bytes HCI order)
+// are provisioned per device in HKLM\SYSTEM\CurrentControlSet\Services\nxbt\Parameters.
+static volatile LONG g_ScanOn, g_PenAddrState, g_AdvInjected, g_ConnRewrite, g_PenShim;
+static UCHAR g_PenAddr[6];
+static LARGE_INTEGER g_LastAdvTime, g_LastPenProbe;
+static volatile LONG g_RepMapPatched, g_MtuPatched;
+
 // ---------------------------------------------------------------- registry helpers
 static VOID RegDw(PCWSTR Name, ULONG v)
 {
@@ -673,16 +693,130 @@ static VOID Deliver(NXBT *b, UCHAR Type, const UCHAR *p, ULONG n)
         return;
     }
     if (Type == HCI_SCO_PKT) { b->Dropped++; return; }
+    BOOLEAN patchRepMap = FALSE, patchMtu23 = FALSE;
+    if (Type == HCI_ACL_PKT && n >= 9 && g_PenAddrState == 1 && g_PenShim) {
+        ULONG l2 = p[4] | (p[5] << 8);
+        USHORT cid = p[6] | (p[7] << 8);
+        if (cid == 4 && l2 >= 1) {
+            ULONG al = l2; if (al > n - 8) al = n - 8;
+            UCHAR aop = p[8];
+            if (aop == 0x03 && al >= 3) patchMtu23 = TRUE;
+            // Pen HID Report Map ends with "... 0A 24 06 81 06 C0"; add 3 padding
+            // bits (95 03 75 01 81 01) before the final End Collection so the
+            // report (21 bits) is byte aligned (24 bits) as Windows requires.
+            if ((aop == 0x0B || aop == 0x0D) && al >= 6 &&
+                p[8 + al - 6] == 0x0A && p[8 + al - 5] == 0x24 &&
+                p[8 + al - 4] == 0x06 && p[8 + al - 3] == 0x81 &&
+                p[8 + al - 2] == 0x06 && p[8 + al - 1] == 0xC0) {
+                patchRepMap = TRUE;
+            }
+        }
+    }
     {
         KIRQL irql;
         KeAcquireSpinLock(&b->Lock, &irql);
         if (b->RCount == RING_SLOTS) { b->Dropped++; KeReleaseSpinLock(&b->Lock, irql); return; }
         PKT *k = &b->Ring[(b->RHead + b->RCount) % RING_SLOTS];
         k->Type = Type; k->Len = n; RtlCopyMemory(k->Data, p, n);
+        if (patchMtu23 && k->Len >= 11 && g_PenShim) {
+            k->Data[9] = 0x17; k->Data[10] = 0x00;
+            InterlockedIncrement(&g_MtuPatched);
+        }
+        if (patchRepMap && n + 6 <= PKT_MAX) {
+            ULONG nn = n + 6;
+            UCHAR last = k->Data[n - 1];
+            k->Data[n - 1] = 0x95; k->Data[n] = 0x03; k->Data[n + 1] = 0x75;
+            k->Data[n + 2] = 0x01; k->Data[n + 3] = 0x81; k->Data[n + 4] = 0x01;
+            k->Data[n + 5] = last;
+            k->Len = nn;
+            {
+                USHORT acl = (USHORT)(nn - 4);
+                k->Data[2] = (UCHAR)acl; k->Data[3] = (UCHAR)(acl >> 8);
+                acl = (USHORT)(nn - 8);
+                k->Data[4] = (UCHAR)acl; k->Data[5] = (UCHAR)(acl >> 8);
+            }
+            InterlockedIncrement(&g_RepMapPatched);
+        }
+        // LE Extended Create Connection produces Command Status/Complete for
+        // opcode 0x2043 and LE Enhanced Connection Complete; rewrite them to the
+        // legacy-opcode/event shapes Windows requested with LE Create Connection.
+        if (Type == HCI_EVT_PKT && g_ConnRewrite && n >= 6 && k->Data[0] == 0x0F &&
+            (k->Data[4] | (k->Data[5] << 8)) == 0x2043) {
+            k->Data[4] = 0x0D; k->Data[5] = 0x20;
+        }
+        if (Type == HCI_EVT_PKT && g_ConnRewrite && n >= 5 && k->Data[0] == 0x0E &&
+            (k->Data[3] | (k->Data[4] << 8)) == 0x2043) {
+            k->Data[3] = 0x0D; k->Data[4] = 0x20;
+        }
+        if (Type == HCI_EVT_PKT && g_ConnRewrite && n >= 33 && k->Data[0] == 0x3E &&
+            k->Data[2] == 0x0A) {
+            UCHAR tmp[21];
+            tmp[0] = 0x3E; tmp[1] = 0x13; tmp[2] = 0x01;
+            RtlCopyMemory(tmp + 3, k->Data + 3, 11);   // status..peer address
+            RtlCopyMemory(tmp + 14, k->Data + 26, 2);  // conn interval
+            RtlCopyMemory(tmp + 16, k->Data + 28, 2);  // conn latency
+            RtlCopyMemory(tmp + 18, k->Data + 30, 2);  // supervision timeout
+            tmp[20] = k->Data[32];                     // master clock accuracy
+            RtlCopyMemory(k->Data, tmp, sizeof(tmp));
+            k->Len = sizeof(tmp);
+            InterlockedExchange(&g_ConnRewrite, 0);
+        }
         b->RCount++;
         KeReleaseSpinLock(&b->Lock, irql);
     }
     TryDeliver(b);
+}
+
+static VOID LoadPenAddr(VOID)
+{
+    ULONG lo = RegRd(L"PenLo", 0), hi = RegRd(L"PenHi", 0);
+    if (lo || hi) {
+        g_PenAddr[0] = (UCHAR)lo; g_PenAddr[1] = (UCHAR)(lo >> 8);
+        g_PenAddr[2] = (UCHAR)(lo >> 16); g_PenAddr[3] = (UCHAR)(lo >> 24);
+        g_PenAddr[4] = (UCHAR)hi; g_PenAddr[5] = (UCHAR)(hi >> 8);
+        InterlockedExchange(&g_PenAddrState, 1);
+    } else {
+        UCHAR a[6];
+        if (RegRaw(L"PenAddr", REG_BINARY, a, sizeof(a)) == sizeof(a)) {
+            RtlCopyMemory(g_PenAddr, a, sizeof(a));
+            InterlockedExchange(&g_PenAddrState, 1);
+        } else {
+            InterlockedExchange(&g_PenAddrState, 2);
+        }
+    }
+    InterlockedExchange(&g_PenShim, RegRd(L"PenShim", 0) ? 1 : 0);
+}
+
+static VOID MaybeInjectAdv(NXBT *b)
+{
+    static const char PenName[] = "Lenovo Tab Pen Pro 2";
+    if (!g_ScanOn || !b->Transport || !g_PenShim) return;
+    LARGE_INTEGER now;
+    KeQuerySystemTimePrecise(&now);
+    if (g_PenAddrState != 1) {
+        if (g_LastPenProbe.QuadPart && (now.QuadPart - g_LastPenProbe.QuadPart) < 10000LL * 1000LL) return;
+        g_LastPenProbe = now;
+        LoadPenAddr();
+    }
+    if (g_PenAddrState != 1) return;
+    if (g_LastAdvTime.QuadPart && (now.QuadPart - g_LastAdvTime.QuadPart) < 1000LL * 10000LL) return;
+    g_LastAdvTime = now;
+    UCHAR ad[31];
+    ULONG dl = 0, i;
+    ad[dl++] = 0x02; ad[dl++] = 0x01; ad[dl++] = 0x06;                    // Flags
+    ad[dl++] = 0x03; ad[dl++] = 0x02; ad[dl++] = 0x12; ad[dl++] = 0x18;  // 0x1812 HID
+    ad[dl++] = 0x15; ad[dl++] = 0x09;                                    // Complete Local Name
+    for (i = 0; i < sizeof(PenName) - 1; i++) ad[dl++] = (UCHAR)PenName[i];
+    UCHAR ev[64];
+    ev[0] = 0x3E; ev[1] = (UCHAR)(12 + dl);   // LE Meta event, plen
+    ev[2] = 0x02; ev[3] = 0x01;               // LE Advertising Report, 1 report
+    ev[4] = 0x00; ev[5] = 0x00;               // ADV_IND connectable, public address
+    for (i = 0; i < 6; i++) ev[6 + i] = g_PenAddr[i];
+    ev[12] = (UCHAR)dl;
+    for (i = 0; i < dl; i++) ev[13 + i] = ad[i];
+    ev[13 + dl] = 0xCE;                        // RSSI -50
+    Deliver(b, HCI_EVT_PKT, ev, 14 + dl);
+    InterlockedIncrement(&g_AdvInjected);
 }
 
 // ---------------------------------------------------------------- setup-time HCI helpers
@@ -1708,6 +1842,9 @@ static VOID Worker(PVOID Ctx)
     b->Ring = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(PKT) * RING_SLOTS, 'tbxn');
     if (!b->Ring) { Phase(L"no-memory"); goto res; }
     b->Transport = TRUE;
+    g_ScanOn = 0; g_PenAddrState = 0; g_AdvInjected = 0; g_RepMapPatched = 0; g_MtuPatched = 0;
+    g_ConnRewrite = 0; g_LastAdvTime.QuadPart = 0; g_LastPenProbe.QuadPart = 0;
+    LoadPenAddr();
     {
         CHILD_DESC d;
         WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER_INIT(&d.Header, sizeof(d));
@@ -1729,7 +1866,7 @@ static VOID Worker(PVOID Ctx)
         if (fastHold < 10) fastHold = 10;
         while (!b->Stop) {
             b->WStep = 1; Pump(b);
-            b->WStep = 2; TryDeliver(b);
+            b->WStep = 2; MaybeInjectAdv(b); TryDeliver(b);
             if ((ULONG)b->IoTotal != lastIo || b->RxPkts != lastRx || b->Writes != lastTx) {
                 lastIo = (ULONG)b->IoTotal; lastRx = b->RxPkts; lastTx = b->Writes;
                 idle = 0;
@@ -1909,6 +2046,9 @@ static VOID StatTimer(WDFTIMER Timer)
     RegDw(L"Overruns", b->Overruns); RegDw(L"Stray", b->Stray); RegDw(L"BadIoctl", b->BadIoctl);
     RegDw(L"IoTotal", (ULONG)b->IoTotal); RegDw(L"ChildD0", (ULONG)b->ChildD0); RegDw(L"ChildD0Exit", (ULONG)b->ChildD0Exit);
     RegDw(L"RCount", b->RCount);
+    RegDw(L"PenShimActive", (ULONG)g_PenShim); RegDw(L"PenState", (ULONG)g_PenAddrState);
+    RegDw(L"AdvInjected", (ULONG)g_AdvInjected); RegDw(L"RepMapPatched", (ULONG)g_RepMapPatched);
+    RegDw(L"MtuPatched", (ULONG)g_MtuPatched);
     if (b->IoLogN) RegBin(L"IoLog", b->IoLog, (ULONG)b->IoLogN * 16);
     if (b->PnpLogN) RegBin(L"PnpLog", b->PnpLog, (ULONG)(b->PnpLogN > 48 ? 48 : b->PnpLogN));
     if (b->QiLogN) RegBin(L"QiLog", b->QiLog, (ULONG)(b->QiLogN > 8 ? 8 : b->QiLogN) * 20);
@@ -1981,14 +2121,75 @@ static VOID ChildIoctl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutLen, size_t
             (ctx->Type != HciPacketCommand && ctx->Type != HciPacketAclData)) {
             st = STATUS_INVALID_PARAMETER; b->BadIoctl++; break;
         }
+        USHORT cmdOp = 0;
+        BOOLEAN isCmd = (ctx->Type == HciPacketCommand && ctx->DataLen >= 3);
+        if (isCmd) cmdOp = ctx->Data[0] | (ctx->Data[1] << 8);
+        if (isCmd && (cmdOp == 0x200C || cmdOp == 0x2042) && ctx->DataLen >= 4 && ctx->Data[2] >= 1)
+            InterlockedExchange(&g_ScanOn, ctx->Data[3] ? 1 : 0);
+
         f[0] = ctx->Type;
         RtlCopyMemory(f + 1, ctx->Data, ctx->DataLen);
-        ExAcquireFastMutex(&b->TxLock);
-        BOOLEAN ok = UartTx(b, f, ctx->DataLen + 1);
-        ExReleaseFastMutex(&b->TxLock);
-        b->Writes++;
-        if (!ok) st = STATUS_IO_DEVICE_ERROR;
-        else info = FIELD_OFFSET(BTHX_HCI_READ_WRITE_CONTEXT, Data) + ctx->DataLen;
+        ULONG txLen = ctx->DataLen + 1;
+        BOOLEAN skipTx = FALSE;
+
+        if (isCmd && g_PenAddrState == 1 && g_PenShim) {
+            if (cmdOp == 0x2006 || cmdOp == 0x2007 || cmdOp == 0x2008 || cmdOp == 0x2009 ||
+                cmdOp == 0x200A || cmdOp == 0x200B || cmdOp == 0x200C) {
+                // Legacy LE scan/advertising commands poison extended-mode commands
+                // on this controller; shadow their completions while pen shim is on.
+                if (cmdOp == 0x2007) {
+                    UCHAR ev[7] = { 0x0E, 0x05, 0x01, 0x07, 0x20, 0x00, 0x0F };
+                    Deliver(b, HCI_EVT_PKT, ev, sizeof(ev));
+                } else {
+                    UCHAR ev[6] = { 0x0E, 0x04, 0x01, (UCHAR)(cmdOp & 0xFF), (UCHAR)(cmdOp >> 8), 0x00 };
+                    Deliver(b, HCI_EVT_PKT, ev, sizeof(ev));
+                }
+                skipTx = TRUE;
+            } else if (cmdOp == 0x200D && ctx->DataLen >= 28 && ctx->Data[8] == 0) {
+                BOOLEAN match = TRUE; ULONG i;
+                for (i = 0; i < 6; i++) if (ctx->Data[9 + i] != g_PenAddr[i]) { match = FALSE; break; }
+                if (match) {
+                    f[0] = HCI_CMD_PKT;
+                    f[1] = 0x43; f[2] = 0x20; f[3] = 0x1A;      // LE Extended Create Connection, plen 26
+                    f[4] = ctx->Data[7];                        // initiating filter policy
+                    f[5] = ctx->Data[15];                       // own address type
+                    f[6] = ctx->Data[8];                        // peer address type
+                    RtlCopyMemory(f + 7, ctx->Data + 9, 6);     // peer address
+                    f[13] = 0x01;                               // initiating PHY: 1M
+                    f[14] = ctx->Data[3]; f[15] = ctx->Data[4]; // scan interval
+                    f[16] = ctx->Data[5]; f[17] = ctx->Data[6]; // scan window
+                    f[18] = ctx->Data[16]; f[19] = ctx->Data[17]; // conn interval min
+                    f[20] = ctx->Data[18]; f[21] = ctx->Data[19]; // conn interval max
+                    f[22] = ctx->Data[20]; f[23] = ctx->Data[21]; // conn latency
+                    f[24] = ctx->Data[22]; f[25] = ctx->Data[23]; // supervision timeout
+                    f[26] = ctx->Data[24]; f[27] = ctx->Data[25]; // min CE length
+                    f[28] = ctx->Data[26]; f[29] = ctx->Data[27]; // max CE length
+                    txLen = 30;
+                    InterlockedExchange(&g_ConnRewrite, 1);
+                }
+            }
+        }
+        if (!skipTx && ctx->Type == HciPacketAclData && ctx->DataLen >= 11 &&
+            g_PenAddrState == 1 && g_PenShim) {
+            ULONG l2 = ctx->Data[4] | (ctx->Data[5] << 8);
+            USHORT cid = ctx->Data[6] | (ctx->Data[7] << 8);
+            if (cid == 4 && l2 >= 3 && ctx->Data[8] == 0x03) {
+                // Keep both ATT peers at MTU 23 so Windows' long-read steps in
+                // 22-byte offsets matching the pen's Read Responses.
+                f[10] = 0x17; f[11] = 0x00;
+                InterlockedIncrement(&g_MtuPatched);
+            }
+        }
+        if (!skipTx) {
+            ExAcquireFastMutex(&b->TxLock);
+            BOOLEAN ok = UartTx(b, f, txLen);
+            ExReleaseFastMutex(&b->TxLock);
+            b->Writes++;
+            if (!ok) st = STATUS_IO_DEVICE_ERROR;
+            else info = FIELD_OFFSET(BTHX_HCI_READ_WRITE_CONTEXT, Data) + ctx->DataLen;
+        } else {
+            info = FIELD_OFFSET(BTHX_HCI_READ_WRITE_CONTEXT, Data) + ctx->DataLen;
+        }
         break;
     }
     case IOCTL_BTHX_READ_HCI: {

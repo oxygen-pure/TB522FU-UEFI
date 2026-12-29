@@ -628,10 +628,14 @@ public sealed partial class MainWindow : Window
     private void UpdatePenView()
     {
         uint frames = ReadDword(TouchStatusKey, "PenFrames", 0);
+        uint tailFrames = ReadDword(TouchStatusKey, "PenTailFrames", 0);
+        uint tailReports = ReadDword(TouchStatusKey, "PenTailReports", 0);
         uint reports = ReadDword(TouchStatusKey, "PenReports", 0);
         uint fmt = ReadDword(TouchStatusKey, "PenFormatByte", 0xFF);
         uint battery = ReadDword(TouchStatusKey, "PenBattery", 0);
         uint buttons = ReadDword(TouchStatusKey, "PenButtons", 0);
+        uint byte77 = ReadDword(TouchStatusKey, "PenByte77", 0);
+        uint touchInfo = ReadDword(TouchStatusKey, "PenTouchInfo", 0);
         uint pressure = ReadDword(TouchStatusKey, "PenPressure", 0);
         uint dist = ReadDword(TouchStatusKey, "PenDistance", 0);
         uint rawX = ReadDword(TouchStatusKey, "PenRawX", 0);
@@ -644,24 +648,22 @@ public sealed partial class MainWindow : Window
         uint idPid = ReadDword(TouchStatusKey, "PenIdPid", 0);
         uint idSn = ReadDword(TouchStatusKey, "PenIdSn", 0);
 
-        bool hasBattery = frames > 0 && battery <= 100;
+        bool hasBattery = (frames > 0 || tailFrames > 0) && battery <= 100;
         string pctText = hasBattery ? $"{battery}%" : "--%";
-        string btnText = buttons == 0 ? "无" :
-            ((buttons & 1) != 0 && (buttons & 2) != 0 ? "按键1+按键2" :
-            (buttons & 1) != 0 ? "按键1" : "按键2");
-        string state = frames == 0 ? "尚未检测到手写笔报告" :
+        string state = (frames == 0 && tailFrames == 0) ? "尚未检测到手写笔报告" :
             (dist > 0 || pressure > 0 ? "手写笔活动中" : "已收到手写笔报告");
-        string detail = frames == 0
+        string detail = (frames == 0 && tailFrames == 0)
             ? "请在 120 Hz 硬件时序下用笔悬停或书写，然后再刷新。"
-            : $"累计笔帧 {frames} · 最近压力 {pressure} · 倾斜 {tiltX}°/{tiltY}° · 侧键 {btnText}";
+            : $"笔尖 {frames} 帧 · 笔尾 {tailFrames} 帧 · 最近压力 {pressure} · 倾斜 {tiltX}°/{tiltY}°";
         string idText;
         if (idValid != 0 && (idVid != 0xFFFF || idPid != 0xFFFF))
             idText = $"笔 ID：type={idType} VID=0x{idVid:X4} PID=0x{idPid:X4} SN=0x{idSn:X6}";
         else
             idText = "笔 ID：未识别（当前固件返回占位/空数据）";
-        string diag = frames == 0
+        string diag = (frames == 0 && tailFrames == 0)
             ? "尚未收到笔报告。"
-            : $"报告 {reports} 帧 · 格式 0x{fmt:X2} · 原始坐标 ({rawX},{rawY}) · 距离 {dist}\n{detail}\n{idText}";
+            : $"报告 {reports} 帧 · 最近格式 0x{fmt:X2} · 原始坐标 ({rawX},{rawY}) · 距离 {dist}\n" +
+              $"笔尖 {frames} 帧 · 笔尾 {tailFrames} 帧（{tailReports} 报告）· 笔身传感 0x{byte77:X2} / touch_info={touchInfo}\n{idText}";
         if (PenBatteryBig is not null)
         {
             PenBatteryBig.Text = pctText;
@@ -670,8 +672,8 @@ public sealed partial class MainWindow : Window
             PenDetail.Text = detail;
             PenDiagText.Text = diag;
             OvPenStatus.Text = hasBattery ? $"手写笔 {pctText}" : "手写笔未使用";
-            OvPenDetail.Text = frames == 0 ? "120 Hz 时序下使用手写笔" :
-                $"累计 {frames} 帧 · 最近压力 {pressure} · 倾斜 {tiltX}°/{tiltY}°";
+            OvPenDetail.Text = (frames == 0 && tailFrames == 0) ? "120 Hz 时序下使用手写笔" :
+                $"笔尖 {frames} 帧 · 笔尾 {tailFrames} 帧 · 最近压力 {pressure}";
         }
         uint rate = ReadHardwareRate(out _);
         if (PenRefreshStatus is not null)

@@ -1,7 +1,8 @@
 # Windows 11 已安装系统的 NT36536 HID 触摸驱动（KMDF + VHF）
 
-**状态：2026-12-29 实机部署 1.3.18.0（Windows 11 26300 cleanroom），
-在 1.3.15.0 触摸修复上增加手写笔电量/ID 遥测与 Status 启动清零；
+**状态：2026-12-29 实机部署 1.3.24.0（Windows 11 26300 cleanroom），
+在 1.3.15.0 触摸修复上增加手写笔电量/ID 遥测、Status 启动清零以及
+笔尾/橡皮（格式 0x02，HID Invert）支持，用户实测笔尾可作橡皮擦；
 1.3.15.0 触摸上报修复经用户实测触摸正常；1.3.11.0/1.3.12.0 曾实机验证。**
 2026-12-22 官方 26300 cleanroom 中 1.2.0.0 随 WinPE 镜像注入离线系统，
 OOBE 后触控正常（用户确认）；2026-12-23 在 1.3.11.0 上增加 NT36536 手写笔
@@ -199,9 +200,11 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   尚未取得真实笔型号，保留字段后续排查）。格式 `0xF0` MAC 未解析。
 - 1.3.18.0 在 worker 启动时清零 `PenFrames/PenReports/PenBattery/PenAuxByte/
   PenId*` 并写回 Status，避免重启后 app 读到上一次会话的旧电量。
-- 侧键已按 `PenButtons` bit0/bit1 上报（HID Report ID 4 的 Barrel /
-  Secondary Barrel Switch）；在 `Mojito 控制中心` 手写笔页显示最近压力/
-  倾斜/侧键/电量，并提供 120 Hz / 144 Hz 一键切换。
+- 这支原装磁吸笔**没有实体侧键**；`PenButtons` 低两位在实测中恒为 0。
+  `point_data[77]` 高 6 位 `touch_info` 记录为 `PenTouchInfo`，但常规书写/
+  笔尾划屏期间实测恒为 8（未发现笔身滑动/捏合变化）。在 `Mojito 控制中心`
+  手写笔页显示笔尖/笔尾帧数、最近压力/倾斜、笔身传感原始字节/`touch_info`、
+  电量，并提供 120 Hz / 144 Hz 一键切换。
 - 构建产物（Linux 交叉构建，PE timestamp 使 sys 哈希不逐字节固定）：
   `mojito_touch.sys` 298,520 B sha256
   `12b675995f6161e91361cf1b9b49f1fe2191719e5eb73957d0c7f8b49dfaf445`，
@@ -215,6 +218,37 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   （Hall 磁吸检测，i2c11 @0x0c，IRQ GPIO54）；Windows 尚无驱动，充电
   状态/控制暂未接入 app，后续从该模块移植（含 MTPCPS8601/MTPBootloader8601
   固件表与寄存器序列）。
+
+## 2026-12-29 笔尾/橡皮与 OEM 手势排查（1.3.19.0 → 1.3.24.0）
+
+- **格式 `0x02` = 笔尾/橡皮头接触屏幕**：布局与 `0x01` 相同
+  （`[67..68]` rawX、`[69..70]` rawY、`[71..72]` pressure、`[73..74]`
+  tilt、`[75..76]` distance、`[77]` 含 `0x20`、`[78]` 电量、`[79]` 校验和）。
+  抓包时一段连续笔迹（压力约 865→2783）即用户用笔尾划屏产生。
+  1.3.24.0 将格式 `0x02` 作为 **Eraser** 上报：HID Pen 描述符在 Flags 中加入
+  `Usage (Invert)`（bit4），提交 `Flags|=0x10`；`PenTailFrames/PenTailReports`
+  记入 Status。用户实测**笔尾可作为橡皮擦使用**（2026-12-29）。
+- **笔身滑动/捏合/笔尾手压未出现在 inband 笔块**：`touch_info` 恒为 8，
+  用户多次上下滑动后 `PenTouchChanges=1/PenTouchHist=8`。原厂系统框架
+  （super_4 字符串）显示两条可能通道：
+  - `CapacitorPenInputManager` / `PEN_TOUCH_FILM_SLIDE / SQUEEZE /
+    DOUBLE_TAP / PRESSURE / TAP_TWO`、`TOUCHFILM_MODE_A/B`、`TOUCH_INFORMATION`
+    → 笔身电容传感需触控固件 **touchfilm** 模式；Windows 驱动尚未发现/发送
+    启用命令。
+  - `BluetoothPenInputManager` / `BluetoothPenTailInputPolicy`、`PEN_TAIL_CLICK`、
+    `ZuiPenHapticPolicy` → 笔尾点击/双击/触觉，可能走 BLE（笔 MAC 由
+    `0xF0` 报告读到 `<pen-address>`）。
+- **BLE 配对排查**：`1.3.21–1.3.23` 增加 `Status\PenCmd` 触发（`0x7B`
+  support_pen，低字节 1/2/3；`0x102/0x202` 可重复发 2），确认 firmware 消费
+  `0x7B=0x02`（`PenCmdAck=0x01020000`）；但在用户保持笔活动期间每 1.5 秒
+  重发并做 85 秒 BLE 主动扫描（同一扫描能看到附近 24 个 BLE 设备），
+  仍未看到笔 MAC 的广播。下一步需继续查 touchfilm 启用命令或 BLE 配对
+  触发条件。
+- 构建产物（1.3.24.0）：`mojito_touch.sys` 301,080 B sha256
+  `200d7e42e4793a25a29e916ded78b674dee3a3532dbe60dfed865ec8c54fe4ba`，
+  `mojito_touch.inf` DriverVer `12/29/2026,1.3.24.0` sha256
+  `53c25c8129a53a455e83ad8e88f6921fe69ea5c3d8e0857a8d2020469e081562`，
+  设备绑定 `oem20.inf`；HID 触摸/笔设备枚举 OK。
 
 ## 构建
 

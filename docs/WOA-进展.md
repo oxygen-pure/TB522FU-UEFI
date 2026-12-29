@@ -57,6 +57,20 @@
     充电状态/控制待移植，app 已预留 `Services\mojito_pen\Status`
     （Present/Docked/Charging/Soc）。
 
+- **手写笔笔尾/橡皮与 OEM 手势排查（2026-12-29，1.3.19→1.3.24）**：
+  抓包确认格式 `0x02` 是笔尾/橡皮接触屏幕（布局同 `0x01`，压力/坐标/
+  校验和正常）；1.3.24 将格式 `0x02` 映射为 HID Pen `Invert`（bit4），
+  `PenTailFrames/Reports` 入 Status，**用户实测笔尾可作橡皮擦**。用户纠正
+  原装笔无实体侧键：笔身滑动/捏合/笔尾手压未出现在 `point_data[77]`
+  （`touch_info` 恒 8）；原厂系统框架字符串显示 `CapacitorPenInputManager`
+  的 touchfilm（slide/squeeze/double_tap/pressure/tap_two）与
+  `BluetoothPenTailInputPolicy` 两条通道。`PenCmd` 触发 `0x7B=0x02` BLE
+  配对已确认 firmware 消费（`PenCmdAck=0x01020000`），笔 MAC `0xF0` 读到
+  `<pen-address>`，但笔活动期间重复发命令 + 85 秒 BLE 扫描未发现笔
+  广播；touchfilm 启用命令/BLE 触发条件仍待查。构建指纹与详情见
+  [`repro/woa/touch-hid/README.md`](../repro/woa/touch-hid/README.md)；
+  控制中心手写笔页同步改为笔尖/笔尾/笔身传感显示。
+
 ## 2026-12-28：B 方案纯 WOA cleanroom 恢复；控制中心发布修复；qcom_wlan 19.18/19.19/19.24；蓝牙 nxbt 0.1.62
 
 - **9008 前/QFIL 076 标准化说明**：新增 [`WOA-预9008与QFIL-076标准流程.md`](WOA-预9008与QFIL-076标准流程.md)，把此前零散的“长按电源关机→音量上+下→插 USB”、QFIL `rawprogram_save_persist_unsparse0.xml,rawprogram1..5.xml` + `patch0..5.xml` 完整列表、programmer 哈希、纯 B 方案 stock GPT 四件读取方法（stock 几何 `total_blocks=123871232`、`n=32/e=128`、backup hdr LBA 123871231/entries 123871227）及常见错误固化成文档；不新增脚本（用户决定标准化说明即可）。

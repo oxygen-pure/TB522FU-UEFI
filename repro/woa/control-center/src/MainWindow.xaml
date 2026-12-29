@@ -284,7 +284,7 @@
                     <!-- 手写笔 -->
                     <StackPanel x:Name="PageStylus" Visibility="Collapsed" Spacing="14">
                         <TextBlock Text="手写笔" Style="{StaticResource PageTitle}" />
-                        <TextBlock Text="查看 NT36536 手写笔报告、电量和按键状态；手写笔需要 120 Hz 硬件时序。"
+                        <TextBlock Text="查看 NT36536 手写笔电量、笔尖/笔尾状态；手写笔需要 120 Hz 硬件时序。"
                                    Style="{StaticResource Body}" />
                         <Border Style="{StaticResource SettingsCard}">
                             <Grid ColumnSpacing="24">

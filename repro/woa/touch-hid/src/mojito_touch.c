@@ -195,6 +195,26 @@ typedef struct _MOJITO_DEV {
     ULONG PenButtons;
     ULONG PenBattery;
     ULONG PenAuxByte;
+    ULONG PenByte77;
+    ULONG PenTouchInfo;
+    ULONG PenTouchLast;
+    ULONG PenTouchChanges;
+    ULONG PenTouchHist;
+    ULONG PenRaw2;
+    ULONG PenRaw3;
+    ULONG PenTailFrames;
+    ULONG PenTailReports;
+    ULONG PenOtherFmt;
+    ULONG PenOtherCount;
+    ULONG PenOtherRaw0;
+    ULONG PenOtherRaw1;
+    ULONG PenOtherRaw2;
+    ULONG PenOtherRaw3;
+    ULONG PenMacLo;
+    ULONG PenMacHi;
+    ULONG PenMacSeen;
+    ULONG LastPenCmd;
+    ULONG PenCmdAck;
     ULONG PenIdValid;
     ULONG PenIdType;
     ULONG PenIdVid;
@@ -222,12 +242,52 @@ static VOID SavePenInfo(MOJITO_DEV *d)
 {
     RegWriteDword(L"PenBattery", d->PenBattery);
     RegWriteDword(L"PenAuxByte", d->PenAuxByte);
+    RegWriteDword(L"PenByte77", d->PenByte77);
+    RegWriteDword(L"PenTouchInfo", d->PenTouchInfo);
+    RegWriteDword(L"PenTouchLast", d->PenTouchLast);
+    RegWriteDword(L"PenTouchChanges", d->PenTouchChanges);
+    RegWriteDword(L"PenTouchHist", d->PenTouchHist);
+    RegWriteDword(L"PenRaw2", d->PenRaw2);
+    RegWriteDword(L"PenRaw3", d->PenRaw3);
+    RegWriteDword(L"PenTailFrames", d->PenTailFrames);
+    RegWriteDword(L"PenTailReports", d->PenTailReports);
+    RegWriteDword(L"PenOtherFmt", d->PenOtherFmt);
+    RegWriteDword(L"PenOtherCount", d->PenOtherCount);
+    RegWriteDword(L"PenOtherRaw0", d->PenOtherRaw0);
+    RegWriteDword(L"PenOtherRaw1", d->PenOtherRaw1);
+    RegWriteDword(L"PenOtherRaw2", d->PenOtherRaw2);
+    RegWriteDword(L"PenOtherRaw3", d->PenOtherRaw3);
+    RegWriteDword(L"PenMacLo", d->PenMacLo);
+    RegWriteDword(L"PenMacHi", d->PenMacHi);
+    RegWriteDword(L"PenMacSeen", d->PenMacSeen);
+    RegWriteDword(L"PenCmdAck", d->PenCmdAck);
     RegWriteDword(L"PenIdValid", d->PenIdValid);
     RegWriteDword(L"PenIdType", d->PenIdType);
     RegWriteDword(L"PenIdVid", d->PenIdVid);
     RegWriteDword(L"PenIdPid", d->PenIdPid);
     RegWriteDword(L"PenIdSn", d->PenIdSn);
     RegWriteDword(L"PenIdSeen", d->PenIdSeen);
+}
+
+static ULONG RegReadStatusDword(PCWSTR Name, ULONG Default)
+{
+    UNICODE_STRING kn, vn;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h = NULL;
+    UCHAR buf[128];
+    PKEY_VALUE_PARTIAL_INFORMATION info = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
+    ULONG len = 0;
+    ULONG val = Default;
+    RtlInitUnicodeString(&kn, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\mojito_touch\\Status");
+    InitializeObjectAttributes(&oa, &kn, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&h, KEY_READ, &oa))) return Default;
+    RtlInitUnicodeString(&vn, Name);
+    if (NT_SUCCESS(ZwQueryValueKey(h, &vn, KeyValuePartialInformation, info, sizeof(buf), &len)) &&
+        info->Type == REG_DWORD && info->DataLength >= sizeof(ULONG)) {
+        val = *(ULONG *)info->Data;
+    }
+    ZwClose(h);
+    return val;
 }
 
 static VOID RegWriteStr(PCWSTR Name, PCWSTR Value)
@@ -369,6 +429,31 @@ static UCHAR g_fwBuf[1100];
 
 static VOID NvtStallMs(ULONG Ms);
 static VOID NvtWriteBuf(MOJITO_DEV *d, const UCHAR *Buf, ULONG Len);
+
+static VOID MojitoSupportPenCmd(MOJITO_DEV *d, UCHAR arg)
+{
+    UCHAR buf[3];
+    UCHAR status[2];
+    ULONG i;
+    NvtSetPage(d, NVT_EVENT_BUF | NVT_EVENT_HOST_CMD);
+    for (i = 0; i < 8; i++) {
+        buf[0] = NVT_EVENT_HOST_CMD;
+        buf[1] = NVT_HOST_PEN_ENABLE;
+        buf[2] = arg;
+        NvtWriteBuf(d, buf, sizeof(buf));
+        NvtStallMs(20);
+        status[0] = 0xFF;
+        status[1] = 0xFF;
+        NvtReadAddr(d, NVT_EVENT_BUF | NVT_EVENT_HOST_CMD, status, 2);
+        if (status[0] == 0x00) {
+            d->PenCmdAck = (0x100UL | arg) << 16 | i;
+            SavePenInfo(d);
+            return;
+        }
+    }
+    d->PenCmdAck = 0xEEUL;
+    SavePenInfo(d);
+}
 
 static NTSTATUS MojitoPenScanOn(MOJITO_DEV *d)
 {
@@ -934,7 +1019,10 @@ static UCHAR gTouchReportDesc[] = {
     0x09, 0x5A,             //   Usage (Secondary Barrel Switch)
     0x95, 0x01,
     0x81, 0x02,
-    0x95, 0x04,             //   Report Count (4) - padding
+    0x09, 0x3C,             //   Usage (Invert / eraser)
+    0x95, 0x01,
+    0x81, 0x02,
+    0x95, 0x03,             //   Report Count (3) - padding
     0x81, 0x03,             //   Input (Const,Var,Abs)
     0x05, 0x01,             //   Usage Page (Generic Desktop)
     0x09, 0x30,             //   Usage (X)
@@ -1168,6 +1256,7 @@ static NTSTATUS MojitoVhfSubmitPen(MOJITO_DEV *d, UCHAR Flags,
     st = VhfReadReportSubmit(d->Vhf, &pkt);
     if (NT_SUCCESS(st)) {
         d->PenReports++;
+        if (Flags & 0x10) d->PenTailReports++;
         d->PenX = X;
         d->PenY = Y;
         d->PenPressure = Pressure;
@@ -1282,6 +1371,7 @@ static VOID MojitoWorker(PVOID Context)
     ULONG lastRecoverFrame = 0;
     ULONG penDelayTicks = 0;
     ULONG penKeepTicks = 0;
+    ULONG cmdTicks = 0;
     BOOLEAN penDeferred = FALSE;
 
 
@@ -1290,6 +1380,26 @@ static VOID MojitoWorker(PVOID Context)
     d->PenReports = 0;
     d->PenBattery = 0;
     d->PenAuxByte = 0;
+    d->PenByte77 = 0;
+    d->PenTouchInfo = 0;
+    d->PenTouchLast = 0;
+    d->PenTouchChanges = 0;
+    d->PenTouchHist = 0;
+    d->PenRaw2 = 0;
+    d->PenRaw3 = 0;
+    d->PenTailFrames = 0;
+    d->PenTailReports = 0;
+    d->PenOtherFmt = 0;
+    d->PenOtherCount = 0;
+    d->PenOtherRaw0 = 0;
+    d->PenOtherRaw1 = 0;
+    d->PenOtherRaw2 = 0;
+    d->PenOtherRaw3 = 0;
+    d->PenMacLo = 0;
+    d->PenMacHi = 0;
+    d->PenMacSeen = 0;
+    d->LastPenCmd = 0;
+    d->PenCmdAck = 0;
     d->PenIdValid = 0;
     d->PenIdType = 0;
     d->PenIdVid = 0;
@@ -1344,6 +1454,16 @@ static VOID MojitoWorker(PVOID Context)
             break;
         }
 
+        if ((++cmdTicks & 127) == 0) {
+            ULONG cmd = RegReadStatusDword(L"PenCmd", 0);
+            if (cmd != 0 && cmd != d->LastPenCmd) {
+                d->LastPenCmd = cmd;
+                if ((cmd & 0xFF) >= 1 && (cmd & 0xFF) <= 3)
+                    MojitoSupportPenCmd(d, (UCHAR)(cmd & 0xFF));
+            } else if (cmd == 0) {
+                d->LastPenCmd = 0;
+            }
+        }
         if (!penDeferred && ++penDelayTicks >= 250) {
             penDeferred = TRUE;
             MojitoPenEnable(d);
@@ -1527,7 +1647,8 @@ static VOID MojitoWorker(PVOID Context)
                 d->PenDbg1 = (ULONG)point[70] | ((ULONG)point[71] << 8) |
                              ((ULONG)point[72] << 16) | ((ULONG)point[73] << 24);
             }
-            if (fmt == 0x01) {
+            if (fmt == 0x01 || fmt == 0x02) {
+                BOOLEAN IsEraser = (fmt == 0x02);
                 ULONG px = ((ULONG)point[67] << 8) | point[68];
                 ULONG py = ((ULONG)point[69] << 8) | point[70];
                 ULONG pres = ((ULONG)point[71] << 8) | point[72];
@@ -1536,14 +1657,30 @@ static VOID MojitoWorker(PVOID Context)
                 ULONG dist = ((ULONG)point[75] << 8) | point[76];
                 UCHAR btn1 = point[77] & 0x01;
                 UCHAR btn2 = (point[77] >> 1) & 0x01;
+                ULONG touchInfo = (ULONG)((point[77] >> 2) & 0x3F);
                 ULONG dispX, dispY;
                 UCHAR flags = 0;
 
-                d->PenFrames++;
+                if (IsEraser) d->PenTailFrames++;
+                else d->PenFrames++;
                 d->PenRawX = px;
                 d->PenRawY = py;
                 d->PenDistance = dist;
-                d->PenButtons = (ULONG)(btn1 | (btn2 << 1));
+                d->PenRaw2 = (ULONG)point[74] | ((ULONG)point[75] << 8) |
+                             ((ULONG)point[76] << 16) | ((ULONG)point[77] << 24);
+                d->PenRaw3 = (ULONG)point[78] | ((ULONG)point[79] << 8);
+                d->PenByte77 = (ULONG)point[77];
+                if (d->PenTouchInfo != touchInfo) {
+                    d->PenTouchInfo = touchInfo;
+                    if (touchInfo != 0) d->PenTouchLast = touchInfo;
+                    d->PenTouchChanges++;
+                    d->PenTouchHist = (d->PenTouchHist << 8) | touchInfo;
+                    SavePenInfo(d);
+                }
+                if (d->PenButtons != (ULONG)(btn1 | (btn2 << 1))) {
+                    d->PenButtons = (ULONG)(btn1 | (btn2 << 1));
+                    SavePenInfo(d);
+                }
                 if (d->PenBattery != (ULONG)point[78]) {
                     d->PenBattery = (ULONG)point[78];
                     d->PenAuxByte = (ULONG)point[79];
@@ -1566,12 +1703,19 @@ static VOID MojitoWorker(PVOID Context)
                 if (dist > 0 || pres > 0) flags |= 0x02; /* In Range */
                 if (btn1) flags |= 0x04;                 /* Barrel Switch */
                 if (btn2) flags |= 0x08;                 /* Secondary Barrel */
+                if (IsEraser) flags |= 0x10;              /* Invert (tail eraser) */
                 if (d->VhfStarted) {
                     (void)MojitoVhfSubmitPen(d, flags,
                                              (USHORT)dispX, (USHORT)dispY,
                                              (USHORT)pres, tx, ty);
                 }
                 d->PenWasActive = (flags != 0);
+            } else if (fmt == 0xF0) {
+                d->PenMacLo = (ULONG)point[67] | ((ULONG)point[68] << 8) |
+                              ((ULONG)point[69] << 16) | ((ULONG)point[70] << 24);
+                d->PenMacHi = (ULONG)point[71] | ((ULONG)point[72] << 8);
+                d->PenMacSeen++;
+                SavePenInfo(d);
             } else if (fmt == 0xF1) {
                 /* Pen ID report: id[0..6] packed sn/vid/pid, checksum, type. */
                 const UCHAR *id = &point[67];
@@ -1587,6 +1731,18 @@ static VOID MojitoWorker(PVOID Context)
                 d->PenIdPid = pid;
                 d->PenIdSn = sn;
                 d->PenIdSeen++;
+                SavePenInfo(d);
+            } else if (fmt != 0xFF) {
+                /* Unknown/OEM format (e.g. 0x02): keep raw 14-byte block. */
+                d->PenOtherFmt = (ULONG)fmt;
+                d->PenOtherCount++;
+                d->PenOtherRaw0 = (ULONG)point[66] | ((ULONG)point[67] << 8) |
+                                  ((ULONG)point[68] << 16) | ((ULONG)point[69] << 24);
+                d->PenOtherRaw1 = (ULONG)point[70] | ((ULONG)point[71] << 8) |
+                                  ((ULONG)point[72] << 16) | ((ULONG)point[73] << 24);
+                d->PenOtherRaw2 = (ULONG)point[74] | ((ULONG)point[75] << 8) |
+                                  ((ULONG)point[76] << 16) | ((ULONG)point[77] << 24);
+                d->PenOtherRaw3 = (ULONG)point[78] | ((ULONG)point[79] << 8);
                 SavePenInfo(d);
             } else if (fmt == 0xFF && d->PenWasActive) {
                 if (d->VhfStarted) {

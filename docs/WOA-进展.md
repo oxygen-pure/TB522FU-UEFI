@@ -13,6 +13,29 @@
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
 > 2026-12-28、2026-12-25 与 2026-12-24 条目。
 
+## 2026-12-29：qcom_gpu 空闲 0.5 ms timer 修复
+
+- **问题**：`qcom_gpu.sys` 在 `StartDevice` 的正常/错误两条路径调用
+  `ExSetTimerResolution(5000, TRUE)`（5000×100ns=0.5 ms），只有 cleanup
+  根据保存的返回值释放；只要 GPU 驱动运行，系统长期处于 0.5 ms timer
+  （`NtQueryTimerResolution Current=5000`），`powercfg /energy` 也报告高精度
+  timer 请求。
+- **修复**：新增 [`repro/woa/gpu/patch_qcom_gpu_idle_timer.py`](../repro/woa/gpu/patch_qcom_gpu_idle_timer.py)，
+  将两处 `blr x8`（raw 文件偏移 `0x2578c`/`0x25874`）替换为
+  `mov w0, wzr`，使 `str w0,[x19,#2292]` 保存 0：不再请求 timer，cleanup
+  的释放分支也跳过；其他指令/PE 数据不变。`stage_external.sh` 已按
+  `patch_qcom_gpu_multimode.py → patch_qcom_gpu_idle_timer.py → 签名`
+  自动应用。unsigned 输出 sha256 `e24e50c9…`，测试签名体 220,688 B
+  sha256 `6e842104…`（签名时间会使签名后哈希变化）。
+- **实机验证（2026-12-29）**：按既有 DriverStore 就地替换流程（备份旧驱动
+  `C:\ProgramData\MojitoDiag\backup\qcom_gpu_144v14_cur.sys`，旧 hash
+  `e8179598…`）重启两次后：`NtQueryTimerResolution` 从 `Current=5000` 变为
+  **`Current=156250`（15.625 ms）**；`qcom_gpu` Running、`ACPI\HMRG0830\0`
+  OK、`dwm`/`explorer` Responding、`Win32_VideoController` 3840×2560@144、
+  WLAN `Up 2.4 Gbps`、启动后 `Application Error` 中 `dwm.exe` 事件 0。
+  实际拔电续航和 `qcom_wlan` TWT 仍待测；详见
+  [`repro/woa/gpu/README.md`](../repro/woa/gpu/README.md) §3.5。
+
 ## 2026-12-28：B 方案纯 WOA cleanroom 恢复；控制中心发布修复；qcom_wlan 19.18/19.19/19.24；蓝牙 nxbt 0.1.62
 
 - **9008 前/QFIL 076 标准化说明**：新增 [`WOA-预9008与QFIL-076标准流程.md`](WOA-预9008与QFIL-076标准流程.md)，把此前零散的“长按电源关机→音量上+下→插 USB”、QFIL `rawprogram_save_persist_unsparse0.xml,rawprogram1..5.xml` + `patch0..5.xml` 完整列表、programmer 哈希、纯 B 方案 stock GPT 四件读取方法（stock 几何 `total_blocks=123871232`、`n=32/e=128`、backup hdr LBA 123871231/entries 123871227）及常见错误固化成文档；不新增脚本（用户决定标准化说明即可）。

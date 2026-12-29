@@ -263,6 +263,43 @@ python3 repro/woa/gpu/patch_qcom_gpu_multimode.py qcom_gpu.sys \
 `0x51007828`、`0x11dcc` `0x7101f91f`）但默认关闭；UI 通过驱动 IOCTL
 直接切换 MDSS 时序，Windows 保持 144。
 
+### 3.5 空闲 timer resolution 修复（2026-12-29）
+
+`qcom_gpu.sys` 在 `StartDevice` 的正常/错误两条路径都会调用
+`ExSetTimerResolution(5000, TRUE)`（5000 × 100ns = **0.5 ms**），只在
+cleanup 里根据保存的返回值非零时释放。结果是只要 GPU 驱动在运行，系统
+长期保持 0.5 ms timer（`powercfg /energy` 也点名该请求），空闲功耗偏高。
+
+[`patch_qcom_gpu_idle_timer.py`](patch_qcom_gpu_idle_timer.py) 把两处
+`blr x8`（原始文件偏移 `0x2578c`、`0x25874`；RVA `0x2638c`、`0x26474`）
+替换为 `mov w0, wzr`（`0x2a1f03e0`），使随后的
+`str w0, [x19, #2292]` 保存 0：不再请求高精度 timer，cleanup 的释放分支
+也会跳过。其他指令和 PE 数据不变。
+
+```bash
+python3 repro/woa/gpu/patch_qcom_gpu_multimode.py qcom_gpu.sys \
+  -o qcom_gpu_144v14_unsigned.sys
+python3 repro/woa/gpu/patch_qcom_gpu_idle_timer.py \
+  qcom_gpu_144v14_unsigned.sys -o qcom_gpu_144v14_idle_unsigned.sys
+# 输入 144v14 unsigned sha256 7e43a24b…；输出 220,808 B unsigned sha256
+# e24e50c93dd6b581c5ef5bc44885c392e55d31935ffac52e6db1400c07b78ea3
+# 作者机签名体 220,688 B sha256
+# 6e84210484cc9fe632d5744b5220bf46a32b7b54958e2ccaf3e5bdf6bef6d82f
+# （签名时间会使签名后哈希变化；以 unsigned 哈希和补丁后指令为准）
+```
+
+`stage_external.sh` 已按 `multimode → idle_timer → 签名` 顺序自动应用。
+设备 2026-12-29（Plan B/acpi221/26300）验证：`NtQueryTimerResolution`
+从 `Current=5000` 变为 `Current=156250`（15.625 ms 默认）；`qcom_gpu`
+Running、`ACPI\HMRG0830\0` OK、`dwm`/`explorer` Responding、
+`Win32_VideoController` `3840x2560@144`、WLAN `Up 2.4 Gbps`，启动后
+`Application Error` 中 `dwm.exe` 事件 0。回退：设备备份在
+`C:\ProgramData\MojitoDiag\backup\qcom_gpu_144v14_cur.sys`（旧版
+220,688 B sha256 `e8179598…`），按 3.2 节 pending-rename 流程换回并重启
+两次。注意写入 `PendingFileRenameOperations` 时必须是两条独立的
+REG_MULTI_SZ 字符串（显式变量逐条加入，避免 PowerShell 数组+拼接优先级
+把两条合成一条）；无需改 UEFI/BOOT。实际拔电续航和 TWT 仍未测。
+
 ## 4. 验证
 
 ```powershell

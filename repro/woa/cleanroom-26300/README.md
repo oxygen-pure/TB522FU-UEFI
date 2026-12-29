@@ -162,7 +162,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   秒卡徽标）；驱动在重启时由 PnP 绑定。证书/驱动 catalog 在设备上用
   `New-FileCatalog` + `Set-AuthenticodeSignature`（部署树里的 `certs/mjt.pfx`，
   口令 `mojito`）自动重签，避免 Linux 生成的 catalog 被 Windows 拒绝。
-- `stage_external.sh` 默认用 `patch_qcom_gpu_multimode.py`（144v14）和
+- `stage_external.sh` 默认用 `patch_qcom_gpu_multimode.py`（144v14）、
+  `patch_qcom_gpu_idle_timer.py`（跳过 StartDevice 的 0.5 ms timer 请求）和
   `patch_a830_umd_memory.py` 处理 Erhai `pkg_gpu`；`--no-gpu-patch` 可关闭。
 - 仍需自备/不可分发的输入不变：官方 ISO、Erhai 参考包中的 `pkg_smmu`/`pkg_gpu`
   与证书（`pkg_wlan` 已由 `build_all.sh` 从 `repro/woa/wcn/qcom-wlan` 构建，
@@ -441,10 +442,14 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   （`ACPI\HMRW7861`，INF 需在 `[Version]` 加 `CatalogFile=qcom_wlan.cat`）；
   先装 SMMU 再装 WLAN。`sc config WlanSvc start= auto`，另写位置权限
   `ConsentStore\location\Value=Allow` 与 `lfsvc` 配置。
-- **GPU/显示**：Erhai `pkg_gpu` 全部文件 + `qcom_gpu.sys` 替换为 144v14
-  已签名版本（220,696 B `ce0a6c08…`）+ 上述 3 个 GPU 固件 + 重签 catalog；
-  安装后应出现 `ACPI\HMRG0830\0` OK、`qcom_gpu` Running、
-  `3840x2560@144`。**内存修复（2026-12-22）**：可用
+- **GPU/显示**：Erhai `pkg_gpu` 全部文件 + `qcom_gpu.sys` 替换为 144v14 +
+  idle-timer 已签名版本（未签名体 220,808 B `e24e50c9…`；作者机签名体
+  220,688 B `6e842104…`，cleanroom 本地重签后哈希随签名时间变化）+
+  上述 3 个 GPU 固件 + 重签 catalog；安装后应出现 `ACPI\HMRG0830\0` OK、
+  `qcom_gpu` Running、`3840x2560@144`。2026-12-29 修复：跳过
+  `StartDevice` 的 `ExSetTimerResolution(5000, TRUE)`，空闲
+  `NtQueryTimerResolution` 从 5000（0.5 ms）回到 156250（15.625 ms）；
+  详见 [`../gpu/README.md`](../gpu/README.md) §3.5。**内存修复（2026-12-22）**：可用
   [`../gpu/patch_a830_umd_memory.py`](../gpu/patch_a830_umd_memory.py) 修改
   `a830_umd_arm64.dll`（descriptor pool 8192→512、slab 32→8 MiB），重签并
   保持 ACL 可被 `Users`/`ALL APPLICATION PACKAGES` 读取，再重签 catalog；

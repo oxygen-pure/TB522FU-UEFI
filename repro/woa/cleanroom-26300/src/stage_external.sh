@@ -92,9 +92,10 @@ if [ -n "$ERHAI" ]; then
       if [ -f "$CERT" ] && [ -f "$KEY" ] && [ -x "$OSSLSIGNCODE" ]; then
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
         python3 "$KIT/repro/woa/gpu/patch_qcom_gpu_multimode.py" "$DEPLOY/pkg_gpu/qcom_gpu.sys" -o "$TMP/qcom_gpu_144v14_unsigned.sys" | tee "$DEPLOY/GPU-PATCH.txt"
-        "$OSSLSIGNCODE" sign -certs "$CERT" -key "$KEY" -h sha256 -n qcom_gpu -in "$TMP/qcom_gpu_144v14_unsigned.sys" -out "$TMP/qcom_gpu_144v14.sys" >> "$DEPLOY/GPU-PATCH.txt" 2>&1
-        mv -f "$TMP/qcom_gpu_144v14.sys" "$DEPLOY/pkg_gpu/qcom_gpu.sys"
-        log "GPU sys patched to 144v14 and signed: $(sha256sum "$DEPLOY/pkg_gpu/qcom_gpu.sys" | awk '{print $1}')"
+        python3 "$KIT/repro/woa/gpu/patch_qcom_gpu_idle_timer.py" "$TMP/qcom_gpu_144v14_unsigned.sys" -o "$TMP/qcom_gpu_144v14_idle_unsigned.sys" | tee -a "$DEPLOY/GPU-PATCH.txt"
+        "$OSSLSIGNCODE" sign -certs "$CERT" -key "$KEY" -h sha256 -n qcom_gpu -in "$TMP/qcom_gpu_144v14_idle_unsigned.sys" -out "$TMP/qcom_gpu_144v14_idle.sys" >> "$DEPLOY/GPU-PATCH.txt" 2>&1
+        mv -f "$TMP/qcom_gpu_144v14_idle.sys" "$DEPLOY/pkg_gpu/qcom_gpu.sys"
+        log "GPU sys patched to 144v14 + idle-timer and signed: $(sha256sum "$DEPLOY/pkg_gpu/qcom_gpu.sys" | awk '{print $1}')"
         if [ -f "$DEPLOY/pkg_gpu/a830_umd_arm64.dll" ]; then
           python3 "$KIT/repro/woa/gpu/patch_a830_umd_memory.py" "$DEPLOY/pkg_gpu/a830_umd_arm64.dll" -o "$TMP/a830_umd_arm64.dll" >> "$DEPLOY/GPU-PATCH.txt"
           mv -f "$TMP/a830_umd_arm64.dll" "$DEPLOY/pkg_gpu/a830_umd_arm64.dll"

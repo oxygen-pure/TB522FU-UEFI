@@ -1,7 +1,8 @@
 # Windows 11 已安装系统的 NT36536 HID 触摸驱动（KMDF + VHF）
 
-**状态：2026-12-25 实机部署 1.3.15.0（Windows 11 26300 cleanroom），
-触摸上报修复经用户实测触摸正常；1.3.11.0/1.3.12.0 曾实机验证。**
+**状态：2026-12-29 实机部署 1.3.18.0（Windows 11 26300 cleanroom），
+在 1.3.15.0 触摸修复上增加手写笔电量/ID 遥测与 Status 启动清零；
+1.3.15.0 触摸上报修复经用户实测触摸正常；1.3.11.0/1.3.12.0 曾实机验证。**
 2026-12-22 官方 26300 cleanroom 中 1.2.0.0 随 WinPE 镜像注入离线系统，
 OOBE 后触控正常（用户确认）；2026-12-23 在 1.3.11.0 上增加 NT36536 手写笔
 （Report ID 4）支持，**120Hz 硬件时序下用户实测可用**；144Hz 下 TDDI 不
@@ -185,6 +186,35 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   -CatalogVersion 2.0` + `Set-AuthenticodeSignature` 生成并签名后安装。
 - 旧 1.3.11.0 记录：`mojito_touch.sys` 297,496 B
   `dcd0a3cbaff80482f2a3633f37ee16da94877d61bd11aecfe089d1c7a73257da`。
+
+## 2026-12-29 手写笔电量/ID 遥测（1.3.17.0 → 1.3.18.0）
+
+- `point_data[66..79]` 笔块中 `[78]` 为笔电量字节（0..100），`[79]` 为
+  14 字节块校验和；格式 `0x01` 时驱动记录 `PenBattery` / `PenAuxByte`。
+  实机（原装磁吸手写笔）`PenFrames=408`，`PenBattery=100`（100%）；
+  压力 2171、倾斜等报告均正常；`PenAuxByte=0xFA`。
+- 格式 `0xF1` 的笔 ID 报告（`[67..73]` packed sn/vid/pid、`[75]` type）
+  记录 `PenIdValid/PenIdType/PenIdVid/PenIdPid/PenIdSn/PenIdSeen`；当前
+  笔返回 `type=6, VID=0xFFFF, PID=0xFFFF, SN=0x3FFFFF`（占位/空数据，
+  尚未取得真实笔型号，保留字段后续排查）。格式 `0xF0` MAC 未解析。
+- 1.3.18.0 在 worker 启动时清零 `PenFrames/PenReports/PenBattery/PenAuxByte/
+  PenId*` 并写回 Status，避免重启后 app 读到上一次会话的旧电量。
+- 侧键已按 `PenButtons` bit0/bit1 上报（HID Report ID 4 的 Barrel /
+  Secondary Barrel Switch）；在 `Mojito 控制中心` 手写笔页显示最近压力/
+  倾斜/侧键/电量，并提供 120 Hz / 144 Hz 一键切换。
+- 构建产物（Linux 交叉构建，PE timestamp 使 sys 哈希不逐字节固定）：
+  `mojito_touch.sys` 298,520 B sha256
+  `12b675995f6161e91361cf1b9b49f1fe2191719e5eb73957d0c7f8b49dfaf445`，
+  `mojito_touch.inf` DriverVer `12/29/2026,1.3.18.0` sha256
+  `6944660f4c2245494f84f8e4b1c27ad6d889f9d29b437493bd5823071ab6f1d4`；
+  设备上用 `mjt_touch.pfx`（口令 `mjt`）重新生成 catalog 并
+  `pnputil /add-driver ... /install` 绑定为 `oem5.inf`。原 1.3.15.0
+  触摸逻辑（8 ms worker、ContactCount/ScanTime 修复、WDT 恢复）未改。
+- 磁吸充电：原厂 `vendor_boot` 中有 `cps_wls_charger.ko`（CPS8601
+  无线充电发射器，i2c11 @0x41，GPIO 87/127/129）与 `dhall_och1909.ko`
+  （Hall 磁吸检测，i2c11 @0x0c，IRQ GPIO54）；Windows 尚无驱动，充电
+  状态/控制暂未接入 app，后续从该模块移植（含 MTPCPS8601/MTPBootloader8601
+  固件表与寄存器序列）。
 
 ## 构建
 

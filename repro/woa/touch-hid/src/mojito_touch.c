@@ -193,6 +193,14 @@ typedef struct _MOJITO_DEV {
     ULONG PenPressure;
     ULONG PenDistance;
     ULONG PenButtons;
+    ULONG PenBattery;
+    ULONG PenAuxByte;
+    ULONG PenIdValid;
+    ULONG PenIdType;
+    ULONG PenIdVid;
+    ULONG PenIdPid;
+    ULONG PenIdSn;
+    ULONG PenIdSeen;
     LONG  PenTiltX;
     LONG  PenTiltY;
     BOOLEAN PenWasActive;
@@ -208,6 +216,18 @@ static VOID RegWriteDword(PCWSTR Name, ULONG Value)
 {
     RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"mojito_touch\\Status",
                           Name, REG_DWORD, &Value, sizeof(Value));
+}
+
+static VOID SavePenInfo(MOJITO_DEV *d)
+{
+    RegWriteDword(L"PenBattery", d->PenBattery);
+    RegWriteDword(L"PenAuxByte", d->PenAuxByte);
+    RegWriteDword(L"PenIdValid", d->PenIdValid);
+    RegWriteDword(L"PenIdType", d->PenIdType);
+    RegWriteDword(L"PenIdVid", d->PenIdVid);
+    RegWriteDword(L"PenIdPid", d->PenIdPid);
+    RegWriteDword(L"PenIdSn", d->PenIdSn);
+    RegWriteDword(L"PenIdSeen", d->PenIdSeen);
 }
 
 static VOID RegWriteStr(PCWSTR Name, PCWSTR Value)
@@ -1266,6 +1286,20 @@ static VOID MojitoWorker(PVOID Context)
 
 
     RegWriteStr(L"Phase", L"worker-start");
+    d->PenFrames = 0;
+    d->PenReports = 0;
+    d->PenBattery = 0;
+    d->PenAuxByte = 0;
+    d->PenIdValid = 0;
+    d->PenIdType = 0;
+    d->PenIdVid = 0;
+    d->PenIdPid = 0;
+    d->PenIdSn = 0;
+    d->PenIdSeen = 0;
+    RegWriteDword(L"PenFrames", 0);
+    RegWriteDword(L"PenReports", 0);
+    RegWriteDword(L"PenFormatByte", 0xFF);
+    SavePenInfo(d);
 
     if (!d->Pin[PIN_CS]) {
         RegWriteStr(L"Phase", L"map-missing");
@@ -1510,6 +1544,11 @@ static VOID MojitoWorker(PVOID Context)
                 d->PenRawY = py;
                 d->PenDistance = dist;
                 d->PenButtons = (ULONG)(btn1 | (btn2 << 1));
+                if (d->PenBattery != (ULONG)point[78]) {
+                    d->PenBattery = (ULONG)point[78];
+                    d->PenAuxByte = (ULONG)point[79];
+                    SavePenInfo(d);
+                }
                 if (pres > NVT_PEN_PRESSURE_MAX) pres = NVT_PEN_PRESSURE_MAX;
                 if (tx > 60) tx = 60;
                 if (tx < -60) tx = -60;
@@ -1533,6 +1572,22 @@ static VOID MojitoWorker(PVOID Context)
                                              (USHORT)pres, tx, ty);
                 }
                 d->PenWasActive = (flags != 0);
+            } else if (fmt == 0xF1) {
+                /* Pen ID report: id[0..6] packed sn/vid/pid, checksum, type. */
+                const UCHAR *id = &point[67];
+                ULONG sn = (ULONG)id[0] | ((ULONG)id[1] << 8) |
+                           ((ULONG)(id[2] & 0x3F) << 16);
+                ULONG vid = (ULONG)((id[2] >> 6) | ((id[3] & 0x3F) << 2)) |
+                            ((ULONG)((id[3] >> 6) | ((id[4] & 0x3F) << 2)) << 8);
+                ULONG pid = (ULONG)((id[4] >> 6) | ((id[5] & 0x3F) << 2)) |
+                            ((ULONG)((id[5] >> 6) | ((id[6] & 0x3F) << 2)) << 8);
+                d->PenIdValid = 1;
+                d->PenIdType = (ULONG)point[75];
+                d->PenIdVid = vid;
+                d->PenIdPid = pid;
+                d->PenIdSn = sn;
+                d->PenIdSeen++;
+                SavePenInfo(d);
             } else if (fmt == 0xFF && d->PenWasActive) {
                 if (d->VhfStarted) {
                     (void)MojitoVhfSubmitPen(d, 0,
@@ -1577,6 +1632,7 @@ static VOID MojitoWorker(PVOID Context)
             RegWriteDword(L"PenButtons", d->PenButtons);
             RegWriteDword(L"PenTiltX", (ULONG)d->PenTiltX);
             RegWriteDword(L"PenTiltY", (ULONG)d->PenTiltY);
+            SavePenInfo(d);
         }
     }
 

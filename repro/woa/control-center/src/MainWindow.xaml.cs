@@ -17,6 +17,8 @@ public sealed partial class MainWindow : Window
     private const string UrsKey = @"SYSTEM\CurrentControlSet\Enum\ACPI\QCOM0C8B\0\Device Parameters";
     private const string LinkDir = @"C:\ProgramData\MojitoLink";
     private const string CcKey = @"SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters";
+    private const string TouchStatusKey = @"SYSTEM\CurrentControlSet\Services\mojito_touch\Status";
+    private const string PenStatusKey = @"SYSTEM\CurrentControlSet\Services\mojito_pen\Status";
     private const uint IOCTL_MJTR = 0x222080;
     private const uint CMD_APPLY = 1;
     private const uint CMD_STATUS = 2;
@@ -90,6 +92,7 @@ public sealed partial class MainWindow : Window
         PageOverview.Visibility = tag == "overview" ? Visibility.Visible : Visibility.Collapsed;
         PageBattery.Visibility = tag == "battery" ? Visibility.Visible : Visibility.Collapsed;
         PageDisplay.Visibility = tag == "display" ? Visibility.Visible : Visibility.Collapsed;
+        PageStylus.Visibility = tag == "stylus" ? Visibility.Visible : Visibility.Collapsed;
         PageUsb.Visibility = tag == "usb" ? Visibility.Visible : Visibility.Collapsed;
         try { ContentScroller.ChangeView(null, 0, null, true); } catch { }
     }
@@ -621,6 +624,88 @@ public sealed partial class MainWindow : Window
             RebootNow();
     }
 
+    // ---------- stylus ----------
+    private void UpdatePenView()
+    {
+        uint frames = ReadDword(TouchStatusKey, "PenFrames", 0);
+        uint reports = ReadDword(TouchStatusKey, "PenReports", 0);
+        uint fmt = ReadDword(TouchStatusKey, "PenFormatByte", 0xFF);
+        uint battery = ReadDword(TouchStatusKey, "PenBattery", 0);
+        uint buttons = ReadDword(TouchStatusKey, "PenButtons", 0);
+        uint pressure = ReadDword(TouchStatusKey, "PenPressure", 0);
+        uint dist = ReadDword(TouchStatusKey, "PenDistance", 0);
+        uint rawX = ReadDword(TouchStatusKey, "PenRawX", 0);
+        uint rawY = ReadDword(TouchStatusKey, "PenRawY", 0);
+        int tiltX = unchecked((int)ReadDword(TouchStatusKey, "PenTiltX", 0));
+        int tiltY = unchecked((int)ReadDword(TouchStatusKey, "PenTiltY", 0));
+        uint idValid = ReadDword(TouchStatusKey, "PenIdValid", 0);
+        uint idType = ReadDword(TouchStatusKey, "PenIdType", 0);
+        uint idVid = ReadDword(TouchStatusKey, "PenIdVid", 0);
+        uint idPid = ReadDword(TouchStatusKey, "PenIdPid", 0);
+        uint idSn = ReadDword(TouchStatusKey, "PenIdSn", 0);
+
+        bool hasBattery = frames > 0 && battery <= 100;
+        string pctText = hasBattery ? $"{battery}%" : "--%";
+        string btnText = buttons == 0 ? "无" :
+            ((buttons & 1) != 0 && (buttons & 2) != 0 ? "按键1+按键2" :
+            (buttons & 1) != 0 ? "按键1" : "按键2");
+        string state = frames == 0 ? "尚未检测到手写笔报告" :
+            (dist > 0 || pressure > 0 ? "手写笔活动中" : "已收到手写笔报告");
+        string detail = frames == 0
+            ? "请在 120 Hz 硬件时序下用笔悬停或书写，然后再刷新。"
+            : $"累计笔帧 {frames} · 最近压力 {pressure} · 倾斜 {tiltX}°/{tiltY}° · 侧键 {btnText}";
+        string idText;
+        if (idValid != 0 && (idVid != 0xFFFF || idPid != 0xFFFF))
+            idText = $"笔 ID：type={idType} VID=0x{idVid:X4} PID=0x{idPid:X4} SN=0x{idSn:X6}";
+        else
+            idText = "笔 ID：未识别（当前固件返回占位/空数据）";
+        string diag = frames == 0
+            ? "尚未收到笔报告。"
+            : $"报告 {reports} 帧 · 格式 0x{fmt:X2} · 原始坐标 ({rawX},{rawY}) · 距离 {dist}\n{detail}\n{idText}";
+        if (PenBatteryBig is not null)
+        {
+            PenBatteryBig.Text = pctText;
+            PenBar.Value = hasBattery ? battery : 0;
+            PenState.Text = state;
+            PenDetail.Text = detail;
+            PenDiagText.Text = diag;
+            OvPenStatus.Text = hasBattery ? $"手写笔 {pctText}" : "手写笔未使用";
+            OvPenDetail.Text = frames == 0 ? "120 Hz 时序下使用手写笔" :
+                $"累计 {frames} 帧 · 最近压力 {pressure} · 倾斜 {tiltX}°/{tiltY}°";
+        }
+        uint rate = ReadHardwareRate(out _);
+        if (PenRefreshStatus is not null)
+            PenRefreshStatus.Text = rate == 120 ? "当前已是 120 Hz 手写笔模式" :
+                $"当前硬件时序 {rate} Hz；切换到 120 Hz 后手写笔才可用";
+        if (PenChargeText is not null)
+        {
+            if (ReadDword(PenStatusKey, "Present", 0) != 0 || ReadDword(PenStatusKey, "Docked", 0) != 0)
+            {
+                bool charging = ReadDword(PenStatusKey, "Charging", 0) != 0;
+                uint soc = ReadDword(PenStatusKey, "Soc", 0xFF);
+                PenChargeText.Text = $"磁吸就位：{(ReadDword(PenStatusKey, "Docked", 0) != 0 ? "是" : "否")} · " +
+                    $"充电：{(charging ? "是" : "否")}" + (soc <= 100 ? $" · 接收端电量 {soc}%" : "");
+            }
+            else
+            {
+                PenChargeText.Text = "充电状态未知：CPS8601/Hall Windows 驱动尚未接入；当前电量来自手写笔自身报告。";
+            }
+        }
+    }
+
+    private void SetPenRate(uint rate)
+    {
+        ApplyRefreshRate(rate);
+        uint cur = ReadHardwareRate(out _);
+        PenRefreshStatus.Text = cur == rate
+            ? (rate == 120 ? "已切换到 120 Hz 手写笔模式" : "已切换到 144 Hz（手写笔不可用）")
+            : "切换失败，请确认 mojito_refresh 驱动在运行";
+        UpdatePenView();
+    }
+
+    private void PenMode120_Click(object sender, RoutedEventArgs e) => SetPenRate(120);
+    private void PenMode144_Click(object sender, RoutedEventArgs e) => SetPenRate(144);
+
     // ---------- quick actions & timers ----------
     private void SleepDisplay_Click(object sender, RoutedEventArgs e)
     {
@@ -640,6 +725,7 @@ public sealed partial class MainWindow : Window
         UpdateBatteryView();
         UpdateChargeView();
         UpdateRefreshView(false);
+        UpdatePenView();
         UpdateUsbView();
     }
 }

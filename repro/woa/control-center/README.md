@@ -30,6 +30,14 @@
   不是 Windows 原生 DRR；全屏视频/游戏无输入时也会在 8 s 后降 60 Hz。
   **屏幕保持常亮**（PowerWrite AC/DC `VIDEOIDLE=0`，关闭时恢复 5 分钟）；
   立即息屏；打开 Windows 显示设置。
+- **手写笔**（2026-12-29）：概览页新增手写笔卡片；独立“手写笔”页读取
+  `HKLM\SYSTEM\CurrentControlSet\Services\mojito_touch\Status` 的
+  `PenFrames/PenReports/PenBattery/PenAuxByte/PenPressure/PenTiltX/PenTiltY/
+  PenButtons/PenId*`，显示手写笔电量、最近压力/倾斜/侧键、笔 ID 状态；
+  提供“切换到 120 Hz（手写笔模式）”和“恢复 144 Hz”按钮（复用
+  `mojito_refresh` 与 `RefreshRate` 持久化）。磁吸充电区块读取预留的
+  `Services\mojito_pen\Status`（`Present/Docked/Charging/Soc`），未安装
+  CPS8601/Hall 驱动时显示“充电状态未知”。
 - **USB 连接**：读取 `Services\MojitoLink\Parameters\DesiredRole`（服务持久
   权威，缺失才回退 `RoleSwitchMode`）；两个按钮无论当前显示为何都写
   `C:\ProgramData\MojitoLink\force_function.flag` /
@@ -118,6 +126,10 @@ Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
   生成完整 1.36 MB PRI（内嵌 XBF）；安装 500 个文件（无散装 XBF），UIA
   验证四页正常、充电上限回读 `Ack=2`、当前 144 Hz、USB 连接电脑模式正常，
   重启后从桌面/计划任务手动启动也正常。
+- 2026-12-29 手写笔页：设备上清空 `bin/obj` 后标准 `dotnet publish`（PRI
+  1,360,856 B，500 文件），在 `MOJITO\mojito` 交互会话启动验证无崩溃；
+  手写笔报告 `PenFrames=408`、`PenBattery=100`、压力/倾斜正常；app 读取
+  驱动 Status 并显示手写笔页/概览卡片。
 - 2026-12-28 电池动态刷新：临时 `TestForceDc=1`（仅测试构建，最终源码已移除）
   下 Helper 日志 `apply rate=60 ok=1` → 模拟鼠标输入后 `apply rate=120 ok=1`
   → 8 s 无输入回到 `apply rate=60 ok=1`；移除测试键回到 AC 后
@@ -133,6 +145,8 @@ Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
   设置页的刷新率切换仍不可用，不要用原生页面测试。手写笔目前确认 120 Hz
   硬件时序有笔帧，144 Hz 不支持；30/60/90 Hz 的笔扫描时序问题仍在排查
   （2026-12-25 驱动 `mojito_touch` 1.3.15.0 修复触摸上报，用户实测触摸正常；90/60/30 笔帧暂不跟进）。
+  2026-12-29 驱动升级到 1.3.18.0，增加 `PenBattery`（实测 100%）等遥测；
+  磁吸充电（CPS8601 + OCH1909 Hall）尚无 Windows 驱动，app 仅预留状态显示。
 - 电池动态刷新是用户态软件策略（`GetLastInputInfo` + `mojito_refresh` 硬件
   时序 IOCTL），不是 Windows 原生 DRR：只检测最近输入，不分析画面内容；
   全屏视频/游戏无输入时会在 8 s 后降到 60 Hz，需要高刷新时可手动在控制中心

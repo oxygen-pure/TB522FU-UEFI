@@ -36,6 +36,27 @@
   实际拔电续航和 `qcom_wlan` TWT 仍待测；详见
   [`repro/woa/gpu/README.md`](../repro/woa/gpu/README.md) §3.5。
 
+- **手写笔遥测与控制中心手写笔页（2026-12-29）**：
+  - `mojito_touch` 1.3.17/1.3.18：解析格式 `0x01` 笔块 `point_data[78]`
+    电量（`PenBattery`，实机原装笔读 100%）、`[79]` 校验和与格式 `0xF1`
+    笔 ID（当前返回占位 `FFFF/FFFF`，未识别）；worker 启动清零 Status
+    并保留原有 8 ms IRQ/WDT 逻辑。设备实机 `PenFrames=408`、压力 2171、
+    倾斜/悬停正常；构建产物 `mojito_touch.sys` 298,520 B sha256
+    `12b67599…`，INF `1.3.18.0`，设备绑定 `oem5.inf`（用 `mjt_touch.pfx`
+    在设备重签 catalog）。详细记录见
+    [`repro/woa/touch-hid/README.md`](../repro/woa/touch-hid/README.md)。
+  - `Mojito 控制中心` 新增概览手写笔卡片与“手写笔”页（电量、压力/倾斜/
+    侧键/笔 ID 状态、120Hz/144Hz 一键切换）；Linux 无法构建 WinUI，在
+    设备上用 `C:\Windows\Temp\ccbuild`（上传 dotnet-sdk-8.0.428-win-arm64
+    + nuget_feed 离线源）清空 `bin/obj` 后 `dotnet publish`（PRI 1,360,856 B，
+    500 文件），在 `MOJITO\mojito` 交互会话启动验证无崩溃。
+  - 磁吸充电：从原厂 `vendor_boot.img` 的 vendor ramdisk 提取到
+    `lib/modules/cps_wls_charger.ko`（CPS8601 发射器，i2c11 @0x41，GPIO
+    87/127/129，含 `MTPCPS8601`/`MTPBootloader8601` 固件数组）与
+    `dhall_och1909.ko`（Hall @0x0c，IRQ GPIO54）；Windows 尚无驱动，
+    充电状态/控制待移植，app 已预留 `Services\mojito_pen\Status`
+    （Present/Docked/Charging/Soc）。
+
 ## 2026-12-28：B 方案纯 WOA cleanroom 恢复；控制中心发布修复；qcom_wlan 19.18/19.19/19.24；蓝牙 nxbt 0.1.62
 
 - **9008 前/QFIL 076 标准化说明**：新增 [`WOA-预9008与QFIL-076标准流程.md`](WOA-预9008与QFIL-076标准流程.md)，把此前零散的“长按电源关机→音量上+下→插 USB”、QFIL `rawprogram_save_persist_unsparse0.xml,rawprogram1..5.xml` + `patch0..5.xml` 完整列表、programmer 哈希、纯 B 方案 stock GPT 四件读取方法（stock 几何 `total_blocks=123871232`、`n=32/e=128`、backup hdr LBA 123871231/entries 123871227）及常见错误固化成文档；不新增脚本（用户决定标准化说明即可）。

@@ -128,6 +128,12 @@ static BOOL reg_write_dword(HANDLE k, LPCWSTR name, DWORD v) {
   return RegSetValueExW(k, name, 0, 4, (const BYTE *)&v, sizeof(v)) == 0;
 }
 static BOOL valid_rate(DWORD r) { return r == 30 || r == 60 || r == 90 || r == 120 || r == 144; }
+static void bump_mode_switch(HANDLE touchSt) {
+  DWORD v = 0;
+  if (!touchSt) return;
+  if (!reg_read_dword(touchSt, L"ModeSwitchSeq", &v)) v = 0;
+  (void)reg_write_dword(touchSt, L"ModeSwitchSeq", v + 1);
+}
 static BOOL apply_rate(DWORD rate) {
   MJT_REFRESH_REQ r; DWORD ret = 0, status = 0;
   memset(&r, 0, sizeof(r)); r.Cmd = 1; r.Rate = rate;
@@ -183,7 +189,10 @@ static BOOL set_os_rate(DWORD rate) {
   dm.dmPelsHeight = 2560;
   dm.dmDisplayFrequency = rate;
   dm.dmFields = 0x400000UL /* DM_DISPLAYFREQUENCY */ | 0x80000UL /* DM_PELSWIDTH */ | 0x100000UL /* DM_PELSHEIGHT */;
-  return ChangeDisplaySettingsExW(0, &dm, 0, 0, 0) == 0;
+  /* CDS_UPDATEREGISTRY: persist the chosen OS mode so Windows boots in the
+     user's BaseRefreshRate instead of a stale mode (a persisted 120 Hz boot
+     left the panel black until the helper switched to 144 after logon). */
+  return ChangeDisplaySettingsExW(0, &dm, 0, 0x00000001UL /* CDS_UPDATEREGISTRY */, 0) == 0;
 }
 
 static BOOL driver_native_hook(void) {
@@ -277,6 +286,7 @@ void mainCRTStartup(void) {
           startPenActive = TRUE;
         }
         if (!startPenActive && nowOs && nowOs != baseRate && driver_native_hook()) {
+          bump_mode_switch(touchSt);
           if (set_os_rate(baseRate)) {
             DWORD hw;
             osRatePrev = baseRate;
@@ -380,6 +390,7 @@ void mainCRTStartup(void) {
         if (baseRate == 120) forceArm = TRUE;
         if (driver_native_hook()) {
           DWORD nowOs = read_os_rate();
+          if (nowOs && nowOs != baseRate) bump_mode_switch(touchSt);
           if (nowOs && nowOs != baseRate && set_os_rate(baseRate)) {
             DWORD hw;
             osRatePrev = read_os_rate();
@@ -398,6 +409,7 @@ void mainCRTStartup(void) {
           osRatePrev = nowOs;
           if (valid_rate(nowOs)) {
             DWORD hw;
+            bump_mode_switch(touchSt);
             baseRate = nowOs;
             savedShadow = nowOs;
             (void)reg_write_dword(k, L"BaseRefreshRate", baseRate);

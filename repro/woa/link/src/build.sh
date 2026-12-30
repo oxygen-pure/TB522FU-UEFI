@@ -21,6 +21,6 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
   -isystem "$WDK/Include/10.0.26100.0/shared" \
   -Wall -Wextra -o "$TMP/mojito_link.obj" "$here/mojito_link.c"
 "$LD" /subsystem:windows /entry:mainCRTStartup /nodefaultlib /dynamicbase \
-  /include:g_anchor /machine:arm64 /out:"$OUT" \
+  /include:g_anchor /Brepro /machine:arm64 /out:"$OUT" \
   "$TMP/mojito_link.obj" "/libpath:$LIB" kernel32.Lib AdvAPI32.Lib cfgmgr32.lib
 ls -l "$OUT"; sha256sum "$OUT"

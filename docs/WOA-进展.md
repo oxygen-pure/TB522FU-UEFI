@@ -20,7 +20,7 @@
   挂钩，调用原 setter 后同步 `ctx+0x924` 并写 MDSS 时序；`ChangeDisplaySettingsExW`
   30/60/90/120/144 均正常，根因（`DXGDEVICE::SetDisplayMode` 频率检查
   `0xC01E0005` → DWM `0xC01E0019` 循环）见 §6。
-- **助手 `MojitoRefreshApply.exe`（16,384 B `4e3437b7…`，源 `50011bdd…`）**：
+- **助手 `MojitoRefreshApply.exe`（17,408 B `81bb0281…`，源 `aba1ddd6…`）**：
   - 用户/应用/控制中心改档（系统 `RefreshRate` 或 `BaseRefreshRate` 变化）用
     `ChangeDisplaySettingsExW` 原生同步 OS 模式与硬件；
   - **笔模式只做硬件 MDSS 时序切换到 120**（不调用 `ChangeDisplaySettingsExW`，
@@ -47,18 +47,45 @@
 - **复现审计（2026-12-31）**：`build_all.sh` 的 `refresh` 组件现在从仓库源码
   自动构建 `MojitoRefreshApply.exe`（`/Brepro`，`build_refresh_apply.sh`
   `d18f1f70…`；连续两次构建 sha256 均为
-  `4e3437b7c568fe690f95b4673493b340efb27e22fb309903d03290d752ab3d27`）并覆盖
+  `81bb0281f2c3dcdc92f8742db59190a0c9812d91474a3ff5d545463284f52212`）并覆盖
   写入 `deploy/control-center/`（含 `CONTROL_CENTER_OUT` 预构建目录场景）；bl/pen/
   refresh 构建脚本加 `/Brepro`，干净重建通过（bl 12,304 B、pen 21,016 B、
   refresh 18,456 B）；`check_cleanroom.ps1` 增加 `mojito_bl SemValid/SemAttempts/
   SemTimeouts`、`mojito_pen SemValid/SemTimeouts/Polls/I2cErrors`、`mojito_touch`
   pen/WDT 字段与 `mojito_pen` 服务检查；文档指纹/旧说法同步；设备临时任务/文件
-  清理（`MojitoRefreshRestore`/`MojitoPen` 运行，helper `4e3437b7…`、bl
+  清理（`MojitoRefreshRestore`/`MojitoPen` 运行，helper `81bb0281…`、bl
   `82d9bffd…`、pen `8d94060d…`、refresh `4e92988d…`，`SemValid=1`，bl/pen
   I2C 错误 0）。
 - **已知边界**：Windows 原生模式切换（设置/控制中心改档）期间触摸固件可能
   计一次 FD/FE WDT recovery（`FwRecoveryCount` 增加后自动重下固件，Phase
   回到 touch-parsed 正常）；笔模式只切硬件时序，不触发该恢复。
+- **2026-12-31 后续修复（1/2/3）**：
+  - **MojitoLink 启动自动恢复**：`mojito_link.exe` 28,672 B `6404275e…`
+    （`/Brepro`，源 `ebf3e1ba…`/`c6f5fb63…`）；function 模式激活后 10 s 无主机
+    配置（持续 `rx err=170`）或接口缺失 6 s，则关闭句柄并执行有界
+    `pnputil /restart-device "ACPI\QCOM0C8B\0"`（6 s 超时，最多 2 次）。实机
+    00:56 重启复现未配置：日志 `startup host unconfigured; restart URS try=1
+    ms=2093`→`try=2 ms=78`→重新 activated，约 57 s 后主机自动恢复 `ping`，
+    无需拔插；00:51 正常启动直接成功。
+  - **原生切档触摸 WDT 抑制**：`mojito_touch` **1.3.29.0**（`oem69.inf`，
+    `mojito_touch.sys` 302,616 B `3f680faf…`，inf `96fbd2d6…`，源
+    `7344e2db…`）增加 `ModeSwitchSeq` 读取（每 8 轮≈64 ms，变化则
+    `wdtHoldTicks=200`≈1.6 s 清零 WDT 计数）并把连续 FD/FE 阈值 10→40
+    （≈0.33 s）；`MojitoRefreshApply.exe` 17,408 B `81bb0281…`（源
+    `aba1ddd6…`）在每次原生 `ChangeDisplaySettingsExW` 前递增
+    `Services\mojito_touch\Status\ModeSwitchSeq`。实测 Control Center
+    120→144 与外部 `ChangeDisplaySettingsExW` 120→144 共 4 次切换，
+    `ModeSwitchSeq` 1→5，`FwRecoveryCount` 始终 0，`Phase=frames-valid`。
+  - **Control Center WinUI 重建**：设备端 .NET 8 ARM64 SDK + 离线 NuGet feed
+    `dotnet publish` 成功（41 s，499 文件，`MojitoControlCenter.pri`
+    1,363,032 B，exe 276,992 B `9F71B4D5…`），`install.ps1` 保留
+    `MojitoRefreshApply.exe 81bb0281…` 与 `MojitoPen`，安装后 session 1 启动
+    验证通过；UI 文本更新为“助手同步 Windows 显示模式”。
+  - **开机长黑屏根因/修复**：Windows GraphicsDrivers 持久化配置残留 **120 Hz**
+    （`VSyncFreq` 1213632000/10113600），启动按 120 初始化导致黑屏到助手
+    logon+20s 切回 144；已用 `CDS_UPDATEREGISTRY` 持久化 144（`1456358400/
+    10113600`），助手 `set_os_rate` 改为 `CDS_UPDATEREGISTRY`，启动对齐同样持久化；
+    重启后 `vc=144` 直接可用、用户确认“重启过了，没问题啦”。
 - **本地提交（未推送）**：`64be392`（原生刷新率 + 背光/笔信号量）、
   `f213028`（活动笔会话接管 + 笔端唤醒记录）、`4e3f878`（笔模式硬件-only
   消闪）、`7e68373`（ADS610X0 ToF）。
@@ -83,7 +110,7 @@
   `SetVidPnSourceOwner`/`ReleaseVidPnSourceOwner` → `ClearPrimaryVidPnSource`
   清 bit8/bit9 → `SetVis(FALSE)`，黑屏约 15 s 回滚。hook 同步 `ctx+0x924`
   后频率检查通过、bit9 保持、呈现正常。
-- **助手同步**：`MojitoRefreshApply.exe`（16,384 B `4e3437b7…`）增加
+- **助手同步**：`MojitoRefreshApply.exe`（17,408 B `81bb0281…`）增加
   `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`；hook 激活时（状态
   `installed=1 mode=2`）启动对齐 OS 模式到 `BaseRefreshRate`，检测到原生
   OS 刷新率变化回写 `BaseRefreshRate`/`RefreshRate`，控制中心改

@@ -1,7 +1,11 @@
 # Windows USB 设备模式 PC 直连（MojitoLink，acpi187–acpi190）
 
-**状态：2026-12-25 手动角色版（`mojito_link.exe` `e7f2104e…`，25,088 B）已在纯 WOA
-26300 cleanroom 实机部署并验证 function/link。** 在 acpi221 + Windows 11 Pro
+**状态：2026-12-31 手动角色版（`mojito_link.exe` `6404275e…`，28,672 B）已在
+纯 WOA 26300 cleanroom 实机部署并验证 function/link；新增启动自动恢复：
+function 模式启动后若主机 10 s 内未完成配置/未收到主机帧，自动执行最多 2 次
+有界 URS 重启（`pnputil /restart-device "ACPI\QCOM0C8B\0"`，6 s 超时），
+解决“重启后 1209:8752 枚举但 Configuration not set / link 不出现”。**
+在 acpi221 + Windows 11 Pro
 26300 ARM64 上，`MojitoLink` 服务只做 PC link（function 角色）：启动读取
 `RoleSwitchMode`，2=function（打开 GenericUsbFn 接口提供 `1209:8752`），
 1=host（服务空闲，鼠标/手机/键盘可用，PC link 关闭）。角色切换完全手动：
@@ -74,12 +78,21 @@
      走 flag，不再用 registry 猜测）；
    - `SERVICE_CONTROL_STOP` 处理修正为 control=1（此前写 0 导致 `sc stop`
      超时）；`ServiceMain` 仍不写 `RoleSwitchMode`。
-3. 服务停止/关机时**不再覆盖 `RoleSwitchMode`**，以免破坏用户选择的 host/function；
+3. **启动自动恢复（2026-12-31）**：function 模式激活后若 10 s 内既无主机
+   SET_CONFIGURATION（持续 `rx err=170`）也未收到主机数据，`LinkLoop` 返回
+   startup-timeout，服务关闭接口句柄并调用 `RestartUrsBounded()`（
+   `pnputil /restart-device "ACPI\QCOM0C8B\0"`，等待 6 s，超时终止 pnputil）；
+   最多尝试 2 次，之后重新 `FindIface`/`ACTIVATE`。接口启动 6 s 后仍缺失也走
+   同一上限 2 次 URS 重启。主机一旦配置成功（首个 idle timeout 或主机帧）即
+   永不再自动重启 URS。正常启动不受影响。
+4. 服务停止/关机时**不再覆盖 `RoleSwitchMode`**，以免破坏用户选择的 host/function；
    控制中心在目标与当前相同时提供直接重启设备以重新初始化 USB 的入口。
-4. 日志写到 `C:\Windows\Temp\mojito_link.log`，每行带 `[GetTickCount]` 时间戳；
+5. 日志写到 `C:\Windows\Temp\mojito_link.log`，每行带 `[GetTickCount]` 时间戳；
    正常日志包含 `startup role=`、`usbfn configured; function mode`、
-   `interface found`、`activated` 以及手动切换的 `manual switch ...; reboot`。
-5. 历史动态版（2026-12-24）曾按 `mojito_ucsi` 状态自动切 host/function，
+   `interface found`、`activated`、手动切换 `manual switch ...; reboot`，以及启动
+   恢复的 `host not configured after startup wait` / `startup host unconfigured;
+   restart URS try=N` / `restart URS ms=...` / `startup interface missing`。
+6. 历史动态版（2026-12-24）曾按 `mojito_ucsi` 状态自动切 host/function，
    使用 `pnputil /restart-device "ACPI\QCOM0C8B\0"`；该路径偶发 60 秒卡死并
    导致外设不工作/link 不枚举，已移除。相关排错警告仍见 §8（特别是永远不要
    对 URS 执行 `pnputil /disable-device`）。
@@ -113,9 +126,11 @@ SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
   `repro/woa/ufs-winpe/src/build_helper.sh`）。
 - 必须加 `-mno-stack-arg-probe`，否则 ARM64 链接报未定义 `__chkstk`；
   入口 `/entry:mainCRTStartup`，`/include:g_anchor` 保留入口段。
-- 当前实机二进制 `mojito_link.exe` 21,504 B，sha256
-  `e7f2104e2e5e9f3d58998277a895a6382d22d127054da705ec130600687dab4d`
-  （源码重建 PE 时间戳/路径可能不同，不要求逐字节一致）。
+- 当前实机二进制 `mojito_link.exe` 28,672 B，sha256
+  `6404275e80079bce9c1ad0eee5424aac40ca270b6d13f85ff6da5ca01219cad1`
+  （2026-12-31 启动恢复版；`build.sh` 加 `/Brepro`，源 `mojito_link.c`
+  `ebf3e1ba…`、`build.sh` `c6f5fb63…`）。历史版本 21,504 B `e7f2104e…` /
+  28,160 B `e0a8b72b…`。
 
 ## 5. 宿主机使用
 
@@ -207,11 +222,11 @@ schtasks /Run /TN MjtLinkUpd
   `startup role=2` / `usbfn configured; function mode` / `interface found` /
   `activated`；`force_function.flag` 被消费并记录 `manual function requested; already function`，
   link 保持可用。
-- **已知限制/复现注意**：2026-12-25 上午一次重启后，服务启动时主机一度看不到
-  `1209:8752`；在设备管理器对 `Synopsys USB 3.0 Dual-Role Controller`
-  执行“重启设备”后恢复（手动角色版没有在启动时自动补一次 URS 重启；需后续
-  修正或使用设备管理器重启）。如果复现“重启后 link 不出现”，先不要反复
-  disable/enable，尝试设备管理器“重启设备”或控制中心的“重启设备”。
+- **2026-12-31 启动自动恢复验证**：00:56 重启后主机 `1209:8752` 未配置；新服务
+  日志 `[22250] host not configured after startup wait` →
+  `restart URS try=1 ms=2093`（仍 170）→ `try=2 ms=78` → 重新 activated，
+  约 57 s 后主机自动恢复 `ping`，无需人工拔插；00:51 的一次正常启动则直接
+  `activated` 后由主机配置成功。旧版此处需设备管理器“重启设备”或拔插 USB-C。
 - 2026-12-25 晚修复验证：`DesiredRole` + `RoleSwitchMode` 失配模拟（raw=1, desired=2）
   重启服务后日志 `startup raw role=1` / `startup desired role=2` /
   `restore RoleSwitchMode=2` → `function mode` → link 恢复；用户确认控制中心

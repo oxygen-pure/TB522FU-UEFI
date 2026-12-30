@@ -271,6 +271,32 @@ static void RequestReboot(void) {
   }
 }
 
+static void RestartUrsBounded(void) {
+  wchar_t cmd[256];
+  STARTUPINFOW si;
+  PROCESS_INFORMATION pi;
+  DWORD start = GetTickCount();
+  wcopy(cmd, L"pnputil.exe /restart-device \"ACPI\\QCOM0C8B\\0\"", 256);
+  memset(&si, 0, sizeof(si)); si.cb = sizeof(si);
+  memset(&pi, 0, sizeof(pi));
+  if (!CreateProcessW(L"C:\\Windows\\System32\\pnputil.exe", cmd, 0, 0, FALSE,
+                      CREATE_NO_WINDOW, 0, 0, &si, &pi)) {
+    LogLine("restart URS spawn failed\n");
+    return;
+  }
+  {
+    DWORD w = WaitForSingleObject(pi.hProcess, 6000);
+    if (w != WAIT_OBJECT_0) {
+      LogLine("restart URS timeout; terminating pnputil\n");
+      TerminateProcess(pi.hProcess, 1);
+    }
+    LogNum("restart URS ms=", GetTickCount() - start);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+  Sleep(1200);
+}
+
 static void SwitchRoleAndReboot(DWORD target, const char *why) {
   LogLine(why);
   if (!SetRoleSwitchMode(target)) { LogLine("role set failed\n"); return; }
@@ -466,21 +492,28 @@ static int HandleRequest(HANDLE h, DWORD pipeIn, const BYTE *payload, DWORD len)
   return SendReply(h, pipeIn, resp, respLen);
 }
 
-static void LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
+static int LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut, DWORD hostWaitMs, int *everHost) {
   static BYTE rx[131072];
   DWORD rxlen = 0, errors = 0, lastFlagCheck = 0;
   int lasterr = 0;
+  DWORD startTick = GetTickCount();
+  int hostReady = (*everHost != 0);
   while (!g_stop) {
     static BYTE buf[65536];
     DWORD now = GetTickCount();
+    if (!hostReady && hostWaitMs && (now - startTick) > hostWaitMs) {
+      LogLine("host not configured after startup wait\n");
+      return 2;
+    }
     if (now - lastFlagCheck > 1000) {
       lastFlagCheck = now;
-      if (FlagPresent(kForceHostFlag) || FlagPresent(kForceFunctionFlag)) return;
+      if (FlagPresent(kForceHostFlag) || FlagPresent(kForceFunctionFlag)) return 1;
     }
     DWORD inpipe = pipeOut, got = 0;
     int rc = IoCall(h, IOCTL_TRANSFER_OUT, &inpipe, 4, buf, sizeof(buf), 500, &got);
     if (rc == 0) {
       errors = 0;
+      hostReady = 1; *everHost = 1;
       if (got > 0) {
         if (rxlen + got > sizeof(rx)) { rxlen = 0; }
         else { memcpy(rx + rxlen, buf, got); rxlen += got; }
@@ -489,14 +522,15 @@ static void LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
           if (flen == 0 || flen > MAX_FRAME) { rxlen = 0; break; }
           if (rxlen < 4 + flen) break;
           if (HandleRequest(h, pipeIn, rx + 4, flen) != 0) {
-            rxlen = 0; return;
+            rxlen = 0; return 0;
           }
           rxlen -= 4 + flen;
           if (rxlen) memcpy(rx, rx + 4 + flen, rxlen);
         }
       }
     } else if (rc == -1) {
-      errors = 0; /* idle poll timeout */
+      errors = 0; /* idle poll timeout: host is configured but idle */
+      hostReady = 1; *everHost = 1;
     } else {
       if (rc != lasterr) { LogNum("rx err=", (DWORD)(-rc)); lasterr = rc; }
       /* ERROR_BUSY (170) means the host has not issued SET_CONFIGURATION yet.
@@ -504,13 +538,14 @@ static void LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
          (995) is also transient. */
       if (rc != -170 && rc != -995) {
         errors++;
-        if (errors > 50) return;
+        if (errors > 50) return 0;
       } else {
         errors = 0;
       }
       Sleep(250);
     }
   }
+  return 0;
 }
 
 static void WorkerLoop(void) {
@@ -519,6 +554,9 @@ static void WorkerLoop(void) {
   DWORD desired = RegGetDword(kLinkKey, L"DesiredRole", 0, &haveDesired);
   DWORD role;
   int missingLogged = 0;
+  int startupRestarts = 0;
+  int everHost = 0;
+  DWORD startupTick = 0;
   /* DesiredRole is our own persistent boot-role authority. URS/Windows can
      rewrite the volatile RoleSwitchMode value after boot, so never trust it
      for reporting or branch selection when DesiredRole is present. */
@@ -566,11 +604,26 @@ static void WorkerLoop(void) {
       return;
     }
     if (!FindIface(path, 512)) {
-      if (!missingLogged) { LogLine("interface missing; waiting\n"); missingLogged = 1; }
+      if (!missingLogged) {
+        LogLine("interface missing; waiting\n");
+        missingLogged = 1;
+        startupTick = GetTickCount();
+      }
+      /* On boot URS/UFX occasionally leaves the interface unconfigured until
+         the controller is reinitialised.  Try a bounded URS restart (up to
+         two times) instead of waiting forever for a replug. */
+      if (!everHost && startupRestarts < 2 && startupTick &&
+          (GetTickCount() - startupTick) > 6000UL) {
+        LogNum("startup interface missing; restart URS try=", startupRestarts + 1);
+        RestartUrsBounded();
+        startupRestarts++;
+        startupTick = GetTickCount();
+      }
       Sleep(2000);
       continue;
     }
     missingLogged = 0;
+    startupTick = 0;
     LogLine("interface found\n");
     h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0,
                     OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0);
@@ -581,7 +634,19 @@ static void WorkerLoop(void) {
       if (arc != 0) { LogNum("activate failed err=", (DWORD)(-arc)); CloseHandle(h); Sleep(1000); continue; }
     }
     LogLine("activated\n");
-    LinkLoop(h, pin, pout);
+    {
+      int lr = LinkLoop(h, pin, pout,
+                        (everHost || startupRestarts >= 2) ? 0UL : 10000UL,
+                        &everHost);
+      if (lr == 2 && !everHost && startupRestarts < 2) {
+        CloseHandle(h);
+        LogNum("startup host unconfigured; restart URS try=", startupRestarts + 1);
+        RestartUrsBounded();
+        startupRestarts++;
+        Sleep(2000);
+        continue;
+      }
+    }
     LogLine("link loop exit\n");
     CloseHandle(h);
     Sleep(1000);

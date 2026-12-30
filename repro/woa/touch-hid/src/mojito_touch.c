@@ -1402,6 +1402,9 @@ static VOID MojitoWorker(PVOID Context)
     ULONG zeroFrames = 0;
     ULONG wdtCount = 0;
     ULONG lastRecoverFrame = 0;
+    ULONG wdtHoldTicks = 0;
+    ULONG modeSeqTicks = 0;
+    ULONG modeSeqPrev = 0;
     ULONG penDelayTicks = 0;
     ULONG penKeepTicks = 0;
     ULONG cmdTicks = 0;
@@ -1411,6 +1414,7 @@ static VOID MojitoWorker(PVOID Context)
 
 
     RegWriteStr(L"Phase", L"worker-start");
+    modeSeqPrev = RegReadStatusDword(L"ModeSwitchSeq", 0);
     d->PenFrames = 0;
     d->PenReports = 0;
     d->PenBattery = 0;
@@ -1512,6 +1516,19 @@ static VOID MojitoWorker(PVOID Context)
             break;
         }
 
+        if ((++modeSeqTicks & 7) == 0) {
+            ULONG seq = RegReadStatusDword(L"ModeSwitchSeq", 0);
+            if (seq != modeSeqPrev) {
+                /* Helper is switching the Windows display mode.  TDDI emits
+                   transient FD/FE frames while the panel link is reset; do
+                   not treat that burst as a firmware WDT. */
+                modeSeqPrev = seq;
+                wdtHoldTicks = 200;
+                wdtCount = 0;
+                lastRecoverFrame = d->FrameCount;
+            }
+        }
+        if (wdtHoldTicks > 0) wdtHoldTicks--;
         if ((++cmdTicks & 127) == 0) {
             ULONG cmd = RegReadStatusDword(L"PenCmd", 0);
             if (cmd != 0 && cmd != d->LastPenCmd) {
@@ -1630,11 +1647,12 @@ static VOID MojitoWorker(PVOID Context)
                 }
             }
             if (wdt) {
-                wdtCount++;
+                if (wdtHoldTicks > 0) wdtCount = 0;
+                else wdtCount++;
             } else {
                 wdtCount = 0;
             }
-            if (wdt && wdtCount > 10 &&
+            if (wdt && wdtHoldTicks == 0 && wdtCount > 40 &&
                 (lastRecoverFrame == 0 ||
                  (d->FrameCount - lastRecoverFrame) > 128)) {
                 MOJITO_CONTACT none[1];

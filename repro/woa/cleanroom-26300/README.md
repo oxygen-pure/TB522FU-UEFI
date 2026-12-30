@@ -588,9 +588,13 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
   `BaseRefreshRate` 同步。重启后服务 Auto/Running，开机即安装钩子并保持
   144 模式与 DWM 稳定。
 - 旧独立 `Mojito Refresh.exe` 已淘汰；`Mojito 控制中心` 通过同一驱动 IOCTL
-  提供 30/60/90/120/144 五档选择与持久化；`MojitoRefreshApply.exe`（16,384 B
-  `4e3437b7…`）在 hook 激活时用 `EnumDisplaySettingsW`/
-  `ChangeDisplaySettingsExW` 双向同步 OS 模式与注册表档位。
+  提供 30/60/90/120/144 五档选择与持久化；`MojitoRefreshApply.exe`（17,408 B
+  `81bb0281…`）在 hook 激活时用 `EnumDisplaySettingsW`/
+  `ChangeDisplaySettingsExW` 双向同步 OS 模式与注册表档位；`set_os_rate` 带
+  `CDS_UPDATEREGISTRY` 持久化启动显示模式（修复陈旧 120Hz 配置导致的开机长
+  黑屏）；每次原生切档递增 `ModeSwitchSeq`，配合 `mojito_touch 1.3.29.0`
+  抑制切档 FD/FE WDT 误判。`mojito_link.exe` 2026-12-31 增加启动有界 URS
+  自动恢复（最多 2 次）修复重启后 link 未配置。
 - **手写笔自动 120Hz（2026-12-30）**：`MojitoRefreshApply.exe` 以
   `PenPriority=1` 做笔优先切换：离开磁吸/触膜活动时只切硬件 MDSS 时序到
   120（不调用 `ChangeDisplaySettingsExW`、不改 Windows 系统模式，因此不闪屏），

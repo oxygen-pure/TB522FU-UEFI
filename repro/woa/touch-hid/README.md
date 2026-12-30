@@ -1,7 +1,11 @@
 # Windows 11 已安装系统的 NT36536 HID 触摸驱动（KMDF + VHF）
 
-**状态：2026-12-30 深夜实机部署 1.3.28.0（Windows 11 26300 cleanroom，绑定
-`oem66.inf`），在 1.3.25.0（`Status\PenArm` 重使能）基础上修复 144Hz 启动
+**状态：2026-12-31 实机部署 1.3.29.0（Windows 11 26300 cleanroom，绑定
+`oem69.inf`）：在 1.3.28.0 基础上增加原生刷新模式切换 WDT 抑制
+（`ModeSwitchSeq` + 200 tick hold + 连续 FD/FE 阈值 10→40），修复系统设置/
+控制中心切 120/30/144 时触摸固件误判 WDT 并重下固件（`FwRecoveryCount`
+增长）；切档实测 `FwRecoveryCount` 保持 0。**
+1.3.28.0（2026-12-30 深夜，绑定 `oem66.inf`）在 1.3.25.0（`Status\PenArm` 重使能）基础上修复 144Hz 启动
 笔命令触发的 FD/FE WDT 回归并稳定首次拿笔：增加 `PenWant` 门控（仅 120Hz
 使能笔引擎，144Hz 启动/切换时主动关笔扫描与 support_pen）、`WorkerSeq`
 重启感知、规范化双扫描臂序列和 120/144 切换后的笔状态复位。用户重启
@@ -27,7 +31,7 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
 | 文件 | 说明 |
 |---|---|
 | `src/mojito_touch.c` | KMDF 1.33 函数驱动 + VHF HID digitizer：TLMM GPIO48-51 bitbang SPI（QUP1 SE4 引脚）、GPIO161 reset、GPIO162 falling-edge IRQ；启动时复位并下发内嵌 NT36536 固件（`novatek_ts_38_new_fw.bin` 由 `make_fw.py` 生成，仓库不含固件字节）；空闲时不轮询 EVENT_BUF，仅在 GPIO162 下降沿中断时读帧（TB522FU 变体 109 字节报告）；HID 报告描述符含 10 指触摸（Report ID 1、ID 2、ID 3）与手写笔 Digitizers Pen（Report ID 4），坐标 0..3839 / 0..2559 横屏映射；笔块 `point_data[66..79]`、压力 0..4095、tilt ±60° |
-| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/30/2026,1.3.28.0` |
+| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/31/2026,1.3.29.0` |
 | `src/build.sh` | 用 WDK/SDK 头文件与 clang-19/lld-link 构建，`/entry:FxDriverEntry`，链接 `wdfdriverentry.lib wdfldr.lib vhfkm.lib`，自签 `.sys` 并生成签名 `.cat` |
 | `src/vhf_compat.S` | ARM64 MSVC `/GS` 与 interlocked 兼容辅助函数 |
 
@@ -312,6 +316,34 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   `mojito_touch.inf` DriverVer `12/30/2026,1.3.28.0` sha256
   `18f11234d1a5c0925a8648b3a71e47db0c318e80bc4fa656e98e3c02dc24b8a8`；
   设备绑定 `oem66.inf`。旧 1.3.25.0 记录保留在下一节。
+
+## 2026-12-31：1.3.29.0 原生刷新切档 WDT 抑制
+
+- **现象**：`MojitoRefreshApply`/Windows 设置通过 `ChangeDisplaySettingsExW`
+  原生切换刷新率（120/30/144）时，TDDI 在模式切换短暂看不到显示同步而输出
+  一串 FD/FE 帧；旧阈值 `wdtCount>10` 会把短暂过渡误判为固件 WDT，触发
+  `MojitoDownloadFirmware`，`FwRecoveryCount` +1。触摸最终可恢复，但计数增长
+  且切换期间多一次重下固件。
+- **修复（1.3.29.0）**：
+  - worker 每 8 轮读取 `mojito_touch\Status\ModeSwitchSeq`；检测到变化时
+    设置 `wdtHoldTicks=200`（约 1.6 s）并清零 `wdtCount`，期间忽略连续
+    FD/FE 误判；
+  - WDT 连续帧阈值从 `>10` 提升到 `>40`（约 0.33 s@120Hz），真正持续 WDT 仍
+    会在 hold 结束后恢复；
+  - `MojitoRefreshApply` 每次原生 `ChangeDisplaySettingsExW` 切档前递增
+    `ModeSwitchSeq`（启动对齐、`RefreshRate` 注册表变化、系统设置外部变化
+    检测分支都会写）。
+- **验证**：设备更新为 `1.3.29.0`（`oem69.inf`）并重启；Control Center 改档
+  120→144 与外部 `ChangeDisplaySettingsExW`（模拟系统设置）120→144 共 4 次
+  切换，`ModeSwitchSeq` 1→5，`FwRecoveryCount` 始终为 0，触摸
+  `Phase=frames-valid` 稳定。
+- **构建产物（1.3.29.0）**：`mojito_touch.sys` 302,616 B sha256
+  `3f680faf511cf6fe655add6cf2b873bb6657604998e441eb5e3a346fa978e576`；
+  `mojito_touch.inf` DriverVer `12/31/2026,1.3.29.0` sha256
+  `96fbd2d62925dfa82bccce6be0f58dbb0a16b36483907970b7ff4a3dc30ed9c7`；
+  源 `mojito_touch.c` `7344e2db…`；设备端用 `New-FileCatalog` +
+  `mjt_touch.pfx` 重建 catalog（2,173 B `0f8d98e9…`）后
+  `pnputil /add-driver ... /install`，绑定 `oem69.inf`。
 
 ## 构建
 

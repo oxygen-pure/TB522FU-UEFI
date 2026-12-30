@@ -214,6 +214,7 @@ typedef struct _MOJITO_DEV {
     ULONG PenMacHi;
     ULONG PenMacSeen;
     ULONG LastPenCmd;
+    ULONG LastPenArm;
     ULONG PenCmdAck;
     ULONG PenIdValid;
     ULONG PenIdType;
@@ -1372,6 +1373,7 @@ static VOID MojitoWorker(PVOID Context)
     ULONG penDelayTicks = 0;
     ULONG penKeepTicks = 0;
     ULONG cmdTicks = 0;
+    ULONG armTicks = 0;
     BOOLEAN penDeferred = FALSE;
 
 
@@ -1399,6 +1401,7 @@ static VOID MojitoWorker(PVOID Context)
     d->PenMacHi = 0;
     d->PenMacSeen = 0;
     d->LastPenCmd = 0;
+    d->LastPenArm = RegReadStatusDword(L"PenArm", 0);
     d->PenCmdAck = 0;
     d->PenIdValid = 0;
     d->PenIdType = 0;
@@ -1462,6 +1465,34 @@ static VOID MojitoWorker(PVOID Context)
                     MojitoSupportPenCmd(d, (UCHAR)(cmd & 0xFF));
             } else if (cmd == 0) {
                 d->LastPenCmd = 0;
+            }
+        }
+        if ((++armTicks & 15) == 0) {
+            ULONG arm = RegReadStatusDword(L"PenArm", 0);
+            if (arm != d->LastPenArm) {
+                d->LastPenArm = arm;
+                if (arm != 0) {
+                    /* Host switched the display timing (mojito_refresh): the
+                       TDDI may have dropped support_pen/pen scan.  Re-send the
+                       full enable + delay + scan sequence once. */
+                    MojitoPenEnable(d);
+                    if (d->PenEnableStatus == 0xEEUL) {
+                        penDeferred = FALSE;
+                        penDelayTicks = 0;
+                    } else {
+                        NvtStallMs(200);
+                        NvtSetPage(d, NVT_EVENT_BUF);
+                        (void)MojitoPenScanOn(d);
+                        penDeferred = TRUE;
+                        penDelayTicks = 0;
+                        penKeepTicks = 0;
+                    }
+                    d->PenDeferredDone = 1;
+                    RegWriteDword(L"PenDeferredDone", 1);
+                    RegWriteDword(L"PenEnableStatus", d->PenEnableStatus);
+                    RegWriteDword(L"PenScanStatus", d->PenScanStatus);
+                    RegWriteDword(L"PenArmAck", arm);
+                }
             }
         }
         if (!penDeferred && ++penDelayTicks >= 250) {

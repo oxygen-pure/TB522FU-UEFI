@@ -74,19 +74,25 @@ if (-not (Test-Path -LiteralPath $ccKey)) { New-Item -Path $ccKey -Force | Out-N
 if (-not (Get-ItemProperty -Path $ccKey -Name 'RefreshRate' -ErrorAction SilentlyContinue)) {
     New-ItemProperty -Path $ccKey -Name 'RefreshRate' -Value 144 -PropertyType DWord -Force | Out-Null
 }
-foreach ($kv in @(@('DynamicRefresh',1), @('BatteryIdleRate',60), @('BatteryActiveRate',120), @('BatteryIdleMs',8000))) {
+foreach ($kv in @(@('DynamicRefresh',1), @('BatteryIdleRate',60), @('BatteryActiveRate',120), @('BatteryIdleMs',8000), @('PenPriority',1))) {
     if (-not (Get-ItemProperty -Path $ccKey -Name $kv[0] -ErrorAction SilentlyContinue)) {
         New-ItemProperty -Path $ccKey -Name $kv[0] -Value $kv[1] -PropertyType DWord -Force | Out-Null
     }
+}
+if (-not (Get-ItemProperty -Path $ccKey -Name 'BaseRefreshRate' -ErrorAction SilentlyContinue)) {
+    $rr = (Get-ItemProperty -Path $ccKey -Name 'RefreshRate' -ErrorAction SilentlyContinue).RefreshRate
+    if ($rr -notin @(30,60,90,120,144)) { $rr = 144 }
+    New-ItemProperty -Path $ccKey -Name 'BaseRefreshRate' -Value $rr -PropertyType DWord -Force | Out-Null
 }
 if (Test-Path -LiteralPath $helper) {
     $act = New-ScheduledTaskAction -Execute $helper -WorkingDirectory $dstDir
     $trg = New-ScheduledTaskTrigger -AtLogOn
     $trg.Delay = 'PT20S'
     $prin = New-ScheduledTaskPrincipal -UserId ('MOJITO\' + $User) -LogonType Interactive -RunLevel Highest
-    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1)
     Register-ScheduledTask -TaskName 'MojitoRefreshRestore' -Action $act -Trigger $trg -Principal $prin -Settings $set -Force | Out-Null
-    Write-Output 'task MojitoRefreshRestore (logon +20s, dynamic refresh)'
+    try { Start-ScheduledTask -TaskName 'MojitoRefreshRestore' -ErrorAction Stop } catch { Write-Output ('WARN start MojitoRefreshRestore: ' + $_.Exception.Message) }
+    Write-Output 'task MojitoRefreshRestore (logon +20s, dynamic refresh + pen priority)'
 } else {
     Write-Output ('WARN: missing ' + $helper + '; skipping MojitoRefreshRestore task')
 }
@@ -108,7 +114,7 @@ if (Test-Path -LiteralPath $penExe) {
     $penTrg = New-ScheduledTaskTrigger -AtLogOn
     $penTrg.Delay = 'PT10S'
     $penPrin = New-ScheduledTaskPrincipal -UserId ('MOJITO\' + $User) -LogonType Interactive -RunLevel Highest
-    $penSet = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+    $penSet = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1)
     Register-ScheduledTask -TaskName 'MojitoPen' -Action $penAct -Trigger $penTrg -Principal $penPrin -Settings $penSet -Force | Out-Null
     Start-ScheduledTask -TaskName 'MojitoPen'
     Write-Output 'task MojitoPen (logon +10s, stylus helper)'

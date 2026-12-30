@@ -1,6 +1,7 @@
 # Mojito 控制中心（WinUI 3，Windows 11 设置风格）
 
-**状态：2026-12-25 实机运行验证（Windows 11 26300 ARM64）**。单窗口 WinUI 3
+**状态：2026-12-30 实机运行验证（Windows 11 26300 ARM64；新增笔优先自动 120Hz
+助手与 1.3.25.0 触摸笔重使能）。**单窗口 WinUI 3
 （Windows App SDK 1.8，浅色 Mica + NavigationView + 卡片），替代并清理此前分散的
 `MojitoLink`、`充电阈值`、`Mojito Refresh` 程序/快捷方式/任务；桌面（公共桌面）
 与开始菜单只保留一个 **`Mojito 控制中心`** 图标，不再向启动目录放任何快捷方式
@@ -28,6 +29,17 @@
   手动选 30/60/90/120 时按固定值走。显示页提供“电池动态刷新”开关，
   直接读写 `DynamicRefresh`（UIA 已验证 1→0→1 写回）；这是基于硬件时序 IOCTL 的软件策略，
   不是 Windows 原生 DRR；全屏视频/游戏无输入时也会在 8 s 后降 60 Hz。
+  **笔优先自动切换（2026-12-30）**：`MojitoRefreshApply.exe` 读取
+  `Services\mojito_pen\Status` 的 `HallNear`/`HidActivity` 与
+  `Services\mojito_touch\Status` 的笔帧计数；笔离开磁吸位（或触摸膜有动作，
+  包括拿起笔的 `0x0605`）即通过 IOCTL 切到 120Hz 并向触摸驱动
+  `Status\PenArm` 写递增请求，让 `mojito_touch 1.3.25.0` 重发
+  `0x7B support_pen` + 200ms + `0x7F 0x10 scan`；笔放回磁吸位（双次防抖）
+  恢复用户档位。`PenPriority`（默认 1）为开关；真实用户选择存在
+  `BaseRefreshRate`，笔模式期间 `RefreshRate` 临时为 120，防止控制中心启动时
+  `ApplySavedRefreshIfNeeded` 把保存的 144 覆盖到硬件；助手每 200ms 校验实际
+  MDSS 时序并在被覆盖时重新施加目标。用户实测拿起笔自动 120 且笔可用、
+  放回磁吸自动恢复 144（30/60/90/144 真实笔帧仍受 TDDI 原生 120Hz 限制）。
   **屏幕保持常亮**（PowerWrite AC/DC `VIDEOIDLE=0`，关闭时恢复 5 分钟）；
   立即息屏；打开 Windows 显示设置。
 - **手写笔**（2026-12-29，2026-12-30 扩展）：概览页手写笔卡片；独立“手写笔”页读取
@@ -89,15 +101,19 @@ dotnet publish MojitoPen.csproj -c Release -r win-arm64 --self-contained true -o
 
 `MojitoRefreshApply.exe` 是无 CRT 原生 ARM64 小工具（源码 `src/refresh_apply.c`），
 Linux 交叉构建后放进 `out/`（链接 kernel32/AdvAPI32/User32，因动态刷新使用
-`GetSystemPowerStatus`/`GetLastInputInfo`）：
+`GetSystemPowerStatus`/`GetLastInputInfo`；2026-12-30 起还读 `mojito_touch`/
+`mojito_pen` Status 并写 `PenArm`/`RefreshRate`/`BaseRefreshRate`）：
 
 ```bash
 SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
   bash src/build_refresh_apply.sh /path/to/out/MojitoRefreshApply.exe
 ```
 
-> 构建必须在 Windows 上进行（XAML 编译器 `XamlCompiler.exe` 与 MakePri 是
-> Windows 工具；Linux 交叉构建只能编译无 XAML 代码）。本机离线构建使用
+> 控制中心 WinUI XAML 必须在 Windows 上构建（`XamlCompiler.exe`/MakePri 是
+> Windows 工具）；Linux 交叉构建只能编译 `MojitoRefreshApply.exe` 与
+> `MojitoPen`（2026-12-30 已验证 .NET 8 SDK 在 Linux 上 `dotnet publish`
+> `MojitoPen.csproj -c Release -r win-arm64 --self-contained true
+> -p:EnableWindowsTargeting=true -o out` 可用）。本机离线构建使用
 > `RestoreSources` 指向本地 NuGet 目录，源码不依赖具体缓存路径。
 
 ## 安装
@@ -114,10 +130,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
 `MojitoChargeLimitUI`、`C:\ProgramData\MojitoChargeLimit`），只在**公共桌面**
 与开始菜单程序目录建立 **`Mojito 控制中心.lnk`**（不再建用户桌面/启动目录
 重复项），确保 `MojitoLink` 与 `mojito_refresh` 服务自动启动、恢复策略已设，
-并注册 `MojitoRefreshRestore` 任务（`MOJITO\<User>` 交互会话 Highest，
-登录后 +20 s，无执行时长限制，运行 `MojitoRefreshApply.exe` 应用保存刷新率
-并执行电池动态刷新），同时创建
+并注册/立即启动 `MojitoRefreshRestore` 任务（`MOJITO\<User>` 交互会话 Highest，
+登录后 +20 s，无执行时长限制，运行 `MojitoRefreshApply.exe` 应用保存刷新率、
+执行电池动态刷新与笔优先 120Hz），同时创建
 `Services\MojitoControlCenter\Parameters` 下的默认值（`RefreshRate=144`、
+`BaseRefreshRate`（缺失时取当前 RefreshRate）、`PenPriority=1`、
 `DynamicRefresh=1`、`BatteryIdleRate=60`、`BatteryActiveRate=120`、
 `BatteryIdleMs=8000`）。应用 manifest 请求管理员权限（写 HKLM 电池参数、
 Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
@@ -161,16 +178,22 @@ Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
   出现“电池动态刷新”开关：初始 On，切换后 `DynamicRefresh=0`、状态文字变为
   “已关闭：始终使用上方选择的刷新率”；再切回 On 后注册表恢复 `1`。
 
+- 2026-12-30 笔优先自动切换：`MojitoRefreshApply.exe` + `mojito_touch 1.3.25.0`
+  + `MojitoPen`（`HidActivity`）实机验证：磁吸位 144Hz；拿起笔自动切 120Hz 并
+  重发 `0x7B`/`0x7F 0x10`（`PenArmAck` 递增，`PenFrames` 正常）；放回磁吸自动回到
+  144Hz 且不误跳 120；`BaseRefreshRate=144`/`RefreshRate` 随笔模式在 144/120 间
+  切换，控制中心重启不再覆盖笔模式。用户确认“现在正常了”。
+
 ## 边界
 
 - 刷新率写入依赖 `mojito_refresh`（hookless，AUTO_START）；原生 Windows
-  设置页的刷新率切换仍不可用，不要用原生页面测试。手写笔目前确认 120 Hz
-  硬件时序有笔帧，144 Hz 不支持；30/60/90 Hz 的笔扫描时序问题仍在排查
-  （2026-12-25 驱动 `mojito_touch` 1.3.15.0 修复触摸上报，用户实测触摸正常；90/60/30 笔帧暂不跟进）。
-  2026-12-29 驱动升级到 1.3.24.0：增加 `PenBattery`（实测 100%）等遥测，
-  并把格式 `0x02` 笔尾报告映射为 HID Invert/Eraser（用户实测笔尾可作橡皮擦）；
-  笔身滑动/捏合需 touchfilm 或 BLE 通道，尚在排查。磁吸充电（CPS8601 +
-  OCH1909 Hall）尚无 Windows 驱动，app 仅预留状态显示。
+  设置页的刷新率切换仍不可用，不要用原生页面测试。手写笔只在 **120Hz 原生
+  时序**有笔帧，30/60/90/144Hz 本身不支持（TDDI/固件限制）；日常使用由
+  笔优先自动切换处理（拿起笔→120Hz，放回磁吸→恢复 `BaseRefreshRate` 144Hz），
+  无需手动切换。`mojito_touch 1.3.25.0` 在切 120 后通过 `PenArm` 重发
+  `0x7B`+`0x7F 0x10` 重使能；格式 `0x02` 笔尾报告映射为 HID Invert/Eraser；
+  笔身滑动/捏合由 `MojitoPen` 通过 BLE touchfilm 手势接入；磁吸充电由
+  `mojito_pen`（CPS8601 + OCH1909 Hall）读取并在手写笔页显示。
 - 电池动态刷新是用户态软件策略（`GetLastInputInfo` + `mojito_refresh` 硬件
   时序 IOCTL），不是 Windows 原生 DRR：只检测最近输入，不分析画面内容；
   全屏视频/游戏无输入时会在 8 s 后降到 60 Hz，需要高刷新时可手动在控制中心

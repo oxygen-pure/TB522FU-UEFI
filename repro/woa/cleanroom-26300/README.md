@@ -158,7 +158,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   创建 `mojito_bl`/`mojito_pen`/`mojito_pwr`/`mojito_refresh` 内核服务后会回读校验，
   Devices 阶段会补装 `mojito_touch` 与 `mojito_ucsi`（UCSI 首次启动的 PnP 绑定可能因 ADSP
   未就绪失败，必须 `/install` 补装）。`mojito_pen` 以 `demand` 创建，由登录任务
-  `MojitoPen`（助手）在用户会话中启动并采集磁吸充电/触膜手势状态。
+  `MojitoPen`（助手）在用户会话中启动并采集磁吸充电/触膜手势状态与
+  `HidActivity`；`MojitoRefreshRestore` 运行刷新率/电池动态刷新/笔优先自动
+  120Hz 助手，`control-center/install.ps1` 会初始化 `BaseRefreshRate`/
+  `PenPriority=1` 并立即启动该任务。
 - `install_all.ps1 -Phase Stage` 只用 `pnputil /add-driver` 把驱动包放入
   DriverStore，**不对 `mojito_batt.inf` 做 live `/install`**（已知会触发
   秒卡徽标）；驱动在重启时由 PnP 绑定。证书/驱动 catalog 在设备上用
@@ -188,10 +191,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
   `mojito_sensors` 1.0.0.6 + `mojito_sensors_live.exe` / `mojito_bl` /
   `mojito_pen` / `mojito_pwr` / `mojito_refresh` 的构建产物；
-- 充电阈值/刷新率/USB 手动角色/手写笔 UI：`Mojito 控制中心`（在 Windows 上按
-  `../control-center/README.md` 发布 `out/`，把 `MojitoPen` 助手的发布目录放到
-  `out\MojitoPen\` 后一起随 `configure_cleanroom` 部署；`control-center/install.ps1`
-  会安装助手并注册 `MojitoPen` 登录任务）；旧 `repro/woa/battery/charge-limit/`
+- 充电阈值/刷新率/USB 手动角色/手写笔 UI：`Mojito 控制中心`（WinUI 发布目录按
+  `../control-center/README.md` 在 Windows 上发布 `out/`；`MojitoRefreshApply.exe`
+  可按 README 在 Linux 用 clang 交叉构建，`MojitoPen` 助手可在 Windows 或
+  Linux 上用 .NET 8 `dotnet publish ... -p:EnableWindowsTargeting=true` 发布，
+  把 `MojitoPen` 发布目录放到 `out\MojitoPen\` 后一起随 `configure_cleanroom`
+  部署；`control-center/install.ps1` 会安装助手、注册 `MojitoPen` 登录任务并
+  启动 `MojitoRefreshRestore`）；旧 `repro/woa/battery/charge-limit/`
   仅历史归档，默认不再安装。`MojitoPen` 助手与 `mojito_pen` 驱动细节见
   `../stylus/README.md`、`../stylus/helper/README.md`、`../stylus/pen/README.md`。
 
@@ -511,8 +517,9 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   C:\Windows\System32\drivers\mojito_pwr.sys`。
 - **触摸/UFS**：已由 helper 离线注入（cleanroom WIM 内为 `mojito_touch`
   1.2.0.0；`mojito_ufs` 为启动必需）。`build_all.sh` 当前构建
-  `mojito_touch` 1.3.15.0（ContactCount/ScanTime 修复，用户实测触摸正常；
-  120Hz 手写笔可用、144Hz 不支持、90/60/30 暂不跟进），由
+  `mojito_touch` **1.3.25.0**（1.3.15 ContactCount/ScanTime、1.3.24 笔尾橡皮/
+  电量遥测 + 1.3.25 `PenArm` 刷新率切换后重发笔使能；120Hz 笔可用，
+  30/60/90/144Hz 无笔帧，由 `MojitoRefreshApply` 自动笔优先切 120Hz），由
   `install_all.ps1 -Phase Devices` 升级绑定，见
   [`../touch-hid/README.md`](../touch-hid/README.md)。
 - 运行 `src/configure_cleanroom.ps1` 完成按键/电源按钮动作（`PowerEnable=1`、
@@ -545,7 +552,9 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 - **控制中心**：WinUI 3 的 XAML 编译是 Windows-only，`build_all.sh` 通过
   `CONTROL_CENTER_OUT`（或 `$OUT/control-center`）接收 `dotnet publish` 输出
   目录并复制到 `deploy/control-center`（自动补入仓库的 `install.ps1`）；
-  缺失时告警并回退旧 `MojitoLink` 单页 UI。
+  发布目录需包含 `MojitoRefreshApply.exe`（Linux clang 构建）与
+  `MojitoPen/`（.NET 8 发布，可用 `-p:EnableWindowsTargeting=true` 在 Linux
+  交叉发布）；缺失时告警并回退旧 `MojitoLink` 单页 UI。
 - **方案 A/B**：以下流程 A/B 共用；B 用 `LAYOUT_PLAN=b` + B 的 ESP helper/
   `prober-0` boot_a，A 用默认 `--plan a` + `FEDORA_IMG` + A 的 boot_a/ESP。
 
@@ -560,6 +569,12 @@ hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当�
   文件与 `MojitoRefreshDriver` 任务已移除）；`Mojito 控制中心` 通过同一
   IOCTL 提供 30/60/90/120/144 五档硬件时序切换与持久化（Windows 保持
   3840×2560@144），服务 `mojito_refresh` 自动启动。
+- **手写笔自动 120Hz（2026-12-30）**：`MojitoRefreshApply.exe` 以 `PenPriority=1`
+  做笔优先切换（离开磁吸/触膜活动→120Hz，放回磁吸→恢复 `BaseRefreshRate`，
+  默认 144），切换后写 `mojito_touch\Status\PenArm` 由 1.3.25.0 重发
+  `0x7B`+`0x7F 0x10`；`BaseRefreshRate` 防止控制中心启动覆盖笔模式。详见
+  [`../refresh/README.md`](../refresh/README.md) 与
+  [`../control-center/README.md`](../control-center/README.md)。
 - **Windows 原生“设置 → 显示 → 高级显示”切换仍未修复**：2026-12-22 傍晚
   曾尝试只用 CommitVidPn setter 钩子（1936bb6，`b757e6b1…`）提前返回，
   但 19:33 的无钩子对照测试（诊断驱动 `installed=0 mode=0 qcomBase=0`）

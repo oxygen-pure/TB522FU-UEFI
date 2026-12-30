@@ -227,7 +227,7 @@ tools/edl.sh reset
 - WDT 恢复逻辑只在启动时和运行期 0xFD/0xFE 帧检测时触发；若重新下载失败会
   每 128 帧重试。
 - 本阶段（WinPE Setup 触屏 relay）未做键盘与已安装 Windows 内的正式输入
-  HID/驱动；后续已由 `repro/woa/touch-hid/`（当前 `mojito_touch` 1.3.15.0）
+  HID/驱动；后续已由 `repro/woa/touch-hid/`（当前 `mojito_touch` 1.3.25.0）
   与 `repro/woa/keys-hid/`（`mojito_keys`）完成并实机验证。UFS 存储链路与
   Windows 离线安装记录见 `repro/woa/ufs-winpe/`（ufs27：Windows 11 Pro
   26200 历史阶段；当前 cleanroom 26300 流程见

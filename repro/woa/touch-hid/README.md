@@ -1,9 +1,12 @@
 # Windows 11 已安装系统的 NT36536 HID 触摸驱动（KMDF + VHF）
 
-**状态：2026-12-29 实机部署 1.3.24.0（Windows 11 26300 cleanroom），
-在 1.3.15.0 触摸修复上增加手写笔电量/ID 遥测、Status 启动清零以及
-笔尾/橡皮（格式 0x02，HID Invert）支持，用户实测笔尾可作橡皮擦；
-1.3.15.0 触摸上报修复经用户实测触摸正常；1.3.11.0/1.3.12.0 曾实机验证。**
+**状态：2026-12-30 实机部署 1.3.25.0（Windows 11 26300 cleanroom，绑定
+`oem1.inf`），在 1.3.24.0（电量/ID 遥测、笔尾橡皮 0x02）基础上新增
+`Status\PenArm` 笔引擎重使能：主机切换刷新率到 120Hz 后由 `mojito_touch`
+重发 `0x7B support_pen` + 200ms + `0x7F 0x10 scan`，并写 `PenArmAck`；
+配合 `MojitoRefreshApply.exe` 笔优先自动 120Hz（见
+[`../refresh/README.md`](../refresh/README.md)）。1.3.24.0 笔尾/橡皮、
+1.3.15.0 触摸上报修复均经用户实机确认。**
 2026-12-22 官方 26300 cleanroom 中 1.2.0.0 随 WinPE 镜像注入离线系统，
 OOBE 后触控正常（用户确认）；2026-12-23 在 1.3.11.0 上增加 NT36536 手写笔
 （Report ID 4）支持，**120Hz 硬件时序下用户实测可用**；144Hz 下 TDDI 不
@@ -24,7 +27,7 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
 | 文件 | 说明 |
 |---|---|
 | `src/mojito_touch.c` | KMDF 1.33 函数驱动 + VHF HID digitizer：TLMM GPIO48-51 bitbang SPI（QUP1 SE4 引脚）、GPIO161 reset、GPIO162 falling-edge IRQ；启动时复位并下发内嵌 NT36536 固件（`novatek_ts_38_new_fw.bin` 由 `make_fw.py` 生成，仓库不含固件字节）；空闲时不轮询 EVENT_BUF，仅在 GPIO162 下降沿中断时读帧（TB522FU 变体 109 字节报告）；HID 报告描述符含 10 指触摸（Report ID 1、ID 2、ID 3）与手写笔 Digitizers Pen（Report ID 4），坐标 0..3839 / 0..2559 横屏映射；笔块 `point_data[66..79]`、压力 0..4095、tilt ±60° |
-| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/25/2026,1.3.15.0` |
+| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/30/2026,1.3.25.0` |
 | `src/build.sh` | 用 WDK/SDK 头文件与 clang-19/lld-link 构建，`/entry:FxDriverEntry`，链接 `wdfdriverentry.lib wdfldr.lib vhfkm.lib`，自签 `.sys` 并生成签名 `.cat` |
 | `src/vhf_compat.S` | ARM64 MSVC `/GS` 与 interlocked 兼容辅助函数 |
 
@@ -135,11 +138,11 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   驱动缺陷。尝试在 144Hz 下把垂直消隐从 80 行扩展到 300 行（配 PLL
   改频或压缩水平消隐至 56 行）都导致面板花屏/TDDI 失效，已放弃，不要
   在 144Hz 下重复该实验。
-- Windows 默认由 UEFI 继承 144Hz；用笔前在 `Mojito 控制中心` 显示页选
-  **120 Hz**（Windows 自身仍保持 3840×2560@144 模式）；控制中心会记住选择，
-  重启后由 `MojitoRefreshRestore` 应用。90/60/30 Hz 暂未支持（2026-12-23
-  记录为只有 120Hz 产生笔帧），用户确认短期不跟进；详见
-  [`../refresh/README.md`](../refresh/README.md)。
+- Windows 默认由 UEFI 继承 144Hz；**2026-12-30 起**由 `MojitoRefreshApply.exe`
+  做笔优先自动切换（拿起笔/触膜活动 → 120Hz，并写 `Status\PenArm` 让本驱动
+  重发 `0x7B`+`0x7F 0x10`；放回磁吸 → 恢复用户档位 144）；也可在
+  `Mojito 控制中心` 显示页手动选 120Hz。30/60/90/144Hz 下 TDDI 仍不产生
+  笔帧；详见 [`../refresh/README.md`](../refresh/README.md)。
 
 **1.3.11.0 清理与验证**
 
@@ -249,6 +252,33 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   `mojito_touch.inf` DriverVer `12/29/2026,1.3.24.0` sha256
   `53c25c8129a53a455e83ad8e88f6921fe69ea5c3d8e0857a8d2020469e081562`，
   设备绑定 `oem20.inf`；HID 触摸/笔设备枚举 OK。
+
+## 2026-12-30 刷新率切换后的笔重使能（1.3.25.0）
+
+- **问题**：刷新率从 144Hz 切到 120Hz 后，TDDI 的笔引擎/扫描状态可能不再生效；
+  只靠每 3s 重发 `0x7F 0x10` 不足以保证笔立即有坐标帧。表现为硬件已 120Hz
+  但笔无反应，重新插拔/重新初始化触摸后恢复。
+- **实现**：工作线程（`MOJITO_DEV` 新增 `LastPenArm`）每 128ms（16 ticks）
+  读取 `Services\mojito_touch\Status\PenArm`；值变化且非 0 时执行完整重使能
+  `MojitoPenEnable()`（`0x7B=1`）→ `NvtStallMs(200)` → `NvtSetPage(EVENT_BUF)`
+  → `MojitoPenScanOn()`（`0x7F 0x10`），并立即写回 `PenEnableStatus`、
+  `PenScanStatus`、`PenArmAck`。启动时读取现有 `PenArm` 作为基线，避免重复
+  触发；WDT 恢复仍走原有 firmware 下载 + `MojitoPenEnable` + 延迟扫描。
+- **主机配合**：`MojitoRefreshApply.exe` 每次切换到 120Hz 后递增 `PenArm`
+  （非 120Hz 不写）；`MojitoPen` 助手用 `HidActivity` 提前触发 120Hz，
+  让笔还在磁吸位/刚离座、尚未进入屏幕范围时完成重使能；笔放回磁吸后恢复
+  基础档位。实测（2026-12-30）：`PenArm=PenArmAck` 递增、`PenEnableStatus/
+  PenScanStatus=256`，正常拿笔书写 `PenFrames` 增长、笔尖可用；笔在非
+  120Hz 仍不产生笔帧。**注意**：若在笔已贴近屏幕时强行切时序/重使能，TDDI
+  可能需要笔离开屏幕范围再进入（或放回磁吸再拿起）才重新捕获，正常从磁吸
+  拿起→自动 120Hz 流程不受影响。
+- **构建产物（1.3.25.0）**：`mojito_touch.sys` 301,592 B sha256
+  `72d04ecf4daec9a6673e21d7998091f190175d535cc6d5ff3c9f8ae41788f6b2`；
+  `mojito_touch.inf` DriverVer `12/30/2026,1.3.25.0` sha256
+  `d95d1f4a85efb86780a77d5c4378a865101f92434bd6fa3f71186f33f23577a6`；
+  设备上重签 catalog 后 `pnputil /add-driver ... /install` 绑定 `oem1.inf`。
+- **触摸/笔 HID 逻辑未改**：8ms IRQ worker、110 字节报告、WDT 恢复、
+  HID 触摸/笔（Report ID 4）均沿用 1.3.24.0。
 
 ## 构建
 

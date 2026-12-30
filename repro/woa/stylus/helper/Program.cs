@@ -35,6 +35,7 @@ class Program
 
     static volatile bool _touchfilmWanted = true;
     static int _gestureCount;
+    static int _hidActivity;
 
     // ---------- logging / registry ----------
     static readonly object LogLock = new();
@@ -229,6 +230,12 @@ class Program
     {
         uint bits = (uint)(buf[1] | (buf[2] << 8) | (buf[3] << 16));
         if (bits == 0) return;
+        // Any touchfilm report (including the grip/wake usage 0x0605 that is
+        // not mapped to an action) means the pen is being handled; signal the
+        // refresh helper so it can arm 120 Hz before the tip touches the panel.
+        int activity = Interlocked.Increment(ref _hidActivity);
+        WriteDword(StatusKey, "HidActivity", (uint)activity);
+        WriteDword(StatusKey, "HidActivityTime", UnixNow());
         for (int i = 0; i < Usages.Length; i++)
         {
             if ((bits & (1u << i)) == 0) continue;
@@ -466,6 +473,8 @@ class Program
             Log("START");
             // Initialize defaults only if absent, so user/Control Center changes persist.
             _gestureCount = (int)ReadDword(StatusKey, "GestureCount", 0);
+            _hidActivity = (int)ReadDword(StatusKey, "HidActivity", 0);
+            WriteDword(StatusKey, "HidActivity", (uint)_hidActivity);
             foreach (var kv in new (string, uint)[] {
                 ("DoubleTapAction", 7), ("SwipeUpAction", 3), ("SwipeDownAction", 4),
                 ("SqueezeAction", 0), ("TailAction", 0), ("ActionEnable", 1) })

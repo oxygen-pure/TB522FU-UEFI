@@ -11,7 +11,62 @@
 > 当前固件为 **acpi221**（2026-12-22 夜间；UBR 10253 沿用 10248 布局），
 > Windows 为官方 26300 ISO cleanroom（Windows Update 已升到 26100.10253 /
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
-> 2026-12-28、2026-12-25 与 2026-12-24 条目。
+> 2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
+
+## 2026-12-30（晚）：手写笔自动 120Hz（笔优先）与 1.3.25.0 笔重使能
+
+- **目标与结论**：NT36536 TDDI 只在原生 120Hz 时序产生笔帧；30/60/90/144Hz
+  下真实笔帧不可用（144 为 qcom_gpu 144v14 超频；OEM Android 全局手写笔模式
+  也强制 120Hz）。因此不做“非 120Hz 出笔”，改为**笔优先自动切换**：拿起笔
+  →临时 120Hz 并重发笔使能，放回磁吸→恢复用户选择档位。
+- **`MojitoRefreshApply.exe`（`repro/woa/control-center/src/refresh_apply.c`）**：
+  - 默认 `PenPriority=1`；读取 `Services\mojito_pen\Status` 的 `HallNear`
+    （磁吸位/离座，磁吸放回双次 100ms 防抖）与 `HidActivity`（触摸膜任意非零
+    报告，含拿笔 `0x0605`，作为快速提前触发），以及 `Services\mojito_touch\Status` 的
+    `PenFrames/PenTailFrames/PenIdSeen/PenOtherCount/PenNonFF`；
+  - 笔离座/触膜活动→目标 120Hz；笔回磁吸→恢复 `BaseRefreshRate` 保存的
+    真实用户档位。`RefreshRate` 在笔模式期间临时写为 120，`BaseRefreshRate`
+    保存用户原选择，避免控制中心启动时 `ApplySavedRefreshIfNeeded()` 把
+    保存的 144 重新盖到硬件上（2026-12-30 实测根因：重新打开控制中心会把
+    硬件从 120 改回 144，导致笔无反应）；用户手动改刷新率会更新
+    `BaseRefreshRate` 并覆盖当前笔会话，下次拿起重新进入自动模式；
+  - 每 200ms 读取实际 MDSS 时序（IOCTL `CMD_STATUS`），若被其他进程改掉则
+    重新施加目标并重写 `PenArm`；启动时从实际硬件率初始化，不因助手重启
+    打断正在使用的笔；
+  - 写 `Services\mojito_touch\Status\PenArm`（递增）请求触摸驱动重使能。
+- **`mojito_touch` 1.3.25.0（`repro/woa/touch-hid/`，设备绑定 `oem1.inf`）**：
+  工作线程每 128ms 检查 `PenArm`，变化且非 0 时执行完整重使能序列
+  `MojitoPenEnable()`（`0x7B=1`）→ 200ms → `NvtSetPage(EVENT_BUF)` →
+  `MojitoPenScanOn()`（`0x7F 0x10`），写 `PenArmAck`/`PenEnableStatus`/
+  `PenScanStatus`。解决“切到 120Hz 后硬件已是 120 但笔无反应，必须重启触摸”
+  的问题。产物的 `mojito_touch.sys` sha256 `72d04ecf…`（301,592 B），INF
+  DriverVer `12/30/2026,1.3.25.0`。
+- **`MojitoPen` 助手**：任意非零 Report ID 2（含 `0x0605` 握持/唤醒）都会
+  递增 `Services\mojito_pen\Status\HidActivity` 与 `HidActivityTime`；
+  助手启动时先写一次 `HidActivity` 建键，避免第一份报告被刷新助手当作基线
+  吞掉。Linux 可用 .NET 8 `dotnet publish -p:EnableWindowsTargeting=true`
+  交叉发布 win-arm64（实机验证）。
+- **其他修复**：磁吸在位时残留 TDDI 笔帧/触摸膜报告不再误触发 120Hz；笔放回
+  磁吸瞬间忽略 1.2s 触摸膜报告；`control-center/install.ps1` 初始化
+  `BaseRefreshRate`/`PenPriority=1`，注册后立即启动 `MojitoRefreshRestore`
+  并加失败重启策略。
+- **复现构建（2026-12-30 审计验证）**：
+  `bash repro/woa/build_all.sh <YARP_ROOT> <OUT> --only touch` 产出 1.3.25.0
+  `mojito_touch.sys`/`inf`（`INF` sha256 `d95d1f4a…`；`sys` PE/签名时间戳
+  不同哈希会变，部署产物 `72d04ecf…`）；
+  `SDK_PKG=... CLANG_BIN=... bash repro/woa/control-center/src/build_refresh_apply.sh <out.exe>`
+  构建 `MojitoRefreshApply.exe`（13,824 B，无警告）；
+  `dotnet publish repro/woa/stylus/helper/MojitoPen.csproj -c Release -r win-arm64
+  --self-contained true -p:EnableWindowsTargeting=true -o out` 发布 `MojitoPen`。
+  设备侧部署已完成并清理临时脚本/任务（仅保留 `MojitoPen`/`MojitoRefreshRestore`/
+  `MojitoSensorsLive`/`MojitoWiFiWatch` 等正式任务）。
+- **实机验收（2026-12-30 晚）**：用户测试“拿起笔自动 120Hz 且第一次落笔可用、
+  放回磁吸自动恢复 144Hz 且不再自行跳 120”；诊断为控制中心重启覆盖 144
+  后，改为 `BaseRefreshRate` 方案并确认正常。设备当前 `oem1.inf` 1.3.25.0、
+  `PenPriority=1`、`BaseRefreshRate=144`、`RefreshRate=144`（磁吸位）、
+  `PenArm=PenArmAck`；清理了历史临时测试任务/脚本（`PenCycle`/`CycleDisp`/
+  `ShotNow`/`WakeDisp`/`WakeMouse`/Ble*/BtClassic*/ChkPwrUser 等）与
+  `C:\Windows\Temp` 旧诊断文件。
 
 ## 2026-12-30：手写笔触膜手势接入与 CPS8601 常驻充电遥测
 

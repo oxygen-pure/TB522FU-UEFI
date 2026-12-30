@@ -12,6 +12,10 @@
   `GestureRawLast`/`TouchfilmEnabled`/`PenHidConnected`，并在连接时读取
   BLE Battery Service（0x180f / 0x2a19）写入 `BleBattery`/`BleBatteryTime`。
   只有有效手势的按下事件计入 `GestureCount`（松开事件只记日志）。
+  2026-12-30 起，任意非零 Report ID 2 报告（包括未映射动作的握持/唤醒
+  `0x0605`）都会递增 `HidActivity` 并写 `HidActivityTime`，供
+  `MojitoRefreshApply.exe` 在笔靠近屏幕前提前切 120Hz；助手启动时会先写一次
+  `HidActivity`（沿用既有计数）确保键存在，避免第一份报告被当作基线而漏掉。
 - 可选把按下事件映射为 Windows 动作；配置在
   `HKLM\SYSTEM\CurrentControlSet\Services\mojito_pen\Parameters`：
   `DoubleTapAction`（默认 7 打开控制中心）、`SwipeUpAction`（默认 3 PageUp）、
@@ -45,6 +49,13 @@
 cd repro\woa\stylus\helper
 dotnet publish MojitoPen.csproj -c Release -r win-arm64 --self-contained true -o out
 powershell -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
+```
+
+Linux 交叉发布（2026-12-30 实机用 .NET 8.0.428 验证，无需 Windows SDK）：
+
+```bash
+dotnet publish MojitoPen.csproj -c Release -r win-arm64 --self-contained true \
+  -p:EnableWindowsTargeting=true -o out
 ```
 
 `install.ps1` 把发布目录复制到 `C:\Program Files\MojitoPen`，删除旧的测试任务，

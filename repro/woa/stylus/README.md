@@ -47,7 +47,11 @@ dotnet publish pair.csproj -c Release -r win-arm64 --self-contained true -o out
   映射成 24-bit，笔实际发送的报表需按 3 字节解析。
 - Windows 的 ATT 长读在笔返回 22 字节 Read Response 时会跳到 MTU−1 偏移；shim 双向把
   Exchange MTU Response 强制为 23，使 BLE 长读按 22 字节步进。
-- 触摸笔尖/悬停/笔尾由 NT36536 触摸驱动走 HID 笔输入；BLE HID 的 Report ID 2 是笔身触摸膜
+- 触摸笔尖/悬停/笔尾由 NT36536 触摸驱动走 HID 笔输入；**硬件 120Hz 原生时序才
+  产生笔帧**，故 2026-12-30 起由 `MojitoRefreshApply.exe` 做笔优先自动切换
+  （拿起笔/触膜动作 → 120Hz 并重发笔使能，放回磁吸 → 恢复用户档位；
+  `PenPriority`/`BaseRefreshRate` 见 [`../refresh/README.md`](../refresh/README.md)）。
+  BLE HID 的 Report ID 2 是笔身触摸膜
   手势（非标准 Consumer usage 0x0600..0x0624），映射见 `helper/README.md`：
   `0x0601` 双击、`0x0613` 上滑、`0x0612` 下滑、`0x0619`/`0x0620` 捏压按下/松开、
   `0x0623`/`0x0624` 笔尾按下/松开。`MojitoPen` 助手与控制中心手写笔页已接入；

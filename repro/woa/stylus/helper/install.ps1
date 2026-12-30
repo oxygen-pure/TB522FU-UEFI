@@ -21,7 +21,7 @@ $act = New-ScheduledTaskAction -Execute (Join-Path $dstDir $exeName) -WorkingDir
 $trg = New-ScheduledTaskTrigger -AtLogOn
 $trg.Delay = 'PT10S'
 $prin = New-ScheduledTaskPrincipal -UserId ('MOJITO\' + $User) -LogonType Interactive -RunLevel Highest
-$set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+$set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1)
 Register-ScheduledTask -TaskName 'MojitoPen' -Action $act -Trigger $trg -Principal $prin -Settings $set -Force | Out-Null
 Start-ScheduledTask -TaskName 'MojitoPen'
 Start-Sleep -Seconds 1

@@ -37,16 +37,18 @@
   笔尖/笔尾帧数、最近压力/倾斜、笔身传感原始值、笔 ID 状态；
   **不再标注“侧键”**（原装笔无实体侧键）。提供“切换到 120 Hz（手写笔模式）”
   和“恢复 144 Hz”按钮（复用 `mojito_refresh` 与 `RefreshRate` 持久化）。
-  手写笔页顶部新增“触膜手势”卡片与电量卡片上的手势计数：读取
-  `Services\mojito_pen\Status` 的 `GestureName/GestureLast/GestureTime/
-  GestureCount/TouchfilmEnabled`（由 `MojitoPen` 助手写入），并提供
-  **双击/上滑/下滑/捏压/笔尾 5 个动作下拉框 + 总开关 + 恢复默认动作按钮**，
-  直接写 `Services\mojito_pen\Parameters` 的 `DoubleTapAction/SwipeUpAction/
-  SwipeDownAction/SqueezeAction/TailAction/ActionEnable`，修改立即生效，无需重启；
-  动作包括无操作、复制/粘贴、PageUp/PageDown、音量/静音、播放暂停/切曲、撤销、
-  截图、打开控制中心、显示桌面、任务视图；磁吸充电卡片读取
-  `present/Docked/Charging/Soc/ChargeState`（由 `mojito_pen` 驱动写入），
-  显示“磁吸就位 / 充电中/已充满/… / 笔身电量”。
+  手写笔页 2026-12-30 重构为：顶部状态卡（电量大字 + 磁吸/连接状态 + 手势摘要 + 120/144 Hz 模式按钮）、
+  **触膜手势**卡（`GestureName/GestureLast/GestureTime/GestureCount/TouchfilmEnabled` 与
+  **双击/上滑/下滑/捏压/笔尾 5 个动作下拉框 + 总开关 + 恢复默认动作按钮**，直接写
+  `Services\mojito_pen\Parameters` 的 `DoubleTapAction/SwipeUpAction/SwipeDownAction/
+  SqueezeAction/TailAction/ActionEnable`，立即生效；动作包括无操作、复制/粘贴、
+  PageUp/PageDown、音量/静音、播放暂停/切曲、撤销、截图、打开控制中心、显示桌面、任务视图）、
+  **磁吸充电**卡（`Present/Docked/Charging/Soc/ChargeState`，显示磁吸就位/充电中/已充满/
+  笔身电量）、**手写笔测试区域**卡（可在区域内用笔/鼠标/触摸书写，显示设备类型、压力、
+  坐标并清空）和底部单一的**调试信息**卡（触摸报告/CPS/BLE/触摸三路电量、Hall 原始值、
+  手势 raw 与笔 ID 等诊断聚合）。电量统一优先顺序：磁吸在位用 CPS `Soc`，否则用
+  `MojitoPen` 从 BLE Battery Service 读取的 `BleBattery`，最后回退触摸驱动的 `PenBattery`，
+  大电量卡片与磁吸充电卡片始终使用同一数值。
 - **USB 连接**：读取 `Services\MojitoLink\Parameters\DesiredRole`（服务持久
   权威，缺失才回退 `RoleSwitchMode`）；两个按钮无论当前显示为何都写
   `C:\ProgramData\MojitoLink\force_function.flag` /

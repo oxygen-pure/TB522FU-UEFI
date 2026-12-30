@@ -348,6 +348,40 @@ class Program
         return res == GattCommunicationStatus.Success;
     }
 
+    static async Task TryReadBattery(IReadOnlyList<GattDeviceService> services)
+    {
+        try
+        {
+            var svc = services.FirstOrDefault(s => s.Uuid.ToString().ToLowerInvariant().StartsWith("0000180f"));
+            if (svc == null) return;
+            var cr = await svc.GetCharacteristicsAsync(BluetoothCacheMode.Cached).AsTask().WaitAsync(TimeSpan.FromSeconds(4));
+            if (cr.Status != GattCommunicationStatus.Success || cr.Characteristics == null) return;
+            var ch = cr.Characteristics.FirstOrDefault(c => c.Uuid.ToString().ToLowerInvariant().StartsWith("00002a19"));
+            if (ch == null) return;
+            GattReadResult? rr = null;
+            foreach (var mode in new[] { BluetoothCacheMode.Cached, BluetoothCacheMode.Uncached })
+            {
+                try
+                {
+                    rr = await ch.ReadValueAsync(mode).AsTask().WaitAsync(TimeSpan.FromSeconds(4));
+                    if (rr.Status == GattCommunicationStatus.Success) break;
+                }
+                catch { }
+            }
+            if (rr == null || rr.Status != GattCommunicationStatus.Success || rr.Value == null) return;
+            var rdr = DataReader.FromBuffer(rr.Value);
+            if (rdr.UnconsumedBufferLength < 1) return;
+            byte b = rdr.ReadByte();
+            if (b <= 100)
+            {
+                WriteDword(StatusKey, "BleBattery", b);
+                WriteDword(StatusKey, "BleBatteryTime", UnixNow());
+                Log($"BLE_BATTERY {b}");
+            }
+        }
+        catch (Exception ex) { Log("BLE_BATTERY_ERR " + ex.Message); }
+    }
+
     static async Task<bool> TryEnableTouchfilm()
     {
         uint lo = ReadDword(NxbtKey, "PenLo", 0);
@@ -366,6 +400,7 @@ class Program
             }
             var sr = await dev.GetGattServicesAsync(BluetoothCacheMode.Cached).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
             if (sr.Status != GattCommunicationStatus.Success || sr.Services == null) { Log($"TOUCHFILM_SVC {sr.Status}"); return false; }
+            await TryReadBattery(sr.Services);
             var fe40 = sr.Services.FirstOrDefault(s => s.Uuid.ToString().ToLowerInvariant().StartsWith("0000fe40"));
             if (fe40 == null) { Log("TOUCHFILM_NO_FE40"); return false; }
             var cr = await fe40.GetCharacteristicsAsync(BluetoothCacheMode.Cached).AsTask().WaitAsync(TimeSpan.FromSeconds(5));

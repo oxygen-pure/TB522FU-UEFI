@@ -1,11 +1,14 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.Win32;
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
+using Line = Microsoft.UI.Xaml.Shapes.Line;
 using System.Runtime.InteropServices;
 using Windows.Graphics;
 
@@ -37,6 +40,8 @@ public sealed partial class MainWindow : Window
     private bool _updatingSliders;
     private bool _updatingRate;
     private bool _loadingPenActions;
+    private readonly Dictionary<uint, Windows.Foundation.Point> _penTestLast = new();
+    private int _penTestSegments;
     private IntPtr _hwnd;
 
     public MainWindow()
@@ -733,8 +738,7 @@ public sealed partial class MainWindow : Window
         uint tailReports = ReadDword(TouchStatusKey, "PenTailReports", 0);
         uint reports = ReadDword(TouchStatusKey, "PenReports", 0);
         uint fmt = ReadDword(TouchStatusKey, "PenFormatByte", 0xFF);
-        uint battery = ReadDword(TouchStatusKey, "PenBattery", 0);
-        uint buttons = ReadDword(TouchStatusKey, "PenButtons", 0);
+        uint touchBattery = ReadDword(TouchStatusKey, "PenBattery", 0);
         uint byte77 = ReadDword(TouchStatusKey, "PenByte77", 0);
         uint touchInfo = ReadDword(TouchStatusKey, "PenTouchInfo", 0);
         uint pressure = ReadDword(TouchStatusKey, "PenPressure", 0);
@@ -749,44 +753,84 @@ public sealed partial class MainWindow : Window
         uint idPid = ReadDword(TouchStatusKey, "PenIdPid", 0);
         uint idSn = ReadDword(TouchStatusKey, "PenIdSn", 0);
 
-        bool hasBattery = (frames > 0 || tailFrames > 0) && battery <= 100;
+        uint cpsPresent = ReadDword(PenStatusKey, "Present", 0);
+        uint cpsDocked = ReadDword(PenStatusKey, "Docked", 0);
+        uint cpsCharging = ReadDword(PenStatusKey, "Charging", 0);
+        uint cpsSoc = ReadDword(PenStatusKey, "Soc", 0xFF);
+        uint cpsState = ReadDword(PenStatusKey, "ChargeState", 0xFF);
+        uint bleBattery = ReadDword(PenStatusKey, "BleBattery", 0xFF);
+        uint hallRaw = ReadDword(PenStatusKey, "HallRaw", 0);
+        uint hallNear = ReadDword(PenStatusKey, "HallNear", 0);
+        uint power = ReadDword(PenStatusKey, "Power", 0);
+        uint tf = ReadDword(PenStatusKey, "TouchfilmEnabled", 0);
+        uint gLast = ReadDword(PenStatusKey, "GestureLast", 0);
+        uint gRaw = ReadDword(PenStatusKey, "GestureRawLast", 0);
+        string gName = ReadString(PenStatusKey, "GestureName", "");
+        uint gTime = ReadDword(PenStatusKey, "GestureTime", 0);
+        uint gCount = ReadDword(PenStatusKey, "GestureCount", 0);
+        uint rate = ReadHardwareRate(out _);
+
+        bool docked = cpsPresent != 0 || cpsDocked != 0;
+        bool hasCpsBattery = docked && cpsSoc <= 100;
+        bool hasBleBattery = bleBattery <= 100;
+        bool touchHasBattery = (frames > 0 || tailFrames > 0) && touchBattery <= 100;
+        uint battery = 0;
+        bool hasBattery = false;
+        bool batteryFromCps = false;
+        bool batteryFromBle = false;
+        if (hasCpsBattery) { battery = cpsSoc; hasBattery = true; batteryFromCps = true; }
+        else if (hasBleBattery) { battery = bleBattery; hasBattery = true; batteryFromBle = true; }
+        else if (touchHasBattery) { battery = touchBattery; hasBattery = true; }
         string pctText = hasBattery ? $"{battery}%" : "--%";
-        string state = (frames == 0 && tailFrames == 0) ? "尚未检测到手写笔报告" :
-            (dist > 0 || pressure > 0 ? "手写笔活动中" : "已收到手写笔报告");
-        string detail = (frames == 0 && tailFrames == 0)
-            ? "请在 120 Hz 硬件时序下用笔悬停或书写，然后再刷新。"
-            : $"笔尖 {frames} 帧 · 笔尾 {tailFrames} 帧 · 最近压力 {pressure} · 倾斜 {tiltX}°/{tiltY}°";
-        string idText;
-        if (idValid != 0 && (idVid != 0xFFFF || idPid != 0xFFFF))
-            idText = $"笔 ID：type={idType} VID=0x{idVid:X4} PID=0x{idPid:X4} SN=0x{idSn:X6}";
-        else
-            idText = "笔 ID：未识别（当前固件返回占位/空数据）";
-        string diag = (frames == 0 && tailFrames == 0)
-            ? "尚未收到笔报告。"
-            : $"报告 {reports} 帧 · 最近格式 0x{fmt:X2} · 原始坐标 ({rawX},{rawY}) · 距离 {dist}\n" +
-              $"笔尖 {frames} 帧 · 笔尾 {tailFrames} 帧（{tailReports} 报告）· 笔身传感 0x{byte77:X2} / touch_info={touchInfo}\n{idText}";
+
+        string chargeStateName = cpsState switch
+        {
+            0 => "未充电",
+            1 => "充电中",
+            2 => "已充满",
+            3 => "高温停充",
+            4 => "低温停充",
+            5 => "电量过低",
+            _ => cpsCharging != 0 ? "充电中" : "未知"
+        };
+        string state;
+        if (docked) state = cpsCharging != 0 ? "磁吸充电中" : (cpsState == 2 ? "磁吸已充满" : "磁吸在位");
+        else if (hasBattery) state = "手写笔已连接";
+        else if (frames > 0 || tailFrames > 0) state = "已收到手写笔报告";
+        else state = "未检测到手写笔";
+
+        string srcDesc = batteryFromCps ? "磁吸充电" : (batteryFromBle ? "蓝牙" : "触摸报告");
+        string detail = hasBattery ? $"电量 {battery}%（{srcDesc}）" : "将笔放在磁吸位或用笔书写以更新电量";
+        if (tf != 0) detail += " · 触膜手势已启用";
+        if (gLast != 0)
+            detail += $" · 上次手势 {(string.IsNullOrEmpty(gName) ? $"0x{gLast:X4}" : gName)}（累计 {gCount} 次）";
+
+        string idText = (idValid != 0 && (idVid != 0xFFFF || idPid != 0xFFFF))
+            ? $"笔 ID：type={idType} VID=0x{idVid:X4} PID=0x{idPid:X4} SN=0x{idSn:X6}"
+            : "笔 ID：未识别（当前固件返回占位/空数据）";
+        string diag =
+            $"硬件时序 {rate} Hz · 触摸报告 {reports} 帧 · 最近格式 0x{fmt:X2} · 原始坐标 ({rawX},{rawY}) · 距离 {dist}\n" +
+            $"笔尖 {frames} 帧 · 笔尾 {tailFrames} 帧（{tailReports} 报告）· 压力 {pressure} · 倾斜 {tiltX}°/{tiltY}° · 笔身传感 0x{byte77:X2} / touch_info={touchInfo}\n" +
+            $"电量：BLE {(bleBattery <= 100 ? $"{bleBattery}%" : "--")} · CPS {(cpsSoc <= 100 ? $"{cpsSoc}%" : "--")} · 触摸 {(touchBattery <= 100 ? $"{touchBattery}%" : "--")}（当前显示 {pctText}）\n" +
+            $"磁吸：Present={cpsPresent} Docked={cpsDocked} Charging={cpsCharging} ChargeState=0x{cpsState:X2} HallRaw={hallRaw} HallNear={hallNear} Power={power}\n" +
+            $"触膜/手势：TouchfilmEnabled={tf} GestureRawLast=0x{gRaw:X4}\n{idText}";
+
         if (PenBatteryBig is not null)
         {
             PenBatteryBig.Text = pctText;
             PenBar.Value = hasBattery ? battery : 0;
             PenState.Text = state;
             PenDetail.Text = detail;
-            PenDiagText.Text = diag;
-            OvPenStatus.Text = hasBattery ? $"手写笔 {pctText}" : "手写笔未使用";
-            OvPenDetail.Text = (frames == 0 && tailFrames == 0) ? "120 Hz 时序下使用手写笔" :
-                $"笔尖 {frames} 帧 · 笔尾 {tailFrames} 帧 · 最近压力 {pressure}";
+            OvPenStatus.Text = hasBattery ? $"手写笔 {pctText}" : "手写笔未连接";
+            OvPenDetail.Text = docked ? (cpsCharging != 0 ? "磁吸充电中" : "磁吸在位") :
+                (hasBattery ? "蓝牙已连接 · 120 Hz 时序" : "120 Hz 时序下使用手写笔");
         }
-        uint rate = ReadHardwareRate(out _);
+        if (PenDiagText is not null) PenDiagText.Text = diag;
         if (PenRefreshStatus is not null)
             PenRefreshStatus.Text = rate == 120 ? "当前已是 120 Hz 手写笔模式" :
                 $"当前硬件时序 {rate} Hz；切换到 120 Hz 后手写笔才可用";
         if (PenGestureText is not null)
         {
-            uint tf = ReadDword(PenStatusKey, "TouchfilmEnabled", 0);
-            uint gLast = ReadDword(PenStatusKey, "GestureLast", 0);
-            string gName = ReadString(PenStatusKey, "GestureName", "");
-            uint gTime = ReadDword(PenStatusKey, "GestureTime", 0);
-            uint gCount = ReadDword(PenStatusKey, "GestureCount", 0);
             uint now = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             string ago = gTime == 0 ? "" : (now <= gTime ? "刚刚" :
                 (now - gTime < 60 ? $"{now - gTime} 秒前" :
@@ -800,34 +844,73 @@ public sealed partial class MainWindow : Window
                 $"笔尾 {PenActionName(ReadDword(PenParamsKey, "TailAction", 0))}";
             PenGestureText.Text = (tf != 0 ? "触膜手势：已启用（MojitoPen 助手已连接）" : "触膜手势：未启用（等待 MojitoPen 助手连接手写笔）") +
                 "\n" + last + "\n" + map;
-            if (PenDetail is not null)
-                PenDetail.Text = detail + $" · 触膜手势累计 {gCount} 次" + (gLast != 0 && !string.IsNullOrEmpty(gName) ? $"（上次 {gName}）" : "");
         }
         if (PenChargeText is not null)
         {
-            if (ReadDword(PenStatusKey, "Present", 0) != 0 || ReadDword(PenStatusKey, "Docked", 0) != 0)
+            if (docked)
             {
-                bool charging = ReadDword(PenStatusKey, "Charging", 0) != 0;
-                uint soc = ReadDword(PenStatusKey, "Soc", 0xFF);
-                uint cs = ReadDword(PenStatusKey, "ChargeState", 0xFF);
-                string stateName = cs switch
-                {
-                    0 => "未充电",
-                    1 => "充电中",
-                    2 => "已充满",
-                    3 => "高温停充",
-                    4 => "低温停充",
-                    5 => "电量过低",
-                    _ => charging ? "充电中" : "未知"
-                };
-                PenChargeText.Text = $"磁吸就位：{(ReadDword(PenStatusKey, "Docked", 0) != 0 ? "是" : "否")} · " +
-                    $"{stateName}" + (soc <= 100 ? $" · 笔身电量 {soc}%" : "");
+                PenChargeText.Text = $"磁吸就位：是 · {chargeStateName}" + (hasBattery ? $" · 笔身电量 {battery}%" : "");
             }
             else
             {
                 PenChargeText.Text = "笔未在磁吸位（或 mojito_pen 驱动尚未运行）；笔不在磁吸位时充电线圈断电，当前电量仍来自手写笔自身报告。";
             }
         }
+    }
+
+    private void PenTest_Pressed(object sender, PointerRoutedEventArgs e)
+    {
+        var pt = e.GetCurrentPoint(PenTestCanvas);
+        _penTestLast[e.Pointer.PointerId] = pt.Position;
+        PenTestSurface.CapturePointer(e.Pointer);
+        PenTestStatus.Text = $"{e.Pointer.PointerDeviceType} · 压力 {pt.Properties.Pressure:0.00} · 坐标 ({pt.Position.X:0}, {pt.Position.Y:0})";
+        e.Handled = true;
+    }
+
+    private void PenTest_Moved(object sender, PointerRoutedEventArgs e)
+    {
+        var pt = e.GetCurrentPoint(PenTestCanvas);
+        if (_penTestLast.TryGetValue(e.Pointer.PointerId, out var last))
+        {
+            var pos = pt.Position;
+            if (Math.Abs(pos.X - last.X) + Math.Abs(pos.Y - last.Y) > 0.5)
+            {
+                float press = Math.Clamp(pt.Properties.Pressure, 0f, 1f);
+                var line = new Line
+                {
+                    X1 = last.X, Y1 = last.Y, X2 = pos.X, Y2 = pos.Y,
+                    Stroke = new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue),
+                    StrokeThickness = 1.0 + press * 8.0
+                };
+                PenTestCanvas.Children.Add(line);
+                _penTestLast[e.Pointer.PointerId] = pos;
+                _penTestSegments++;
+                if (_penTestSegments > 5000)
+                {
+                    PenTestCanvas.Children.Clear();
+                    _penTestSegments = 0;
+                }
+            }
+        }
+        PenTestStatus.Text = $"{e.Pointer.PointerDeviceType} · 压力 {pt.Properties.Pressure:0.00} · 坐标 ({pt.Position.X:0}, {pt.Position.Y:0})";
+        e.Handled = true;
+    }
+
+    private void PenTest_Released(object sender, PointerRoutedEventArgs e)
+    {
+        _penTestLast.Remove(e.Pointer.PointerId);
+        PenTestSurface.ReleasePointerCapture(e.Pointer);
+        var pt = e.GetCurrentPoint(PenTestCanvas);
+        PenTestStatus.Text = $"{e.Pointer.PointerDeviceType} · 已抬起 · 坐标 ({pt.Position.X:0}, {pt.Position.Y:0})";
+        e.Handled = true;
+    }
+
+    private void PenTestClear_Click(object sender, RoutedEventArgs e)
+    {
+        PenTestCanvas.Children.Clear();
+        _penTestLast.Clear();
+        _penTestSegments = 0;
+        PenTestStatus.Text = "已清空，等待输入…";
     }
 
     private void SetPenRate(uint rate)

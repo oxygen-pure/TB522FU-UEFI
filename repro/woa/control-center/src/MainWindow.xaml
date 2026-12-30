@@ -284,24 +284,36 @@
                     <!-- 手写笔 -->
                     <StackPanel x:Name="PageStylus" Visibility="Collapsed" Spacing="14">
                         <TextBlock Text="手写笔" Style="{StaticResource PageTitle}" />
-                        <TextBlock Text="查看 NT36536 手写笔电量、笔尖/笔尾状态；手写笔需要 120 Hz 硬件时序。"
+                        <TextBlock Text="查看手写笔电量、磁吸充电、触膜手势与测试区域；手写笔需要 120 Hz 硬件时序。"
                                    Style="{StaticResource Body}" />
                         <Border Style="{StaticResource SettingsCard}">
-                            <Grid ColumnSpacing="24">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="PenBatteryBig" Text="--%" FontSize="44" FontWeight="SemiBold" />
-                                    <TextBlock Text="手写笔电量" Style="{StaticResource Body}" />
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="PenBatteryBig" Text="--%" FontSize="44" FontWeight="SemiBold" />
+                                        <TextBlock Text="手写笔电量" Style="{StaticResource Body}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+                                        <TextBlock x:Name="PenState" Text="读取中..." Style="{StaticResource CardTitle}" />
+                                        <ProgressBar x:Name="PenBar" Maximum="100" Value="0" />
+                                        <TextBlock x:Name="PenDetail" Text="" Style="{StaticResource Body}" />
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="手写笔模式" FontWeight="SemiBold" />
+                                    <TextBlock Text="手写笔仅在 120 Hz 硬件时序下有笔帧；144 Hz 下不可用。切换会记住选择并随下次启动自动应用。"
+                                               Style="{StaticResource Body}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Content="切换到 120 Hz（手写笔模式）" Click="PenMode120_Click" />
+                                        <Button Content="恢复 144 Hz" Click="PenMode144_Click" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="PenRefreshStatus" Text="" Style="{StaticResource Body}" />
                                 </StackPanel>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
-                                    <TextBlock x:Name="PenState" Text="读取中..." Style="{StaticResource CardTitle}" />
-                                    <ProgressBar x:Name="PenBar" Maximum="100" Value="0" />
-                                    <TextBlock x:Name="PenDetail" Text="" Style="{StaticResource Body}" />
-                                </StackPanel>
-                            </Grid>
+                            </StackPanel>
                         </Border>
                         <Border Style="{StaticResource SettingsCard}">
                             <StackPanel Spacing="10">
@@ -338,30 +350,41 @@
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource SettingsCard}">
-                            <StackPanel Spacing="10">
-                                <TextBlock Text="手写笔模式" Style="{StaticResource CardTitle}" />
-                                <TextBlock Text="手写笔只在 120 Hz 硬件时序下有笔帧；144 Hz 下不可用。切换会记住选择并随下次启动自动应用。"
-                                           Style="{StaticResource Body}" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Content="切换到 120 Hz（手写笔模式）" Click="PenMode120_Click" />
-                                    <Button Content="恢复 144 Hz" Click="PenMode144_Click" />
-                                </StackPanel>
-                                <TextBlock x:Name="PenRefreshStatus" Text="" Style="{StaticResource Body}" />
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource SettingsCard}">
-                            <StackPanel Spacing="8">
-                                <TextBlock Text="笔报告状态" Style="{StaticResource CardTitle}" />
-                                <TextBlock x:Name="PenDiagText" Text="读取中..." Style="{StaticResource Body}" />
-                                <TextBlock Text="数据来自 mojito_touch 驱动的 Status 注册表（最新一帧笔报告）。"
-                                           Style="{StaticResource Body}" />
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource SettingsCard}">
                             <StackPanel Spacing="8">
                                 <TextBlock Text="磁吸充电" Style="{StaticResource CardTitle}" />
                                 <TextBlock x:Name="PenChargeText" Text="读取中..." Style="{StaticResource Body}" />
                                 <TextBlock Text="由 mojito_pen 驱动读取 CPS8601 无线充电发射器（i2c11 @0x41）与 OCH1909 Hall（@0x0c）；仅在笔磁吸就位时给充电线圈供电并读取状态。"
+                                           Style="{StaticResource Body}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="手写笔测试区域" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="用笔在下方区域书写或悬停，可检查压感、笔尖/笔尾与触膜手势；支持鼠标/触摸测试。"
+                                           Style="{StaticResource Body}" />
+                                <Border x:Name="PenTestSurface" Height="220" CornerRadius="6" BorderThickness="1"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                        PointerPressed="PenTest_Pressed" PointerMoved="PenTest_Moved"
+                                        PointerReleased="PenTest_Released" PointerCanceled="PenTest_Released"
+                                        PointerCaptureLost="PenTest_Released">
+                                    <Canvas x:Name="PenTestCanvas" />
+                                </Border>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" x:Name="PenTestStatus" Text="等待输入…" Style="{StaticResource Body}" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Content="清空测试区域" Click="PenTestClear_Click" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="调试信息" Style="{StaticResource CardTitle}" />
+                                <TextBlock x:Name="PenDiagText" Text="读取中..." Style="{StaticResource Body}" />
+                                <TextBlock Text="聚合自 mojito_touch / mojito_pen / mojito_refresh 的原始状态，仅用于诊断。"
                                            Style="{StaticResource Body}" />
                             </StackPanel>
                         </Border>

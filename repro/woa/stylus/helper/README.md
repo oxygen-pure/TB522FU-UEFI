@@ -9,7 +9,8 @@
   等待笔回执 `08 06 3F 01` 后标记启用。
 - 将状态写入 `HKLM\SYSTEM\CurrentControlSet\Services\mojito_pen\Status`：
   `GestureLast`/`GestureName`/`GestureTime`/`GestureCount`/
-  `GestureRawLast`/`TouchfilmEnabled`/`PenHidConnected`。
+  `GestureRawLast`/`TouchfilmEnabled`/`PenHidConnected`，并在连接时读取
+  BLE Battery Service（0x180f / 0x2a19）写入 `BleBattery`/`BleBatteryTime`。
   只有有效手势的按下事件计入 `GestureCount`（松开事件只记日志）。
 - 可选把按下事件映射为 Windows 动作；配置在
   `HKLM\SYSTEM\CurrentControlSet\Services\mojito_pen\Parameters`：

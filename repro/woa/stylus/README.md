@@ -52,7 +52,8 @@ dotnet publish pair.csproj -c Release -r win-arm64 --self-contained true -o out
   `0x0601` 双击、`0x0613` 上滑、`0x0612` 下滑、`0x0619`/`0x0620` 捏压按下/松开、
   `0x0623`/`0x0624` 笔尾按下/松开。`MojitoPen` 助手与控制中心手写笔页已接入；
   默认双击打开控制中心、上滑 PageUp、下滑 PageDown，其余可在
-  `Services\mojito_pen\Parameters` 调整。
+  `Mojito 控制中心` 手写笔页直接选择动作（或写
+  `Services\mojito_pen\Parameters`），修改立即生效。
 - 磁吸充电由 `mojito_pen` 驱动读取（控制中心显示磁吸就位/充电中/电量）；
   与 `mojito_bl` 的 i2c11 共享信号量已写入源码，但当前设备运行的是旧
   `mojito_bl.sys`，重载会重置背光，故暂时避免在驱动轮询时调亮度；下次

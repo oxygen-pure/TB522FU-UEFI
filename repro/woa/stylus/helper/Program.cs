@@ -309,6 +309,12 @@ class Program
                 case 7: OpenControlCenter(); break;
                 case 8: Combo(0x11, 0x5A); break;              // Ctrl+Z
                 case 9: Combo(0x5B, 0x10, 0x53); break;        // Win+Shift+S
+                case 10: Tap(0xB3, true); break;               // Play/Pause
+                case 11: Tap(0xB0, true); break;               // Next track
+                case 12: Tap(0xB1, true); break;               // Previous track
+                case 13: Tap(0xAD, true); break;               // Mute
+                case 14: Combo(0x5B, 0x44); break;             // Win+D show desktop
+                case 15: Combo(0x5B, 0x09); break;             // Win+Tab task view
                 default: Log($"ACTION_UNKNOWN {action}"); return;
             }
             Log($"ACTION {action} for {gesture}");

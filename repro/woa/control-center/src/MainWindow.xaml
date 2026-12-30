@@ -304,10 +304,37 @@
                             </Grid>
                         </Border>
                         <Border Style="{StaticResource SettingsCard}">
-                            <StackPanel Spacing="8">
+                            <StackPanel Spacing="10">
                                 <TextBlock Text="触膜手势" Style="{StaticResource CardTitle}" />
                                 <TextBlock x:Name="PenGestureText" Text="读取中..." Style="{StaticResource Body}" />
-                                <TextBlock Text="由 MojitoPen 助手读取 BLE HID Report ID 2 并自动向笔发送触膜使能命令；双击、上下滑、捏压、笔尾均可在 Services\mojito_pen\Parameters 调整动作。" Style="{StaticResource Body}" />
+                                <Grid ColumnSpacing="12" RowSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="72" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="双击" VerticalAlignment="Center" Style="{StaticResource Body}" />
+                                    <ComboBox Grid.Row="0" Grid.Column="1" x:Name="PenActionDouble" Tag="DoubleTapAction" HorizontalAlignment="Stretch" SelectionChanged="PenAction_Changed" />
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="上滑" VerticalAlignment="Center" Style="{StaticResource Body}" />
+                                    <ComboBox Grid.Row="1" Grid.Column="1" x:Name="PenActionSwipeUp" Tag="SwipeUpAction" HorizontalAlignment="Stretch" SelectionChanged="PenAction_Changed" />
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="下滑" VerticalAlignment="Center" Style="{StaticResource Body}" />
+                                    <ComboBox Grid.Row="2" Grid.Column="1" x:Name="PenActionSwipeDown" Tag="SwipeDownAction" HorizontalAlignment="Stretch" SelectionChanged="PenAction_Changed" />
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="捏压笔身" VerticalAlignment="Center" Style="{StaticResource Body}" />
+                                    <ComboBox Grid.Row="3" Grid.Column="1" x:Name="PenActionSqueeze" Tag="SqueezeAction" HorizontalAlignment="Stretch" SelectionChanged="PenAction_Changed" />
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="笔尾按压" VerticalAlignment="Center" Style="{StaticResource Body}" />
+                                    <ComboBox Grid.Row="4" Grid.Column="1" x:Name="PenActionTail" Tag="TailAction" HorizontalAlignment="Stretch" SelectionChanged="PenAction_Changed" />
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="16">
+                                    <ToggleSwitch x:Name="PenActionEnableToggle" Header="启用手势动作" OnContent="已启用" OffContent="仅记录不执行" Toggled="PenActionEnable_Toggled" />
+                                    <Button Content="恢复默认动作" Click="PenActionReset_Click" VerticalAlignment="Bottom" />
+                                </StackPanel>
+                                <TextBlock Text="由 MojitoPen 助手读取 BLE HID Report ID 2 并自动向笔发送触膜使能命令；动作修改后立即写入 Services\mojito_pen\Parameters 并生效，无需重启。" Style="{StaticResource Body}" />
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource SettingsCard}">

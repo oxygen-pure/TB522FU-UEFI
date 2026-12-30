@@ -24,17 +24,26 @@ public sealed partial class MainWindow : Window
     private const uint CMD_APPLY = 1;
     private const uint CMD_STATUS = 2;
     private const int MB_OK = 0x0, MB_YESNO = 0x4, MB_ICONERROR = 0x10, MB_ICONQUESTION = 0x20, MB_ICONINFORMATION = 0x40, IDYES = 6;
+    private static readonly uint[] PenActionCodes = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+    private static readonly string[] PenActionLabels = {
+        "无操作", "复制 Ctrl+C", "粘贴 Ctrl+V", "PageUp", "PageDown",
+        "音量+", "音量-", "打开控制中心", "撤销 Ctrl+Z", "截图 Win+Shift+S",
+        "播放/暂停", "下一曲", "上一曲", "静音", "显示桌面 Win+D", "任务视图 Win+Tab"
+    };
 
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private DispatcherTimer? _chargeDebounce;
     private bool _loading = true;
     private bool _updatingSliders;
     private bool _updatingRate;
+    private bool _loadingPenActions;
     private IntPtr _hwnd;
 
     public MainWindow()
     {
         InitializeComponent();
+        InitPenActions();
+        LoadPenActions();
         Title = "Mojito 控制中心";
         try { SystemBackdrop = new MicaBackdrop(); } catch { }
         try { _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this); } catch { _hwnd = IntPtr.Zero; }
@@ -138,8 +147,73 @@ public sealed partial class MainWindow : Window
         7 => "打开控制中心",
         8 => "撤销 Ctrl+Z",
         9 => "截图 Win+Shift+S",
+        10 => "播放/暂停",
+        11 => "下一曲",
+        12 => "上一曲",
+        13 => "静音",
+        14 => "显示桌面 Win+D",
+        15 => "任务视图 Win+Tab",
         _ => $"动作 {action}"
     };
+
+    private void InitPenActions()
+    {
+        foreach (var cb in new[] { PenActionDouble, PenActionSwipeUp, PenActionSwipeDown, PenActionSqueeze, PenActionTail })
+            cb.ItemsSource = PenActionLabels;
+    }
+
+    private static void SetPenActionCombo(ComboBox cb, uint action)
+    {
+        int idx = Array.IndexOf(PenActionCodes, action);
+        cb.SelectedIndex = idx >= 0 ? idx : 0;
+    }
+
+    private void LoadPenActions()
+    {
+        _loadingPenActions = true;
+        try
+        {
+            PenActionEnableToggle.IsOn = ReadDword(PenParamsKey, "ActionEnable", 1) != 0;
+            SetPenActionCombo(PenActionDouble, ReadDword(PenParamsKey, "DoubleTapAction", 7));
+            SetPenActionCombo(PenActionSwipeUp, ReadDword(PenParamsKey, "SwipeUpAction", 3));
+            SetPenActionCombo(PenActionSwipeDown, ReadDword(PenParamsKey, "SwipeDownAction", 4));
+            SetPenActionCombo(PenActionSqueeze, ReadDword(PenParamsKey, "SqueezeAction", 0));
+            SetPenActionCombo(PenActionTail, ReadDword(PenParamsKey, "TailAction", 0));
+        }
+        finally { _loadingPenActions = false; }
+    }
+
+    private void PenAction_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingPenActions || sender is not ComboBox cb || cb.SelectedIndex < 0) return;
+        if (cb.Tag is not string key) return;
+        uint code = PenActionCodes[Math.Min(cb.SelectedIndex, PenActionCodes.Length - 1)];
+        WriteDwordCreate(PenParamsKey, key, code);
+        UpdatePenView();
+    }
+
+    private void PenActionEnable_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loadingPenActions) return;
+        WriteDwordCreate(PenParamsKey, "ActionEnable", PenActionEnableToggle.IsOn ? 1u : 0u);
+    }
+
+    private void PenActionReset_Click(object sender, RoutedEventArgs e)
+    {
+        _loadingPenActions = true;
+        try
+        {
+            WriteDwordCreate(PenParamsKey, "ActionEnable", 1);
+            WriteDwordCreate(PenParamsKey, "DoubleTapAction", 7);
+            WriteDwordCreate(PenParamsKey, "SwipeUpAction", 3);
+            WriteDwordCreate(PenParamsKey, "SwipeDownAction", 4);
+            WriteDwordCreate(PenParamsKey, "SqueezeAction", 0);
+            WriteDwordCreate(PenParamsKey, "TailAction", 0);
+            LoadPenActions();
+        }
+        finally { _loadingPenActions = false; }
+        UpdatePenView();
+    }
 
     private static bool WriteDword(string subkey, string name, uint value)
     {

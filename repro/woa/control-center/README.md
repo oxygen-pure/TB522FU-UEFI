@@ -39,8 +39,12 @@
   和“恢复 144 Hz”按钮（复用 `mojito_refresh` 与 `RefreshRate` 持久化）。
   手写笔页顶部新增“触膜手势”卡片与电量卡片上的手势计数：读取
   `Services\mojito_pen\Status` 的 `GestureName/GestureLast/GestureTime/
-  GestureCount/TouchfilmEnabled`（由 `MojitoPen` 助手写入），并显示
-  `Services\mojito_pen\Parameters` 的动作映射；磁吸充电卡片读取
+  GestureCount/TouchfilmEnabled`（由 `MojitoPen` 助手写入），并提供
+  **双击/上滑/下滑/捏压/笔尾 5 个动作下拉框 + 总开关 + 恢复默认动作按钮**，
+  直接写 `Services\mojito_pen\Parameters` 的 `DoubleTapAction/SwipeUpAction/
+  SwipeDownAction/SqueezeAction/TailAction/ActionEnable`，修改立即生效，无需重启；
+  动作包括无操作、复制/粘贴、PageUp/PageDown、音量/静音、播放暂停/切曲、撤销、
+  截图、打开控制中心、显示桌面、任务视图；磁吸充电卡片读取
   `present/Docked/Charging/Soc/ChargeState`（由 `mojito_pen` 驱动写入），
   显示“磁吸就位 / 充电中/已充满/… / 笔身电量”。
 - **USB 连接**：读取 `Services\MojitoLink\Parameters\DesiredRole`（服务持久

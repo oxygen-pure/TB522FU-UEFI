@@ -18,7 +18,9 @@
   `TailAction`（默认 0）、`ActionEnable`（默认 1）。
 
 动作编号：0 无 / 1 Ctrl+C / 2 Ctrl+V / 3 PageUp / 4 PageDown / 5 音量+ /
-6 音量- / 7 打开控制中心 / 8 Ctrl+Z / 9 Win+Shift+S。
+6 音量- / 7 打开控制中心 / 8 Ctrl+Z / 9 Win+Shift+S / 10 播放暂停 /
+11 下一曲 / 12 上一曲 / 13 静音 / 14 显示桌面 Win+D / 15 任务视图 Win+Tab。
+控制中心手写笔页“触膜手势”卡片可直接修改这些映射和总开关 `ActionEnable`。
 
 笔的 BLE 地址不写入源码/仓库，运行时从 `Services\nxbt\Parameters` 的
 `PenLo`/`PenHi` 读取（与 nxbt PenShim 相同来源）。

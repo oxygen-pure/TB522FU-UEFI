@@ -33,19 +33,20 @@
   `SetVidPnSourceOwner`/`ReleaseVidPnSourceOwner` → `ClearPrimaryVidPnSource`
   清 bit8/bit9 → `SetVis(FALSE)`，黑屏约 15 s 回滚。hook 同步 `ctx+0x924`
   后频率检查通过、bit9 保持、呈现正常。
-- **助手同步**：`MojitoRefreshApply.exe`（17,920 B `5b012e4c…`）增加
+- **助手同步**：`MojitoRefreshApply.exe`（16,384 B `66dc2ae0…`）增加
   `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`；hook 激活时（状态
   `installed=1 mode=2`）启动对齐 OS 模式到 `BaseRefreshRate`，检测到原生
   OS 刷新率变化回写 `BaseRefreshRate`/`RefreshRate`，控制中心改
   `RefreshRate` 时反向调用 `ChangeDisplaySettingsExW` 对齐 OS 模式。
-  笔时序加固：笔模式改用原生 `ChangeDisplaySettingsExW(120)` 同步系统/硬件
-  模式；仅当 OS 从非 120 切到 120 且硬件已是 120（hook 跳过时序重初始化）时
-  补发 `CMD_APPLY_FORCE`；先确认 120 再写 `PenWant=1`/`PenArm`；离开 120 先
-  `PenWant=0` 并保持 120 时序 250 ms，目标为 120 则保持不切系统模式，否则
-  原生切回；拿起笔即使已在 120 也重发 `PenArm`。启动时若笔已在磁吸外不自动
-  切 120（避免登录黑屏）；OS 已 120 不再强制重初始化（减少放回/拿起闪屏）。
-  实机验证：磁吸→抬起后系统/硬件均 120，`PenFrames` 189→259、`FrameOk` +128、
-  `FrameBad` 不增，笔恢复书写（修复首次拿笔无响应与 FD/FE WDT 复发）。
+  笔模式最终改为**纯硬件 MDSS 时序切换**（不调用 `ChangeDisplaySettingsExW`，
+  Windows 系统模式保持用户档位 144，因此放回/拿起不闪屏）；先确认 120 再写
+  `PenWant=1`/`PenArm`；离开 120 先 `PenWant=0` 并保持 120 时序 250 ms 再切回
+  `BaseRefreshRate`；拿起笔即使硬件已是 120 也重发 `PenArm`。Windows 原生模式
+  切换只用于用户/应用改档（系统设置或 `RefreshRate` 变化时）。助手重启检测到
+  活动笔会话（硬件 120、`PenWant=1`、`PenEnableStatus!=0`）直接接管；启动时若
+  笔在磁吸外不自动切 120。实机验证：笔可正常书写、放回/拿起不闪屏，放回后
+  系统/硬件同步回 144。另发现笔在磁吸外偶发无笔帧时触摸/显示/助手状态正常，
+  仅放回磁吸约 2 s 再拿起恢复（笔端磁吸唤醒/复位）。
 - **实机验证（2026-12-30，acpi221 cleanroom）**：标准
   `ChangeDisplaySettingsExW` 切 120 与 144 均 rc=0，`EnumDisplaySettings`/
   `Win32_VideoController` 分别报告 `3840x2560@120` 与 `@144`；钩子

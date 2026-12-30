@@ -586,19 +586,18 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
   `BaseRefreshRate` 同步。重启后服务 Auto/Running，开机即安装钩子并保持
   144 模式与 DWM 稳定。
 - 旧独立 `Mojito Refresh.exe` 已淘汰；`Mojito 控制中心` 通过同一驱动 IOCTL
-  提供 30/60/90/120/144 五档选择与持久化；`MojitoRefreshApply.exe`（17,920 B
-  `5b012e4c…`）在 hook 激活时用 `EnumDisplaySettingsW`/
+  提供 30/60/90/120/144 五档选择与持久化；`MojitoRefreshApply.exe`（16,384 B
+  `66dc2ae0…`）在 hook 激活时用 `EnumDisplaySettingsW`/
   `ChangeDisplaySettingsExW` 双向同步 OS 模式与注册表档位。
 - **手写笔自动 120Hz（2026-12-30）**：`MojitoRefreshApply.exe` 以
-  `PenPriority=1` 做笔优先切换（离开磁吸/触膜活动→原生
-  `ChangeDisplaySettingsExW(120)`，放回磁吸→原生恢复 `BaseRefreshRate`），
-  若硬件已是 120 而 hook 跳过 PLL/INTF 重初始化则补发 `CMD_APPLY_FORCE`；
+  `PenPriority=1` 做笔优先切换：离开磁吸/触膜活动时只切硬件 MDSS 时序到
+  120（不调用 `ChangeDisplaySettingsExW`、不改 Windows 系统模式，因此不闪屏），
   随后写 `mojito_touch\Status\PenWant=1`/`PenArm` 由 1.3.28.0 重发
-  `0x7B`+`0x7F 0x10`；放回时先 `PenWant=0` 并保持 120 时序 250 ms 再切回。
-  `BaseRefreshRate` 防止控制中心启动覆盖笔模式。启动时若笔在磁吸外不自动
-  切 120（避免登录阶段黑屏），OS 已 120 时不再强制重初始化，放回若目标为
-  120 保持 120，避免多余模式切换/闪屏。实机验证磁吸→抬起后
-  `PenFrames` 189→259、`FrameOk` +128、`FrameBad` 不增，笔可正常书写。
+  `0x7B`+`0x7F 0x10`；放回时先 `PenWant=0` 并保持 120 时序 250 ms 再切回
+  `BaseRefreshRate`。Windows 原生模式切换仅用于用户/应用改档（系统设置或
+  `RefreshRate` 变化时助手调用 `ChangeDisplaySettingsExW`）。`BaseRefreshRate`
+  防止控制中心启动覆盖笔模式；启动时若笔在磁吸外不自动切 120；助手重启检测到
+  活动笔会话会直接接管。实机验证笔可正常书写、放回/拿起不闪屏。
   详见 [`../refresh/README.md`](../refresh/README.md) 与
   [`../control-center/README.md`](../control-center/README.md)。
 - 历史教训：2026-12-22 无钩子对照（`installed=0 mode=0 qcomBase=0`）确认原厂

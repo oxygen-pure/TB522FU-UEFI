@@ -130,7 +130,7 @@ static BOOL reg_write_dword(HANDLE k, LPCWSTR name, DWORD v) {
 static BOOL valid_rate(DWORD r) { return r == 30 || r == 60 || r == 90 || r == 120 || r == 144; }
 static BOOL apply_rate(DWORD rate) {
   MJT_REFRESH_REQ r; DWORD ret = 0, status = 0;
-  memset(&r, 0, sizeof(r)); r.Cmd = 7 /* CMD_APPLY_FORCE: real PLL/INTF re-init */; r.Rate = rate;
+  memset(&r, 0, sizeof(r)); r.Cmd = 1; r.Rate = rate;
   HANDLE h = CreateFileW(L"\\\\.\\MjtRefresh", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
   if (h == INVALID_HANDLE_VALUE) { log_line("apply rate=", rate, GetLastError(), FALSE); return FALSE; }
   if (!DeviceIoControl(h, 0x222080UL, &r, sizeof(r), &r, sizeof(r), &ret, 0)) status = 0xFFFF0000UL | (GetLastError() & 0xFFFFUL);
@@ -229,7 +229,6 @@ void mainCRTStartup(void) {
   BOOL osRateInit = 0;
   DWORD quiesceUntil = 0;
   BOOL armed120 = FALSE;
-  BOOL penNative120 = FALSE;
   BOOL startPenActive = FALSE;
   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\MojitoControlCenter\\Parameters", 0, KEY_READ | KEY_SET_VALUE, &k) != 0 || !k) ExitProcess(0);
   (void)RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\mojito_touch\\Status", 0, KEY_READ | KEY_SET_VALUE, &touchSt);
@@ -272,7 +271,7 @@ void mainCRTStartup(void) {
         /* Helper restarted while a pen session is already live (OS at 120
            and touch pen engine armed): adopt that session instead of
            reverting to BaseRefreshRate and dropping the pen. */
-        if (nowOs == 120 &&
+        if (current == 120 &&
             reg_read_dword(touchSt, L"PenWant", &pw) && pw != 0 &&
             reg_read_dword(touchSt, L"PenEnableStatus", &pe) && pe != 0) {
           startPenActive = TRUE;
@@ -378,7 +377,6 @@ void mainCRTStartup(void) {
         (void)reg_write_dword(k, L"BaseRefreshRate", baseRate);
         manualOverride = 1;
         penMode = 0;
-        penNative120 = FALSE;
         if (baseRate == 120) forceArm = TRUE;
         if (driver_native_hook()) {
           DWORD nowOs = read_os_rate();
@@ -406,7 +404,6 @@ void mainCRTStartup(void) {
             (void)reg_write_dword(k, L"RefreshRate", baseRate);
             manualOverride = 1;
             penMode = 0;
-            penNative120 = FALSE;
             if (baseRate == 120) forceArm = TRUE;
             hw = read_hw_rate();
             if (hw) current = hw;
@@ -496,94 +493,30 @@ void mainCRTStartup(void) {
           penWantKnown = 1;
         }
         armed120 = FALSE;
-        if (current == 120 && (target != 120 || penNative120))
+        if (current == 120 && target != 120)
           quiesceUntil = nowTick + 250;
       }
       if (current != 120) {
         armed120 = FALSE;
-        if (!penNative120) quiesceUntil = 0;
+        quiesceUntil = 0;
       }
     } else {
       quiesceUntil = 0;
     }
 
-    /* Pen mode on the native hook: switch the Windows display mode itself to
-       120 Hz so qcom_gpu's mode/DPU state matches the MDSS timing (the old
-       hardware-only IOCTL path leaves the TDDI without usable pen frames
-       when OS mode is 144).  Wait for the touch quiesce delay before switching
-       OS mode back after the pen returns to the charger. */
-    if (wantPen && current == 120 && !penNative120 && driver_native_hook()) {
-      DWORD osNow = read_os_rate();
-      if (osNow == 120) {
-        penNative120 = TRUE;
-        osRatePrev = 120;
-      } else if (set_os_rate(120)) {
-        DWORD hw;
-        penNative120 = TRUE;
-        osRatePrev = read_os_rate();
-        if (!osRatePrev) osRatePrev = 120;
-        hw = read_hw_rate();
-        if (hw) current = hw;
-      }
-      if (penNative120 && osNow != 120) {
-        /* The display registers were already at 120 Hz (battery dynamic or an
-           earlier hardware-only switch), so the hook's ApplyTimingCore saw
-           HardwareMatches() and skipped the PLL/INTF re-init.  Force one real
-           timing re-init so the TDDI pen engine starts cleanly.  Do not force
-           when Windows was already at 120 (normal repeated pen lifts): that
-           caused extra black flashes. */
-        if (apply_rate(120)) current = 120;
-      }
-    }
-    if (!wantPen && penNative120) {
-      if (target == 120 && current == 120) {
-        /* Staying at 120 (battery dynamic active or baseRate=120): no mode
-           switch at all; just quiesce the touch pen engine. */
-        penNative120 = FALSE;
-        quiesceUntil = 0;
-      } else if (current == 120) {
-        if (quiesceUntil == 0) quiesceUntil = nowTick + 250;
-        if ((int)(nowTick - quiesceUntil) >= 0) {
-          DWORD restore = valid_rate(baseRate) ? baseRate : target;
-          if (restore == 120 || !driver_native_hook()) {
-            penNative120 = FALSE;
-            quiesceUntil = 0;
-          } else if (set_os_rate(restore)) {
-            DWORD hw;
-            penNative120 = FALSE;
-            osRatePrev = read_os_rate();
-            if (!osRatePrev) osRatePrev = restore;
-            hw = read_hw_rate();
-            if (hw) current = hw;
-            quiesceUntil = 0;
-          }
-        }
-      } else {
-        penNative120 = FALSE;
-      }
-    }
-
-    /* Apply the target timing first (or hold on 120 while the pen engine
-       quiesces).  Only arm the pen engine after the display is actually at
-       120 Hz. */
+    /* Pen mode uses hardware-only MDSS timing switching (no Windows display
+       mode change), so lifting/putting back the pen never flashes the screen
+       or changes the user's desktop refresh rate.  Windows native mode
+       switching is reserved for user/app refresh-rate changes (savedReg /
+       OS-change paths above). */
     {
       BOOL hold120 = (current == 120 && target != 120 &&
                       quiesceUntil != 0 && (int)(nowTick - quiesceUntil) < 0);
       if (target != current && !hold120) {
-        BOOL ok = FALSE;
-        if (wantPen && driver_native_hook() && set_os_rate(target)) {
-          DWORD hw;
-          ok = TRUE;
-          penNative120 = TRUE;
-          osRatePrev = read_os_rate();
-          if (!osRatePrev) osRatePrev = target;
-          hw = read_hw_rate();
-          if (hw) current = hw;
-        } else if (apply_rate(target)) {
-          ok = TRUE;
+        if (apply_rate(target)) {
           current = target;
+          if (target != 120) quiesceUntil = 0;
         }
-        if (ok && target != 120) quiesceUntil = 0;
       }
     }
     if (current == target && ++hwPollTicks >= 2) {

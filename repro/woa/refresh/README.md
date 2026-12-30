@@ -30,7 +30,7 @@ IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
   原 setter `0x140011dbc`，再把 qcom 上下文刷新率字段 `ctx+0x924` 同步为
   新 rate 并施加 MDSS 时序。不安装旧 `0x2c34c` legacy-surface skip（hook+skip
   会在 26300 登录时触发 `dwm.exe` 0xc00000fd 栈溢出）；
-- `MojitoRefreshApply.exe`（17,920 B `5b012e4c…`）在 hook 激活时用
+- `MojitoRefreshApply.exe`（16,384 B `66dc2ae0…`）在 hook 激活时用
   `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW` 对齐 OS 模式：启动时把
   OS 模式对齐到 `BaseRefreshRate`；检测到原生 OS 刷新率变化时同步写入
   `BaseRefreshRate`/`RefreshRate` 并切换硬件；控制中心改 `RefreshRate` 时反向
@@ -79,9 +79,9 @@ repro/woa/refresh/
     （26300 登录可能触发 DWM 栈溢出）。
   - 源文件：`mojito_refresh.c` `5ce8bfb6…`、`setter_hook.S` `848260bf…`、
     `build.sh` `be10137f…`。
-  - 控制中心助手：`MojitoRefreshApply.exe` 17,920 B sha256
-    `5b012e4c2b5898ad83fac4084edcad654426bf7c625be21284a489fee00e424b`
-    （源 `repro/woa/control-center/src/refresh_apply.c` `21a3ac0e…`）。
+  - 控制中心助手：`MojitoRefreshApply.exe` 16,384 B sha256
+    `66dc2ae0567fe2b86d23f19633010392f91e84b0fd1ad4e101bb06106adbeadc`
+    （源 `repro/woa/control-center/src/refresh_apply.c` `50011bdd…`）。
 
 ## 2. 工作原理
 
@@ -211,17 +211,17 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
   - 重启持久化：`mojito_refresh` 服务 Auto/Running，`EnsureAutoPatched`
     开机自动安装 hook（`installed=1 mode=2`），首次启动 hookcalls=1，
     硬件为 UEFI 初始 144 时序，DWM 正常；
-  - `MojitoRefreshApply.exe`（17,920 B `5b012e4c…`）笔时序加固：笔模式
-    调用原生 `ChangeDisplaySettingsExW(120)` 同步系统/qcom_gpu 模式与 MDSS
-    时序；仅当 OS 从非 120 切到 120 且硬件已是 120（hook `HardwareMatches()`
-    跳过 PLL/INTF 重初始化）时补发 `CMD_APPLY_FORCE`；随后才写 `PenWant=1`/
-    递增 `PenArm`。离开笔模式先写 `PenWant=0` 并保持 120 时序 250 ms 关笔，
-    若目标本身是 120（电池动态/基础 120）则保持 120 不做系统模式切换，否则
-    原生切回 `BaseRefreshRate`。为消除启动黑屏与放回/拿起闪屏：启动时若笔
-    已在磁吸外不自动切 120（等磁吸→拿起/触摸膜/笔帧触发）；OS 已在 120 时
-    不再强制重初始化；若助手重启时已有活动笔会话（OS=120 且 `PenWant=1`、
-    `PenEnableStatus!=0`）直接接管该会话。用户实测磁吸→拿起后系统/硬件均
-    120，`PenFrames` 189→259，`FrameOk` +128 且 `FrameBad` 不增，笔可正常书写。
+  - `MojitoRefreshApply.exe`（16,384 B `66dc2ae0…`）笔时序：**笔模式只做
+    硬件 MDSS 时序切换（`CMD_APPLY`，不调用 `ChangeDisplaySettingsExW`）**，
+    所以拿起/放回笔不会触发 Windows 显示模式切换/黑屏闪烁，系统模式保持用户
+    选择的档位（如 144），仅面板内部切到 120；放回磁吸先写 `PenWant=0` 并保持
+    120 时序 250 ms 让触摸关笔，再切换回 `BaseRefreshRate`。Windows 原生模式
+    切换只用于用户/应用改档（系统设置或 `RefreshRate` 注册表变化时助手调用
+    `ChangeDisplaySettingsExW` 同步系统与硬件）。笔抬起在 120 确认后写
+    `PenWant=1`/递增 `PenArm`；助手重启若检测到活动笔会话（硬件 120、`PenWant=1`、
+    `PenEnableStatus!=0`）会直接接管；启动时若笔在磁吸外不自动切 120（等磁吸
+    →拿起/触摸膜/笔帧触发）。用户实测：笔拿起可写、放回/拿起不闪屏，系统/硬件
+    在放回后同步回 144（笔使用期间 OS 仍显示 144，实际面板 120，属临时硬件时序）。
     注（2026-12-31）：笔在磁吸外偶发完全无笔帧时，触摸/显示/助手状态均正常
     （`En/Scan=256`、`FwRec=0`）；停掉助手冻结所有软件状态后把笔放回磁吸约
     2 s 再拿起即可恢复写字 → 属笔端磁吸唤醒/复位，不是刷新率或触摸驱动问题。

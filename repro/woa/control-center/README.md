@@ -72,6 +72,15 @@ dotnet publish MojitoControlCenter.csproj -c Release -r win-arm64 `
 > `Microsoft.UI.Xaml.dll`（`0xc000027b`/`0x802b000a`）。正确产物 PRI 约
 > 1.36 MB（内嵌 `App.xbf`/`MainWindow.xbf`），无需散装 XBF 文件。
 
+同时发布 `MojitoPen` 手写笔助手（可选但推荐；不发布时控制中心仍可显示已有状态，
+但触膜手势和 `mojito_pen` 服务自动拉起不会启用）：
+
+```powershell
+cd repro\woa\stylus\helper
+dotnet publish MojitoPen.csproj -c Release -r win-arm64 --self-contained true -o out
+# 把 out\ 整个目录复制到 Control Center 发布目录下的 MojitoPen\ 子目录
+```
+
 `MojitoRefreshApply.exe` 是无 CRT 原生 ARM64 小工具（源码 `src/refresh_apply.c`），
 Linux 交叉构建后放进 `out/`（链接 kernel32/AdvAPI32/User32，因动态刷新使用
 `GetSystemPowerStatus`/`GetLastInputInfo`）：

@@ -237,7 +237,7 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
     启用命令。
   - `BluetoothPenInputManager` / `BluetoothPenTailInputPolicy`、`PEN_TAIL_CLICK`、
     `ZuiPenHapticPolicy` → 笔尾点击/双击/触觉，可能走 BLE（笔 MAC 由
-    `0xF0` 报告读到 `<pen-address>`）。
+    `0xF0` 报告读取笔地址（地址仅保存在设备注册表/private，不写入仓库）。
 - **BLE 配对排查**：`1.3.21–1.3.23` 增加 `Status\PenCmd` 触发（`0x7B`
   support_pen，低字节 1/2/3；`0x102/0x202` 可重复发 2），确认 firmware 消费
   `0x7B=0x02`（`PenCmdAck=0x01020000`）；但在用户保持笔活动期间每 1.5 秒

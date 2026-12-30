@@ -155,8 +155,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   `fix_boot_slot.py` 并输出 `BOOT_SLOT_OK`（主/备 `boot_a=0x7f…` 校验通过），随后
   设备连续启动 8 次仍正常进入 Windows/Fedora，未再出现 CrashDump。
 - `install_all.ps1` 在 Stage 会把本地用户 `mojito` 设为管理员、密码 `mojito`、永不过期并启用自动登录；
-  创建 `mojito_bl`/`mojito_pwr`/`mojito_refresh` 内核服务后会回读校验，Devices 阶段会补装
-  `mojito_touch` 与 `mojito_ucsi`（UCSI 首次启动的 PnP 绑定可能因 ADSP 未就绪失败，必须 `/install` 补装）。
+  创建 `mojito_bl`/`mojito_pen`/`mojito_pwr`/`mojito_refresh` 内核服务后会回读校验，
+  Devices 阶段会补装 `mojito_touch` 与 `mojito_ucsi`（UCSI 首次启动的 PnP 绑定可能因 ADSP
+  未就绪失败，必须 `/install` 补装）。`mojito_pen` 以 `demand` 创建，由登录任务
+  `MojitoPen`（助手）在用户会话中启动并采集磁吸充电/触膜手势状态。
 - `install_all.ps1 -Phase Stage` 只用 `pnputil /add-driver` 把驱动包放入
   DriverStore，**不对 `mojito_batt.inf` 做 live `/install`**（已知会触发
   秒卡徽标）；驱动在重启时由 PnP 绑定。证书/驱动 catalog 在设备上用
@@ -185,10 +187,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
 - 自写驱动 `mojito_keys` / `mojito_batt` 0.9.0.9（0.9.0.8 的传感器传输保持；0.9.0.9 移除开机伪拔插脉冲）/ `mojito_ucsi` 0.3.1.0 /
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
   `mojito_sensors` 1.0.0.6 + `mojito_sensors_live.exe` / `mojito_bl` /
-  `mojito_pwr` / `mojito_refresh` 的构建产物；
-- 充电阈值/刷新率/USB 手动角色 UI：`Mojito 控制中心`（在 Windows 上按
-  `../control-center/README.md` 发布 `out/`，随 `install_manual_switch.ps1`
-  部署）；旧 `repro/woa/battery/charge-limit/` 仅历史归档，默认不再安装。
+  `mojito_pen` / `mojito_pwr` / `mojito_refresh` 的构建产物；
+- 充电阈值/刷新率/USB 手动角色/手写笔 UI：`Mojito 控制中心`（在 Windows 上按
+  `../control-center/README.md` 发布 `out/`，把 `MojitoPen` 助手的发布目录放到
+  `out\MojitoPen\` 后一起随 `configure_cleanroom` 部署；`control-center/install.ps1`
+  会安装助手并注册 `MojitoPen` 登录任务）；旧 `repro/woa/battery/charge-limit/`
+  仅历史归档，默认不再安装。`MojitoPen` 助手与 `mojito_pen` 驱动细节见
+  `../stylus/README.md`、`../stylus/helper/README.md`、`../stylus/pen/README.md`。
 
 ## 2. 从官方 ISO 生成 WinPE 安装镜像
 

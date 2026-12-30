@@ -118,9 +118,10 @@
   （`touch_info` 恒 8）；原厂系统框架字符串显示 `CapacitorPenInputManager`
   的 touchfilm（slide/squeeze/double_tap/pressure/tap_two）与
   `BluetoothPenTailInputPolicy` 两条通道。`PenCmd` 触发 `0x7B=0x02` BLE
-  配对已确认 firmware 消费（`PenCmdAck=0x01020000`），笔 MAC `0xF0` 读到
-  `<pen-address>`，但笔活动期间重复发命令 + 85 秒 BLE 扫描未发现笔
-  广播；touchfilm 启用命令/BLE 触发条件仍待查。构建指纹与详情见
+  配对已确认 firmware 消费（`PenCmdAck=0x01020000`），笔地址从 `0xF0`
+  报告读取（仅保存在设备注册表/private，不写入仓库），但笔活动期间重复发命令
+  + 85 秒 BLE 扫描未发现笔广播；touchfilm 启用命令/BLE 触发条件仍待查。
+  构建指纹与详情见
   [`repro/woa/touch-hid/README.md`](../repro/woa/touch-hid/README.md)；
   控制中心手写笔页同步改为笔尖/笔尾/笔身传感显示。
 

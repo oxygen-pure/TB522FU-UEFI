@@ -2,8 +2,8 @@
  *
  * Talks to \\.\MojitoSsc (mojito_batt.sys) for raw QRTR packets over the ADSP
  * IPCRTR GLINK channel, discovers the SSC service, enables accelerometer,
- * gyroscope and ambient light sensors, and writes the 0x20-byte records that
- * qcom_sensors.sys polls from \\.\QcomSensorData.
+ * gyroscope, ambient light and ADS610X0 proximity (ToF) sensors, and writes
+ * the 0x20-byte records that qcom_sensors.sys polls from \\.\QcomSensorData.
  */
 typedef unsigned char uint8_t;
 typedef unsigned short uint16_t;
@@ -309,6 +309,7 @@ static SENSOR g_sensors[] = {
     { "accel", 0, 0, 0, 0, 0, 0.0f, 3, 101.9716f, 16000, 0 },
     { "gyro", 0, 0, 0, 0, 0, 0.0f, 2, 57295.78f, 2000000, 0 },
     { "ambient_light", 0, 0, 0, 0, 0, 0.0f, 0, 1000.0f, 1000000000, 0 },
+    { "proximity", 0, 0, 0, 0, 0, 0.0f, 4, 1.0f, 65535, 0 },
 };
 #define N_SENSORS ((int)(sizeof(g_sensors) / sizeof(g_sensors[0])))
 
@@ -346,12 +347,45 @@ static void write_record(int id, const uint8_t *rec) {
     dev_ioctl(g_ssc, MJT_SSC_SET_RECORD, in, sizeof(in), 0, 0, 0);
 }
 
+static void handle_proximity(const SENSOR *s, const uint8_t *p, uint32_t len) {
+    uint8_t rec[0x20];
+    int32_t near = 0, distance = 0, accuracy = 0;
+    int have_near = 0;
+    const uint8_t *end = p + len;
+    static int32_t last_near = -1, last_dist = -1, last_acc = -1;
+    memset(rec, 0, sizeof(rec));
+    while (p < end) {
+        uint64_t key, v;
+        if (!pb_get_varint(&p, end, &key)) break;
+        uint32_t field = (uint32_t)(key >> 3), wt = (uint32_t)(key & 7);
+        if (wt == 0) {
+            if (!pb_get_varint(&p, end, &v)) break;
+            if (field == 1) { near = (int32_t)v; have_near = 1; }
+            else if (field == 2) distance = (int32_t)v;
+            else if (field == 3) accuracy = (int32_t)v;
+        } else if (!pb_skip(&p, end, wt)) break;
+    }
+    if (!have_near) return;
+    if (distance < 0) distance = 0;
+    if (near != 1) near = 0;
+    *(int32_t *)(rec + 0) = near;
+    *(int32_t *)(rec + 4) = distance;
+    *(int32_t *)(rec + 8) = accuracy;
+    *(uint32_t *)(rec + 0x14) = 0;
+    write_record(s->record_id, rec);
+    if (near != last_near || distance != last_dist || accuracy != last_acc) {
+        last_near = near; last_dist = distance; last_acc = accuracy;
+        log_str("prox "); log_kv("near", near); log_kv("prox_distance_raw", distance); log_kv("accuracy", accuracy);
+    }
+}
+
 static void handle_measurement(const SENSOR *s, const uint8_t *p, uint32_t len) {
     uint8_t rec[0x20];
     float f[4] = { 0, 0, 0, 0 };
     int nf = 0, acc = 0;
     const uint8_t *end = p + len;
     memset(rec, 0, sizeof(rec));
+    if (s->record_id == 4) { handle_proximity(s, p, len); return; }
     while (p < end) {
         uint64_t key, v;
         if (!pb_get_varint(&p, end, &key)) break;
@@ -778,7 +812,7 @@ static int run_sensors(void) {
         n = qrtr_recv(pkt, sizeof(pkt), 500);
         if (n <= 0) continue;
         if (!qrtr_parse(pkt, (uint32_t)n, &h, &pl, &plen)) continue;
-        if (h.type == QRTR_TYPE_DATA && h.dst_port >= g_port_base && h.dst_port < g_port_base + 3u && plen >= 7) {
+        if (h.type == QRTR_TYPE_DATA && h.dst_port >= g_port_base && h.dst_port < g_port_base + (uint32_t)N_SENSORS && plen >= 7) {
             uint8_t qtype = pl[0];
             uint16_t qlen = (uint16_t)(pl[5] | (pl[6] << 8));
             if (7 + qlen <= plen && qtype == 4) handle_indication(pl, 7 + qlen);

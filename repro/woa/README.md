@@ -47,8 +47,9 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
   `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过；桌面 `充电阈值`/
   `Mojito Refresh` 旧 UI、启动项和任务已淘汰，统一由 WinUI 3 `Mojito 控制中心`
   提供充电阈值、五档硬件刷新率（已实测、持久化）与 USB 手动角色。2026-12-24 部署 `mojito_batt` 0.9.0.9（电池类保持 0.8.7.0 修复，
-  新增 ADSP GLINK IPCRTR/FastRPC 传感器传输）+ `mojito_sensors` 1.0.0.6
-  VHF HID 传感器驱动：Windows 原生环境光/陀螺仪/加速度计与 Simple Device
+  新增 ADSP GLINK IPCRTR/FastRPC 传感器传输）+ `mojito_sensors` 1.0.0.8
+  VHF HID 传感器驱动：Windows 原生环境光/陀螺仪/加速度计、ADS610X0 ToF
+  Human Proximity（`Windows.Devices.Sensors.ProximitySensor`）与 Simple Device
   Orientation 自动旋转已实测可用（见 [`sensors-win/`](sensors-win/README.md)）。
 - 2026-12-21 前各驱动 README 中的“Windows 11 Pro 26200”实机验证记录仍是
   其功能和哈希的原始验证环境；2026-12-22 cleanroom 26300 重新验证了
@@ -84,4 +85,4 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
 | [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |
 | [audio/](audio/README.md) | `mojito_audio` 扬声器 + WCD9390 麦克风（WaveRT）与 ACF/拓扑生成 |
 | [camera-win/](camera-win/README.md) | 后摄 OV02B10 `mojito_cam` + 前摄 SC820ACS `mojito_cam_front` AVStream 相机驱动 |
-| [sensors-win/](sensors-win/README.md) | SSC 传感器链路（QRTR `RESUME_TX` 流控）+ VHF HID 传感器驱动 `mojito_sensors`：环境光/陀螺仪/加速度计 + Simple Device Orientation |
+| [sensors-win/](sensors-win/README.md) | SSC 传感器链路（QRTR `RESUME_TX` 流控）+ VHF HID 传感器驱动 `mojito_sensors` 1.0.0.8：环境光/陀螺仪/加速度计/Human Proximity（ADS610X0 ToF）+ Simple Device Orientation |

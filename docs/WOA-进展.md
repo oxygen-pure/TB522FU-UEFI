@@ -13,6 +13,34 @@
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
 > 2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
 
+## 2026-12-30（深夜）：ADS610X0 ToF 原生近接传感器接入
+
+- **目标**：把 SSC 的 ADS610X0 ToF `proximity` 传感器接入 Windows 原生
+  `Windows.Devices.Sensors.ProximitySensor`，供标准 API/应用使用。
+- **客户端**：`mojito_sensors_live.c` 增加 `proximity` 发现/使能（stream_type=1
+  on-change）；解析 SSC 消息 `769`（`near`/`distance`/`accuracy` varint），写入
+  `\\.\QcomSensorData` record 4（near +0、distance cm +4、accuracy +8），
+  日志记录原始值变化。
+- **HID 驱动**：`mojito_sensors` **1.0.0.8** 增加第 4 通道（Report ID 5，
+  Record 4）；report descriptor 追加 236 B Human Proximity collection
+  （Usage Page 0x20 / Usage 0x12；presence 0x04B1、out-of-range 0x04B3、
+  range 0x04B2，unit exp -3 即 mm；总 895 B），feature 24 B（interval 100 ms、
+  min 100 ms、range min 0 / max 65535 mm）。原始 distance 按 SSC/Android
+  惯例为 cm，驱动 ×10 得到 mm（far=5 → 50 mm）。
+- **验证（Windows 11 ARM64 26300，acpi221 cleanroom）**：驱动绑定
+  `oem68.inf`（1.0.0.8），恢复后出现 `HID Human Proximity Sensor`
+  （`HID\HID_DEVICE_SYSTEM_VHF&COL04`）；`ProximitySensor.GetDeviceSelector()`
+  返回 1 个设备，`FromId()` + `GetCurrentReading()` 返回
+  `IsDetected=False DistanceInMillimeters=50`；ALS/gyro/accel 读数与 Simple
+  Device Orientation 保持正常。`DriverBuild` 诊断新增 `ProxReads/ProxSubmits/
+  ProxNear/ProxDistance/ProxAccuracy/FeatProx/RepProx`，`ProxSubmits` 持续增长。
+- **产物**：`mojito_sensors.sys` 33,816 B signed `b6300adb…`；`mojito_sensors.inf`
+  `07e01111…`（1.0.0.8）；`mojito_sensors_live.exe` 26,624 B `de1868d8…`。
+  本机 Linux `make_cat.py` 生成的 catalog 被 `pnputil` 报哈希不符，设备端
+  `New-FileCatalog -CatalogVersion 2.0` + `Set-AuthenticodeSignature` 重建后
+  安装成功（cleanroom `install_all.ps1` 已采用该流程）。构建/说明见
+  `repro/woa/sensors-win/README.md`。
+
 ## 2026-12-30（深夜）：触摸 WDT 回归与首次拿笔修复（1.3.26 → 1.3.28）
 
 - **问题**：1.3.25/1.3.27 触摸偶发卡顿，状态显示 `LastF0..F3=0xFDFDFDFD`、
@@ -1717,14 +1745,14 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
 | 把 Windows 装到 UFS 分区 | ✅ 已通（2026-12-16 ufs27 离线 DISM 安装 26200；2026-12-22 官方 26300 ISO cleanroom 装 26300 Pro） |
 | Android 与 Windows 共存 | ✅ 已通（2026-12-16 晚 acpi181：GPT 19/21 BIT1 + `PartitionDxe` 放行；Android `sys.boot_completed=1`，Windows 到登录界面） |
 | 首次启动 Windows 到桌面 | ✅ 已通（acpi182 + ufs28：AutoLogon 用 `mojito` 进入桌面，2026-12-16 晚） |
-| 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机/传感器） | ⚠️ 显示/GPU + 触摸/手写笔 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 前后摄预览/拍照 + 环境光/陀螺仪/加速度计与自动旋转可用；键盘/USB host/电源键/ToF 待做；相机视频录制受 MF D3D 管线限制 |
+| 基本驱动（显示/触屏/按键/USB/电源/电池/音频/相机/传感器） | ⚠️ 显示/GPU + 触摸/手写笔 HID + 音量键 + 亮度 + USB 设备模式直连 + 真实电池/充电遥测 + 扬声器 + 麦克风音频 + 前后摄预览/拍照 + 环境光/陀螺仪/加速度计/ToF 近接与自动旋转可用；键盘/USB host/电源键待做；相机视频录制受 MF D3D 管线限制 |
 | Windows 显示 / GPU | ✅ 已通（acpi217：UEFI 144Hz MDSS 时序 + `qcom_gpu` 144v8/144v14 补丁，26.12.4.137 WDDM 3.1；3840×2560，D3D11 硬件 FL 11_0；`mojito_refresh` hookless + `Mojito 控制中心`（旧独立 `Mojito Refresh.exe` 已淘汰）在 26200/26300 实测 30/60/90/120/144 硬件时序切换、登录 DWM 稳定；Windows 原生“设置 → 高级显示”切换仍黑屏回滚（无钩子对照确认原厂 `qcom_gpu` 自身也会失败，待完善）；HDR/基准未测） |
 | Windows 亮度 / 背光 | ✅ 已通（`mojito_bl` KTZ8869A/B 双 I2C bit-bang；亮度 30%/75% 实测、重启保持；经 Windows WMI 亮度接口调节以保持滑块同步） |
 | Windows 电池 / 充电遥测 | ✅ 已通（acpi216/acpi219：UEFI PAS/PIL 启动 ADSP + `BAT0`/`MJTB0001` + `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复）SMEM GLINK battmgr + UCSI/GPR 桥 + 开机 GPR 重放修复；真实电量/电压/充电状态，重启保持；2026-12-22 充电基线：51%→100% 约 43.8 分钟、满充稳定保持；0.8.0 移除负电流误判后 PD 快充 `Charging=True`、约 32–37 W；0.8.3–0.8.5 实现并验证充电阈值（`0x48` 回读 + `BATT_CHG_CTRL_LIM` prop10=0 物理停充/12.4 A 恢复，80/75 最终配置；旧 `充电阈值` 桌面 UI 已淘汰，由 `Mojito 控制中心` 提供），完整停充/恢复周期通过；0.8.6 加固启动期电源管理器通知，修复偶发任务栏电池图标消失/`GetSystemPowerStatus` 128/255；未测长期拔线续航） |
 | Windows USB-C / PD | ✅ 已通（acpi219 + `mojito_ucsi` 0.1.3.0 `UcmUcsiCx` PPM client（D0Entry 预热 PPM_RESET）+ `mojito_batt` 0.9.0.8（0.4.0.0 起 UCSI bridge）；`UcmUcsiCx` 标准初始化、PC 连接 DefaultUsb/Consumer/DFP、PD 充电器识别 PD 模式并读取 5/9/12/15V 3A、20V 5A+PPS PDO、热插拔/充电正常；host 角色/xHCI、DP alt-mode、PPS 电压请求未测） |
 | Windows 音频（扬声器 + 麦克风） | ✅ 已通（2026-12-22：`mojito_batt` 0.9.0.8（AudioReach GPR 桥与开机重放修复保留）+ `mojito_audio` 1.1.0.6 纯 WDM PortCls WaveRT；扬声器经图 0x4001/0x4010 + TDM + 6× AW88461 播放 48 kHz/16-bit stereo；WCD9390 SoundWire 采集经图 0x4009/0x4003 + SWR2/TX macro 输入 WASAPI，AAC 录音/并行播放实测；初始化偶发静音由重试规避；音量/静音由拓扑属性触发 16-bit PCM 软件缩放，440 Hz 回采验证 50% 与 mute 生效） |
 | Windows 相机（OV02B10 + SC820ACS） | ✅ 预览/拍照已通（后摄 `mojito_cam` 1.0.0.3，1600×1200 NV12，驱动内 180° 旋转；前摄 `mojito_cam_front` 1.0.6.0，1600×1200 NV12 RGGB；2026-12-23 cleanroom 26300 Camera 应用预览/拍照/切换正常，用户确认方向；视频录制仍失败，受 MF 视频编码/D3D 类型管线限制，非麦克风问题；无图像标定） |
-| Windows 传感器（SSC/VHF HID） | ✅ 已通（2026-12-24：`mojito_batt` 0.9.0.8 GLINK IPCRTR/FastRPC 传输 + `mojito_sensors_live.exe` 开机任务 + `mojito_sensors` 1.0.0.6 VHF HID；Windows 识别 HID Ambient Light / 3D Gyrometer / 3D Accelerometer + Simple Device Orientation；WinRT 实测 accel/gyro/light 读数与自动旋转正常；ALS 色温固定 6500K，ADS610X0 ToF 未接入） |
+| Windows 传感器（SSC/VHF HID） | ✅ 已通（2026-12-30：`mojito_batt` 0.9.0.9 GLINK IPCRTR/FastRPC 传输 + `mojito_sensors_live.exe` 开机任务（新增 SSC `proximity` 消息 769 → record 4）+ `mojito_sensors` 1.0.0.8 VHF HID；Windows 识别 HID Ambient Light / 3D Gyrometer / 3D Accelerometer / Human Proximity（ADS610X0 ToF，Usage 0x20/0x12）+ Simple Device Orientation；WinRT 实测 ALS/gyro/accel/ProximitySensor 读数与自动旋转正常；ALS 色温固定 6500K） |
 | Windows 电源模式（CPU DVFS） | ✅ 已通（`mojito_pwr` SCMI CPU 驱动；最佳能效/平衡/最佳性能实际改变 CPU 频率并空闲回落；驱动补 overlay EPP 设置使原生设置页 Power Mode 可见并可实点切换，重启保持；不改 UEFI/DSDT） |
 | Windows Wi‑Fi（WCN7861/PCIe0） | ⚠️ 可用但会间歇掉线（acpi192–201：UEFI PCIe0 十阶段 + 动态 `WCN0` 四窗口 + DBI MSI target + `qcom_smmu`/`qcom_wlan`；可连接并联网；2026-12-23 trace 定位 NCSI Bad L3 → WLAN AutoConfig 恢复 → `qcom_wlan` 重连失败 RSSI 255，已加 WlanSvc 抑制标志与 `MojitoWiFiWatch` 取证，长期稳定性待验证；6 GHz/Wi‑Fi 7 未专项测） |
 | Windows 蓝牙（WCN7861 UART） | ✅ HCI/协议栈已通（acpi191 `BTHU` + `nxbt`；2026-12-28 晚 0.1.62 完整 Peripheral + 8 Mbaud、`PhaseMs≈3.3–3.6 s`、`Bluetooth Radio`/LE/BTHBRB 等 OK；键鼠配对未验证） |

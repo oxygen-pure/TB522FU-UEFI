@@ -3,7 +3,7 @@ Signature="$Windows NT$"
 Class=HIDClass
 ClassGuid={745A17A0-74D3-11D0-B6FE-00A0C90F57DA}
 Provider=%Mfg%
-DriverVer=12/24/2026,1.0.0.6
+DriverVer=12/30/2026,1.0.0.8
 CatalogFile=mojito_sensors.cat
 PnpLockdown=1
 

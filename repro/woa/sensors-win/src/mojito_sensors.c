@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 // mojito (Lenovo Y900 13 / TB522FU) Windows 11 ARM64 sensor HID driver.
 // Polls the 0x20-byte sensor records maintained by mojito_batt.sys
-// (\Device\QcomSensorData) and exposes Ambient Light, Gyrometer 3D and
-// Accelerometer 3D HID sensor collections through VHF.
+// (\Device\QcomSensorData) and exposes Ambient Light, Gyrometer 3D,
+// Accelerometer 3D and Human Proximity (ADS610X0 ToF) HID sensor collections
+// through VHF.
 
 #include <ntddk.h>
 #include <wdf.h>
@@ -18,7 +19,7 @@ typedef struct _SENSOR_CHAN {
     UCHAR ReportId;
     UCHAR RecordId;
     UCHAR ReportLen;
-    UCHAR Kind;                 /* 0 = ALS, 1 = gyro (mdeg/s), 2 = accel (mg) */
+    UCHAR Kind;                 /* 0 = ALS, 1 = gyro (mdeg/s), 2 = accel (mg), 3 = proximity (mm) */
     UCHAR Feature[SENSOR_FEATURE_LEN];
     UCHAR Latest[0x14];
     UCHAR Cached[24];
@@ -41,7 +42,7 @@ typedef struct _SENSOR_DEV {
     volatile LONG Stopping;
     volatile LONG VhfReady;
     volatile LONG VhfStarted;
-    SENSOR_CHAN Ch[3];
+    SENSOR_CHAN Ch[4];
     ULONG NextChan;
     volatile LONG FeatureGets;
     volatile LONG FeatureSets;
@@ -91,6 +92,15 @@ static const UCHAR kFeatAccel[SENSOR_FEATURE_LEN] = {
     0x80, 0x3e, 0x00, 0x00    /*  16000 */
 };
 
+static const UCHAR kFeatProx[SENSOR_FEATURE_LEN] = {
+    0x05, 0x01, 0x01, 0x02, 0x04, 0x01,
+    0x64, 0x00, 0x00, 0x00,   /* 100 ms */
+    0x64, 0x00, 0x00, 0x00,   /* 100 ms */
+    0x00, 0x00,               /* sensitivity 0 */
+    0x00, 0x00, 0x00, 0x00,   /* range min 0 */
+    0xff, 0xff, 0x00, 0x00    /* range max 65535 mm */
+};
+
 static ULONG GetU32(const UCHAR *p)
 {
     return (ULONG)p[0] | ((ULONG)p[1] << 8) | ((ULONG)p[2] << 16) | ((ULONG)p[3] << 24);
@@ -136,7 +146,7 @@ static VOID RegWriteBinary(PCWSTR Name, const VOID *Data, ULONG Len)
 static SENSOR_CHAN *FindChan(SENSOR_DEV *d, UCHAR id)
 {
     ULONG i;
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < 4; i++) {
         if (d->Ch[i].ReportId == id) return &d->Ch[i];
     }
     return NULL;
@@ -156,6 +166,8 @@ static VOID InitChannels(SENSOR_DEV *d)
     RtlCopyMemory(d->Ch[1].Feature, kFeatGyro, SENSOR_FEATURE_LEN);
     d->Ch[2].ReportId = 4; d->Ch[2].RecordId = 3; d->Ch[2].ReportLen = 15; d->Ch[2].Kind = 2;
     RtlCopyMemory(d->Ch[2].Feature, kFeatAccel, SENSOR_FEATURE_LEN);
+    d->Ch[3].ReportId = 5; d->Ch[3].RecordId = 4; d->Ch[3].ReportLen = 9; d->Ch[3].Kind = 3;
+    RtlCopyMemory(d->Ch[3].Feature, kFeatProx, SENSOR_FEATURE_LEN);
     d->NextChan = 0;
 }
 
@@ -385,6 +397,17 @@ static ULONG BuildReport(SENSOR_CHAN *c, const UCHAR *rec, UCHAR *rep)
         PutU32(rep + 3, GetU32(rec + 0));
         PutU32(rep + 7, GetU32(rec + 4));
         return 11;
+    } else if (c->Kind == 3) {
+        ULONG near = GetU32(rec + 0);
+        ULONG dist = GetU32(rec + 4);
+        /* SSC proximity raw distance is in centimeters (Android TYPE_PROXIMITY
+           convention); the HID range field is millimeters (unit exponent -3). */
+        if (dist > 6553) dist = 6553;
+        dist *= 10;
+        rep[3] = near ? 1 : 0;      /* Human Presence (0x04B1) */
+        rep[4] = near ? 0 : 1;      /* Human Proximity Out of Range (0x04B3) */
+        PutU32(rep + 5, dist);      /* Human Proximity Range (0x04B2), mm */
+        return 9;
     } else {
         LONG x = (LONG)GetU32(rec + 0);
         LONG y = (LONG)GetU32(rec + 4);
@@ -411,8 +434,8 @@ static ULONG BuildReport(SENSOR_CHAN *c, const UCHAR *rec, UCHAR *rep)
 
 static VOID WriteDiag(SENSOR_DEV *d)
 {
-    UCHAR feat[SENSOR_FEATURE_LEN], f0[SENSOR_FEATURE_LEN], f1[SENSOR_FEATURE_LEN], f2[SENSOR_FEATURE_LEN];
-    UCHAR r0[24], r1[24], r2[24];
+    UCHAR feat[SENSOR_FEATURE_LEN], f0[SENSOR_FEATURE_LEN], f1[SENSOR_FEATURE_LEN], f2[SENSOR_FEATURE_LEN], f3[SENSOR_FEATURE_LEN];
+    UCHAR r0[24], r1[24], r2[24], r3[24];
     KIRQL q;
 
     RegWriteDword(L"DriverBuild", SENSOR_BUILD);
@@ -423,10 +446,14 @@ static VOID WriteDiag(SENSOR_DEV *d)
     RegWriteDword(L"SubmitAttempts", (ULONG)d->SubmitAttempts);
     RegWriteDword(L"LastSubmitStatus", (ULONG)d->LastSubmitStatus);
     RegWriteDword(L"VhfReadyNow", (ULONG)d->VhfReady);
-    RegWriteDword(L"HaveLatestMask", (ULONG)d->Ch[0].HaveLatest | ((ULONG)d->Ch[1].HaveLatest << 1) | ((ULONG)d->Ch[2].HaveLatest << 2));
+    RegWriteDword(L"HaveLatestMask", (ULONG)d->Ch[0].HaveLatest | ((ULONG)d->Ch[1].HaveLatest << 1) | ((ULONG)d->Ch[2].HaveLatest << 2) | ((ULONG)d->Ch[3].HaveLatest << 3));
     RegWriteDword(L"AccelLastTsLo", (ULONG)d->Ch[2].LastTs);
     RegWriteDword(L"AccelLatest0", GetU32(d->Ch[2].Latest));
     RegWriteDword(L"AlsLatest0", GetU32(d->Ch[0].Latest));
+    RegWriteDword(L"ProxLastTsLo", (ULONG)d->Ch[3].LastTs);
+    RegWriteDword(L"ProxNear", GetU32(d->Ch[3].Latest));
+    RegWriteDword(L"ProxDistance", GetU32(d->Ch[3].Latest + 4));
+    RegWriteDword(L"ProxAccuracy", GetU32(d->Ch[3].Latest + 8));
     RegWriteDword(L"IoErrors", (ULONG)d->IoErrors);
     RegWriteDword(L"ReadyCallbacks", (ULONG)d->ReadyCallbacks);
     RegWriteDword(L"WorkerLoops", (ULONG)d->WorkerLoops);
@@ -439,25 +466,31 @@ static VOID WriteDiag(SENSOR_DEV *d)
     RegWriteDword(L"AlsSubmits", d->Ch[0].Submits);
     RegWriteDword(L"GyroSubmits", d->Ch[1].Submits);
     RegWriteDword(L"AccelSubmits", d->Ch[2].Submits);
+    RegWriteDword(L"ProxSubmits", d->Ch[3].Submits);
     RegWriteDword(L"AlsReads", d->Ch[0].Reads);
     RegWriteDword(L"GyroReads", d->Ch[1].Reads);
     RegWriteDword(L"AccelReads", d->Ch[2].Reads);
+    RegWriteDword(L"ProxReads", d->Ch[3].Reads);
     KeAcquireSpinLock(&d->Lock, &q);
     RtlCopyMemory(feat, d->LastFeatureSet, SENSOR_FEATURE_LEN);
     RtlCopyMemory(f0, d->Ch[0].Feature, SENSOR_FEATURE_LEN);
     RtlCopyMemory(f1, d->Ch[1].Feature, SENSOR_FEATURE_LEN);
     RtlCopyMemory(f2, d->Ch[2].Feature, SENSOR_FEATURE_LEN);
+    RtlCopyMemory(f3, d->Ch[3].Feature, SENSOR_FEATURE_LEN);
     RtlCopyMemory(r0, d->Ch[0].Cached, 24);
     RtlCopyMemory(r1, d->Ch[1].Cached, 24);
     RtlCopyMemory(r2, d->Ch[2].Cached, 24);
+    RtlCopyMemory(r3, d->Ch[3].Cached, 24);
     KeReleaseSpinLock(&d->Lock, q);
     RegWriteBinary(L"LastFeatureSet", feat, SENSOR_FEATURE_LEN);
     RegWriteBinary(L"FeatAls", f0, SENSOR_FEATURE_LEN);
     RegWriteBinary(L"FeatGyro", f1, SENSOR_FEATURE_LEN);
     RegWriteBinary(L"FeatAccel", f2, SENSOR_FEATURE_LEN);
+    RegWriteBinary(L"FeatProx", f3, SENSOR_FEATURE_LEN);
     RegWriteBinary(L"RepAls", r0, 24);
     RegWriteBinary(L"RepGyro", r1, 24);
     RegWriteBinary(L"RepAccel", r2, 24);
+    RegWriteBinary(L"RepProx", r3, 24);
 }
 
 static VOID SensorWorker(PVOID Context)
@@ -495,8 +528,8 @@ static VOID SensorWorker(PVOID Context)
 
         InterlockedIncrement(&d->WorkerLoops);
 
-        /* Refresh all three records. */
-        for (i = 0; i < 3; i++) {
+        /* Refresh all four records. */
+        for (i = 0; i < 4; i++) {
             SENSOR_CHAN *c = &d->Ch[i];
             UCHAR rec[0x20];
             ULONG id = c->RecordId;
@@ -533,7 +566,7 @@ static VOID SensorWorker(PVOID Context)
         }
 
         /* Submit due reports, at most one per VHF ready token. */
-        for (k = 0; k < 3; k++) {
+        for (k = 0; k < 4; k++) {
             SENSOR_CHAN *c;
             UCHAR rep[24];
             UCHAR power, feat[SENSOR_FEATURE_LEN];
@@ -543,7 +576,7 @@ static VOID SensorWorker(PVOID Context)
             NTSTATUS st;
             KIRQL q;
 
-            i = (d->NextChan + k) % 3;
+            i = (d->NextChan + k) % 4;
             c = &d->Ch[i];
             if (!c->HaveLatest) continue;
             KeAcquireSpinLock(&d->Lock, &q);
@@ -572,7 +605,7 @@ static VOID SensorWorker(PVOID Context)
                 c->HaveSent = 1;
                 c->Submits++;
                 InterlockedIncrement(&d->ReportsSubmitted);
-                d->NextChan = (i + 1) % 3;
+                d->NextChan = (i + 1) % 4;
                 KeAcquireSpinLock(&d->Lock, &q);
                 RtlCopyMemory(c->Cached, rep, len);
                 c->CachedLen = (UCHAR)len;
@@ -635,7 +668,7 @@ static NTSTATUS SensorD0Entry(WDFDEVICE Device,
     InterlockedExchange(&d->Stopping, 0);
     InterlockedExchange(&d->VhfReady, 0);
     KeClearEvent(&d->StopEvent);
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < 4; i++) {
         d->Ch[i].HaveSent = 0;
         d->Ch[i].HaveLatest = 0;
         d->Ch[i].LastTs = 0;

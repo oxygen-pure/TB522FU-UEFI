@@ -42,8 +42,9 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
   更新 26100.10248/10251/10253）；cleanroom 26300
   已部署 `qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
   `mojito_batt` 0.9.0.9、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
-  `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_bl`、`mojito_pwr`、`mojito_refresh`
-  （hookless 修复版）并验证设备/服务状态；Wi‑Fi 连接、PD 快充遥测与
+  `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_bl`（2026-12-30 起
+  共享 i2c11 信号量+懒创建）、`mojito_pwr`、`mojito_refresh`（2026-12-30 起
+  native hook-only 修复版）并验证设备/服务状态；Wi‑Fi 连接、PD 快充遥测与
   `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过；桌面 `充电阈值`/
   `Mojito Refresh` 旧 UI、启动项和任务已淘汰，统一由 WinUI 3 `Mojito 控制中心`
   提供充电阈值、五档硬件刷新率（已实测、持久化）与 USB 手动角色。2026-12-24 部署 `mojito_batt` 0.9.0.9（电池类保持 0.8.7.0 修复，
@@ -57,10 +58,10 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
   充电阈值；2026-12-23 在 cleanroom 26300 复测了前后摄 Camera 应用
   预览/拍照/切换（后摄 1.0.0.3、前摄 1.0.6.0）；**音频出声未在 cleanroom
   重新实测**（以各 README 为准，不重复宣称）。
-- **刷新率切换（原生设置待完善）**：`mojito_refresh`（hookless）+
-  `Mojito 控制中心` 支持 30/60/90/120/144 Hz 硬件时序切换并通过
-  26300 登录稳定性验证；Windows 原生“设置 → 高级显示”切换仍会黑屏约
-  15 秒后回滚，无钩子对照测试确认原厂 `qcom_gpu` 自身也会失败，详见
+- **刷新率切换（2026-12-30 原生已修复）**：`mojito_refresh`（native hook-only，
+  同步 `qcom_gpu` 上下文 `ctx+0x924` 刷新率并写 MDSS 时序）+ `Mojito 控制中心`
+  及 Windows 原生“设置 → 高级显示”/`ChangeDisplaySettingsEx` 均支持
+  30/60/90/120/144 Hz；重启后自动加载钩子并保持 DWM 稳定。根因链与验证见
   [`refresh/README.md`](refresh/README.md) §6。
 
 ## 目录

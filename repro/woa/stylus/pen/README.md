@@ -16,12 +16,16 @@
   `QiSeen` / `FskSent` / `Polls` / `I2cErrors` / `LastStatus` / `LastPkt` /
   `HallNear` / `HallRaw` 等；不删除同键下 `MojitoPen` 助手写的 `Gesture*` 值。
   `Mojito 控制中心` 手写笔页的“磁吸充电”卡片直接读取这些值。
-- i2c11 与 `mojito_bl` 共享：驱动创建/获取命名信号量
-  `\BaseNamedObjects\MojitoI2c11`，`mojito_bl` 源码已加入同名信号量保护；
-  同时每次事务前检查 SDA/SCL 空闲。**当前设备上已运行的 `mojito_bl.sys` 是
-  旧构建（尚未包含信号量），重载它会重置背光；因此本版只在笔磁吸就位时
-  轮询，且不要在 `mojito_pen` 运行时调背光。下次 cleanroom/初始化时用新
-  `mojito_bl.sys` 即可获得完整互斥。**
+- i2c11 与 `mojito_bl` 共享：驱动获取命名信号量
+  `\BaseNamedObjects\MojitoI2c11`（先 `ZwCreateSemaphore` + `OBJ_OPENIF`，
+  已存在则打开；状态写 `SemValid`/`SemTimeouts`），`mojito_bl` 使用同名信号量
+  （首次 `BusLock` 懒创建 + PASSIVE 重试线程，状态 `SemValid/SemAttempts/
+  SemTimeouts`）；每次事务前还检查 SDA/SCL 空闲。2026-12-30 修复了 pen 驱动
+  `ZwCreateSemaphore` 未加 `OBJ_OPENIF` 导致打开已存在信号量失败、退化为不
+  加锁轮询的问题（新构建 `8d94060d…`，21,016 B；源 `efa2ee3e…`）。设备实测
+  `SemValid=1`；人工占锁会阻塞 `mojito_bl` IOCTL 并使 pen `SemTimeouts` 增加；
+  原生 120↔144 切换期间 `I2cErrors`/`SecondaryErrors` 不再增长，双 KTZ8869
+  亮度一致。
 
 ## 构建
 

@@ -1,8 +1,9 @@
 # Windows 硬件刷新率切换（mojito_refresh 内核驱动）
 
-**状态：2026-12-30（笔优先自动 120Hz 落地；内核驱动 2026-12-25 hookless 未变）。
-内核驱动 `mojito_refresh.sys` 继续保留；旧的独立
-`Mojito Refresh.exe`、桌面/启动快捷方式与 `MojitoRefreshDriver` 任务已淘汰。**
+**状态：2026-12-30（笔优先自动 120Hz 落地；Windows 原生刷新率切换已修复）。
+内核驱动 `mojito_refresh.sys` 升级为 hook-only 原生模式修复版（18,456 B，
+hook + `ctx+0x924` 刷新率同步）；旧的独立 `Mojito Refresh.exe`、桌面/启动
+快捷方式与 `MojitoRefreshDriver` 任务已淘汰。**
 刷新率 UI 统一由 WinUI 3 **`Mojito 控制中心`** 提供（见
 [`../control-center/README.md`](../control-center/README.md)）：它通过本驱动
 IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
@@ -14,21 +15,26 @@ IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
 一助手提供**笔优先自动切换**（`PenPriority=1`）：笔离开磁吸位或触摸膜有动作即
 切 120Hz 并让 `mojito_touch` 重发笔使能/扫描，放回磁吸恢复 `BaseRefreshRate`
 保存的用户档位；详见下文“手写笔与刷新率”。Windows 原生“设置 → 显示 → 高级显示”
-刷新率切换仍黑屏后回滚，未修复（待完善）。
+与任意应用调用 `ChangeDisplaySettingsEx` / `EnumDisplaySettings` 的刷新率
+切换现已可用（30/60/90/120/144 Hz，见 §6）。
 
 在 acpi217 固件、`qcom_gpu` 144v14 五模式补丁（见
 [`../gpu/README.md`](../gpu/README.md)）与 `mojito_refresh.sys` 下：
 
-- 30/60/90/120/144 Hz 五个硬件时序通过 IOCTL 直接切换本机 MDSS
-  DSI/INTF/PLL 时序（Windows 自身保持 3840×2560@144 模式）；
-- 当前部署的 `mojito_refresh.sys` 为 **hookless 版**（源
-  `59e297a3…`，签名产物 17,944 B `bdf4cd18…`）：`EnsureAutoPatched()`
-  默认直接返回，不安装任何 `qcom_gpu` 运行时补丁，只用 IOCTL 提供服务；
-- Windows 原生设置选择非 144 Hz 时，`qcom_gpu` 的 legacy Blt
-  Present/内部帧缓冲路径会把 SSPP 切到全黑缓冲，约 15 秒后 Windows
-  自动回滚。**已用无钩子对照测试确认原厂 `qcom_gpu` 自身也会黑屏**
-  （见 §6），因此这不是 `mojito_refresh` 钩子造成的，CommitVidPn 提前
-  返回也无法绕过该路径；原生设置切换仍需后续工作。
+- 30/60/90/120/144 Hz 五个模式既可通过控制中心 IOCTL 直接切换，也可由
+  Windows 原生设置/`ChangeDisplaySettingsEx` 正常切换；两种路径都由本驱动
+  写入 MDSS DSI/INTF/PLL 时序，并使 OS 模式与硬件时序保持一致；
+- 当前部署的 `mojito_refresh.sys` 为 **native hook-only 修复版**（18,456 B
+  `4e92988d…`）：`EnsureAutoPatched()` 在驱动启动时校验 `qcom_gpu` 144v14
+  特征字并安装 `DxgkDdiCommitVidPn` 的 setter 调用点 `0x2a0d8` 钩子；钩子先调用
+  原 setter `0x140011dbc`，再把 qcom 上下文刷新率字段 `ctx+0x924` 同步为
+  新 rate 并施加 MDSS 时序。不安装旧 `0x2c34c` legacy-surface skip（hook+skip
+  会在 26300 登录时触发 `dwm.exe` 0xc00000fd 栈溢出）；
+- `MojitoRefreshApply.exe`（17,408 B `009484ed…`）在 hook 激活时用
+  `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW` 对齐 OS 模式：启动时把
+  OS 模式对齐到 `BaseRefreshRate`；检测到原生 OS 刷新率变化时同步写入
+  `BaseRefreshRate`/`RefreshRate` 并切换硬件；控制中心改 `RefreshRate` 时反向
+  调用 `ChangeDisplaySettingsExW` 把 OS 模式切到同一档位。
 - **手写笔与刷新率（2026-12-23 记录，2026-12-30 自动笔优先落地）**：OEM 在
   Android 中明确说明开启全局手写笔功能时刷新率会降到 120Hz；Windows 侧实测
   NT36536 手写笔只在硬件 120Hz 时序下产生笔帧（144/90/60/30Hz 均无笔帧；
@@ -46,6 +52,8 @@ IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
   时序，发现被外部改掉会重新施加目标并重发 `PenArm`。实测（2026-12-30）：
   磁吸位保持 144Hz，拿起笔自动 120Hz 且笔首次接触即可用，放回磁吸恢复
   144Hz；30/60/90/144Hz 下真实笔帧仍不可用（TDDI 原生 120Hz 限制）。
+  助手在 hook 激活时也会通过 `ChangeDisplaySettingsExW` 同步笔模式/恢复档位，
+  避免 OS 模式与 MDSS 硬件时序不一致。
 
 ## 1. 组成与文件
 
@@ -53,7 +61,8 @@ IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
 repro/woa/refresh/
 ├── README.md
 └── src/
-    ├── mojito_refresh.c   # 内核驱动：MDSS 时序切换（qcom_gpu 钩子代码保留但默认关闭）
+    ├── mojito_refresh.c   # 内核驱动：MDSS 时序切换 + qcom_gpu setter 钩子
+    ├── setter_hook.S      # ARM64 跳板 MjtRefreshSetterTrampoline
     └── build.sh           # 编译/签名 mojito_refresh.sys
 ```
 
@@ -63,12 +72,16 @@ repro/woa/refresh/
   `Mojito Refresh.exe`（9,728 B，历史 sha256 `e85134ff…`）、
   `mojito_rate_ui.c`/`build_ui.sh` 已从仓库与设备移除，不再构建或安装。
 - 作者机构建产物指纹（重建时间戳/签名时间不同会改变哈希）：
-  - `mojito_refresh.sys`（当前部署的 hookless 版）17,944 B，sha256
-    `bdf4cd1885e97b5dcd55f02ad682af39ae416863807b0b45a8e218139a1d68e3`；
-    历史/研究版本：hook-only 尝试版 `b757e6b1…`（18,456 B，未修复原生
-    设置）、旧 hook+skip `c1353038…`（18,456 B，26300 登录可能触发 DWM
-    栈溢出）
-  - 源文件：`mojito_refresh.c` `59e297a3…`（hookless 当前版）。
+  - `mojito_refresh.sys`（当前部署的 native hook-only 修复版）18,456 B，
+    sha256 `4e92988dce8ed0684df88152921fcafda166dba28c1bbf6214bd5e08e756d881`；
+    历史版本：hookless 版 17,944 B `bdf4cd18…`（原生切换未修复）、旧 hook-only
+    尝试版 `b757e6b1…`（未同步 `ctx+0x924`）、旧 hook+skip `c1353038…`
+    （26300 登录可能触发 DWM 栈溢出）。
+  - 源文件：`mojito_refresh.c` `5ce8bfb6…`、`setter_hook.S` `848260bf…`、
+    `build.sh` `be10137f…`。
+  - 控制中心助手：`MojitoRefreshApply.exe` 17,408 B sha256
+    `009484ed62e6969000e7dfd45d1f1d434f7d167f6404fc6f1ffd2cd940330e66`
+    （源 `repro/woa/control-center/src/refresh_apply.c` `0aaed4e0…`）。
 
 ## 2. 工作原理
 
@@ -99,23 +112,34 @@ repro/woa/refresh/
 `CMD_STATUS` 返回当前 DSI/INTF/PLL 寄存器值；UI 根据寄存器匹配表显示
 “当前硬件刷新率”。
 
-### 2.2 qcom_gpu 运行时钩子（研究代码，当前默认关闭）
+### 2.2 qcom_gpu setter 钩子（原生模式核心修复）
 
-源码中保留了 `qcom_gpu` 的 `DxgkDdiCommitVidPn`（RVA `0x29ec8`）setter
-调用点 `0x2a0d8`（原字 `0x97ff9f39`）钩子研究代码：跳板先调用 setter
-`0x140011dbc`，再调用 `MjtRefreshHook(ctx, rate)` 重写 MDSS 时序并跳到
-清理路径 `0x2a114` 提前返回，另含旧 `0x2c34c` legacy-surface skip 代码。
-**当前 hookless 版 `EnsureAutoPatched()` 直接返回，不安装任何钩子/skip**；
-驱动只提供 IOCTL `0x222080` 的 `CMD_APPLY`/`CMD_STATUS` 服务。
+驱动启动时在 `EnsureAutoPatched()` 中校验 `qcom_gpu` 144v14 五模式特征字
+（`0x11dbc` 入口 `0xd10243ff`、`0x11dc4` 字 `0x51007828`、`0x11dcc` 字
+`0x7101f91f`、`0x2a0d8` 调用点原字 `0x97ff9f39`），然后在 `0x2a0d8` 安装
+`bl MjtRefreshSetterTrampoline`（`setter_hook.S`，保存 `x29/x30` 后调用 C
+`MjtRefreshHook(ctx, w1=rate)`）。`MjtRefreshHook` 先调用原 setter
+`qcom_gpu+0x11dbc`，记录诊断值，再把 `*(UINT32 *)(ctx+0x924)` 更新为有效
+`rate`，最后调用 `ApplyTimingCore(rate, FALSE)` 写入 MDSS 时序。模式不匹配
+时拒绝打补丁并报告 `installed=0`；hook 激活后状态为 `installed=1`、
+`mode=2`。
 
-原因：2026-12-22 晚在 26300 cleanroom 上先用 hook-only 版尝试修复原生
-Settings 切换，并用无钩子诊断版做了对照，结果两者都出现黑屏回滚（见
-§6）。钩子安装前会校验 `qcom_gpu` 144v14 五模式特征字（`0x11dbc` 入口
-`0xd10243ff`、`0x11dc4` 字 `0x51007828`、`0x11dcc` 字 `0x7101f91f`），
-不匹配则拒绝打补丁并报告 `installed=0`。驱动服务设为 `start=auto`
-（`sc config mojito_refresh start= auto`）并保持 Running；旧
-`MojitoRefreshDriver` 计划任务已移除，开机由服务自启动，刷新率恢复由
-控制中心注册的 `MojitoRefreshRestore` 任务完成。
+**为什么必须同步 `ctx+0x924`**：`dxgkrnl` 的 `DXGDEVICE::SetDisplayMode`
+（`0x29a468`，由 `NtGdiDdDDISetDisplayMode` / `DxgkSetDisplayMode` 进入）会在
+`0x29a670–0x29a828` 调用 `IsFreqWithinToleranceRange`，把新模式的 GDMI 刷新率
+与主 allocation 的 `DescribeAllocation` 返回刷新率比较；`qcom_gpu` 的
+`DescribeAllocation`（RVA `0x27280`）从 `ctx+0x924` 读取刷新率，原生模式切换
+时该字段保持旧值 144，检查失败返回 `STATUS_GRAPHICS_PRESENT_MODE_CHANGED`
+（`0xC01E0005`），导致 `SetDisplayMode` 提前失败、每源 bit9 未置位；DWM 的
+`PresentMultiPlaneOverlay3`/呈现检查随后返回
+`STATUS_GRAPHICS_SETDISPLAYMODE_REQUIRED`（`0xC01E0019`），DWM 循环释放/重设
+VidPn owner（约 75 ms 一次），最终背光黑屏/15 秒回滚。钩子里同步 `ctx+0x924`
+后原生切换全程成功。
+
+**不安装 `0x2c34c` legacy-surface skip**：hook + skip 同时启用会在 26300 登录
+触发 `dwm.exe` 0xc00000fd 栈溢出；hook-only 已验证稳定。驱动服务保持
+`start=auto` 并常驻 Running，开机由服务自启动；旧 `MojitoRefreshDriver` 计划
+任务已移除，刷新率恢复由控制中心注册的 `MojitoRefreshRestore` 任务完成。
 
 ## 3. 构建
 
@@ -162,73 +186,94 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
 
 ## 5. 使用与验证
 
-- 打开 `Mojito 控制中心` → 显示页，选择 30/60/90/120/144 Hz；控制中心
-  通过本驱动 IOCTL 切换 MDSS 时序并显示当前硬件刷新率，成功后将选择写入
-  `RefreshRate`。登录后任务 `MojitoRefreshRestore` 运行
-  `MojitoRefreshApply.exe`：插电应用 `RefreshRate`；电池 + `RefreshRate=144`
-  + `DynamicRefresh=1` 时 8 s 无输入降到 `BatteryIdleRate`（默认 60），有输入
+- 打开 `Mojito 控制中心` → 显示页，或 Windows “设置 → 显示 → 高级显示”，
+  选择 30/60/90/120/144 Hz。安装在 hook 激活时，控制中心改 `RefreshRate`
+  会经 `MojitoRefreshApply.exe` 调用 `ChangeDisplaySettingsExW` 把 OS 模式切到
+  同一档位；反过来，原生设置/应用调用 `ChangeDisplaySettingsExW` 切模式时，
+  驱动钩子同步 qcom 上下文并写入 MDSS 时序，助手检测到 OS 刷新率变化后把
+  `BaseRefreshRate`/`RefreshRate` 同步回注册表。登录后任务
+  `MojitoRefreshRestore` 运行 `MojitoRefreshApply.exe`：启动时对齐 OS 模式到
+  `BaseRefreshRate`；插电应用保存值；电池 + `RefreshRate=144` +
+  `DynamicRefresh=1` 时 8 s 无输入降到 `BatteryIdleRate`（默认 60），有输入
   升到 `BatteryActiveRate`（默认 120），参数在
   `Services\MojitoControlCenter\Parameters` 下。
-- 作者机实测：30/60/90/120/144 五档均能切换，画面/触控正常；
-  `Get-CimInstance Win32_VideoController | Select CurrentRefreshRate`
-  在硬件时序切换下保持 144；v14 `qcom_gpu` 向 Windows 枚举出 5 个模式
-  （3840×2560 @ 30/60/90/120/144），但 **原生 Windows 设置切换仍未修复**
-  （见 §6）。
+- **2026-12-30 实机验证（native hook-only 版）**：
+  - 通过标准 `ChangeDisplaySettingsExW` 在 3840×2560 下切 120 Hz 与 144 Hz，
+    返回值 rc=0，`EnumDisplaySettings`/`Win32_VideoController` 分别报告
+    `3840x2560@120` 与 `@144`；钩子 `hookcalls` 2→3、`applyCalls` 同步递增；
+    MDSS 寄存器与模式表逐项一致：120 为
+    `025a005a/0b120112/0b2b02a9`、`intfPeriod=001dc338`、PLL `48/ab/2`；
+    144 为 `02400040/0a360036/0a4f0267`、`0018d080`、`d5/b8/2`，
+    DWM 无异常、桌面/触控正常；
+  - 助手日志出现 `saved=120 activity=5` / `saved=144 activity=5`，
+    `Parameters\RefreshRate` 与 `BaseRefreshRate` 随原生切换同步
+    120→144；控制中心路径改 `RefreshRate` 也会把 OS 模式对齐到目标档位；
+  - 重启持久化：`mojito_refresh` 服务 Auto/Running，`EnsureAutoPatched`
+    开机自动安装 hook（`installed=1 mode=2`），首次启动 hookcalls=1，
+    硬件为 UEFI 初始 144 时序，DWM 正常；
+  - `MojitoRefreshApply.exe`（17,408 B `009484ed…`）笔时序加固：笔模式
+    调用原生 `ChangeDisplaySettingsExW(120)` 同步系统/qcom_gpu 模式与 MDSS
+    时序；仅当 OS 从非 120 切到 120 且硬件已是 120（hook `HardwareMatches()`
+    跳过 PLL/INTF 重初始化）时补发 `CMD_APPLY_FORCE`；随后才写 `PenWant=1`/
+    递增 `PenArm`。离开笔模式先写 `PenWant=0` 并保持 120 时序 250 ms 关笔，
+    若目标本身是 120（电池动态/基础 120）则保持 120 不做系统模式切换，否则
+    原生切回 `BaseRefreshRate`。为消除启动黑屏与放回/拿起闪屏：启动时若笔
+    已在磁吸外不自动切 120（等磁吸→拿起/触摸膜/笔帧触发）；OS 已在 120 时
+    不再强制重初始化。用户实测磁吸→拿起后系统/硬件均 120，`PenFrames`
+    189→259，`FrameOk` +128 且 `FrameBad` 不增，笔可正常书写。
 - **手写笔自动切换（2026-12-30 实机验收；1.3.28 触摸/首次拿笔回归修复后）**：`Parameters\PenPriority`（默认 1）
   开启；`BaseRefreshRate` 保存用户真实档位（Control Center 改刷新率时更新），
   笔离座/触膜活动期间硬件与 `RefreshRate` 临时为 120Hz，放回磁吸恢复
   `BaseRefreshRate`。用户实测“拿笔自动 120、第一下可用、放回自动回 144”；
   30/60/90/144Hz 本身仍不支持笔（需 120Hz 原生时序）。
-- **26300 cleanroom 验证（2026-12-22，hookless 版）**：重启登录后
+- **26300 cleanroom 验证（2026-12-22，历史 hookless 版）**：重启登录后
   `dwm.exe` 稳定（无 `0xc00000fd`）；通过同一 IOCTL 路径依次切换
   30/60/90/120/144 并回到 144，DSI/INTF/PLL 寄存器与模式表逐项一致，
   DWM 无异常事件。2026-12-25 控制中心已接管选择与持久化，旧 UI 已移除。
 - 检查服务：`sc query mojito_refresh` 应为 `RUNNING`、`StartType=Automatic`；
   检查控制中心任务：`Get-ScheduledTask -TaskName MojitoRefreshRestore`。
-- 回退：`sc stop mojito_refresh` 卸载会解除 MDSS 映射；当前 hookless 版
-  不修改 qcom_gpu；重启后硬件回到 UEFI 设定的 144 Hz。
+- 回退：`sc stop mojito_refresh` 卸载会恢复 `qcom_gpu` 0x2a0d8 调用点并解除
+  MDSS 映射；重启后硬件回到 UEFI 设定的 144 Hz。
 
-## 6. Windows 原生刷新率切换（未修复，待完善）
+## 6. Windows 原生刷新率切换（2026-12-30 已修复）
 
-**现状**：在 Windows“设置 → 显示 → 高级显示”选择 120 Hz（或其他
-非 144 模式）后，画面变黑，约 15 秒后 Windows 自动回滚到 144 Hz；
-“保留这些显示设置?”确认框在物理屏幕上不可见。当前可用方案是
-`Mojito 控制中心` 显示页的五档硬件时序切换。
+**现状**：Windows“设置 → 显示 → 高级显示”、普通 Win32 应用调用
+`ChangeDisplaySettingsEx` / `EnumDisplaySettings` 均可正常选择 30/60/90/120/144 Hz；
+不再黑屏回滚。`Mojito 控制中心`、原生设置、第三方应用三条路径最终都由
+`mojito_refresh` 同步 MDSS 时序和 qcom 上下文。
 
-**无钩子对照测试（2026-12-22 19:33，官方 26300 cleanroom）**：
-使用不安装任何 `qcom_gpu` 补丁的诊断驱动（`installed=0`、`mode=0`、
-`qcomBase=0`），在原生 Settings 里选择 120 Hz，并直接读 MDSS 寄存器
-（`INTF1 +0x0c`、`DSI0 +0x24`、PHY PLL）与 SSPP0（`0xAE05000`）：
-- 144 Hz 起始：SSPP S0=`e92fe000`，格式 `0x236ff`，像素采样
-  `ffeef5f9…`（有桌面内容）；INTF1 period=`0018d080`、DSI0 H=`02400040`、
-  PLL=`d5/b8`；
-- 选 120 后 T+1…T+15：Windows 报告 `3840x2560@120`，但 MDSS 时序寄存器
-  **始终未变**（仍是 144 的 `0018d080/02400040/d5/b8`）；SSPP 在 T+1
-  已切到 S0=`eddfe000`、格式 `0x237ff`，像素采样 `ff000000`（全不透明
-  黑）；
-- T+16：Windows 回滚 144，SSPP 回到桌面表面，像素恢复 `ffeef5f9…`。
-- 结论：**原厂 `qcom_gpu` 自己就无法完成原生 Settings 模式切换**，
-  黑屏不是 `mojito_refresh` 引入的。
+**根因链（2026-12-30 定位并验证）**：
+1. 原生模式切换先进入 `dxgkrnl!DXGDEVICE::SetDisplayMode`（`0x29a468`，
+   `DxgkSetDisplayMode` `0x29cae0` → `DmmSetTimingsOnAdapter` → setter）。
+2. `SetDisplayMode` 在 `0x29a670–0x29a828` 用 `IsFreqWithinToleranceRange`
+   检查新 GDMI 刷新率与主 allocation `DescribeAllocation` 刷新率是否在容差内；
+   `qcom_gpu!DescribeAllocation`（RVA `0x27280`，辅助 `0x1610c`）从
+   `ctx+0x924` 读出旧刷新率 144，切 120 时检查失败，返回
+   `STATUS_GRAPHICS_PRESENT_MODE_CHANGED`（`0xC01E0005`）。
+3. `SetDisplayMode` 因该错误提前退出，每源 bit9（`0x200`）未在 `0x29adf4`
+   置位；随后 `ChangeDisplaySettingsEx` 返回失败，DWM 的
+   `PresentMultiPlaneOverlay3` / `CheckDevicePresentSettings` 返回
+   `STATUS_GRAPHICS_SETDISPLAYMODE_REQUIRED`（`0xC01E0019`）；DWM 反复
+   `SetVidPnSourceOwner` / `ReleaseVidPnSourceOwner` →
+   `ClearPrimaryVidPnSource` 清 bit8/bit9 → `SetVis(FALSE)`（约 75 ms 一次），
+   物理画面黑屏约 15 s 后 Windows 回滚到 144。
+4. **修复**：在 `qcom_gpu` setter 调用点 `0x2a0d8` 安装 hook-only 跳板，调用原
+   setter `0x140011dbc` 后把 `*(UINT32 *)(ctx+0x924)` 更新为请求 rate，再执行
+   `ApplyTimingCore`；不安装旧 `0x2c34c` legacy-surface skip。修复后
+   `SetDisplayMode` 频率检查通过、bit9 保持、DWM 正常呈现。
 
-**hook-only 尝试（commit 1936bb6，`b757e6b1…`）为何未成功**：
-CommitVidPn setter 钩子会把 MDSS 时序切到 120，且 T+1…T+5 期间 SSPP
-仍在 DWM 桌面表面、内容正常；但约 5–6 秒后 Windows 发出特殊
-**Blt Present（Flags=0x1）**（源 allocation segment 2 VA `0x280000000`，
-目标 segment 1 VA `0x70000000`，目标为内部/UEFI 帧缓冲），把 SSPP 切到
-内部帧缓冲后画面全黑，约 15 秒后自动回滚。源码分析显示该路径的源
-surface CPU 映射采样全 0、目标帧缓冲也被清零；此前尝试修正
-`0x26d30` Present 解析、强制 GPU blit（提交 poll 超时 `0xC00000B5` /
-LiveKernelEvent 141 / `dwm.exe` 崩溃）均无效。1936bb6 的“原生设置已
-修复”验证主要依据 `ChangeDisplaySettingsExW` 返回值、UIA 对话框文本和
-GDI 截图，未以物理 SSPP 扫描内容为准，因此结论不成立。
-
-**旧版 hook+skip 风险**：同时安装 `0x2a0d8` hook、`0x2c34c` skip 并
-继续执行 CommitVidPn，会在 26300 登录时触发 `dwm.exe` 0xc00000fd 栈
-溢出。当前设备已恢复 hookless 驱动（源 `59e297a3…`，签名 17,944 B
-`bdf4cd18…`），服务 Running，独立 UI 可用，显示固定 144 Hz。
-原生 Settings 切换仍未解决；在修复前请使用 `Mojito 控制中心` 显示页，
-避免在原生设置里切非 144 Hz 后 15 秒内断电，以免 Windows 把非 144 模式
-保存到下次启动配置。
+**历史对照与教训**：
+- 2026-12-22 无钩子对照（官方 26300 cleanroom）确认原厂 `qcom_gpu` 自身也无法
+  完成原生设置切换：选 120 后 Windows 报告 `3840x2560@120`，但 MDSS 寄存器
+  始终是 144、SSPP 被切到黑色内部帧缓冲，15 s 后回滚。当时根因被误判为
+  legacy Blt Present/内部帧缓冲路径。
+- commit 1936bb6 的旧 hook-only 尝试（`b757e6b1…`）在 `0x2a0d8` 调 setter 后
+  直接跳到清理路径 `0x2a114` 提前返回、未同步 `ctx+0x924`，且验证只依赖
+  `ChangeDisplaySettingsExW` 返回值、UIA 对话框文本和 GDI 截图，因此结论
+  不成立；随后旧 hook+skip（同时打 `0x2c34c`）在 26300 登录触发
+  `dwm.exe` 0xc00000fd 栈溢出，已废弃。
+- 之前尝试的 ClearPrimaryVidPnSource 补丁、HDR/颜色查询伪造、`0x26d30`
+  Present 解析修改、强制 GPU blit 等均为下游症状或死路，全部移除。
 
 ## 7. 许可与来源
 

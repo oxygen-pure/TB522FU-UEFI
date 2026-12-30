@@ -2,21 +2,22 @@
 
 **状态：2026-12-21 更新（Windows 11 Pro 26200 实机验证）；2026-12-22
 官方 26300 cleanroom（acpi221/acpi220）安装 144v14 后 `ACPI\HMRG0830\0`
-OK、`qcom_gpu` Running、3840×2560@144、DWM 正常；`mojito_refresh`
-hookless 版支持 `Mojito 控制中心` 五档硬件时序切换、26300 登录
-DWM 稳定；**Windows 原生设置刷新率切换仍黑屏回滚（无钩子对照确认原厂
-`qcom_gpu` 自身也会失败，见 `../refresh/README.md` §6）**。**
+OK、`qcom_gpu` Running、3840×2560@144、DWM 正常；2026-12-30
+`mojito_refresh` 升级为 **native hook-only 修复版**（钩子同步 `qcom_gpu`
+上下文 `ctx+0x924` 刷新率并写 MDSS 时序），`Mojito 控制中心`、Windows 原生
+设置页及标准 `ChangeDisplaySettingsEx` 均可切换 30/60/90/120/144 Hz，重启后
+hook 自动加载、DWM 稳定（修复细节见 `../refresh/README.md` §6）。**
 acpi217 固件 + 下方 144v8
 `qcom_gpu.sys` 补丁可把 Windows 固定到 **3840×2560@144**
 （`Win32_VideoController` Current/Min/MaxRefreshRate=144，用户会话
 `EnumDisplaySettings` 唯一模式 `3840x2560@144`，硬件 DSI/PLL/INTF
 144.00 Hz）；未打补丁的原始驱动基线为 119/120 Hz。作者机当前使用
 3.4 节的 **144v14 五模式补丁**：Windows 枚举出 30/60/90/120/144 五个
-3840×2560 模式，但真正可用的切换方式是独立工具
-[`../refresh/README.md`](../refresh/README.md)（`mojito_refresh.sys` +
-`Mojito 控制中心` / `mojito_refresh` IOCTL，Windows 保持 144，仅切换 MDSS 硬件时序）；
-Windows 原生设置里的刷新率切换仍黑屏回滚（2026-12-22 无钩子对照确认
-原厂 `qcom_gpu` 自身也会失败，见 `../refresh/README.md` §6）。acpi208
+3840×2560 模式，切换由 [`../refresh/README.md`](../refresh/README.md)
+（`mojito_refresh.sys` + `Mojito 控制中心` / 原生 `ChangeDisplaySettingsEx`）
+完成；`mojito_refresh` 通过 `qcom_gpu` setter 钩子同步 qcom 上下文并写 MDSS
+DSI/INTF/PLL 时序，OS 模式与硬件时序一致（原生 Settings 也已修复，见
+`../refresh/README.md` §6）。acpi208
 固件在 UEFI 侧按标准 PAS/PIL 流程认证加载本机原厂
 `gen80000_zap.mbn`，成功后才动态安装 `GPU0`（`_HID="HMRG0830"`）SSDT；
 Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包 `qcom_gpu.sys`
@@ -36,8 +37,9 @@ Windows 11 Pro 26200 ARM64 绑定 Erhai 参考包 `qcom_gpu.sys`
 
 > 未验证/边界：未运行游戏/3DMark 性能基准（2026-12-22 已完成 WebGL 极端压力
 > 测试，见 §0）；30/60/90/120/144 已由
-> 144v14 + `Mojito 控制中心`（旧独立刷新工具已淘汰）验证硬件切换，但 **Windows 原生
-> 设置切换不可用（黑屏约 15 秒后回滚，见 `../refresh/README.md` 第 6 节）**；
+> 144v14 + native hook-only `mojito_refresh`（`Mojito 控制中心` 与 Windows 原生
+> `ChangeDisplaySettingsEx` 两条路径）验证切换，2026-12-30 实机确认原生切换
+> 120↔144 不再黑屏（见 `../refresh/README.md` §6）；
 > 未专项复测 HDR/WCG、视频硬解（Iris）与续航/温度；本目录不包含
 > `qcom_gpu.sys`、D3D/Vulkan UMD 或 GPU 固件二进制（来自
 > Erhai/OnePlus Pad 2 Pro WOA 参考包，需自行取得合法副本）。
@@ -255,13 +257,12 @@ python3 repro/woa/gpu/patch_qcom_gpu_multimode.py qcom_gpu.sys \
 
 签名与就地替换流程同 3.2 节。验证：用户会话
 `EnumDisplaySettings` 应列出 `3840x2560@30/60/90/120/144`，当前模式
-144；`Win32_VideoController` 当前 144。**原生 Windows 设置切换不使用**：
-它走 legacy Blt Present/内部帧缓冲路径会黑屏约 15 秒后回滚。
-配套的驱动程序与 UI 见 [`../refresh/README.md`](../refresh/README.md)：
-当前部署的 `mojito_refresh.sys` 为 hookless 版，不修改 qcom_gpu；源码中
-保留的 timing setter 钩子研究代码按 v14 特征字校验（`0x11dc4`
-`0x51007828`、`0x11dcc` `0x7101f91f`）但默认关闭；UI 通过驱动 IOCTL
-直接切换 MDSS 时序，Windows 保持 144。
+144；`Win32_VideoController` 当前 144。2026-12-30 起
+**原生 Windows 设置切换已修复**（见 `../refresh/README.md` §6）：配套
+`mojito_refresh.sys` 为 native hook-only 版，通过校验 v14 特征字（`0x11dbc`
+`0xd10243ff`、`0x11dc4` `0x51007828`、`0x11dcc` `0x7101f91f`、`0x2a0d8`
+`0x97ff9f39`）在 setter 调用点安装钩子，调用原 setter 后同步 `ctx+0x924`
+并写 MDSS 时序；qcom_gpu 本体仍不修改。
 
 ### 3.5 空闲 timer resolution 修复（2026-12-29）
 

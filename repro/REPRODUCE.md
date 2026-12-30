@@ -37,15 +37,12 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
 `mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复 + 传感器 GLINK/FastRPC 传输）、
 `mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、`mojito_cam` 1.0.0.3、
 `mojito_cam_front` 1.0.6.0、`mojito_sensors` 1.0.0.6、`mojito_bl`、
-`mojito_pwr`、`mojito_refresh` hookless、`mojito_touch` 1.3.15.0）重装后
+`mojito_pwr`、`mojito_refresh`（2026-12-30 起 native hook-only）、`mojito_touch` 1.3.15.0）重装后
 所有目标 PnP 设备 OK，显示 3840×2560@144、Wi‑Fi/PD 快充、电池充电与充电
 阈值（80/75 物理停充/恢复；旧 `充电阈值` 桌面 UI 已淘汰，功能并入
 `Mojito 控制中心`）、蓝牙 transport、音频端点加载（cleanroom 未复测出声）、
 前后摄预览/拍照、环境光/陀螺仪/加速度计 + Simple Device Orientation
-自动旋转已实测。Wi‑Fi 仍偶发掉线，详见 `docs/status.md`。`mojito_refresh` hookless 版已解决 26300 登录 DWM 崩溃，
-`Mojito 控制中心`（旧 `Mojito Refresh.exe` 已淘汰）支持 30/60/90/120/144 硬件时序切换；Windows
-原生“设置 → 高级显示”刷新率切换仍黑屏回滚（无钩子对照确认原厂
-`qcom_gpu` 自身也会失败，待完善）。
+自动旋转已实测。Wi‑Fi 仍偶发掉线，详见 `docs/status.md`。`mojito_refresh` 2026-12-30 升级为 native hook-only 版，解决 26300 登录 DWM 崩溃并修复 Windows 原生刷新率切换；`Mojito 控制中心`（旧 `Mojito Refresh.exe` 已淘汰）与 Windows 原生“设置 → 高级显示”/`ChangeDisplaySettingsEx` 均支持 30/60/90/120/144 切换。
 详见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)、
 [`../docs/status.md`](../docs/status.md) 与 [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
@@ -664,9 +661,9 @@ EDID 取模式。
   EDL 刷写、驱动部署与验证；2026-12-22 完成，Windows 11 Pro 26300，
   OOBE/触控/MojitoLink 正常，所有目标 PnP 设备 OK）。
 - 当前状态与待完善项：[`../docs/status.md`](../docs/status.md)
-  （`mojito_refresh` hookless + `Mojito 控制中心` 五档硬件时序
-  切换可用、26300 登录 DWM 稳定；Windows 原生“设置 → 高级显示”刷新率
-  切换仍黑屏回滚，待完善；cleanroom 未复测音频出声；Camera 前后摄预览/
+  （`mojito_refresh` native hook-only + `Mojito 控制中心` 与 Windows 原生
+  “设置 → 高级显示”/`ChangeDisplaySettingsEx` 均可切换 30/60/90/120/144、
+  26300 登录 DWM 稳定；cleanroom 未复测音频出声；Camera 前后摄预览/
   拍照/切换已于 2026-12-23 复测，传感器于 2026-12-24 实测；Wi‑Fi 仍偶发
   掉线，PD 快充与充电阈值已在 cleanroom 实测）。
 - 完整调试时间线与各阶段根因/指纹：[`../docs/WOA-进展.md`](../docs/WOA-进展.md)。

@@ -43,6 +43,9 @@ static MOJITO_I2C_BUS mBus[2] = {
 static ULONG mCode = 1628;
 static ULONG mRaw = 813;
 static ULONG mPrimaryOk, mSecondaryOk, mStage;
+static ULONG mSemValid, mSemAttempts, mSemTimeouts;
+static LONG mStopSemThread;
+static PVOID mSemThreadObj;
 
 static inline volatile UINT32 *PinCtl(UINT32 pin) {
   return (volatile UINT32 *)(mTlmm + (SIZE_T)pin * 0x1000U);
@@ -54,11 +57,52 @@ static inline UINT32 Rd32(volatile UINT32 *p) { return READ_REGISTER_ULONG((PULO
 static inline void Wr32(volatile UINT32 *p, UINT32 v) { WRITE_REGISTER_ULONG((PULONG)p, v); }
 static void I2cDelay(VOID) { KeStallExecutionProcessor(5); }
 
+static VOID EnsureBusSem(VOID) {
+  UNICODE_STRING name;
+  OBJECT_ATTRIBUTES oa;
+  HANDLE h = NULL;
+  if (mBusSem != NULL) return;
+  /* mojito_bl is a system-start driver; \BaseNamedObjects may not exist
+     yet during DriverEntry, and BlControl may run above PASSIVE_LEVEL on
+     some qcom_gpu paths.  Only attempt object creation at PASSIVE_LEVEL;
+     DriverEntry starts a passive retry thread and BusLock also retries. */
+  if (KeGetCurrentIrql() != PASSIVE_LEVEL) return;
+  mSemAttempts++;
+  RtlInitUnicodeString(&name, L"\\BaseNamedObjects\\MojitoI2c11");
+  InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+  if (!NT_SUCCESS(ZwCreateSemaphore(&h, SEMAPHORE_ALL_ACCESS, &oa, 1, 1)) || h == NULL) {
+    mSemValid = 0;
+    return;
+  }
+  {
+    PVOID old = InterlockedCompareExchangePointer((PVOID volatile *)&mBusSem, h, NULL);
+    if (old != NULL) {
+      ZwClose(h);
+    }
+  }
+  mSemValid = 1;
+}
+static VOID SemThread(PVOID Context) {
+  (VOID)Context;
+  while (!mStopSemThread && mBusSem == NULL) {
+    LARGE_INTEGER iv;
+    EnsureBusSem();
+    if (mBusSem != NULL) break;
+    iv.QuadPart = -5000000LL; /* 500 ms */
+    KeDelayExecutionThread(KernelMode, FALSE, &iv);
+  }
+  PsTerminateSystemThread(STATUS_SUCCESS);
+}
 static BOOLEAN BusLock(VOID) {
   LARGE_INTEGER timeout;
+  EnsureBusSem();
   if (mBusSem == NULL) return TRUE;
   timeout.QuadPart = -20000000LL; /* 2 s */
-  return ZwWaitForSingleObject(mBusSem, FALSE, &timeout) == STATUS_SUCCESS;
+  if (ZwWaitForSingleObject(mBusSem, FALSE, &timeout) != STATUS_SUCCESS) {
+    InterlockedIncrement((volatile LONG *)&mSemTimeouts);
+    return FALSE;
+  }
+  return TRUE;
 }
 static VOID BusUnlock(VOID) {
   LONG prev = 0;
@@ -145,6 +189,8 @@ static VOID SaveStatus(VOID) {
     { L"SecondaryErrors", mBus[1].Errors }, { L"Code", mCode },
     { L"Raw", mRaw }, { L"LastReg", mBus[0].LastReg },
     { L"LastVal", mBus[0].LastVal },
+    { L"SemValid", mSemValid }, { L"SemAttempts", mSemAttempts },
+    { L"SemTimeouts", mSemTimeouts },
   };
   SIZE_T i;
   RtlInitUnicodeString(&keyName, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\mojito_bl\\Status");
@@ -252,6 +298,12 @@ static NTSTATUS BlControl(PDEVICE_OBJECT DevObj, PIRP Irp) {
 static VOID BlUnload(PDRIVER_OBJECT DriverObject) {
   UNICODE_STRING link;
   SIZE_T i;
+  mStopSemThread = 1;
+  if (mSemThreadObj != NULL) {
+    KeWaitForSingleObject(mSemThreadObj, Executive, KernelMode, FALSE, NULL);
+    ObDereferenceObject(mSemThreadObj);
+    mSemThreadObj = NULL;
+  }
   if (mBusSem != NULL) { ZwClose(mBusSem); mBusSem = NULL; }
   if (mTlmm != NULL) {
     for (i = 0; i < ARRAY_SIZE(mBus); i++) {
@@ -275,21 +327,24 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) 
   pa.QuadPart = MOJITO_TLMM_BASE;
   mTlmm = (volatile UINT8 *)MmMapIoSpaceEx(pa, MOJITO_TLMM_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
   if (mTlmm == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-  {
-    UNICODE_STRING name;
-    OBJECT_ATTRIBUTES oa;
-    RtlInitUnicodeString(&name, L"\\BaseNamedObjects\\MojitoI2c11");
-    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    if (!NT_SUCCESS(ZwCreateSemaphore(&mBusSem, SEMAPHORE_ALL_ACCESS, &oa, 1, 1))) mBusSem = NULL;
+  EnsureBusSem();
+  if (mBusSem == NULL) {
+    HANDLE th = NULL;
+    if (NT_SUCCESS(PsCreateSystemThread(&th, THREAD_ALL_ACCESS, NULL, NULL, NULL, SemThread, NULL))) {
+      (VOID)ObReferenceObjectByHandle(th, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, &mSemThreadObj, NULL);
+      ZwClose(th);
+    }
   }
-  BusLock();
-  mStage = 1;
-  mPrimaryOk = KtzInitBus(&mBus[0]) ? 1 : 0;
-  mStage = 2;
-  mSecondaryOk = KtzInitBus(&mBus[1]) ? 1 : 0;
-  mStage = 3;
-  (VOID)KtzSetCode(1628);
-  BusUnlock();
+  {
+    BOOLEAN locked = BusLock();
+    mStage = 1;
+    mPrimaryOk = KtzInitBus(&mBus[0]) ? 1 : 0;
+    mStage = 2;
+    mSecondaryOk = KtzInitBus(&mBus[1]) ? 1 : 0;
+    mStage = 3;
+    (VOID)KtzSetCode(1628);
+    if (locked) BusUnlock();
+  }
   RtlInitUnicodeString(&dev, L"\\Device\\ErhaiBacklight");
   RtlInitUnicodeString(&link, L"\\DosDevices\\ErhaiBacklight");
   st = IoCreateDevice(DriverObject, 0, &dev, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN, FALSE, &devObj);

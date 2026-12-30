@@ -13,6 +13,62 @@
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
 > 2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
 
+## 2026-12-30（更深夜）：Windows 原生刷新率切换修复 + 背光 i2c11 互斥修复
+
+- **原生刷新率切换修复**：`mojito_refresh.sys` 升级 native hook-only 版
+  （18,456 B `4e92988d…`，源 `mojito_refresh.c` `5ce8bfb6…` +
+  `setter_hook.S` `848260bf…`）：驱动启动时校验 `qcom_gpu` 144v14 特征
+  （`0x11dbc` 入口 `0xd10243ff`、`0x11dc4` `0x51007828`、`0x11dcc`
+  `0x7101f91f`、`0x2a0d8` 调用点 `0x97ff9f39`），在 `0x2a0d8` 安装
+  `bl MjtRefreshSetterTrampoline`，C 钩子先调用原 setter `0x140011dbc`，
+  再把 `*(UINT32 *)(ctx+0x924)` 更新为请求 rate，最后 `ApplyTimingCore`
+  写 MDSS DSI/INTF/PLL 时序。不安装旧 `0x2c34c` legacy-surface skip。
+- **根因**：`dxgkrnl!DXGDEVICE::SetDisplayMode`（`0x29a468`）在
+  `0x29a670–0x29a828` 调 `IsFreqWithinToleranceRange`，比较新 GDMI 与主
+  allocation 的 `DescribeAllocation` 刷新率；`qcom_gpu!DescribeAllocation`
+  （RVA `0x27280`，辅助 `0x1610c`）读 `ctx+0x924` 得到陈旧 144，切 120
+  失败返回 `STATUS_GRAPHICS_PRESENT_MODE_CHANGED`（`0xC01E0005`），每源
+  bit9 未置位，DWM 调 `PresentMultiPlaneOverlay3` 得
+  `STATUS_GRAPHICS_SETDISPLAYMODE_REQUIRED`（`0xC01E0019`），循环
+  `SetVidPnSourceOwner`/`ReleaseVidPnSourceOwner` → `ClearPrimaryVidPnSource`
+  清 bit8/bit9 → `SetVis(FALSE)`，黑屏约 15 s 回滚。hook 同步 `ctx+0x924`
+  后频率检查通过、bit9 保持、呈现正常。
+- **助手同步**：`MojitoRefreshApply.exe`（17,408 B `009484ed…`）增加
+  `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`；hook 激活时（状态
+  `installed=1 mode=2`）启动对齐 OS 模式到 `BaseRefreshRate`，检测到原生
+  OS 刷新率变化回写 `BaseRefreshRate`/`RefreshRate`，控制中心改
+  `RefreshRate` 时反向调用 `ChangeDisplaySettingsExW` 对齐 OS 模式。
+  笔时序加固：笔模式改用原生 `ChangeDisplaySettingsExW(120)` 同步系统/硬件
+  模式；仅当 OS 从非 120 切到 120 且硬件已是 120（hook 跳过时序重初始化）时
+  补发 `CMD_APPLY_FORCE`；先确认 120 再写 `PenWant=1`/`PenArm`；离开 120 先
+  `PenWant=0` 并保持 120 时序 250 ms，目标为 120 则保持不切系统模式，否则
+  原生切回；拿起笔即使已在 120 也重发 `PenArm`。启动时若笔已在磁吸外不自动
+  切 120（避免登录黑屏）；OS 已 120 不再强制重初始化（减少放回/拿起闪屏）。
+  实机验证：磁吸→抬起后系统/硬件均 120，`PenFrames` 189→259、`FrameOk` +128、
+  `FrameBad` 不增，笔恢复书写（修复首次拿笔无响应与 FD/FE WDT 复发）。
+- **实机验证（2026-12-30，acpi221 cleanroom）**：标准
+  `ChangeDisplaySettingsExW` 切 120 与 144 均 rc=0，`EnumDisplaySettings`/
+  `Win32_VideoController` 分别报告 `3840x2560@120` 与 `@144`；钩子
+  `hookcalls` 2→3、`applyCalls` 同步递增；MDSS 寄存器与模式表一致
+  （120：`025a005a/0b120112/0b2b02a9`、`intfPeriod=001dc338`、`48/ab/2`；
+  144：`02400040/0a360036/0a4f0267`、`0018d080`、`d5/b8/2`）；助手日志
+  `saved=120 activity=5` → `saved=144 activity=5`，注册表档位同步。
+  重启后服务 Auto/Running，`EnsureAutoPatched` 开机自动挂钩
+  （`installed=1 mode=2`，首次 `hookcalls=1`），DWM 无异常。
+- **背光渐变修复**：原生刷新测试后出现屏幕上方暗下方亮渐变，定位为双
+  KTZ8869 主/副芯片亮度不一致：旧 `mojito_bl.sys` 与 `mojito_pen` 在 i2c11
+  并发访问（`SecondaryErrors`/`I2cErrors` 随模式切换增长）。`mojito_bl`
+  源码已共享命名信号量 `\BaseNamedObjects\MojitoI2c11`，并改为首次
+  `BusLock` 时懒创建/重试（system 启动阶段命名目录可能未就绪）；新构建
+  最终构建 12,304 B `82d9bffd…` 增加 PASSIVE 重试线程与 `SemValid` 状态；
+  `mojito_pen` 修复打开已存在信号量缺少 `OBJ_OPENIF` 导致加锁退化的 bug
+  （8d94060d…，状态 `SemValid=1`）。人工占锁可阻塞 `mojito_bl` IOCTL 并使
+  pen `SemTimeouts` 增加；原生 120↔144 切换测试中 `SecondaryErrors`/
+  `I2cErrors` 均不再增长，用户确认背光视觉正常。
+- 文档同步更新：`repro/woa/refresh/README.md` §6、`gpu/README.md`、
+  `control-center/README.md`、`backlight/README.md`、`cleanroom-26300/README.md`、
+  `docs/status.md` 等。
+
 ## 2026-12-30（深夜）：ADS610X0 ToF 原生近接传感器接入
 
 - **目标**：把 SSC 的 ADS610X0 ToF `proximity` 传感器接入 Windows 原生

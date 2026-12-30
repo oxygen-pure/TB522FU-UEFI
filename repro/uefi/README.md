@@ -43,8 +43,9 @@
 > [`../woa/gpu/patch_qcom_gpu_multimode.py`](../woa/gpu/patch_qcom_gpu_multimode.py)
 > 与独立刷新率工具 [`../woa/refresh/README.md`](../woa/refresh/README.md)
 > （`mojito_refresh.sys` + `Mojito Refresh.exe`），实测 30/60/90/120/144
-> 硬件时序切换（Windows 保持 144）；Windows 原生设置刷新率切换仍黑屏回滚，
-> 2026-12-22 晚间无钩子对照测试确认原厂 `qcom_gpu` 自身也会失败，尚未修复。
+> 硬件时序切换；Windows 原生设置/`ChangeDisplaySettingsEx` 刷新率切换已于
+> 2026-12-30 通过 `mojito_refresh` native hook-only 修复（同步 `qcom_gpu`
+> `ctx+0x924` + MDSS 时序，见 `../woa/refresh/README.md` §6）。
 > 同日修复 Windows NT36536 触摸空闲 WDT 卡顿
 > （[`../woa/touch-hid/README.md`](../woa/touch-hid/README.md)，
 > `mojito_touch` 1.2.0.0：GPIO162 IRQ 触发读取 + TB522FU 110 字节报告）。
@@ -462,11 +463,9 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
   通过。
 - **验证边界**：未重新从零 clone 完整 clean-room；`qcom_gpu` 原厂二进制、
   测试证书/私钥不生成本仓库；本 UEFI 快照的 144Hz 解法本身是固定 144
-  模式；Windows 侧多刷新率切换由 2026-12-21 的 144v14 补丁 +
-  `mojito_refresh.sys` + `Mojito Refresh.exe` 独立工具提供（30/60/90/
-  120/144 硬件时序已实测，Windows 保持 144），但 **Windows 原生设置里的
-  刷新率切换仍黑屏回滚未修复（2026-12-22 晚确认原厂 `qcom_gpu` 自身也会
-  失败）**。亮度滑块初始位置同步尚未做代码修复
+  模式；Windows 侧多刷新率切换由 144v14 补丁 + `mojito_refresh.sys`
+  native hook-only 版 + `Mojito 控制中心`/原生 `ChangeDisplaySettingsEx`
+  提供（30/60/90/120/144 已实测，2026-12-30 原生切换修复）。亮度滑块初始位置同步尚未做代码修复
   （属已知细节）。
 
 

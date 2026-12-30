@@ -528,9 +528,10 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `NoWdiRoamForLimitDetection`/`NoWdiRoamForGatewayUnreachable`、PCIe ASPM
   关闭、无线节能最高性能）、`MojitoWiFiWatch` 取证任务、充电阈值 80/75 与
   阈值数据；`QcomSensors`/`MojitoSensorsLive` 由 `install_all.ps1 -Phase Devices`
-  配置。`configure_cleanroom.ps1` 总是启用 `mojito_refresh`（hookless）
-  自动启动并清理旧 `Mojito Refresh.exe`/`MojitoRefreshDriver`；刷新率 UI
-  统一由 `Mojito 控制中心` 提供（见 6.3）。
+  配置。`configure_cleanroom.ps1` 总是启用 `mojito_refresh`（native
+  hook-only 修复版）自动启动并清理旧 `Mojito Refresh.exe`/`MojitoRefreshDriver`；
+  刷新率 UI 统一由 `Mojito 控制中心` 提供，Windows 原生设置/标准
+  `ChangeDisplaySettingsEx` 也已可用（见 6.3）。
 
 ### 6.2.1 自动化补充（2026-12-28 晚）
 
@@ -558,32 +559,53 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 - **方案 A/B**：以下流程 A/B 共用；B 用 `LAYOUT_PLAN=b` + B 的 ESP helper/
   `prober-0` boot_a，A 用默认 `--plan a` + `FEDORA_IMG` + A 的 boot_a/ESP。
 
-### 6.3 Windows 26300 刷新率切换：控制中心可用，原生设置待完善
+### 6.3 Windows 26300 刷新率切换：控制中心 + 原生设置均可用（2026-12-30 修复）
 
-2026-12-22 上午旧版 `mojito_refresh.sys` 在 26300 登录时因自动安装
-qcom_gpu hook+skip 补丁触发 `dwm.exe` 栈溢出（`0xc00000fd`），随后改为
-hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当前设备
-部署 hookless 版：`mojito_refresh.sys` 17,944 B sha256 `bdf4cd18…`，源
-`59e297a3…`；重启登录 `dwm` 稳定、无 Application Error。
-- 旧独立 `Mojito Refresh.exe` 已淘汰（进程已停止、启动目录/桌面/开始菜单
-  文件与 `MojitoRefreshDriver` 任务已移除）；`Mojito 控制中心` 通过同一
-  IOCTL 提供 30/60/90/120/144 五档硬件时序切换与持久化（Windows 保持
-  3840×2560@144），服务 `mojito_refresh` 自动启动。
-- **手写笔自动 120Hz（2026-12-30）**：`MojitoRefreshApply.exe` 以 `PenPriority=1`
-  做笔优先切换（离开磁吸/触膜活动→120Hz，放回磁吸→恢复 `BaseRefreshRate`，
-  默认 144），切换后写 `mojito_touch\Status\PenArm` 由 1.3.25.0 重发
-  `0x7B`+`0x7F 0x10`；`BaseRefreshRate` 防止控制中心启动覆盖笔模式。详见
-  [`../refresh/README.md`](../refresh/README.md) 与
+2026-12-22 旧版 `mojito_refresh.sys` 在 26300 登录时因同时安装
+`qcom_gpu` hook+skip 补丁触发 `dwm.exe` 栈溢出（`0xc00000fd`），随后临时改为
+hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务；17,944 B
+`bdf4cd18…`）。**2026-12-30 已修复原生刷新率切换**：`mojito_refresh.sys`
+升级为 native hook-only 版（18,456 B `4e92988d…`，源 `mojito_refresh.c`
+`5ce8bfb6…` + `setter_hook.S` `848260bf…`），开机自动校验 v14 特征并安装
+`DxgkDdiCommitVidPn` setter 调用点 `0x2a0d8` 钩子；钩子先调用原 setter
+`0x140011dbc`，同步 `qcom_gpu` 上下文 `ctx+0x924` 刷新率字段，再写 MDSS
+DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
+
+- 根因：原生模式切换的 `DXGDEVICE::SetDisplayMode` 用
+  `IsFreqWithinToleranceRange` 比较新 GDMI 刷新率与主 allocation
+  `DescribeAllocation` 刷新率；`qcom_gpu` 的 `DescribeAllocation` 从
+  `ctx+0x924` 读旧值 144，切 120 时失败返回 `0xC01E0005`，导致每源 bit9
+  未置位、DWM 报 `0xC01E0019` 并循环释放/重设 owner → 黑屏回滚。钩子同步
+  `ctx+0x924` 后原生切换全程成功。
+- 2026-12-30 实机验证：`ChangeDisplaySettingsExW` 在 3840×2560 切
+  120→144 均 rc=0，OS 报告 `3840x2560@120/144`、MDSS 寄存器与模式表逐项
+  一致（120：`025a005a/0b120112/0b2b02a9`、`001dc338`、`48/ab/2`；144：
+  `02400040/0a360036/0a4f0267`、`0018d080`、`d5/b8/2`）；钩子
+  `installed=1 mode=2`、`hookcalls 2→3`；助手日志
+  `saved=120 activity=5` / `saved=144 activity=5`，`RefreshRate`/
+  `BaseRefreshRate` 同步。重启后服务 Auto/Running，开机即安装钩子并保持
+  144 模式与 DWM 稳定。
+- 旧独立 `Mojito Refresh.exe` 已淘汰；`Mojito 控制中心` 通过同一驱动 IOCTL
+  提供 30/60/90/120/144 五档选择与持久化；`MojitoRefreshApply.exe`（17,408 B
+  `009484ed…`）在 hook 激活时用 `EnumDisplaySettingsW`/
+  `ChangeDisplaySettingsExW` 双向同步 OS 模式与注册表档位。
+- **手写笔自动 120Hz（2026-12-30）**：`MojitoRefreshApply.exe` 以
+  `PenPriority=1` 做笔优先切换（离开磁吸/触膜活动→原生
+  `ChangeDisplaySettingsExW(120)`，放回磁吸→原生恢复 `BaseRefreshRate`），
+  若硬件已是 120 而 hook 跳过 PLL/INTF 重初始化则补发 `CMD_APPLY_FORCE`；
+  随后写 `mojito_touch\Status\PenWant=1`/`PenArm` 由 1.3.28.0 重发
+  `0x7B`+`0x7F 0x10`；放回时先 `PenWant=0` 并保持 120 时序 250 ms 再切回。
+  `BaseRefreshRate` 防止控制中心启动覆盖笔模式。启动时若笔在磁吸外不自动
+  切 120（避免登录阶段黑屏），OS 已 120 时不再强制重初始化，放回若目标为
+  120 保持 120，避免多余模式切换/闪屏。实机验证磁吸→抬起后
+  `PenFrames` 189→259、`FrameOk` +128、`FrameBad` 不增，笔可正常书写。
+  详见 [`../refresh/README.md`](../refresh/README.md) 与
   [`../control-center/README.md`](../control-center/README.md)。
-- **Windows 原生“设置 → 显示 → 高级显示”切换仍未修复**：2026-12-22 傍晚
-  曾尝试只用 CommitVidPn setter 钩子（1936bb6，`b757e6b1…`）提前返回，
-  但 19:33 的无钩子对照测试（诊断驱动 `installed=0 mode=0 qcomBase=0`）
-  证明原厂 `qcom_gpu` 自身也会失败：Windows 报告 120 Hz 时 MDSS
-  INTF/DSI/PLL 仍停在 144，SSPP 切到黑色缓冲（`ff000000`），约 16 秒后
-  回滚 144。hook-only 版则在切到 120 后约 5 秒被 Windows 特殊 Blt
-  Present 切到黑色内部帧缓冲，约 15 秒后回滚。结论：原生设置确认流程
-  走 qcom_gpu legacy Blt/内部帧缓冲路径，CommitVidPn 钩子无法绕过；
-  详见 [`../refresh/README.md`](../refresh/README.md) §6。
+- 历史教训：2026-12-22 无钩子对照（`installed=0 mode=0 qcomBase=0`）确认原厂
+  `qcom_gpu` 自身也黑屏回滚，当时只观察到 Windows 报 120 而 MDSS 仍 144、
+  SSPP 切黑缓冲，误判为 legacy Blt Present 路径；旧 hook-only（1936bb6
+  `b757e6b1…`）未同步 `ctx+0x924` 且提前返回，旧 hook+skip 会栈溢出，均已
+  废弃。完整根因链见 [`../refresh/README.md`](../refresh/README.md) §6。
 
 ## 7. 作者机 cleanroom 实测结果（2026-12-22，含 2026-12-24 更新）
 
@@ -603,7 +625,7 @@ hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当�
 - 服务：`qcom_smmu` Boot、`qcom_wlan`/`qcom_gpu`/`mojito_touch`/
   `mojito_batt`/`mojito_ucsi`/`mojito_audio`/`mojito_cam`/`nxbt`/
   `mojito_keys`、`mojito_refresh` Running；`mojito_bl` Running/System、
-  `mojito_pwr` Running/Automatic（`mojito_refresh` 为 hookless 版，见 6.3）。
+  `mojito_pwr` Running/Automatic（`mojito_refresh` 为 native hook-only 版，见 6.3）。
 - 显示/GPU：`Win32_VideoController` = Qualcomm Adreno 830，
   `3840 x 2560`，`144`；`dwm` 与 `explorer` 正常运行。
 - 背光：`mojito_bl\Status` `Stage=259`、`PrimaryOk=1`、`SecondaryOk=1`、
@@ -659,9 +681,9 @@ hookless（`EnsureAutoPatched()` 直接返回，只保留 IOCTL 服务）。当�
   Camera 应用预览/拍照/切换、已配置 Wi-Fi 联网（但 `qcom_wlan` 间歇掉线
   待解），2026-12-24 已实测传感器与自动旋转；音频出声与蓝牙键鼠配对、
   USB-C PD 插拔仍待复测，驱动/服务/设备状态已确认。
-- `mojito_refresh` 在 Windows 26300 上的登录 DWM 栈溢出已通过 hookless
-  版解决（见 6.3）；`Mojito 控制中心` 的 30/60/90/120/144 硬件时序切换
-  可用，**Windows 原生“设置 → 高级显示”刷新率切换仍会黑屏回滚
-  （待完善）**。
+- `mojito_refresh` 在 Windows 26300 上的登录 DWM 栈溢出已通过移除 legacy
+  skip、保留 hook-only 并在钩子中同步 `qcom_gpu` `ctx+0x924` 解决（见 6.3）；
+  `Mojito 控制中心` 与 Windows 原生“设置 → 高级显示”/标准
+  `ChangeDisplaySettingsEx` 的 30/60/90/120/144 切换均已可用。
 - 仍不随仓库分发任何 Windows 镜像、厂商固件、Erhai 驱动二进制或测试签名
   私钥。

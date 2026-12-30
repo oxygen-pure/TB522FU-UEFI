@@ -32,10 +32,11 @@ CFLAGS=(--target=aarch64-pc-windows-msvc -fms-extensions -fms-compatibility
         -Wno-unknown-pragmas -Wno-ignored-attributes -Wno-microsoft
         -Wno-pragma-pack -Wno-ignored-pragma-intrinsic)
 "$CC" "${CFLAGS[@]}" -Wall -Wextra -o "$OUT/build/mojito_refresh.obj" "$here/mojito_refresh.c"
+"$CC" "${CFLAGS[@]}" -o "$OUT/build/setter_hook.obj" "$here/setter_hook.S"
 "$LD" /driver /subsystem:native,10.0 /dynamicbase /fixed:no \
   /machine:arm64 /entry:DriverEntry /nodefaultlib /release /version:10.0 \
   /tsaware:no /out:"$OUT/mojito_refresh_unsigned.sys" \
-  "$OUT/build/mojito_refresh.obj" \
+  "$OUT/build/mojito_refresh.obj" "$OUT/build/setter_hook.obj" \
   "/libpath:$WDKLIB" ntoskrnl.lib hal.lib bufferoverflowfastfailk.lib aux_klib.lib libcntpr.lib
 rm -f "$OUT/mojito_refresh.sys"
 "$OSSLSIGNCODE" sign -certs "$CERT" -key "$KEY" -h sha256 -n MjtRefresh \

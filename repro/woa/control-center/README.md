@@ -16,10 +16,14 @@
   `ChargeLimitStart`（50–95，步进 5）；切换开关与滑块自动保存（350 ms 防抖），
   约 5 秒下发到 ADSP；显示驱动回读 `ChargeCtrlSeen/End/Start`、
   `ChargeCmdTarget/Start`、`ChargeAck/LastOk/Fails/Result`。
-- **显示**：通过 `\\.\MjtRefresh`（`IOCTL 0x222080`）直接设置 30/60/90/120/144 Hz
-  DSI/INTF/PLL 硬件时序，读回当前时序（与旧刷新率工具相同表和匹配逻辑，
-  旧 `mojito_rate_ui.c` 已移除）；成功应用后保存到
+- **显示**：通过 `\\.\MjtRefresh`（`IOCTL 0x222080`）设置 30/60/90/120/144 Hz
+  DSI/INTF/PLL 硬件时序（旧 `mojito_rate_ui.c` 已移除），成功应用后保存到
   `HKLM\SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters\RefreshRate`。
+  2026-12-30 起 `mojito_refresh` 为 native hook-only 修复版，Windows 原生
+  “设置 → 显示 → 高级显示”及普通应用的 `ChangeDisplaySettingsEx` 也能正常
+  切换；`MojitoRefreshApply.exe` 在 hook 激活时同步两边：控制中心改档会
+  `ChangeDisplaySettingsExW` 切 OS 模式，原生 OS 模式变化则回写
+  `BaseRefreshRate`/`RefreshRate` 并更新硬件时序（`Parameters` 保持一致）。
   登录后 +20 s 的任务 `MojitoRefreshRestore`（`MOJITO\<User>` 交互会话，
   Highest，无执行时长限制）运行 `MojitoRefreshApply.exe`，启动时应用上次
   选择并常驻检测输入；**电池动态刷新**（2026-12-28）：插电时应用保存的
@@ -38,8 +42,17 @@
   恢复用户档位。`PenPriority`（默认 1）为开关；真实用户选择存在
   `BaseRefreshRate`，笔模式期间 `RefreshRate` 临时为 120，防止控制中心启动时
   `ApplySavedRefreshIfNeeded` 把保存的 144 覆盖到硬件；助手每 200ms 校验实际
-  MDSS 时序并在被覆盖时重新施加目标。用户实测拿起笔自动 120 且笔可用、
-  放回磁吸自动恢复 144（30/60/90/144 真实笔帧仍受 TDDI 原生 120Hz 限制）。
+  MDSS 时序并在被覆盖时重新施加目标。2026-12-30 笔时序加固：切到 120 并确认
+  硬件到位后才写 `PenWant=1` 并递增 `PenArm`；**笔模式本身通过原生
+  `ChangeDisplaySettingsExW(120)` 切换系统模式**；若 OS 从未 120 切到 120 且
+  硬件已处于 120 导致 hook `HardwareMatches()` 跳过 PLL/INTF 重初始化，再发
+  `CMD_APPLY_FORCE` 强制一次真实时序重初始化后才 arm；离开笔模式先写
+  `PenWant=0` 并保持 120 时序 250 ms 让触摸驱动关笔，目标为 120（电池动态/
+  基础 120）时保持 120 不切系统模式，否则原生切回 `BaseRefreshRate`；笔拿起
+  时即使目标/硬件已经是 120 也重发 `PenArm`。为消除启动黑屏与放回/拿起闪屏：
+  OS 已 120 时不再强制重初始化；启动时若笔在磁吸外不自动切 120。实机验证
+  磁吸→拿起后系统/硬件均 120，`PenFrames` 增长、`FrameOk` +128 且
+  `FrameBad` 不增、可正常书写（30/60/90/144 真实笔帧仍受 TDDI 原生 120Hz 限制）。
   **屏幕保持常亮**（PowerWrite AC/DC `VIDEOIDLE=0`，关闭时恢复 5 分钟）；
   立即息屏；打开 Windows 显示设置。
 - **手写笔**（2026-12-29，2026-12-30 扩展）：概览页手写笔卡片；独立“手写笔”页读取
@@ -99,10 +112,12 @@ dotnet publish MojitoPen.csproj -c Release -r win-arm64 --self-contained true -o
 # 把 out\ 整个目录复制到 Control Center 发布目录下的 MojitoPen\ 子目录
 ```
 
-`MojitoRefreshApply.exe` 是无 CRT 原生 ARM64 小工具（源码 `src/refresh_apply.c`），
-Linux 交叉构建后放进 `out/`（链接 kernel32/AdvAPI32/User32，因动态刷新使用
-`GetSystemPowerStatus`/`GetLastInputInfo`；2026-12-30 起还读 `mojito_touch`/
-`mojito_pen` Status 并写 `PenArm`/`RefreshRate`/`BaseRefreshRate`）：
+`MojitoRefreshApply.exe` 是无 CRT 原生 ARM64 小工具（源码 `src/refresh_apply.c`，
+17,408 B sha256 `009484ed62e6969000e7dfd45d1f1d434f7d167f6404fc6f1ffd2cd940330e66`），
+Linux 交叉构建后放进 `out/`（链接 kernel32/AdvAPI32/User32，因动态刷新与原生
+模式同步使用 `GetSystemPowerStatus`/`GetLastInputInfo`/`EnumDisplaySettingsW`/
+`ChangeDisplaySettingsExW`；2026-12-30 起还读 `mojito_touch`/`mojito_pen`
+Status 并写 `PenArm`/`RefreshRate`/`BaseRefreshRate`）：
 
 ```bash
 SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
@@ -183,12 +198,18 @@ Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
   重发 `0x7B`/`0x7F 0x10`（`PenArmAck` 递增，`PenFrames` 正常）；放回磁吸自动回到
   144Hz 且不误跳 120；`BaseRefreshRate=144`/`RefreshRate` 随笔模式在 144/120 间
   切换，控制中心重启不再覆盖笔模式。用户确认“现在正常了”。
+- 2026-12-30 原生刷新率切换修复（native hook-only `mojito_refresh` 18,456 B
+  `4e92988d…` + `MojitoRefreshApply.exe` 17,408 B `009484ed…`）：标准
+  `ChangeDisplaySettingsExW` 切 120→144 均 rc=0，OS `3840x2560@120/144`，
+  MDSS 寄存器与模式表一致，钩子 `installed=1 mode=2` 且 `hookcalls` 递增，
+  助手日志 `activity=5`、`RefreshRate`/`BaseRefreshRate` 同步；重启后服务
+  自动加载钩子、144 模式正常。修复细节见 `../refresh/README.md` §6。
 
 ## 边界
 
-- 刷新率写入依赖 `mojito_refresh`（hookless，AUTO_START）；原生 Windows
-  设置页的刷新率切换仍不可用，不要用原生页面测试。手写笔只在 **120Hz 原生
-  时序**有笔帧，30/60/90/144Hz 本身不支持（TDDI/固件限制）；日常使用由
+- 刷新率写入依赖 `mojito_refresh`（native hook-only 修复版，AUTO_START）；
+  Windows 原生设置页和标准 `ChangeDisplaySettingsEx` 均可切换 30/60/90/120/144。
+  手写笔只在 **120Hz 原生时序**有笔帧，30/60/90/144Hz 本身不支持（TDDI/固件限制）；日常使用由
   笔优先自动切换处理（拿起笔→120Hz，放回磁吸→恢复 `BaseRefreshRate` 144Hz），
   无需手动切换。`mojito_touch 1.3.28.0` 在切 120 后通过 `PenArm` 重发
   `0x7B`+`0x7F 0x10` 重使能；格式 `0x02` 笔尾报告映射为 HID Invert/Eraser；

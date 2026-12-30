@@ -88,6 +88,7 @@ static PVOID mThreadObj;
 static ULONGLONG mStartMs;
 static UINT64 mLastFskMs;
 static HANDLE mBusSem;
+static ULONG mSemValid, mSemTimeouts;
 static BOOLEAN mHallReady;
 
 static inline volatile UINT32 *PinCtl(UINT32 pin) {
@@ -284,7 +285,11 @@ static BOOLEAN BusLock(VOID) {
   LARGE_INTEGER timeout;
   if (mBusSem == NULL) return TRUE;
   timeout.QuadPart = -500000LL; /* 50 ms */
-  return ZwWaitForSingleObject(mBusSem, FALSE, &timeout) == STATUS_SUCCESS;
+  if (ZwWaitForSingleObject(mBusSem, FALSE, &timeout) != STATUS_SUCCESS) {
+    InterlockedIncrement((volatile LONG *)&mSemTimeouts);
+    return FALSE;
+  }
+  return TRUE;
 }
 static VOID BusUnlock(VOID) {
   LONG prev = 0;
@@ -299,6 +304,8 @@ static VOID SaveStatus(VOID) {
   SIZE_T i;
   struct { CONST WCHAR *Name; const ULONG *Val; } dwords[] = {
     { L"PenDriverVersion", &mSt.DriverVersion },
+    { L"SemValid", &mSemValid },
+    { L"SemTimeouts", &mSemTimeouts },
     { L"Present", &mSt.Present },
     { L"Docked", &mSt.Docked },
     { L"Charging", &mSt.Charging },
@@ -539,9 +546,19 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) 
   {
     UNICODE_STRING name;
     OBJECT_ATTRIBUTES oa;
+    NTSTATUS sst;
     RtlInitUnicodeString(&name, L"\\BaseNamedObjects\\MojitoI2c11");
-    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    if (!NT_SUCCESS(ZwCreateSemaphore(&mBusSem, SEMAPHORE_ALL_ACCESS, &oa, 1, 1))) mBusSem = NULL;
+    InitializeObjectAttributes(&oa, &name,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE | OBJ_OPENIF,
+                               NULL, NULL);
+    mBusSem = NULL;
+    sst = ZwCreateSemaphore(&mBusSem, SEMAPHORE_ALL_ACCESS, &oa, 1, 1);
+    if (NT_SUCCESS(sst) && mBusSem != NULL) {
+      mSemValid = 1;
+    } else {
+      mBusSem = NULL;
+      mSemValid = 0;
+    }
   }
   BusInit(&mBus);
   SaveStatus();

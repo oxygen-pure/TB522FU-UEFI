@@ -143,9 +143,10 @@ if ($EnableLegacyChargeUI -and -not $SkipChargeUI) {
   Log 'skipping legacy charge-limit UI (use Mojito 控制中心)'
 }
 
-# The hookless mojito_refresh service is required by Mojito 控制中心 and its
-# MojitoRefreshRestore task. Enable the service automatically and remove the
-# retired standalone Mojito Refresh.exe/task/startup remnants.
+# The native hook-only mojito_refresh service is required by Mojito 控制中心,
+# Windows native refresh switching, and the MojitoRefreshRestore task. Enable
+# the service automatically and remove the retired standalone Mojito
+# Refresh.exe/task/startup remnants.
 foreach ($f in @(
     'C:\Users\Public\Desktop\Mojito Refresh.exe',
     'C:\Users\mojito\Desktop\Mojito Refresh.exe',

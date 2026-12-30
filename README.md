@@ -90,7 +90,7 @@ flowchart LR
 | 功能 | Fedora 45 | Windows 11（WOA） | 说明 |
 | --- | --- | --- | --- |
 | 启动 | ✅ | ✅ | 合体 BOOT 选择页；Android 保留；Fedora 最近验证于 acpi218，Windows 于 acpi221 cleanroom |
-| 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：`mojito_refresh` + **Mojito 控制中心** 显示页支持 30/60/90/120/144 Hz 硬件时序切换（144v14 五模式）；原生“设置 → 高级显示”刷新率切换仍黑屏回滚（待完善）；DWM `0xc00000fd` 老毛病已通过 `dwmredir` LPC 线程栈补丁修复（128 KiB→1 MiB，2026-12-28 实机验证，见 [`repro/woa/dwm-stack-patch/README.md`](repro/woa/dwm-stack-patch/README.md)） |
+| 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：`mojito_refresh` native hook-only 修复版 + **Mojito 控制中心** 与 Windows 原生设置/`ChangeDisplaySettingsEx` 均支持 30/60/90/120/144 Hz 切换（144v14 五模式；2026-12-30 原生切换已修复）；DWM `0xc00000fd` 老毛病已通过 `dwmredir` LPC 线程栈补丁修复（128 KiB→1 MiB，2026-12-28 实机验证，见 [`repro/woa/dwm-stack-patch/README.md`](repro/woa/dwm-stack-patch/README.md)） |
 | GPU | ✅ | ✅ | Adreno 830；Windows `qcom_gpu` 26.12.4.137（144v14 补丁）、WDDM 3.1、D3D11 FL 11_0 |
 | 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 触控笔已配置 `pen_scan` 持久化；Windows `mojito_touch` 1.3.15.0（修复触摸 HID ContactCount/ScanTime，用户实测触摸正常；1.3.11.0 起含手写笔 Report ID 4，**120Hz 下可用**；144Hz 手写笔受 OEM/TDDI 限制不可用；90/60/30Hz 暂未支持，短期不跟进）、音量键、电源键（短按熄屏/亮屏，长按 5 秒 Win+X 电源菜单，2026-12-24 实测） |
 | 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.9.0.9（音频桥不变；cleanroom 已加载端点，未复测出声） |

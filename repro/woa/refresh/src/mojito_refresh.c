@@ -32,10 +32,8 @@
 #define QCOM_SETTER_RVA      0x11dbc
 #define QCOM_SETTER_CALL_RVA 0x2a0d8
 #define QCOM_SETTER_CALL_WORD 0x97ff9f39u
-#define QCOM_CAVE_RVA        0x301c0
 #define QCOM_CHECK_RANGE_VA_OFF 0x11dc4
 #define QCOM_CHECK_CMP_OFF      0x11dcc
-#define QCOM_SKIP_RVA         0x2c34c
 
 typedef struct {
   UINT32 Cmd;
@@ -126,6 +124,9 @@ static const MJT_TIMING g_timings[] = {
 static volatile UINT32 *g_intf_map; /* 0xAE36000, size 0x2000 (INTF1 +0, INTF2 +0x1000) */
 static volatile UINT32 *g_dsi_map;  /* 0xAE94000, size 0x3000 (DSI0 +0, PHY0 +0x1000, DSI1 +0x2000) */
 static volatile UINT64 g_qcom_base;
+static UINT64 g_setter_addr;
+static UINT32 g_setter_orig_call;
+extern void MjtRefreshSetterTrampoline(void);
 static volatile UINT32 g_hook_installed;
 static volatile UINT32 g_hook_mode;
 static volatile UINT32 g_hook_calls;
@@ -145,8 +146,6 @@ static volatile UINT32 g_hook_d1008;
 static volatile UINT32 g_hook_d1244;
 static volatile UINT32 g_hook_d1248;
 static volatile UINT32 g_hook_d3e0;
-static volatile UINT32 g_skip_patched;
-static UINT32 g_skip_orig[2];
 static volatile LONG g_stop_thread;
 static PVOID g_thread_obj;
 
@@ -288,13 +287,19 @@ static BOOLEAN ValidRate(UINT32 rate) {
   return FindTiming(rate) != NULL;
 }
 
-__attribute__((noinline)) void MjtRefreshHook(PVOID ctx, ULONG rate) {
-  const MJT_TIMING *t;
+__attribute__((noinline)) UINT32 MjtRefreshHook(PVOID ctx, ULONG rate) {
+  const MJT_TIMING *t = FindTiming((UINT32)rate);
+  UINT32 r = 0;
+  if (g_setter_addr)
+    r = ((UINT32 (*)(PVOID, UINT32))(ULONG_PTR)g_setter_addr)(ctx, (UINT32)rate);
   g_hook_ctx = (UINT64)(ULONG_PTR)ctx;
+  g_hook_calls = g_hook_calls + 1u;
+  g_last_hook_rate = (UINT32)rate;
   if (ctx) {
     UINT64 d = *(volatile UINT64 *)((PUCHAR)ctx + 1288);
+    UINT32 old_refresh = *(volatile UINT32 *)((PUCHAR)ctx + 0x924);
     g_hook_disp = d;
-    g_hook_ctx_refresh = *(volatile UINT32 *)((PUCHAR)ctx + 0x924);
+    g_hook_ctx_refresh = old_refresh;
     if (d) {
       g_hook_d1004 = *(volatile UINT32 *)((PUCHAR)d + 1004);
       g_hook_d1008 = *(volatile UINT32 *)((PUCHAR)d + 1008);
@@ -302,25 +307,27 @@ __attribute__((noinline)) void MjtRefreshHook(PVOID ctx, ULONG rate) {
       g_hook_d1248 = *(volatile UINT32 *)((PUCHAR)d + 1248);
       g_hook_d3e0 = *(volatile UINT32 *)((PUCHAR)d + 992);
     }
+    /* Windows DXGDEVICE::SetDisplayMode validates the primary allocation's
+       DescribeAllocation RefreshRate against the new mode.  qcom_gpu keeps
+       this refresh field stale across native mode changes, which makes
+       SetDisplayMode fail with STATUS_GRAPHICS_PRESENT_MODE_CHANGED and puts
+       DWM into an owner-release/SetVis(FALSE) loop (black screen).  Keep the
+       qcom context in sync with the rate passed to the setter. */
+    if (t) *(volatile UINT32 *)((PUCHAR)ctx + 0x924) = (UINT32)rate;
   }
-  g_hook_calls = g_hook_calls + 1u;
-  g_last_hook_rate = (UINT32)rate;
-  if (g_hook_mode != HOOK_MODE_APPLY) return;
-  t = FindTiming((UINT32)rate);
-  if (!t) return;
-  if (g_busy) return;
-  g_busy = 1;
-  {
+  if (t && !g_busy) {
     UINT32 st;
-    g_last_hook_frame_before = g_intf_map ? INTF_RD(INTF1_OFF + 0xac) : 0;
+    g_busy = 1;
     g_last_hook_matched = HardwareMatches(t) ? 1u : 0u;
+    g_last_hook_frame_before = g_intf_map ? INTF_RD(INTF1_OFF + 0xac) : 0;
     st = ApplyTimingCore((UINT32)rate, FALSE);
     g_last_hook_frame_after = g_intf_map ? INTF_RD(INTF1_OFF + 0xac) : 0;
     g_apply_calls = g_apply_calls + 1u;
     g_last_apply_rate = (UINT32)rate;
     g_last_apply_result = st;
+    g_busy = 0;
   }
-  g_busy = 0;
+  return r;
 }
 
 /* ---- qcom_gpu live hook plumbing ---- */
@@ -391,20 +398,17 @@ static UINT64 FindQcomBase(UINT64 *SizeOut) {
   return found;
 }
 
-static UINT32 EncodeBranch(UINT64 pc, UINT64 target) {
+static UINT32 EncodeBL(UINT64 pc, UINT64 target) {
   INT64 diff = (INT64)target - (INT64)pc;
-  UINT32 imm26 = (UINT32)(((UINT64)(diff >> 2)) & 0x03ffffffu);
-  return 0x14000000u | imm26;
+  if (diff < -(128LL*1024*1024) || diff > (128LL*1024*1024)-4) return 0;
+  return 0x94000000u | (UINT32)(((UINT64)(diff >> 2)) & 0x03ffffffu);
 }
 
 static UINT32 InstallHook(UINT64 *BaseOut) {
   UINT64 base = FindQcomBase(NULL);
-  UINT64 cave, expected_entry;
+  UINT64 expected_entry;
   UINT32 entry_word, check1, check2, callword;
-  UINT32 stub[16];
-  UINT32 call_insn;
   NTSTATUS st;
-  UINT64 hook_addr = (UINT64)(ULONG_PTR)&MjtRefreshHook;
   if (!base) return MJTR_ERR_NOMOD;
   *BaseOut = base;
   expected_entry = 0xd10243ffu;
@@ -416,47 +420,27 @@ static UINT32 InstallHook(UINT64 *BaseOut) {
     return MJTR_ERR_PATTERN;
   }
   if (g_hook_installed) return MJTR_ERR_HOOKED;
-  if (callword == QCOM_SETTER_CALL_WORD) {
-    /* expected stock call site */
-  } else if ((callword & 0xfc000000u) == 0x94000000u) {
-    return MJTR_ERR_HOOKED;
-  } else {
+  if (callword != QCOM_SETTER_CALL_WORD) {
+    if ((callword & 0xfc000000u) == 0x94000000u) return MJTR_ERR_HOOKED;
     return MJTR_ERR_PATTERN;
   }
-
-  cave = base + QCOM_CAVE_RVA;
-  RtlZeroMemory(stub, sizeof(stub));
-  stub[0] = 0xa9be07e0u; /* stp x0, x1, [sp, #-32]! */
-  stub[1] = 0xf9000bfeu; /* str x30, [sp, #16] */
-  stub[2] = 0x94000000u | (UINT32)((((INT64)(base + QCOM_SETTER_RVA) - (INT64)(cave + 8)) >> 2) & 0x03ffffffu); /* bl setter */
-  stub[3] = 0xb9001be0u; /* str w0, [sp, #24] */
-  stub[4] = 0xf94003e0u; /* ldr x0, [sp] */
-  stub[5] = 0xb9400be1u; /* ldr w1, [sp, #8] */
-  stub[6] = 0x58000110u; /* ldr x16, literal at +0x38 */
-  stub[7] = 0xd63f0200u; /* blr x16 */
-  stub[8] = 0xb9401be0u; /* ldr w0, [sp, #24] */
-  stub[9] = 0xf9400bfeu; /* ldr x30, [sp, #16] */
-  stub[10] = 0x910083ffu; /* add sp, sp, #32 */
-  stub[11] = 0xd65f03c0u; /* ret */
-  stub[12] = 0xd503201fu;
-  stub[13] = 0xd503201fu;
-  stub[14] = (UINT32)(hook_addr & 0xffffffffu);
-  stub[15] = (UINT32)(hook_addr >> 32);
-
-  st = PatchVA(cave, (const UINT8 *)stub, sizeof(stub));
-  if (!NT_SUCCESS(st)) return MJTR_ERR_PATCH;
-  call_insn = 0x94000000u | (UINT32)((((INT64)cave - (INT64)(base + QCOM_SETTER_CALL_RVA)) >> 2) & 0x03ffffffu);
-  st = PatchVA(base + QCOM_SETTER_CALL_RVA, (const UINT8 *)&call_insn, sizeof(call_insn));
-  if (!NT_SUCCESS(st)) return MJTR_ERR_PATCH;
+  {
+    UINT32 tramp = EncodeBL(base + QCOM_SETTER_CALL_RVA, (UINT64)(ULONG_PTR)&MjtRefreshSetterTrampoline);
+    if (!tramp) return MJTR_ERR_PATCH;
+    st = PatchVA(base + QCOM_SETTER_CALL_RVA, (const UINT8 *)&tramp, sizeof(tramp));
+    if (!NT_SUCCESS(st)) return MJTR_ERR_PATCH;
+  }
+  g_setter_addr = base + QCOM_SETTER_RVA;
+  g_setter_orig_call = QCOM_SETTER_CALL_WORD;
   g_qcom_base = base;
   g_hook_installed = 1;
-  g_hook_mode = HOOK_MODE_DRYRUN;
+  g_hook_mode = HOOK_MODE_APPLY;
   return MJTR_OK;
 }
 
 static UINT32 RemoveHook(void) {
   UINT64 base = g_qcom_base;
-  UINT32 orig = QCOM_SETTER_CALL_WORD;
+  UINT32 orig = g_setter_orig_call ? g_setter_orig_call : QCOM_SETTER_CALL_WORD;
   NTSTATUS st;
   if (!base) {
     base = FindQcomBase(NULL);
@@ -469,48 +453,18 @@ static UINT32 RemoveHook(void) {
   return MJTR_OK;
 }
 
-static UINT32 PatchSkipLegacySurfaceUpdate(VOID) {
-  UINT64 base = g_qcom_base;
-  UINT32 patch[2] = { 0x52800020u, 0xd65f03c0u }; /* mov w0,#1 ; ret */
-  NTSTATUS st;
-  if (g_skip_patched) return MJTR_OK;
-  if (!base) base = FindQcomBase(NULL);
-  if (!base) return MJTR_ERR_NOMOD;
-  {
-    volatile UINT32 *p = (volatile UINT32 *)(ULONG_PTR)(base + QCOM_SKIP_RVA);
-    if (p[0] == patch[0] && p[1] == patch[1]) {
-      g_skip_patched = 1;
-      return MJTR_OK;
-    }
-    if (p[0] != 0xa9bf4ffeu || p[1] != 0xaa0003f3u) return MJTR_ERR_PATTERN;
-    g_skip_orig[0] = p[0];
-    g_skip_orig[1] = p[1];
-  }
-  st = PatchVA(base + QCOM_SKIP_RVA, (const UINT8 *)patch, sizeof(patch));
-  if (!NT_SUCCESS(st)) return MJTR_ERR_PATCH;
-  g_qcom_base = base;
-  g_skip_patched = 1;
-  return MJTR_OK;
-}
-
 static VOID EnsureAutoPatched(VOID) {
-  /* Disabled: installing the qcom_gpu setter hook / legacy-surface skip on
-     Windows 11 26300 triggers a dwm.exe stack overflow (0xc00000fd) at login.
-     Direct MDSS timing switching through CMD_APPLY works without the patches. */
-  return;
-  UINT64 base;
-  if (g_hook_installed && g_skip_patched) return;
-  base = FindQcomBase(NULL);
-  if (!base) return;
-  if (!g_hook_installed) {
+  /* Install only the qcom_gpu setter hook.  It keeps qcom_gpu's context
+     refresh rate in sync (ctx+0x924) and applies the MDSS timing on native
+     Windows mode changes.  The legacy-surface skip patch is intentionally
+     NOT installed: hook + skip triggered a dwm.exe stack overflow
+     (0xc00000fd) on 26300.  Hook-only was verified stable. */
+  if (g_hook_installed) return;
+  if (!FindQcomBase(NULL)) return;
+  {
     UINT64 b = 0;
     UINT32 r = InstallHook(&b);
-    if (r == MJTR_OK) {
-      g_hook_mode = HOOK_MODE_APPLY;
-    }
-  }
-  if (!g_skip_patched) {
-    (VOID)PatchSkipLegacySurfaceUpdate();
+    if (r == MJTR_OK) g_hook_mode = HOOK_MODE_APPLY;
   }
 }
 
@@ -649,10 +603,6 @@ static VOID MjtUnload(PDRIVER_OBJECT DriverObject) {
   }
   if (g_hook_installed) {
     (VOID)RemoveHook();
-  }
-  if (g_skip_patched && g_qcom_base) {
-    (VOID)PatchVA(g_qcom_base + QCOM_SKIP_RVA, (const UINT8 *)g_skip_orig, sizeof(g_skip_orig));
-    g_skip_patched = 0;
   }
   if (g_intf_map) {
     PHYSICAL_ADDRESS pa;

@@ -64,6 +64,19 @@ typedef struct {
   DWORD dwTime;
 } LASTINPUTINFO;
 
+typedef struct {
+  wchar_t dmDeviceName[32];
+  WORD dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+  DWORD dmFields;
+  long dmPositionX, dmPositionY;
+  DWORD dmDisplayOrientation, dmDisplayFixedOutput;
+  short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+  wchar_t dmFormName[32];
+  WORD dmLogPixels;
+  DWORD dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+  DWORD dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+} DEVMODEW;
+
 __declspec(dllimport) long RegOpenKeyExW(HANDLE, LPCWSTR, DWORD, DWORD, HANDLE *);
 __declspec(dllimport) long RegQueryValueExW(HANDLE, LPCWSTR, DWORD *, DWORD *, BYTE *, DWORD *);
 __declspec(dllimport) long RegSetValueExW(HANDLE, LPCWSTR, DWORD, DWORD, const BYTE *, DWORD);
@@ -79,6 +92,8 @@ __declspec(dllimport) BOOL GetSystemPowerStatus(SYSTEM_POWER_STATUS *);
 __declspec(dllimport) BOOL GetLastInputInfo(LASTINPUTINFO *);
 __declspec(dllimport) void Sleep(DWORD);
 __declspec(dllimport) void ExitProcess(DWORD);
+__declspec(dllimport) BOOL EnumDisplaySettingsW(LPCWSTR, DWORD, DEVMODEW *);
+__declspec(dllimport) long ChangeDisplaySettingsExW(LPCWSTR, DEVMODEW *, void *, DWORD, void *);
 
 static void *memset(void *d, int c, unsigned long n) { BYTE *p = (BYTE *)d; while (n--) *p++ = (BYTE)c; return d; }
 static char *put_u(char *p, DWORD v, int hex) {
@@ -115,7 +130,7 @@ static BOOL reg_write_dword(HANDLE k, LPCWSTR name, DWORD v) {
 static BOOL valid_rate(DWORD r) { return r == 30 || r == 60 || r == 90 || r == 120 || r == 144; }
 static BOOL apply_rate(DWORD rate) {
   MJT_REFRESH_REQ r; DWORD ret = 0, status = 0;
-  memset(&r, 0, sizeof(r)); r.Cmd = 1; r.Rate = rate;
+  memset(&r, 0, sizeof(r)); r.Cmd = 7 /* CMD_APPLY_FORCE: real PLL/INTF re-init */; r.Rate = rate;
   HANDLE h = CreateFileW(L"\\\\.\\MjtRefresh", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
   if (h == INVALID_HANDLE_VALUE) { log_line("apply rate=", rate, GetLastError(), FALSE); return FALSE; }
   if (!DeviceIoControl(h, 0x222080UL, &r, sizeof(r), &r, sizeof(r), &ret, 0)) status = 0xFFFF0000UL | (GetLastError() & 0xFFFFUL);
@@ -148,6 +163,42 @@ static DWORD read_hw_rate(void) {
   return 0;
 }
 
+static DWORD read_os_rate(void) {
+  DEVMODEW dm;
+  memset(&dm, 0, sizeof(dm));
+  dm.dmSize = (WORD)sizeof(DEVMODEW);
+  if (!EnumDisplaySettingsW(0, 0xFFFFFFFFUL /* ENUM_CURRENT_SETTINGS */, &dm)) return 0;
+  if (dm.dmPelsWidth != 3840 || dm.dmPelsHeight != 2560) return 0;
+  return valid_rate(dm.dmDisplayFrequency) ? dm.dmDisplayFrequency : 0;
+}
+
+static BOOL set_os_rate(DWORD rate) {
+  DEVMODEW dm;
+  if (!valid_rate(rate)) return FALSE;
+  memset(&dm, 0, sizeof(dm));
+  dm.dmSize = (WORD)sizeof(DEVMODEW);
+  dm.dmDeviceName[0] = 0;
+  if (!EnumDisplaySettingsW(0, 0xFFFFFFFFUL, &dm)) return FALSE;
+  dm.dmPelsWidth = 3840;
+  dm.dmPelsHeight = 2560;
+  dm.dmDisplayFrequency = rate;
+  dm.dmFields = 0x400000UL /* DM_DISPLAYFREQUENCY */ | 0x80000UL /* DM_PELSWIDTH */ | 0x100000UL /* DM_PELSHEIGHT */;
+  return ChangeDisplaySettingsExW(0, &dm, 0, 0, 0) == 0;
+}
+
+static BOOL driver_native_hook(void) {
+  MJT_REFRESH_REQ r;
+  DWORD ret = 0;
+  HANDLE h;
+  memset(&r, 0, sizeof(r));
+  r.Cmd = 2;
+  h = CreateFileW(L"\\\\.\\MjtRefresh", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if (h == INVALID_HANDLE_VALUE) return FALSE;
+  if (!DeviceIoControl(h, 0x222080UL, &r, sizeof(r), &r, sizeof(r), &ret, 0)) { CloseHandle(h); return FALSE; }
+  CloseHandle(h);
+  return r.Status == 0 && r.HookInstalled == 1 && r.HookMode == 2;
+}
+
 static void log_pen_state(DWORD active, DWORD docked, DWORD saved, DWORD activity) {
   char line[128]; char *p = line;
   const char *a = "pen active="; while (*a) *p++ = *a++;
@@ -174,6 +225,11 @@ void mainCRTStartup(void) {
   DWORD penArm = 0, hidTick = 0, ignoreHidUntil = 0, hwPollTicks = 0;
   DWORD workerSeqPrev = 0, penWantLast = 0;
   BOOL hidPrevValid = 0, workerSeqValid = 0, penWantKnown = 0;
+  DWORD osRatePrev = 0;
+  BOOL osRateInit = 0;
+  DWORD quiesceUntil = 0;
+  BOOL armed120 = FALSE;
+  BOOL penNative120 = FALSE;
   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\MojitoControlCenter\\Parameters", 0, KEY_READ | KEY_SET_VALUE, &k) != 0 || !k) ExitProcess(0);
   for (;;) {
     static const wchar_t *counterNames[5] = { L"PenFrames", L"PenTailFrames", L"PenIdSeen", L"PenOtherCount", L"PenNonFF" };
@@ -188,7 +244,7 @@ void mainCRTStartup(void) {
     DWORD target = 0, normalTarget = 0;
     DWORD rawDocked = 1, activity = 0, hall = 1, hidActivity = 0;
     DWORD workerSeq = 0;
-    BOOL haveDock = FALSE, wasFirst = FALSE, needArm = FALSE;
+    BOOL haveDock = FALSE, wasFirst = FALSE, needArm = FALSE, forceArm = FALSE;
     DWORD ci;
     DWORD nowTick = GetTickCount();
 
@@ -205,6 +261,20 @@ void mainCRTStartup(void) {
         (void)reg_write_dword(k, L"BaseRefreshRate", baseRate);
       }
       savedShadow = savedReg;
+      if (!osRateInit) {
+        DWORD nowOs = read_os_rate();
+        osRateInit = 1;
+        osRatePrev = nowOs;
+        if (nowOs && nowOs != baseRate && driver_native_hook()) {
+          if (set_os_rate(baseRate)) {
+            DWORD hw;
+            osRatePrev = baseRate;
+            hw = read_hw_rate();
+            if (hw) current = hw;
+            log_pen_state(0, 1, baseRate, 6);
+          }
+        }
+      }
     }
     if (!valid_rate(idleRate)) idleRate = 60;
     if (!valid_rate(activeRate)) activeRate = 120;
@@ -250,7 +320,10 @@ void mainCRTStartup(void) {
       docked = rawDocked;
       dockRawPrev = rawDocked;
       dockRawCount = 0;
-      if (penPriority && !docked && baseRate != 120) penMode = 1;
+      /* Do not switch Windows to 120 during logon just because the pen was
+         left off the charger at boot: that produced a long black screen while
+         the desktop was still starting.  Wait for a real dock->undock
+         transition, touchfilm HidActivity, or a TDDI pen frame instead. */
       log_pen_state(penMode, docked, baseRate, activity);
       first = 0;
     } else {
@@ -281,13 +354,49 @@ void mainCRTStartup(void) {
 
       if (valid_rate(savedReg) && savedReg != savedShadow) {
         /* Control Center (the user) changed RefreshRate explicitly: update
-           the persistent base rate and respect it for this pen session. */
+           the persistent base rate and respect it for this pen session.
+           With the native-mode hook active, also drive the Windows display
+           mode to the same rate so Settings/apps and the hardware agree. */
         baseRate = savedReg;
         savedShadow = savedReg;
         (void)reg_write_dword(k, L"BaseRefreshRate", baseRate);
         manualOverride = 1;
         penMode = 0;
+        penNative120 = FALSE;
+        if (baseRate == 120) forceArm = TRUE;
+        if (driver_native_hook()) {
+          DWORD nowOs = read_os_rate();
+          if (nowOs && nowOs != baseRate && set_os_rate(baseRate)) {
+            DWORD hw;
+            osRatePrev = read_os_rate();
+            hw = read_hw_rate();
+            if (hw) current = hw;
+          }
+        }
         log_pen_state(penMode, docked, baseRate, 2);
+      }
+      {
+        DWORD nowOs = read_os_rate();
+        if (!osRateInit) {
+          osRateInit = 1;
+          osRatePrev = nowOs;
+        } else if (nowOs && nowOs != osRatePrev) {
+          osRatePrev = nowOs;
+          if (valid_rate(nowOs)) {
+            DWORD hw;
+            baseRate = nowOs;
+            savedShadow = nowOs;
+            (void)reg_write_dword(k, L"BaseRefreshRate", baseRate);
+            (void)reg_write_dword(k, L"RefreshRate", baseRate);
+            manualOverride = 1;
+            penMode = 0;
+            penNative120 = FALSE;
+            if (baseRate == 120) forceArm = TRUE;
+            hw = read_hw_rate();
+            if (hw) current = hw;
+            log_pen_state(0, docked, baseRate, 5);
+          }
+        }
       }
       if (!penPriority) {
         penMode = 0;
@@ -297,7 +406,8 @@ void mainCRTStartup(void) {
           /* Pen lifted off the magnetic charger: arm the 120 Hz pen mode. */
           manualOverride = 0;
           ignoreHidUntil = 0;
-          if (baseRate != 120) penMode = 1;
+          forceArm = TRUE;
+          penMode = 1;
           log_pen_state(penMode, newDocked, baseRate, 0);
         } else if (newDocked && !docked) {
           /* Back on the charger: restore the requested rate and ignore any
@@ -315,6 +425,7 @@ void mainCRTStartup(void) {
             hidTick = nowTick;
             if (!penMode) {
               penMode = 1;
+              forceArm = TRUE;
               log_pen_state(penMode, newDocked, baseRate, 4);
             }
           }
@@ -324,6 +435,7 @@ void mainCRTStartup(void) {
                docked are deliberately ignored. */
             penMode = 1;
             hidTick = nowTick;
+            forceArm = TRUE;
             log_pen_state(penMode, newDocked, baseRate, activity);
           }
           if (newDocked && penMode && hidTick != 0 &&
@@ -353,22 +465,143 @@ void mainCRTStartup(void) {
     }
     target = (penMode && penPriority) ? 120 : normalTarget;
     {
-      DWORD want = (target == 120) ? 1u : 0u;
-      if (!penWantKnown || want != penWantLast) {
-        if (reg_write_dword(touchSt, L"PenWant", want)) {
-          penWantLast = want;
+      BOOL wantPen = (penMode && penPriority && target == 120) ? TRUE : FALSE;
+
+    /* Pen engine is enabled only while the pen is actually in use (penMode),
+       not merely because the display happens to be at 120 Hz.  Before leaving
+       120 timing tell mojito_touch to quiesce the pen engine, then keep 120
+       timing for at least 250 ms (two 128 ms arm-poll ticks) before switching
+       MDSS away.  Switching to 144/60/30 while the TDDI still has pen scanning
+       enabled triggers the FD/FE WDT and can leave the pen unresponsive. */
+    if (!wantPen) {
+      if (!penWantKnown || penWantLast != 0) {
+        if (reg_write_dword(touchSt, L"PenWant", 0)) {
+          penWantLast = 0;
           penWantKnown = 1;
         }
-      } else if (wasFirst) {
-        (void)reg_write_dword(touchSt, L"PenWant", want);
+        armed120 = FALSE;
+        if (current == 120 && (target != 120 || penNative120))
+          quiesceUntil = nowTick + 250;
       }
-      if (target == 120 && (wasFirst || needArm)) {
-        /* Touch worker may have started with pen scanning disabled, or was
-           restarted (WorkerSeq changed): ask it to arm the pen engine now. */
+      if (current != 120) {
+        armed120 = FALSE;
+        if (!penNative120) quiesceUntil = 0;
+      }
+    } else {
+      quiesceUntil = 0;
+    }
+
+    /* Pen mode on the native hook: switch the Windows display mode itself to
+       120 Hz so qcom_gpu's mode/DPU state matches the MDSS timing (the old
+       hardware-only IOCTL path leaves the TDDI without usable pen frames
+       when OS mode is 144).  Wait for the touch quiesce delay before switching
+       OS mode back after the pen returns to the charger. */
+    if (wantPen && current == 120 && !penNative120 && driver_native_hook()) {
+      DWORD osNow = read_os_rate();
+      if (osNow == 120) {
+        penNative120 = TRUE;
+        osRatePrev = 120;
+      } else if (set_os_rate(120)) {
+        DWORD hw;
+        penNative120 = TRUE;
+        osRatePrev = read_os_rate();
+        if (!osRatePrev) osRatePrev = 120;
+        hw = read_hw_rate();
+        if (hw) current = hw;
+      }
+      if (penNative120 && osNow != 120) {
+        /* The display registers were already at 120 Hz (battery dynamic or an
+           earlier hardware-only switch), so the hook's ApplyTimingCore saw
+           HardwareMatches() and skipped the PLL/INTF re-init.  Force one real
+           timing re-init so the TDDI pen engine starts cleanly.  Do not force
+           when Windows was already at 120 (normal repeated pen lifts): that
+           caused extra black flashes. */
+        if (apply_rate(120)) current = 120;
+      }
+    }
+    if (!wantPen && penNative120) {
+      if (target == 120 && current == 120) {
+        /* Staying at 120 (battery dynamic active or baseRate=120): no mode
+           switch at all; just quiesce the touch pen engine. */
+        penNative120 = FALSE;
+        quiesceUntil = 0;
+      } else if (current == 120) {
+        if (quiesceUntil == 0) quiesceUntil = nowTick + 250;
+        if ((int)(nowTick - quiesceUntil) >= 0) {
+          DWORD restore = valid_rate(baseRate) ? baseRate : target;
+          if (restore == 120 || !driver_native_hook()) {
+            penNative120 = FALSE;
+            quiesceUntil = 0;
+          } else if (set_os_rate(restore)) {
+            DWORD hw;
+            penNative120 = FALSE;
+            osRatePrev = read_os_rate();
+            if (!osRatePrev) osRatePrev = restore;
+            hw = read_hw_rate();
+            if (hw) current = hw;
+            quiesceUntil = 0;
+          }
+        }
+      } else {
+        penNative120 = FALSE;
+      }
+    }
+
+    /* Apply the target timing first (or hold on 120 while the pen engine
+       quiesces).  Only arm the pen engine after the display is actually at
+       120 Hz. */
+    {
+      BOOL hold120 = (current == 120 && target != 120 &&
+                      quiesceUntil != 0 && (int)(nowTick - quiesceUntil) < 0);
+      if (target != current && !hold120) {
+        BOOL ok = FALSE;
+        if (wantPen && driver_native_hook() && set_os_rate(target)) {
+          DWORD hw;
+          ok = TRUE;
+          penNative120 = TRUE;
+          osRatePrev = read_os_rate();
+          if (!osRatePrev) osRatePrev = target;
+          hw = read_hw_rate();
+          if (hw) current = hw;
+        } else if (apply_rate(target)) {
+          ok = TRUE;
+          current = target;
+        }
+        if (ok && target != 120) quiesceUntil = 0;
+      }
+    }
+    if (current == target && ++hwPollTicks >= 2) {
+      hwPollTicks = 0;
+      {
+        DWORD hw = read_hw_rate();
+        if (hw != 0 && hw != target && apply_rate(target)) {
+          /* Something else (e.g. Control Center) changed the hardware timing
+             behind our back.  Re-assert the policy target. */
+          current = target;
+          if (wantPen) forceArm = TRUE;
+        }
+      }
+    }
+
+    if (wantPen && current == 120) {
+      if (!penWantKnown || penWantLast != 1) {
+        if (reg_write_dword(touchSt, L"PenWant", 1)) {
+          penWantLast = 1;
+          penWantKnown = 1;
+        }
+      }
+      if (wasFirst || needArm || forceArm || !armed120) {
         penArm++;
-        if (reg_write_dword(touchSt, L"PenArm", penArm))
+        if (reg_write_dword(touchSt, L"PenArm", penArm)) {
+          armed120 = TRUE;
           log_pen_state(penMode, docked, baseRate, 3);
+        }
       }
+    } else if (wasFirst) {
+      (void)reg_write_dword(touchSt, L"PenWant", 0);
+      penWantLast = 0;
+      penWantKnown = 1;
+    }
     }
 
     /* While pen mode is active, expose RefreshRate=120 as well.  Control
@@ -383,34 +616,6 @@ void mainCRTStartup(void) {
       }
     }
 
-    if (target != current) {
-      DWORD old = current;
-      if (apply_rate(target)) {
-        current = target;
-        if (target == 120 && old != 120) {
-          /* Timing switches re-initialise the TDDI pen engine; ask
-             mojito_touch to re-send support_pen + pen scan now. */
-          penArm++;
-          if (reg_write_dword(touchSt, L"PenArm", penArm))
-            log_pen_state(penMode, docked, baseRate, 3);
-        }
-      }
-    } else if (++hwPollTicks >= 2) {
-      hwPollTicks = 0;
-      {
-        DWORD hw = read_hw_rate();
-        if (hw != 0 && hw != target && apply_rate(target)) {
-          /* Something else (e.g. Control Center) changed the hardware timing
-             behind our back.  Re-assert the policy target. */
-          current = target;
-          if (target == 120) {
-            penArm++;
-            if (reg_write_dword(touchSt, L"PenArm", penArm))
-              log_pen_state(penMode, docked, baseRate, 3);
-          }
-        }
-      }
-    }
     Sleep(100);
   }
 }

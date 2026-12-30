@@ -496,7 +496,7 @@ public sealed partial class MainWindow : Window
         if (RefreshIoctl(ref r) && r.Status == 0)
         {
             bool saved = WriteDwordCreate(CcKey, "RefreshRate", rate);
-            RefreshStatusText.Text = $"已应用 {rate} Hz 硬件时序（Windows 桌面模式保持 144 Hz）" + (saved ? " · 已记住，下次启动自动应用" : " · 保存失败");
+            RefreshStatusText.Text = $"已应用 {rate} Hz 硬件时序（助手同步 Windows 显示模式）" + (saved ? " · 已记住，下次启动自动应用" : " · 保存失败");
             RefreshCurrentText.Text = $"{rate} Hz";
             OvRefreshRate.Text = $"{rate} Hz";
         }

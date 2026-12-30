@@ -34,7 +34,7 @@ CFLAGS=(--target=aarch64-pc-windows-msvc -fms-extensions -fms-compatibility
         -Wno-unknown-pragmas -Wno-ignored-attributes -Wno-microsoft
         -Wno-pragma-pack -Wno-ignored-pragma-intrinsic)
 "$CC" "${CFLAGS[@]}" -Wall -Wextra -o "$OUT/build/mojito_pen.obj" "$here/mojito_pen.c"
-"$LD" /driver /subsystem:native,10.0 /dynamicbase /fixed:no \
+"$LD" /driver /subsystem:native,10.0 /dynamicbase /fixed:no /Brepro \
   /machine:arm64 /entry:DriverEntry /nodefaultlib /release /version:10.0 \
   /tsaware:no /out:"$OUT/mojito_pen_unsigned.sys" \
   "$OUT/build/mojito_pen.obj" \

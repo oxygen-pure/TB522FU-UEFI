@@ -12,7 +12,7 @@ Get-PnpDevice -PresentOnly | Where-Object { $_.Status -ne 'OK' } | ForEach-Objec
   $_.Status + ' | ' + $_.Class + ' | ' + $_.InstanceId + ' | ' + $_.Problem
 }
 Write-Output '---SERVICES---'
-Get-Service qcom_smmu,qcom_wlan,qcom_gpu,mojito_bl,mojito_pwr,mojito_refresh,mojito_batt,mojito_ucsi,mojito_audio,mojito_cam,mojito_cam_front,nxbt,mojito_keys,mojito_touch,mojito_sensors,QcomSensors,WlanSvc -ErrorAction SilentlyContinue |
+Get-Service qcom_smmu,qcom_wlan,qcom_gpu,mojito_bl,mojito_pen,mojito_pwr,mojito_refresh,mojito_batt,mojito_ucsi,mojito_audio,mojito_cam,mojito_cam_front,nxbt,mojito_keys,mojito_touch,mojito_sensors,QcomSensors,WlanSvc -ErrorAction SilentlyContinue |
   ForEach-Object { $_.Name + ' ' + $_.Status + ' ' + $_.StartType }
 Write-Output '---TASKS---'
 Get-ScheduledTask -TaskName MojitoSensorsLive,MojitoWiFiWatch,MojitoRefreshRestore -ErrorAction SilentlyContinue |
@@ -87,7 +87,19 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters') {
 Write-Output '---BL---'
 if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_bl\Status') {
   Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_bl\Status' |
-    Select-Object Stage,PrimaryOk,SecondaryOk,PrimaryErrors,SecondaryErrors,Code,Raw |
+    Select-Object Stage,PrimaryOk,SecondaryOk,PrimaryErrors,SecondaryErrors,Code,Raw,SemValid,SemAttempts,SemTimeouts |
+    Format-List | Out-String | Write-Output
+}
+Write-Output '---PEN-I2C---'
+if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_pen\Status') {
+  Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_pen\Status' |
+    Select-Object PenDriverVersion,SemValid,SemTimeouts,Polls,I2cErrors,HallNear,Docked,Present |
+    Format-List | Out-String | Write-Output
+}
+Write-Output '---TOUCH-PEN---'
+if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_touch\Status') {
+  Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_touch\Status' |
+    Select-Object FrameCount,FrameOk,FrameBad,FwRecoveryCount,WorkerSeq,PenWant,PenEnableStatus,PenScanStatus,PenArm,PenArmAck,PenFrames |
     Format-List | Out-String | Write-Output
 }
 Write-Output '---POWER---'

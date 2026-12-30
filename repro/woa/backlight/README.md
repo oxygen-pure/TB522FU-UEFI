@@ -78,7 +78,7 @@ OSSLSIGNCODE=osslsigncode \
   - 中间版（仅懒创建，未暴露诊断）：`mojito_bl.sys` 11,792 B `cd6623e1…`；
   - 当前版（2026-12-30，PASSIVE 信号量重试线程 + 诊断）：
     `mojito_bl.c` `1cd110adebc79b046ab798446957ed446ac3a556125f623d1207afba1a5a602d`；
-    `build.sh` `2921decbb1ac23e2b4bbd824d4f50c01b0b10fe559ea92b91abccf62a4ffeb51`；
+    `build.sh` `020ac542daec83a248711580033a56af8770fbb0c305e71c15fa5409a8a0e3cc`；
     `mojito_bl.sys` 12,304 B
     `82d9bffd5388e44ed6a6031d5419a3f022e26368eabbc0361b2decffaf353ac6`
     （重建时间戳/签名时间会改变 `.sys` 哈希，功能一致）。

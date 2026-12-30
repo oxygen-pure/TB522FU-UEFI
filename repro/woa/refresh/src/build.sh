@@ -33,7 +33,7 @@ CFLAGS=(--target=aarch64-pc-windows-msvc -fms-extensions -fms-compatibility
         -Wno-pragma-pack -Wno-ignored-pragma-intrinsic)
 "$CC" "${CFLAGS[@]}" -Wall -Wextra -o "$OUT/build/mojito_refresh.obj" "$here/mojito_refresh.c"
 "$CC" "${CFLAGS[@]}" -o "$OUT/build/setter_hook.obj" "$here/setter_hook.S"
-"$LD" /driver /subsystem:native,10.0 /dynamicbase /fixed:no \
+"$LD" /driver /subsystem:native,10.0 /dynamicbase /fixed:no /Brepro \
   /machine:arm64 /entry:DriverEntry /nodefaultlib /release /version:10.0 \
   /tsaware:no /out:"$OUT/mojito_refresh_unsigned.sys" \
   "$OUT/build/mojito_refresh.obj" "$OUT/build/setter_hook.obj" \

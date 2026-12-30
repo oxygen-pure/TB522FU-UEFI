@@ -193,7 +193,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   `mojito_pen` / `mojito_pwr` / `mojito_refresh` 的构建产物；
 - 充电阈值/刷新率/USB 手动角色/手写笔 UI：`Mojito 控制中心`（WinUI 发布目录按
   `../control-center/README.md` 在 Windows 上发布 `out/`；`MojitoRefreshApply.exe`
-  可按 README 在 Linux 用 clang 交叉构建，`MojitoPen` 助手可在 Windows 或
+  由 `build_all.sh` 的 `refresh` 组件在 Linux 用 clang 交叉构建并自动写入
+  `deploy/control-center/`（也可按 README 手动构建覆盖），`MojitoPen` 助手可在 Windows 或
   Linux 上用 .NET 8 `dotnet publish ... -p:EnableWindowsTargeting=true` 发布，
   把 `MojitoPen` 发布目录放到 `out\MojitoPen\` 后一起随 `configure_cleanroom`
   部署；`control-center/install.ps1` 会安装助手、注册 `MojitoPen` 登录任务并
@@ -552,8 +553,9 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `dwmredir.dll sha256=... state=PATCHED/UNPATCHED/UNKNOWN`。
 - **控制中心**：WinUI 3 的 XAML 编译是 Windows-only，`build_all.sh` 通过
   `CONTROL_CENTER_OUT`（或 `$OUT/control-center`）接收 `dotnet publish` 输出
-  目录并复制到 `deploy/control-center`（自动补入仓库的 `install.ps1`）；
-  发布目录需包含 `MojitoRefreshApply.exe`（Linux clang 构建）与
+  目录并复制到 `deploy/control-center`（自动补入仓库的 `install.ps1`）。
+  `MojitoRefreshApply.exe` 由默认 `build_all.sh` 的 `refresh` 组件从仓库源码
+  构建并覆盖进 `deploy/control-center/`（无需预置旧二进制）；发布目录还需包含
   `MojitoPen/`（.NET 8 发布，可用 `-p:EnableWindowsTargeting=true` 在 Linux
   交叉发布）；缺失时告警并回退旧 `MojitoLink` 单页 UI。
 - **方案 A/B**：以下流程 A/B 共用；B 用 `LAYOUT_PLAN=b` + B 的 ESP helper/
@@ -587,7 +589,7 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
   144 模式与 DWM 稳定。
 - 旧独立 `Mojito Refresh.exe` 已淘汰；`Mojito 控制中心` 通过同一驱动 IOCTL
   提供 30/60/90/120/144 五档选择与持久化；`MojitoRefreshApply.exe`（16,384 B
-  `66dc2ae0…`）在 hook 激活时用 `EnumDisplaySettingsW`/
+  `4e3437b7…`）在 hook 激活时用 `EnumDisplaySettingsW`/
   `ChangeDisplaySettingsExW` 双向同步 OS 模式与注册表档位。
 - **手写笔自动 120Hz（2026-12-30）**：`MojitoRefreshApply.exe` 以
   `PenPriority=1` 做笔优先切换：离开磁吸/触膜活动时只切硬件 MDSS 时序到

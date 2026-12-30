@@ -11,7 +11,57 @@
 > 当前固件为 **acpi221**（2026-12-22 夜间；UBR 10253 沿用 10248 布局），
 > Windows 为官方 26300 ISO cleanroom（Windows Update 已升到 26100.10253 /
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
-> 2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
+> 2026-12-31、2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
+
+## 2026-12-31（凌晨）：里程碑收尾 —— 原生刷新率、无闪屏笔模式、双芯片互斥
+
+- **原生刷新率切换（Windows 设置 / 标准 API）**：`mojito_refresh` native
+  hook-only（18,456 B `4e92988d…`）在 `qcom_gpu` setter 调用点 `0x2a0d8`
+  挂钩，调用原 setter 后同步 `ctx+0x924` 并写 MDSS 时序；`ChangeDisplaySettingsExW`
+  30/60/90/120/144 均正常，根因（`DXGDEVICE::SetDisplayMode` 频率检查
+  `0xC01E0005` → DWM `0xC01E0019` 循环）见 §6。
+- **助手 `MojitoRefreshApply.exe`（16,384 B `4e3437b7…`，源 `50011bdd…`）**：
+  - 用户/应用/控制中心改档（系统 `RefreshRate` 或 `BaseRefreshRate` 变化）用
+    `ChangeDisplaySettingsExW` 原生同步 OS 模式与硬件；
+  - **笔模式只做硬件 MDSS 时序切换到 120**（不调用 `ChangeDisplaySettingsExW`，
+    Windows 系统模式保持用户档位如 144），因此拿起/放回笔不触发系统模式切换、
+    不闪屏；放回先 `PenWant=0` + 120 保持 250 ms 关笔再切回 144；
+  - 笔抬起确认 120 后写 `PenWant=1`/递增 `PenArm`；硬件已是 120 也重新 arm；
+  - 助手重启若检测到活动笔会话（硬件 120、`PenWant=1`、`PenEnableStatus!=0`）
+    直接接管；启动时若笔在磁吸外不自动切 120（消除登录阶段黑屏）；
+  - 自动构建已并入 `build_all.sh` 的 `refresh` 组件并覆盖写入
+    `deploy/control-center/`。
+- **背光/笔 i2c11 互斥最终状态**：`mojito_bl` 12,304 B `82d9bffd…`
+  （`BusLock` 懒创建 + PASSIVE 重试线程 + `SemValid/SemAttempts/SemTimeouts`）；
+  `mojito_pen` 21,016 B `8d94060d…`（`OBJ_OPENIF` 打开已有信号量 +
+  `SemValid/SemTimeouts`）。`SemValid=1`；人工占锁可阻塞 `mojito_bl` IOCTL 并
+  使 pen `SemTimeouts` 增加；原生 120↔144 切换期间错误计数不增长。
+- **笔端磁吸唤醒**：笔在磁吸外偶发完全无笔帧时，触摸/显示/助手状态正常
+  （`PenWant=1`、`En/Scan=256`、`FwRec=0`，BLE 连接/100%）；停掉助手冻结
+  所有软件状态后，仅放回磁吸约 2 s 再拿起即恢复写字 → 属笔端磁吸唤醒/复位，
+  不是刷新率或触摸驱动问题。
+- **全新启动实机验收（2026-12-31）**：`vc=144`、`refresh=144/144`；
+  `mojito_bl PrimaryErrors=0/SecondaryErrors=0/SemValid=1/SemTimeouts=0`；
+  `mojito_pen SemValid=1/I2cErrors=0`；触摸 `FwRec=0/FrameBad=0`；
+  笔拿起可写、放回/拿起不闪屏、放回后系统/硬件同步 144。
+- **复现审计（2026-12-31）**：`build_all.sh` 的 `refresh` 组件现在从仓库源码
+  自动构建 `MojitoRefreshApply.exe`（`/Brepro`，`build_refresh_apply.sh`
+  `d18f1f70…`；连续两次构建 sha256 均为
+  `4e3437b7c568fe690f95b4673493b340efb27e22fb309903d03290d752ab3d27`）并覆盖
+  写入 `deploy/control-center/`（含 `CONTROL_CENTER_OUT` 预构建目录场景）；bl/pen/
+  refresh 构建脚本加 `/Brepro`，干净重建通过（bl 12,304 B、pen 21,016 B、
+  refresh 18,456 B）；`check_cleanroom.ps1` 增加 `mojito_bl SemValid/SemAttempts/
+  SemTimeouts`、`mojito_pen SemValid/SemTimeouts/Polls/I2cErrors`、`mojito_touch`
+  pen/WDT 字段与 `mojito_pen` 服务检查；文档指纹/旧说法同步；设备临时任务/文件
+  清理（`MojitoRefreshRestore`/`MojitoPen` 运行，helper `4e3437b7…`、bl
+  `82d9bffd…`、pen `8d94060d…`、refresh `4e92988d…`，`SemValid=1`，bl/pen
+  I2C 错误 0）。
+- **已知边界**：Windows 原生模式切换（设置/控制中心改档）期间触摸固件可能
+  计一次 FD/FE WDT recovery（`FwRecoveryCount` 增加后自动重下固件，Phase
+  回到 touch-parsed 正常）；笔模式只切硬件时序，不触发该恢复。
+- **本地提交（未推送）**：`64be392`（原生刷新率 + 背光/笔信号量）、
+  `f213028`（活动笔会话接管 + 笔端唤醒记录）、`4e3f878`（笔模式硬件-only
+  消闪）、`7e68373`（ADS610X0 ToF）。
 
 ## 2026-12-30（更深夜）：Windows 原生刷新率切换修复 + 背光 i2c11 互斥修复
 
@@ -33,7 +83,7 @@
   `SetVidPnSourceOwner`/`ReleaseVidPnSourceOwner` → `ClearPrimaryVidPnSource`
   清 bit8/bit9 → `SetVis(FALSE)`，黑屏约 15 s 回滚。hook 同步 `ctx+0x924`
   后频率检查通过、bit9 保持、呈现正常。
-- **助手同步**：`MojitoRefreshApply.exe`（16,384 B `66dc2ae0…`）增加
+- **助手同步**：`MojitoRefreshApply.exe`（16,384 B `4e3437b7…`）增加
   `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`；hook 激活时（状态
   `installed=1 mode=2`）启动对齐 OS 模式到 `BaseRefreshRate`，检测到原生
   OS 刷新率变化回写 `BaseRefreshRate`/`RefreshRate`，控制中心改
@@ -60,8 +110,8 @@
   KTZ8869 主/副芯片亮度不一致：旧 `mojito_bl.sys` 与 `mojito_pen` 在 i2c11
   并发访问（`SecondaryErrors`/`I2cErrors` 随模式切换增长）。`mojito_bl`
   源码已共享命名信号量 `\BaseNamedObjects\MojitoI2c11`，并改为首次
-  `BusLock` 时懒创建/重试（system 启动阶段命名目录可能未就绪）；新构建
-  最终构建 12,304 B `82d9bffd…` 增加 PASSIVE 重试线程与 `SemValid` 状态；
+  `BusLock` 时懒创建/重试（system 启动阶段命名目录可能未就绪）；最终构建
+  12,304 B `82d9bffd…` 增加 PASSIVE 重试线程与 `SemValid` 状态；
   `mojito_pen` 修复打开已存在信号量缺少 `OBJ_OPENIF` 导致加锁退化的 bug
   （8d94060d…，状态 `SemValid=1`）。人工占锁可阻塞 `mojito_bl` IOCTL 并使
   pen `SemTimeouts` 增加；原生 120↔144 切换测试中 `SecondaryErrors`/

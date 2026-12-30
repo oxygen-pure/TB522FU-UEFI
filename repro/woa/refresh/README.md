@@ -30,7 +30,7 @@ IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
   原 setter `0x140011dbc`，再把 qcom 上下文刷新率字段 `ctx+0x924` 同步为
   新 rate 并施加 MDSS 时序。不安装旧 `0x2c34c` legacy-surface skip（hook+skip
   会在 26300 登录时触发 `dwm.exe` 0xc00000fd 栈溢出）；
-- `MojitoRefreshApply.exe`（16,384 B `66dc2ae0…`）在 hook 激活时用
+- `MojitoRefreshApply.exe`（16,384 B `4e3437b7…`）在 hook 激活时用
   `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW` 对齐 OS 模式：启动时把
   OS 模式对齐到 `BaseRefreshRate`；检测到原生 OS 刷新率变化时同步写入
   `BaseRefreshRate`/`RefreshRate` 并切换硬件；控制中心改 `RefreshRate` 时反向
@@ -78,9 +78,9 @@ repro/woa/refresh/
     尝试版 `b757e6b1…`（未同步 `ctx+0x924`）、旧 hook+skip `c1353038…`
     （26300 登录可能触发 DWM 栈溢出）。
   - 源文件：`mojito_refresh.c` `5ce8bfb6…`、`setter_hook.S` `848260bf…`、
-    `build.sh` `be10137f…`。
+    `build.sh` `fc279997…`（链接加 `/Brepro`；helper 同）。
   - 控制中心助手：`MojitoRefreshApply.exe` 16,384 B sha256
-    `66dc2ae0567fe2b86d23f19633010392f91e84b0fd1ad4e101bb06106adbeadc`
+    `4e3437b7c568fe690f95b4673493b340efb27e22fb309903d03290d752ab3d27`
     （源 `repro/woa/control-center/src/refresh_apply.c` `50011bdd…`）。
 
 ## 2. 工作原理
@@ -211,7 +211,7 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
   - 重启持久化：`mojito_refresh` 服务 Auto/Running，`EnsureAutoPatched`
     开机自动安装 hook（`installed=1 mode=2`），首次启动 hookcalls=1，
     硬件为 UEFI 初始 144 时序，DWM 正常；
-  - `MojitoRefreshApply.exe`（16,384 B `66dc2ae0…`）笔时序：**笔模式只做
+  - `MojitoRefreshApply.exe`（16,384 B `4e3437b7…`）笔时序：**笔模式只做
     硬件 MDSS 时序切换（`CMD_APPLY`，不调用 `ChangeDisplaySettingsExW`）**，
     所以拿起/放回笔不会触发 Windows 显示模式切换/黑屏闪烁，系统模式保持用户
     选择的档位（如 144），仅面板内部切到 120；放回磁吸先写 `PenWant=0` 并保持

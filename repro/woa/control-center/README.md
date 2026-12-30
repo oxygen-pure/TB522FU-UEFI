@@ -113,8 +113,9 @@ dotnet publish MojitoPen.csproj -c Release -r win-arm64 --self-contained true -o
 ```
 
 `MojitoRefreshApply.exe` 是无 CRT 原生 ARM64 小工具（源码 `src/refresh_apply.c`，
-16,384 B sha256 `66dc2ae0567fe2b86d23f19633010392f91e84b0fd1ad4e101bb06106adbeadc`），
-Linux 交叉构建后放进 `out/`（链接 kernel32/AdvAPI32/User32，因动态刷新与原生
+16,384 B sha256 `4e3437b7c568fe690f95b4673493b340efb27e22fb309903d03290d752ab3d27`），
+Linux 交叉构建后放进 `out/`（`build_refresh_apply.sh` `d18f1f70…`，链接
+`/Brepro` 所以同一源码产物 sha256 可复现；链接 kernel32/AdvAPI32/User32，因动态刷新与原生
 模式同步使用 `GetSystemPowerStatus`/`GetLastInputInfo`/`EnumDisplaySettingsW`/
 `ChangeDisplaySettingsExW`；2026-12-30 起还读 `mojito_touch`/`mojito_pen`
 Status 并写 `PenArm`/`RefreshRate`/`BaseRefreshRate`）：
@@ -199,7 +200,7 @@ Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
   144Hz 且不误跳 120；`BaseRefreshRate=144`/`RefreshRate` 随笔模式在 144/120 间
   切换，控制中心重启不再覆盖笔模式。用户确认“现在正常了”。
 - 2026-12-30 原生刷新率切换修复（native hook-only `mojito_refresh` 18,456 B
-  `4e92988d…` + `MojitoRefreshApply.exe` 16,384 B `66dc2ae0…`）：标准
+  `4e92988d…` + `MojitoRefreshApply.exe` 16,384 B `4e3437b7…`）：标准
   `ChangeDisplaySettingsExW` 切 120→144 均 rc=0，OS `3840x2560@120/144`，
   MDSS 寄存器与模式表一致，钩子 `installed=1 mode=2` 且 `hookcalls` 递增，
   助手日志 `activity=5`、`RefreshRate`/`BaseRefreshRate` 同步；重启后服务

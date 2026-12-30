@@ -18,9 +18,11 @@
 > Windows 侧已用 `qcom_gpu` 144v14 五模式补丁 +
 > [`../../woa/refresh/README.md`](../../woa/refresh/README.md)
 > （`mojito_refresh.sys` + `Mojito Refresh.exe`）实现 30/60/90/120/144
-> 硬件时序切换（Windows 保持 144）；Windows 原生设置里的刷新率切换仍
-> 黑屏约 15 秒后回滚，未修复（2026-12-22 晚无钩子对照确认原厂 `qcom_gpu`
-> 自身也会失败）。未做游戏/3DMark/续航复测；原厂固件、
+> 硬件时序切换（Windows 保持 144）；Windows 原生设置里的刷新率切换在
+> 当时（2026-12-22）仍黑屏回滚（无钩子对照确认原厂 `qcom_gpu` 自身也会
+> 失败），**2026-12-30 已由 `mojito_refresh` native hook 修复（同步
+> `ctx+0x924` + MDSS 时序，详见 `repro/woa/refresh/README.md` §6）**。
+> 未做游戏/3DMark/续航复测；原厂固件、
 > 驱动二进制、测试证书不随仓库分发。
 
 ## 1. UEFI 侧（`MojitoDisplayTiming.c/.h`）

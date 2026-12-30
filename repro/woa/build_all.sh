@@ -180,6 +180,11 @@ fi
 if selected refresh; then
   run_logged refresh env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/refresh/src/build.sh" "$YARP_ROOT" "$OUT/build/refresh"
   mkdir -p "$OUT/deploy/services"; cp -f "$OUT/build/refresh/mojito_refresh.sys" "$OUT/deploy/services/"
+  # The headless refresh/pen helper is a native ARM64 exe compiled on Linux
+  # (User32/kernel32 imports + EnumDisplaySettingsW/ChangeDisplaySettingsExW).
+  run_logged refresh_apply env SDK_PKG="$SDK_PKG" CLANG_BIN="$CLANG_BIN"     bash "$KIT/repro/woa/control-center/src/build_refresh_apply.sh" "$OUT/build/refresh/MojitoRefreshApply.exe"
+  mkdir -p "$OUT/deploy/control-center"
+  cp -f "$OUT/build/refresh/MojitoRefreshApply.exe" "$OUT/deploy/control-center/"
 fi
 if selected wcn; then
   run_logged wcn env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/wcn/src/build.sh" "$YARP_ROOT" "$OUT/build/wcn"
@@ -254,6 +259,12 @@ if selected static; then
     cp -a "$CC_SRC"/. "$OUT/deploy/control-center"/
     if [ ! -f "$OUT/deploy/control-center/install.ps1" ]; then
       cp -f "$KIT/repro/woa/control-center/install.ps1" "$OUT/deploy/control-center/install.ps1"
+    fi
+    # Always replace any prebuilt helper in the publish directory with the
+    # one just built from repo source (if refresh component was built).
+    if [ -f "$OUT/build/refresh/MojitoRefreshApply.exe" ]; then
+      cp -f "$OUT/build/refresh/MojitoRefreshApply.exe" "$OUT/deploy/control-center/MojitoRefreshApply.exe"
+      log "injected freshly built MojitoRefreshApply.exe into deploy/control-center"
     fi
     log "staged control-center from $CC_SRC (install.ps1 included)"
   else

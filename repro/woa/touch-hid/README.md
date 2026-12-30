@@ -1,12 +1,12 @@
 # Windows 11 已安装系统的 NT36536 HID 触摸驱动（KMDF + VHF）
 
-**状态：2026-12-30 实机部署 1.3.25.0（Windows 11 26300 cleanroom，绑定
-`oem1.inf`），在 1.3.24.0（电量/ID 遥测、笔尾橡皮 0x02）基础上新增
-`Status\PenArm` 笔引擎重使能：主机切换刷新率到 120Hz 后由 `mojito_touch`
-重发 `0x7B support_pen` + 200ms + `0x7F 0x10 scan`，并写 `PenArmAck`；
-配合 `MojitoRefreshApply.exe` 笔优先自动 120Hz（见
-[`../refresh/README.md`](../refresh/README.md)）。1.3.24.0 笔尾/橡皮、
-1.3.15.0 触摸上报修复均经用户实机确认。**
+**状态：2026-12-30 深夜实机部署 1.3.28.0（Windows 11 26300 cleanroom，绑定
+`oem66.inf`），在 1.3.25.0（`Status\PenArm` 重使能）基础上修复 144Hz 启动
+笔命令触发的 FD/FE WDT 回归并稳定首次拿笔：增加 `PenWant` 门控（仅 120Hz
+使能笔引擎，144Hz 启动/切换时主动关笔扫描与 support_pen）、`WorkerSeq`
+重启感知、规范化双扫描臂序列和 120/144 切换后的笔状态复位。用户重启
+1.3.28 后实测触摸稳定、第一次拿笔即可书写、放回磁吸自动恢复 144Hz。
+1.3.24.0 笔尾/橡皮、1.3.15.0 触摸上报修复均经用户实机确认。**
 2026-12-22 官方 26300 cleanroom 中 1.2.0.0 随 WinPE 镜像注入离线系统，
 OOBE 后触控正常（用户确认）；2026-12-23 在 1.3.11.0 上增加 NT36536 手写笔
 （Report ID 4）支持，**120Hz 硬件时序下用户实测可用**；144Hz 下 TDDI 不
@@ -27,7 +27,7 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
 | 文件 | 说明 |
 |---|---|
 | `src/mojito_touch.c` | KMDF 1.33 函数驱动 + VHF HID digitizer：TLMM GPIO48-51 bitbang SPI（QUP1 SE4 引脚）、GPIO161 reset、GPIO162 falling-edge IRQ；启动时复位并下发内嵌 NT36536 固件（`novatek_ts_38_new_fw.bin` 由 `make_fw.py` 生成，仓库不含固件字节）；空闲时不轮询 EVENT_BUF，仅在 GPIO162 下降沿中断时读帧（TB522FU 变体 109 字节报告）；HID 报告描述符含 10 指触摸（Report ID 1、ID 2、ID 3）与手写笔 Digitizers Pen（Report ID 4），坐标 0..3839 / 0..2559 横屏映射；笔块 `point_data[66..79]`、压力 0..4095、tilt ±60° |
-| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/30/2026,1.3.25.0` |
+| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/30/2026,1.3.28.0` |
 | `src/build.sh` | 用 WDK/SDK 头文件与 clang-19/lld-link 构建，`/entry:FxDriverEntry`，链接 `wdfdriverentry.lib wdfldr.lib vhfkm.lib`，自签 `.sys` 并生成签名 `.cat` |
 | `src/vhf_compat.S` | ARM64 MSVC `/GS` 与 interlocked 兼容辅助函数 |
 
@@ -279,6 +279,39 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   设备上重签 catalog 后 `pnputil /add-driver ... /install` 绑定 `oem1.inf`。
 - **触摸/笔 HID 逻辑未改**：8ms IRQ worker、110 字节报告、WDT 恢复、
   HID 触摸/笔（Report ID 4）均沿用 1.3.24.0。
+
+## 2026-12-30 深夜：1.3.26 → 1.3.28 修复 144Hz WDT 与首次拿笔
+
+- **现象**：1.3.25/1.3.27 在 144Hz 启动/使用后触摸偶尔卡住，`Status` 显示
+  `LastF0..F3=0xFDFDFDFD`、`FrameBad` 激增、`FwRecoveryCount` 递增（固件
+  WDT 后重新下载约 9–10s，期间只有多点几次才恢复）；1.3.26 曾要求
+  `pnputil /restart-device` 被系统拒绝（“设备正在等待系统重新启动”），
+  说明在线更新处于 pending reboot 状态，进一步污染了观察。
+- **根因/修复**：
+  1. 1.3.25 在启动/延迟阶段无条件下发 `0x7B support_pen` + `0x7F 0x10
+     scan`，在 144Hz 下会把 TDDI 带入 FD/FE WDT 循环。1.3.26 起改为
+     **`PenWant` 门控**：仅当刷新助手切到 120Hz 并写 `PenWant=1` +
+     `PenArm` 时使能笔引擎；启动时 `PenWant=0` 不再发笔命令，并在固件
+     下载后执行一次关笔序列（`0x7F 0x11` + `0x7B=0`）把笔状态复位。
+  2. 1.3.26/1.3.27 首次拿笔单次 `0x7B=1`+`0x7F 0x10` 可能被固件忽略，
+     第二次经过关笔后才生效。1.3.27/1.3.28 的 `MojitoPenArmSequence`
+     固定为：`0x7F 0x11`（关扫描）→ `0x7B=0`（关 support_pen）→
+     `0x7B=1` → 200ms → `0x7F 0x10` → 200ms → `0x7F 0x10`，即复现
+     第二次拿笔成功的路径。
+  3. 触摸 worker 启动写 `WorkerSeq`；`MojitoRefreshApply` 感知其变化，
+     若当前目标为 120Hz 则重写 `PenWant=1` + 递增 `PenArm`，覆盖 PnP
+     重启/驱动重载后的重新使能。回到 144Hz 时写 `PenWant=0`，worker
+     发送 `0x7F 0x11` + `0x7B=0` 并停掉周期扫描。
+  4. 驱动在线 `pnputil /add-driver ... /install` 返回“需要重启计算机”时，
+     必须重启后再评估触摸稳定性（`restart-device` 会被 pending reboot 拒绝）。
+- **用户验收（2026-12-30 深夜）**：重启到 1.3.28.0 后触摸稳定，
+  第一次拿笔即可书写，放回磁吸自动恢复 144Hz；`FwRecoveryCount=0`、
+  `PenWant/PenArm/PenArmAck` 状态正常。
+- **构建产物（1.3.28.0）**：`mojito_touch.sys` 302,616 B sha256
+  `8f7f94b8fcc6b123862e591ce0996d88a4bb7b46ba7e54cefae765f7bc000902`；
+  `mojito_touch.inf` DriverVer `12/30/2026,1.3.28.0` sha256
+  `18f11234d1a5c0925a8648b3a71e47db0c318e80bc4fa656e98e3c02dc24b8a8`；
+  设备绑定 `oem66.inf`。旧 1.3.25.0 记录保留在下一节。
 
 ## 构建
 

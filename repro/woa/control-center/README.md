@@ -1,7 +1,7 @@
 # Mojito 控制中心（WinUI 3，Windows 11 设置风格）
 
 **状态：2026-12-30 实机运行验证（Windows 11 26300 ARM64；新增笔优先自动 120Hz
-助手与 1.3.25.0 触摸笔重使能）。**单窗口 WinUI 3
+助手与 1.3.28.0 触摸笔重使能）。**单窗口 WinUI 3
 （Windows App SDK 1.8，浅色 Mica + NavigationView + 卡片），替代并清理此前分散的
 `MojitoLink`、`充电阈值`、`Mojito Refresh` 程序/快捷方式/任务；桌面（公共桌面）
 与开始菜单只保留一个 **`Mojito 控制中心`** 图标，不再向启动目录放任何快捷方式
@@ -33,8 +33,8 @@
   `Services\mojito_pen\Status` 的 `HallNear`/`HidActivity` 与
   `Services\mojito_touch\Status` 的笔帧计数；笔离开磁吸位（或触摸膜有动作，
   包括拿起笔的 `0x0605`）即通过 IOCTL 切到 120Hz 并向触摸驱动
-  `Status\PenArm` 写递增请求，让 `mojito_touch 1.3.25.0` 重发
-  `0x7B support_pen` + 200ms + `0x7F 0x10 scan`；笔放回磁吸位（双次防抖）
+  `Status\PenWant=1` + `Status\PenArm` 递增请求，让 `mojito_touch 1.3.28.0`
+  执行规范化重使能（关扫描/support 0 → support 1 → 200ms → scan×2）；笔放回磁吸位（双次防抖）
   恢复用户档位。`PenPriority`（默认 1）为开关；真实用户选择存在
   `BaseRefreshRate`，笔模式期间 `RefreshRate` 临时为 120，防止控制中心启动时
   `ApplySavedRefreshIfNeeded` 把保存的 144 覆盖到硬件；助手每 200ms 校验实际
@@ -178,7 +178,7 @@ Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
   出现“电池动态刷新”开关：初始 On，切换后 `DynamicRefresh=0`、状态文字变为
   “已关闭：始终使用上方选择的刷新率”；再切回 On 后注册表恢复 `1`。
 
-- 2026-12-30 笔优先自动切换：`MojitoRefreshApply.exe` + `mojito_touch 1.3.25.0`
+- 2026-12-30 笔优先自动切换：`MojitoRefreshApply.exe` + `mojito_touch 1.3.28.0`
   + `MojitoPen`（`HidActivity`）实机验证：磁吸位 144Hz；拿起笔自动切 120Hz 并
   重发 `0x7B`/`0x7F 0x10`（`PenArmAck` 递增，`PenFrames` 正常）；放回磁吸自动回到
   144Hz 且不误跳 120；`BaseRefreshRate=144`/`RefreshRate` 随笔模式在 144/120 间
@@ -190,7 +190,7 @@ Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
   设置页的刷新率切换仍不可用，不要用原生页面测试。手写笔只在 **120Hz 原生
   时序**有笔帧，30/60/90/144Hz 本身不支持（TDDI/固件限制）；日常使用由
   笔优先自动切换处理（拿起笔→120Hz，放回磁吸→恢复 `BaseRefreshRate` 144Hz），
-  无需手动切换。`mojito_touch 1.3.25.0` 在切 120 后通过 `PenArm` 重发
+  无需手动切换。`mojito_touch 1.3.28.0` 在切 120 后通过 `PenArm` 重发
   `0x7B`+`0x7F 0x10` 重使能；格式 `0x02` 笔尾报告映射为 HID Invert/Eraser；
   笔身滑动/捏合由 `MojitoPen` 通过 BLE touchfilm 手势接入；磁吸充电由
   `mojito_pen`（CPS8601 + OCH1909 Hall）读取并在手写笔页显示。

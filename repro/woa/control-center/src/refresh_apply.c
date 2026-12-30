@@ -172,7 +172,8 @@ void mainCRTStartup(void) {
   DWORD hidPrev = 0;
   DWORD penMode = 0, manualOverride = 0, first = 1;
   DWORD penArm = 0, hidTick = 0, ignoreHidUntil = 0, hwPollTicks = 0;
-  BOOL hidPrevValid = 0;
+  DWORD workerSeqPrev = 0, penWantLast = 0;
+  BOOL hidPrevValid = 0, workerSeqValid = 0, penWantKnown = 0;
   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\MojitoControlCenter\\Parameters", 0, KEY_READ | KEY_SET_VALUE, &k) != 0 || !k) ExitProcess(0);
   for (;;) {
     static const wchar_t *counterNames[5] = { L"PenFrames", L"PenTailFrames", L"PenIdSeen", L"PenOtherCount", L"PenNonFF" };
@@ -186,7 +187,8 @@ void mainCRTStartup(void) {
     DWORD penPriority = reg_dword(k, L"PenPriority", 1);
     DWORD target = 0, normalTarget = 0;
     DWORD rawDocked = 1, activity = 0, hall = 1, hidActivity = 0;
-    BOOL haveDock = FALSE;
+    DWORD workerSeq = 0;
+    BOOL haveDock = FALSE, wasFirst = FALSE, needArm = FALSE;
     DWORD ci;
     DWORD nowTick = GetTickCount();
 
@@ -210,7 +212,11 @@ void mainCRTStartup(void) {
 
     if (!touchSt) (void)RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\mojito_touch\\Status", 0, KEY_READ | KEY_SET_VALUE, &touchSt);
     if (!penSt) (void)RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\mojito_pen\\Status", 0, KEY_READ, &penSt);
-    if (first && touchSt) penArm = reg_dword(touchSt, L"PenArm", 0);
+    if (first && touchSt) {
+      penArm = reg_dword(touchSt, L"PenArm", 0);
+      penWantKnown = 0;
+      workerSeqValid = 0;
+    }
 
     for (ci = 0; ci < 5; ci++) {
       DWORD cur = 0;
@@ -227,6 +233,11 @@ void mainCRTStartup(void) {
         hidPrevValid = 1;
       }
     }
+    if (reg_read_dword(touchSt, L"WorkerSeq", &workerSeq)) {
+      if (workerSeqValid && workerSeq != workerSeqPrev) needArm = TRUE;
+      workerSeqPrev = workerSeq;
+      workerSeqValid = 1;
+    }
     if (reg_read_dword(penSt, L"HallNear", &hall)) {
       haveDock = TRUE;
     } else if (reg_read_dword(penSt, L"Docked", &hall)) {
@@ -234,6 +245,7 @@ void mainCRTStartup(void) {
     }
     if (haveDock) rawDocked = hall ? 1 : 0;
 
+    wasFirst = (BOOL)first;
     if (first) {
       docked = rawDocked;
       dockRawPrev = rawDocked;
@@ -340,6 +352,24 @@ void mainCRTStartup(void) {
       }
     }
     target = (penMode && penPriority) ? 120 : normalTarget;
+    {
+      DWORD want = (target == 120) ? 1u : 0u;
+      if (!penWantKnown || want != penWantLast) {
+        if (reg_write_dword(touchSt, L"PenWant", want)) {
+          penWantLast = want;
+          penWantKnown = 1;
+        }
+      } else if (wasFirst) {
+        (void)reg_write_dword(touchSt, L"PenWant", want);
+      }
+      if (target == 120 && (wasFirst || needArm)) {
+        /* Touch worker may have started with pen scanning disabled, or was
+           restarted (WorkerSeq changed): ask it to arm the pen engine now. */
+        penArm++;
+        if (reg_write_dword(touchSt, L"PenArm", penArm))
+          log_pen_state(penMode, docked, baseRate, 3);
+      }
+    }
 
     /* While pen mode is active, expose RefreshRate=120 as well.  Control
        Center's startup ApplySavedRefreshIfNeeded() compares the saved rate

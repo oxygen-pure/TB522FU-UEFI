@@ -36,8 +36,10 @@ IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
   `MojitoRefreshApply.exe` 自动处理：`PenPriority=1`（默认）时，笔离开磁吸位
   （`Services\mojito_pen\Status\HallNear=0`）、触摸膜报告（`HidActivity` 递增，
   包括拿起笔的 `0x0605`）或 TDDI 笔帧任一出现即切换到 120Hz，并向
-  `Services\mojito_touch\Status\PenArm` 写递增请求，让 `mojito_touch 1.3.25.0`
-  重发 `0x7B support_pen` + 200 ms 延迟 + `0x7F 0x10 scan`；笔放回磁吸位后
+  同时写 `PenWant`（目标 120Hz 为 1，否则 0）与递增的 `PenArm`，让
+  `mojito_touch 1.3.28.0` 在 120Hz 下执行规范化笔使能、在 144Hz 下关闭笔引擎
+  （避免 FD/FE WDT）；助手还跟踪 `WorkerSeq` 在触摸 worker 重启时重发使能；
+  笔放回磁吸位后
   恢复用户选择的档位。用户真实选择保存在 `BaseRefreshRate`；笔模式期间
   `RefreshRate` 临时暴露为 120，避免控制中心启动时的 `ApplySavedRefreshIfNeeded`
   把基础档位（如 144）盖回正在使用的笔时序；助手还每 200ms 读回实际 MDSS
@@ -172,7 +174,7 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
   在硬件时序切换下保持 144；v14 `qcom_gpu` 向 Windows 枚举出 5 个模式
   （3840×2560 @ 30/60/90/120/144），但 **原生 Windows 设置切换仍未修复**
   （见 §6）。
-- **手写笔自动切换（2026-12-30 实机验收）**：`Parameters\PenPriority`（默认 1）
+- **手写笔自动切换（2026-12-30 实机验收；1.3.28 触摸/首次拿笔回归修复后）**：`Parameters\PenPriority`（默认 1）
   开启；`BaseRefreshRate` 保存用户真实档位（Control Center 改刷新率时更新），
   笔离座/触膜活动期间硬件与 `RefreshRate` 临时为 120Hz，放回磁吸恢复
   `BaseRefreshRate`。用户实测“拿笔自动 120、第一下可用、放回自动回 144”；

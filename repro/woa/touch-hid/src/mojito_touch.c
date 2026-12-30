@@ -456,7 +456,7 @@ static VOID MojitoSupportPenCmd(MOJITO_DEV *d, UCHAR arg)
     SavePenInfo(d);
 }
 
-static NTSTATUS MojitoPenScanOn(MOJITO_DEV *d)
+static NTSTATUS MojitoPenScanCmd(MOJITO_DEV *d, UCHAR sub)
 {
     UCHAR buf[3];
     UCHAR status[2];
@@ -466,7 +466,7 @@ static NTSTATUS MojitoPenScanOn(MOJITO_DEV *d)
     for (i = 0; i < 8; i++) {
         buf[0] = NVT_EVENT_HOST_CMD;
         buf[1] = NVT_CMD_EXT;
-        buf[2] = NVT_EXT_PEN_SCAN_ON;
+        buf[2] = sub;
         NvtWriteBuf(d, buf, sizeof(buf));
         NvtStallMs(20);
         status[0] = 0xFF;
@@ -479,6 +479,16 @@ static NTSTATUS MojitoPenScanOn(MOJITO_DEV *d)
     }
     d->PenScanStatus = 0xEEUL;
     return STATUS_IO_TIMEOUT;
+}
+
+static NTSTATUS MojitoPenScanOn(MOJITO_DEV *d)
+{
+    return MojitoPenScanCmd(d, NVT_EXT_PEN_SCAN_ON);
+}
+
+static NTSTATUS MojitoPenScanOff(MOJITO_DEV *d)
+{
+    return MojitoPenScanCmd(d, NVT_EXT_PEN_SCAN_OFF);
 }
 
 static VOID MojitoPenEnable(MOJITO_DEV *d)
@@ -504,6 +514,28 @@ static VOID MojitoPenEnable(MOJITO_DEV *d)
         }
     }
     d->PenEnableStatus = 0xEEUL;
+}
+
+static VOID MojitoPenArmSequence(MOJITO_DEV *d)
+{
+    /* Normalize the pen state machine first (same off->on path that works
+       after a dock cycle), then enable and send the scan command twice.
+       The first enable after a fresh touch-worker start otherwise reports
+       success but does not produce pen frames until a later re-arm. */
+    (void)MojitoPenScanOff(d);
+    MojitoSupportPenCmd(d, 0x00);
+    NvtSetPage(d, NVT_EVENT_BUF);
+    MojitoPenEnable(d);
+    if (d->PenEnableStatus != 0xEEUL) {
+        NvtStallMs(200);
+        NvtSetPage(d, NVT_EVENT_BUF);
+        (void)MojitoPenScanOn(d);
+        NvtStallMs(200);
+        NvtSetPage(d, NVT_EVENT_BUF);
+        (void)MojitoPenScanOn(d);
+    } else {
+        NvtSetPage(d, NVT_EVENT_BUF);
+    }
 }
 
 static VOID NvtStallMs(ULONG Ms)
@@ -1375,6 +1407,7 @@ static VOID MojitoWorker(PVOID Context)
     ULONG cmdTicks = 0;
     ULONG armTicks = 0;
     BOOLEAN penDeferred = FALSE;
+    BOOLEAN penPending = FALSE;
 
 
     RegWriteStr(L"Phase", L"worker-start");
@@ -1402,6 +1435,16 @@ static VOID MojitoWorker(PVOID Context)
     d->PenMacSeen = 0;
     d->LastPenCmd = 0;
     d->LastPenArm = RegReadStatusDword(L"PenArm", 0);
+    d->PenEnableStatus = 0;
+    d->PenScanStatus = 0;
+    d->PenDeferredDone = 0;
+    RegWriteDword(L"PenEnableStatus", 0);
+    RegWriteDword(L"PenScanStatus", 0);
+    RegWriteDword(L"PenDeferredDone", 0);
+    {
+        ULONG seq = RegReadStatusDword(L"WorkerSeq", 0) + 1;
+        RegWriteDword(L"WorkerSeq", seq);
+    }
     d->PenCmdAck = 0;
     d->PenIdValid = 0;
     d->PenIdType = 0;
@@ -1440,7 +1483,19 @@ static VOID MojitoWorker(PVOID Context)
         RegWriteDword(L"FwByte13", d->FwByte13);
         RegWriteDword(L"Format16", d->Format16 ? 1 : 0);
     }
-    MojitoPenEnable(d);
+    /* Pen scanning stays off until the refresh helper actually switches the
+       panel to native 120 Hz and writes PenWant=1 / PenArm (startup pen
+       enable commands at 144 Hz leave the TDDI in a FD/FE WDT loop).  When
+       starting at a non-pen timing, explicitly quiesce the pen engine once:
+       the same off sequence after a 144 Hz dock cycle kept the firmware
+       stable through long idle/touch runs. */
+    if (!RegReadStatusDword(L"PenWant", 0)) {
+        (void)MojitoPenScanOff(d);
+        MojitoSupportPenCmd(d, 0x00);
+        d->PenEnableStatus = 0;
+        RegWriteDword(L"PenEnableStatus", 0);
+        RegWriteDword(L"PenScanStatus", d->PenScanStatus);
+    }
     NvtSetPage(d, NVT_EVENT_BUF);
     Wr32(d->Pin[PIN_IRQ], TLMM_INTR_STATUS, 0);
     RegWriteDword(L"IrqEdges", 0);
@@ -1469,21 +1524,20 @@ static VOID MojitoWorker(PVOID Context)
         }
         if ((++armTicks & 15) == 0) {
             ULONG arm = RegReadStatusDword(L"PenArm", 0);
+            ULONG want = RegReadStatusDword(L"PenWant", 0);
             if (arm != d->LastPenArm) {
                 d->LastPenArm = arm;
-                if (arm != 0) {
-                    /* Host switched the display timing (mojito_refresh): the
-                       TDDI may have dropped support_pen/pen scan.  Re-send the
-                       full enable + delay + scan sequence once. */
-                    MojitoPenEnable(d);
+                if (arm != 0 && want) {
+                    /* Host switched the display timing to 120 Hz: normalize
+                       the pen state machine and re-arm it. */
+                    MojitoPenArmSequence(d);
                     if (d->PenEnableStatus == 0xEEUL) {
                         penDeferred = FALSE;
+                        penPending = TRUE;
                         penDelayTicks = 0;
                     } else {
-                        NvtStallMs(200);
-                        NvtSetPage(d, NVT_EVENT_BUF);
-                        (void)MojitoPenScanOn(d);
                         penDeferred = TRUE;
+                        penPending = FALSE;
                         penDelayTicks = 0;
                         penKeepTicks = 0;
                     }
@@ -1492,20 +1546,45 @@ static VOID MojitoWorker(PVOID Context)
                     RegWriteDword(L"PenEnableStatus", d->PenEnableStatus);
                     RegWriteDword(L"PenScanStatus", d->PenScanStatus);
                     RegWriteDword(L"PenArmAck", arm);
+                } else if (arm != 0) {
+                    RegWriteDword(L"PenArmAck", arm);
                 }
             }
-        }
-        if (!penDeferred && ++penDelayTicks >= 250) {
-            penDeferred = TRUE;
-            MojitoPenEnable(d);
-            NvtStallMs(200);
-            (void)MojitoPenScanOn(d);
-            d->PenDeferredDone = 1;
-            RegWriteDword(L"PenDeferredDone", 1);
-        }
-        if (penDeferred && ++penKeepTicks >= 375) {
-            penKeepTicks = 0;
-            (void)MojitoPenScanOn(d);
+            if (!want) {
+                if (penDeferred || penPending) {
+                    /* Leaving 120 Hz: quiesce the pen engine so the TDDI does
+                       not sit in pen mode at a non-native display timing. */
+                    penDeferred = FALSE;
+                    penPending = FALSE;
+                    penDelayTicks = 0;
+                    penKeepTicks = 0;
+                    (void)MojitoPenScanOff(d);
+                    MojitoSupportPenCmd(d, 0x00);
+                    NvtSetPage(d, NVT_EVENT_BUF);
+                    d->PenEnableStatus = 0;
+                    RegWriteDword(L"PenEnableStatus", d->PenEnableStatus);
+                    RegWriteDword(L"PenScanStatus", d->PenScanStatus);
+                }
+            } else if (penPending && ++penDelayTicks >= 250) {
+                penPending = FALSE;
+                MojitoPenArmSequence(d);
+                if (d->PenEnableStatus == 0xEEUL) {
+                    penDeferred = FALSE;
+                    penPending = TRUE;
+                    penDelayTicks = 0;
+                } else {
+                    penDeferred = TRUE;
+                    penDelayTicks = 0;
+                    penKeepTicks = 0;
+                    d->PenDeferredDone = 1;
+                    RegWriteDword(L"PenDeferredDone", 1);
+                }
+                RegWriteDword(L"PenEnableStatus", d->PenEnableStatus);
+                RegWriteDword(L"PenScanStatus", d->PenScanStatus);
+            } else if (penDeferred && ++penKeepTicks >= 375) {
+                penKeepTicks = 0;
+                (void)MojitoPenScanOn(d);
+            }
         }
         idleTicks++;
         if ((idleTicks & 63) == 0) {
@@ -1568,12 +1647,12 @@ static VOID MojitoWorker(PVOID Context)
                     (void)MojitoVhfSubmit(d, none, 0);
                 }
                 MojitoDownloadFirmware(d);
-                MojitoPenEnable(d);
                 NvtSetPage(d, NVT_EVENT_BUF);
                 Wr32(d->Pin[PIN_IRQ], TLMM_INTR_STATUS, 0);
                 d->LatestCount = 0;
                 zeroFrames = 0;
                 penDeferred = FALSE;
+                penPending = RegReadStatusDword(L"PenWant", 0) ? TRUE : FALSE;
                 penDelayTicks = 0;
                 penKeepTicks = 0;
                 continue;

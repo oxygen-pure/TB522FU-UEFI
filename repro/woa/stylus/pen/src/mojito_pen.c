@@ -473,13 +473,8 @@ static VOID Worker(PVOID Ctx) {
       SleepMs(150);
     }
     PollOnce(now);
-    if (mSt.LastActivityMs != 0 &&
-        now - mStartMs > (UINT64)mSt.LastActivityMs + DOCK_TIMEOUT_MS) {
-      mSt.Present = 0;
-      mSt.Charging = 0;
-      mSt.Soc = 0xFF;
-      mSt.ChargeState = 0xFF;
-    }
+    /* Keep the last Qi charging state while Hall still sees the pen docked;
+       only Hall-far (MarkUndocked) clears Present/Charging/Soc. */
       if (now - lastSave >= 1000ULL) { lastSave = now; SaveStatus(); }
       SleepMs(DOCK_POLL_MS);
     }

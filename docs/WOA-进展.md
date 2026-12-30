@@ -86,9 +86,28 @@
     logon+20s 切回 144；已用 `CDS_UPDATEREGISTRY` 持久化 144（`1456358400/
     10113600`），助手 `set_os_rate` 改为 `CDS_UPDATEREGISTRY`，启动对齐同样持久化；
     重启后 `vc=144` 直接可用、用户确认“重启过了，没问题啦”。
-- **本地提交（未推送）**：`64be392`（原生刷新率 + 背光/笔信号量）、
-  `f213028`（活动笔会话接管 + 笔端唤醒记录）、`4e3f878`（笔模式硬件-only
-  消闪）、`7e68373`（ADS610X0 ToF）。
+  - **Control Center 显示页原生直调**：`MainWindow.xaml.cs`（源
+    `82121c2b…`）新增 `DEVMODEW` 与 `EnumDisplaySettingsW`/
+    `ChangeDisplaySettingsExW`；`ApplyRefreshRate` 直接调用原生显示 API
+    （3840×2560、30/60/90/120/144 Hz、`CDS_UPDATEREGISTRY`），真正切换前先递增
+    `mojito_touch\Status\ModeSwitchSeq`，成功后同时写 `RefreshRate` 与
+    `BaseRefreshRate`；驱动 IOCTL 仅用于读回硬件时序/钩子状态和笔页诊断，
+    UI 不再使用 `CMD_APPLY`。助手仍负责登录恢复、电池动态、笔优先与外部
+    OS 模式变化回写。设备端重建 `MojitoControlCenter.dll` 238,080 B
+    `F9829A4D…`（apphost `9F71B4D5…` 未变，499 文件，PRI 1,363,032 B），
+    `install.ps1` 保留 helper `81bb0281…` 与 `MojitoPen`。UIA 在
+    `MOJITO\mojito` 会话逐档点击 120→90→60→30→144：OS 模式、注册表
+    `RefreshRate/BaseRefreshRate`、MDSS 硬件时序每次一致（144 收尾）；
+    `mojito_refresh` `HookCalls` 0→5、`LastHookRate` 逐档匹配
+    （`ApplyCalls` 同步递增是钩子内部施加时序计数，非 UI `CMD_APPLY`）；
+    `ModeSwitchSeq` 5→7→9→11→13→15（UI 自增 + 助手 OS 变化回写各一次），
+    `FwRecoveryCount` 9→9 不增长；状态文本更新为“已切换到 X Hz（Windows 原生
+    显示模式）”。设备端 SDK/feed/临时脚本和测试任务已清理。
+- **提交记录**：`64be392`（原生刷新率 + 背光/笔信号量）、`f213028`（活动笔
+  会话接管 + 笔端唤醒记录）、`4e3f878`（笔模式硬件-only 消闪）、`7e68373`
+  （ADS610X0 ToF）、`34719a8`（复现审计）、`764d2de`（MojitoLink 启动自动恢复
+  + 触摸 1.3.29.0 WDT 抑制 + 控制中心重建 + 持久化显示模式；已推送
+  `origin/main`）。
 
 ## 2026-12-30（更深夜）：Windows 原生刷新率切换修复 + 背光 i2c11 互斥修复
 

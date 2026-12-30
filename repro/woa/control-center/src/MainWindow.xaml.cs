@@ -435,6 +435,21 @@ public sealed partial class MainWindow : Window
         public uint HookCtxRefresh, HookD1004, HookD1008, HookD1244, HookD1248, HookD3E0;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DEVMODEW
+    {
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public char[] dmDeviceName;
+        public ushort dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+        public uint dmFields;
+        public int dmPositionX, dmPositionY;
+        public uint dmDisplayOrientation, dmDisplayFixedOutput;
+        public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public char[] dmFormName;
+        public ushort dmLogPixels;
+        public uint dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+        public uint dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+    }
+
     private readonly record struct TimingMatch(uint Rate, uint H, uint V, uint Tot, uint VPeriod, uint PllLo, uint PllMid, uint PllHi);
 
     private static readonly TimingMatch[] RateTable =
@@ -448,6 +463,12 @@ public sealed partial class MainWindow : Window
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr template);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplaySettingsW(string? deviceName, uint modeNum, ref DEVMODEW devMode);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern int ChangeDisplaySettingsExW(string? deviceName, ref DEVMODEW devMode, IntPtr hwnd, uint flags, IntPtr lParam);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool DeviceIoControl(IntPtr h, uint ioctl, ref MjtRefreshReq inBuf, int inSize,
@@ -490,19 +511,51 @@ public sealed partial class MainWindow : Window
         return DetectRate(r);
     }
 
+    private static void BumpModeSwitch()
+    {
+        uint seq = ReadDword(TouchStatusKey, "ModeSwitchSeq", 0);
+        WriteDword(TouchStatusKey, "ModeSwitchSeq", seq + 1);
+    }
+
+    private static bool TryApplyNativeRate(uint rate, out int result)
+    {
+        result = 0;
+        if (rate != 30 && rate != 60 && rate != 90 && rate != 120 && rate != 144) return false;
+        var dm = new DEVMODEW
+        {
+            dmDeviceName = new char[32],
+            dmFormName = new char[32],
+            dmSize = (ushort)Marshal.SizeOf<DEVMODEW>()
+        };
+        if (!EnumDisplaySettingsW(null, 0xFFFFFFFFu /* ENUM_CURRENT_SETTINGS */, ref dm))
+        {
+            result = Marshal.GetLastWin32Error();
+            return false;
+        }
+        bool changing = dm.dmPelsWidth != 3840 || dm.dmPelsHeight != 2560 || dm.dmDisplayFrequency != rate;
+        dm.dmPelsWidth = 3840;
+        dm.dmPelsHeight = 2560;
+        dm.dmDisplayFrequency = rate;
+        dm.dmFields = 0x400000u /* DM_DISPLAYFREQUENCY */ | 0x80000u /* DM_PELSWIDTH */ | 0x100000u /* DM_PELSHEIGHT */;
+        if (changing) BumpModeSwitch();
+        result = ChangeDisplaySettingsExW(null, ref dm, IntPtr.Zero, 0x00000001u /* CDS_UPDATEREGISTRY */, IntPtr.Zero);
+        return result == 0;
+    }
+
     private void ApplyRefreshRate(uint rate)
     {
-        var r = new MjtRefreshReq { Cmd = CMD_APPLY, Rate = rate };
-        if (RefreshIoctl(ref r) && r.Status == 0)
+        if (TryApplyNativeRate(rate, out int rc))
         {
             bool saved = WriteDwordCreate(CcKey, "RefreshRate", rate);
-            RefreshStatusText.Text = $"已应用 {rate} Hz 硬件时序（助手同步 Windows 显示模式）" + (saved ? " · 已记住，下次启动自动应用" : " · 保存失败");
+            saved &= WriteDwordCreate(CcKey, "BaseRefreshRate", rate);
+            RefreshStatusText.Text = $"已切换到 {rate} Hz（Windows 原生显示模式）" + (saved ? " · 已记住，下次启动自动应用" : " · 保存失败");
             RefreshCurrentText.Text = $"{rate} Hz";
             OvRefreshRate.Text = $"{rate} Hz";
         }
         else
         {
-            RefreshStatusText.Text = $"切换失败（status=0x{r.Status:X8}）；请确认 mojito_refresh 驱动在运行";
+            RefreshStatusText.Text = $"切换失败（rc=0x{rc:X8}）；请确认 mojito_refresh 原生钩子在运行";
+            UpdateRefreshView(false);
         }
     }
 
@@ -919,7 +972,7 @@ public sealed partial class MainWindow : Window
         uint cur = ReadHardwareRate(out _);
         PenRefreshStatus.Text = cur == rate
             ? (rate == 120 ? "已切换到 120 Hz 手写笔模式" : "已切换到 144 Hz（手写笔不可用）")
-            : "切换失败，请确认 mojito_refresh 驱动在运行";
+            : "切换失败，请确认 mojito_refresh 原生钩子在运行";
         UpdatePenView();
     }
 

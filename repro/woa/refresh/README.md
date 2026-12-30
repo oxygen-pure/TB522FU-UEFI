@@ -5,9 +5,13 @@
 hook + `ctx+0x924` 刷新率同步）；旧的独立 `Mojito Refresh.exe`、桌面/启动
 快捷方式与 `MojitoRefreshDriver` 任务已淘汰。**
 刷新率 UI 统一由 WinUI 3 **`Mojito 控制中心`** 提供（见
-[`../control-center/README.md`](../control-center/README.md)）：它通过本驱动
-IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
-`Services\MojitoControlCenter\Parameters\RefreshRate`。登录后 +20 s 的
+[`../control-center/README.md`](../control-center/README.md)）：2026-12-31 起
+显示页直接调用 Windows 原生 `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`
+（`CDS_UPDATEREGISTRY`）切换 30/60/90/120/144 Hz，由本驱动 setter 钩子同步
+MDSS 时序，并在切换前递增 `mojito_touch\Status\ModeSwitchSeq`；选择持久化到
+`Services\MojitoControlCenter\Parameters\RefreshRate` 与 `BaseRefreshRate`。
+本驱动 IOCTL `0x222080` 保留给状态/诊断读取（以及助手的笔时序控制），UI 不再
+用 `CMD_APPLY` 改档。登录后 +20 s 的
 `MojitoRefreshRestore` 任务（`MOJITO\<User>` 交互会话）运行
 `MojitoRefreshApply.exe`：插电应用保存值；用电池且保存 144/`DynamicRefresh=1`
 时按最近输入在 120 Hz（活跃，兼容手写笔）与 60 Hz（空闲 8 s）间自动切换
@@ -21,9 +25,9 @@ IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
 在 acpi217 固件、`qcom_gpu` 144v14 五模式补丁（见
 [`../gpu/README.md`](../gpu/README.md)）与 `mojito_refresh.sys` 下：
 
-- 30/60/90/120/144 Hz 五个模式既可通过控制中心 IOCTL 直接切换，也可由
-  Windows 原生设置/`ChangeDisplaySettingsEx` 正常切换；两种路径都由本驱动
-  写入 MDSS DSI/INTF/PLL 时序，并使 OS 模式与硬件时序保持一致；
+- 30/60/90/120/144 Hz 五个模式可由控制中心显示页、Windows 原生设置或任意
+  应用通过 `ChangeDisplaySettingsEx` 切换（控制中心自身也走原生 API）；
+  路径都由本驱动钩子写入 MDSS DSI/INTF/PLL 时序，并使 OS 模式与硬件时序一致；
 - 当前部署的 `mojito_refresh.sys` 为 **native hook-only 修复版**（18,456 B
   `4e92988d…`）：`EnsureAutoPatched()` 在驱动启动时校验 `qcom_gpu` 144v14
   特征字并安装 `DxgkDdiCommitVidPn` 的 setter 调用点 `0x2a0d8` 钩子；钩子先调用
@@ -33,8 +37,8 @@ IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
 - `MojitoRefreshApply.exe`（17,408 B `81bb0281…`）在 hook 激活时用
   `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW` 对齐 OS 模式：启动时把
   OS 模式对齐到 `BaseRefreshRate`；检测到原生 OS 刷新率变化时同步写入
-  `BaseRefreshRate`/`RefreshRate` 并切换硬件；控制中心改 `RefreshRate` 时反向
-  调用 `ChangeDisplaySettingsExW` 把 OS 模式切到同一档位。
+  `BaseRefreshRate`/`RefreshRate` 并切换硬件；控制中心本身直接调用原生 API
+  改档，助手只在其后确认 OS/注册表一致（不再由助手代替 UI 发起切档）。
 - **手写笔与刷新率（2026-12-23 记录，2026-12-30 自动笔优先落地）**：OEM 在
   Android 中明确说明开启全局手写笔功能时刷新率会降到 120Hz；Windows 侧实测
   NT36536 手写笔只在硬件 120Hz 时序下产生笔帧（144/90/60/30Hz 均无笔帧；
@@ -52,8 +56,8 @@ IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
   时序，发现被外部改掉会重新施加目标并重发 `PenArm`。实测（2026-12-30）：
   磁吸位保持 144Hz，拿起笔自动 120Hz 且笔首次接触即可用，放回磁吸恢复
   144Hz；30/60/90/144Hz 下真实笔帧仍不可用（TDDI 原生 120Hz 限制）。
-  助手在 hook 激活时也会通过 `ChangeDisplaySettingsExW` 同步笔模式/恢复档位，
-  避免 OS 模式与 MDSS 硬件时序不一致。
+  笔模式只切硬件 MDSS 时序 120，不调用 `ChangeDisplaySettingsExW`；OS 模式
+  始终保持 `BaseRefreshRate`（如 144），放回笔后恢复该档位时序。
 
 ## 1. 组成与文件
 

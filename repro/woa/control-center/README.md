@@ -1,7 +1,7 @@
 # Mojito 控制中心（WinUI 3，Windows 11 设置风格）
 
-**状态：2026-12-30 实机运行验证（Windows 11 26300 ARM64；新增笔优先自动 120Hz
-助手与触摸 1.3.29.0 笔重使能/WDT 抑制）。**单窗口 WinUI 3
+**状态：2026-12-31 实机运行验证（Windows 11 26300 ARM64；显示页改为直接调用
+Windows 原生显示 API，保留笔优先自动 120Hz 与触摸 1.3.29.0 WDT 抑制）。**单窗口 WinUI 3
 （Windows App SDK 1.8，浅色 Mica + NavigationView + 卡片），替代并清理此前分散的
 `MojitoLink`、`充电阈值`、`Mojito Refresh` 程序/快捷方式/任务；桌面（公共桌面）
 与开始菜单只保留一个 **`Mojito 控制中心`** 图标，不再向启动目录放任何快捷方式
@@ -16,14 +16,16 @@
   `ChargeLimitStart`（50–95，步进 5）；切换开关与滑块自动保存（350 ms 防抖），
   约 5 秒下发到 ADSP；显示驱动回读 `ChargeCtrlSeen/End/Start`、
   `ChargeCmdTarget/Start`、`ChargeAck/LastOk/Fails/Result`。
-- **显示**：通过 `\\.\MjtRefresh`（`IOCTL 0x222080`）设置 30/60/90/120/144 Hz
-  DSI/INTF/PLL 硬件时序（旧 `mojito_rate_ui.c` 已移除），成功应用后保存到
-  `HKLM\SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters\RefreshRate`。
-  2026-12-30 起 `mojito_refresh` 为 native hook-only 修复版，Windows 原生
-  “设置 → 显示 → 高级显示”及普通应用的 `ChangeDisplaySettingsEx` 也能正常
-  切换；`MojitoRefreshApply.exe` 在 hook 激活时同步两边：控制中心改档会
-  `ChangeDisplaySettingsExW` 切 OS 模式，原生 OS 模式变化则回写
-  `BaseRefreshRate`/`RefreshRate` 并更新硬件时序（`Parameters` 保持一致）。
+- **显示**：2026-12-31 起显示页改档直接调用 Windows 原生显示 API
+  `EnumDisplaySettingsW` + `ChangeDisplaySettingsExW`（3840×2560、
+  30/60/90/120/144 Hz，`CDS_UPDATEREGISTRY` 持久化），由 `mojito_refresh`
+  native hook-only 驱动同步 MDSS 时序与 qcom 上下文；真正切换前先在 UI 侧递增
+  `Services\mojito_touch\Status\ModeSwitchSeq`（配合触摸 1.3.29.0 的 WDT 抑制，
+  不必等助手检测），成功后写 `RefreshRate` 与 `BaseRefreshRate`。驱动
+  `\\.\MjtRefresh`（`IOCTL 0x222080`）仅用于读回硬件时序/钩子状态和笔页诊断，
+  UI 不再用 `CMD_APPLY` 改档（旧 `mojito_rate_ui.c` 已移除）。
+  `MojitoRefreshApply.exe` 仍负责登录恢复、电池动态刷新、笔优先策略，以及外部
+  OS 模式变化的回写（保持 `BaseRefreshRate`/`RefreshRate` 一致）。
   登录后 +20 s 的任务 `MojitoRefreshRestore`（`MOJITO\<User>` 交互会话，
   Highest，无执行时长限制）运行 `MojitoRefreshApply.exe`，启动时应用上次
   选择并常驻检测输入；**电池动态刷新**（2026-12-28）：插电时应用保存的
@@ -113,6 +115,18 @@ dotnet publish MojitoControlCenter.csproj -c Release -r win-arm64 `
 > `81bb0281…` 与 `MojitoPen` 目录，安装后实机启动验证（session 1 PID 存活）并
 > 更新状态文字为“助手同步 Windows 显示模式”。
 
+> **2026-12-31 原生直调重建验证**：`MainWindow.xaml.cs` 源 `82121c2b…`；设备端
+> `dotnet publish` 24 s，499 文件，`MojitoControlCenter.pri` 1,363,032 B；apphost
+> `MojitoControlCenter.exe` 276,992 B `9F71B4D5…`（未变），托管程序集
+> `MojitoControlCenter.dll` 238,080 B `F9829A4D79D22CCB5E5E07096C105602A4B06927244DF4C027189F68A6D927ED`；
+> `install.ps1` 保留 `MojitoRefreshApply.exe 81bb0281…` 与 `MojitoPen`。UIA
+> 实机逐档点击 120→90→60→30→144：每次 OS 模式、`RefreshRate/BaseRefreshRate`
+> 与 MDSS 硬件时序一致；`mojito_refresh` `HookCalls` 0→5、`LastHookRate`
+> 逐档匹配（`ApplyCalls` 同步增加是钩子内部施加时序的计数，不是 UI 走
+> `CMD_APPLY`）；`ModeSwitchSeq` 每次 +2（UI 自增 + 助手检测 OS 变化回写），
+> `FwRecoveryCount` 9→9 不增长；状态文本显示“已切换到 X Hz（Windows 原生显示
+> 模式）”。验证后已清理设备端 SDK/feed/临时脚本与测试任务。
+
 同时发布 `MojitoPen` 手写笔助手（可选但推荐；不发布时控制中心仍可显示已有状态，
 但触膜手势和 `mojito_pen` 服务自动拉起不会启用）：
 
@@ -163,7 +177,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
 `BaseRefreshRate`（缺失时取当前 RefreshRate）、`PenPriority=1`、
 `DynamicRefresh=1`、`BatteryIdleRate=60`、`BatteryActiveRate=120`、
 `BatteryIdleMs=8000`）。应用 manifest 请求管理员权限（写 HKLM 电池参数、
-Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
+显示/触摸状态参数与 Power 设置；`MjtRefresh` IOCTL 仅作状态/诊断读取）；
+启动时会有一次 UAC 确认。
 
 ## 实机验证（2026-12-25）
 

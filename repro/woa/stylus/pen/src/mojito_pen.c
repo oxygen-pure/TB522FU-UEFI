@@ -88,6 +88,7 @@ static PVOID mThreadObj;
 static ULONGLONG mStartMs;
 static UINT64 mLastFskMs;
 static HANDLE mBusSem;
+static BOOLEAN mHallReady;
 
 static inline volatile UINT32 *PinCtl(UINT32 pin) {
   return (volatile UINT32 *)(mTlmm + (SIZE_T)pin * 0x1000U);
@@ -397,6 +398,7 @@ static VOID ReadHall(VOID) {
     val = ((ULONG)b[2] << 8) | b[3];
     mSt.HallRaw = val;
     mSt.HallNear = ((((val - 0x2e2bUL) & 0xFFFFFFFFUL) >> 2) & 0x3FFFUL) <= 0xD50UL ? 1U : 0U;
+    if (val != 0 || b[1] != 0) mHallReady = TRUE;
   } else {
     mSt.HallOk = 0;
   }
@@ -406,6 +408,7 @@ static VOID ReadHall(VOID) {
 static VOID PollOnce(UINT64 now) {
   ULONG st;
   BOOLEAN ok;
+  BOOLEAN powerCycle = FALSE;
   if (!BusIdle()) return;
   if (!BusLock()) return;
   if (!BusIdle()) { BusUnlock(); return; }
@@ -436,14 +439,15 @@ static VOID PollOnce(UINT64 now) {
       mSt.I2cErrors++;
     }
   }
-  if (st & 0x1E00U) {
-    /* hard error flags: power-cycle the transmitter next iteration */
+  if (st & 0x1E00U) powerCycle = TRUE;
+  BusUnlock();
+  if (powerCycle) {
+    /* hard error flags: power-cycle the transmitter outside the bus lock */
     CpsPower(FALSE);
     SleepMs(60);
     CpsPower(TRUE);
     SleepMs(150);
   }
-  BusUnlock();
 }
 
 static VOID Worker(PVOID Ctx) {
@@ -451,11 +455,18 @@ static VOID Worker(PVOID Ctx) {
   (VOID)Ctx;
   mStartMs = NowMs();
   InitHall();
+  ReadHall();
   CpsPower(FALSE);
   {
     UINT64 lastHallRead = 0;
+    UINT64 lastHallInit = 0;
     while (!mStop) {
       UINT64 now = NowMs();
+      if (!mHallReady && now - lastHallInit >= 2000ULL) {
+        lastHallInit = now;
+        InitHall();
+        ReadHall();
+      }
       if (now - lastHallRead >= 400ULL) { lastHallRead = now; ReadHall(); }
     if (!mSt.HallNear) {
       if (mSt.Power) CpsPower(FALSE);

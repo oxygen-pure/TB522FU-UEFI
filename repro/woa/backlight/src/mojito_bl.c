@@ -54,11 +54,11 @@ static inline UINT32 Rd32(volatile UINT32 *p) { return READ_REGISTER_ULONG((PULO
 static inline void Wr32(volatile UINT32 *p, UINT32 v) { WRITE_REGISTER_ULONG((PULONG)p, v); }
 static void I2cDelay(VOID) { KeStallExecutionProcessor(5); }
 
-static VOID BusLock(VOID) {
+static BOOLEAN BusLock(VOID) {
   LARGE_INTEGER timeout;
-  if (mBusSem == NULL) return;
-  timeout.QuadPart = -2000000LL; /* 200 ms */
-  (VOID)ZwWaitForSingleObject(mBusSem, FALSE, &timeout);
+  if (mBusSem == NULL) return TRUE;
+  timeout.QuadPart = -20000000LL; /* 2 s */
+  return ZwWaitForSingleObject(mBusSem, FALSE, &timeout) == STATUS_SUCCESS;
 }
 static VOID BusUnlock(VOID) {
   LONG prev = 0;
@@ -213,7 +213,12 @@ static NTSTATUS BlControl(PDEVICE_OBJECT DevObj, PIRP Irp) {
   NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
   ULONG info = 0;
   (VOID)DevObj;
-  BusLock();
+  if (!BusLock()) {
+    Irp->IoStatus.Status = STATUS_TIMEOUT;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_TIMEOUT;
+  }
   if (buf != NULL && code == IOCTL_ERHAI_BL_SET_RAW && inLen >= sizeof(ULONG)) {
     ULONG raw = buf[0];
     ULONG code4095;

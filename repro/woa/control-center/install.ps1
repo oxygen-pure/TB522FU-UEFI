@@ -9,7 +9,7 @@ $exeName = 'MojitoControlCenter.exe'
 $src = Join-Path $SourceDir $exeName
 if (-not (Test-Path -LiteralPath $src)) { throw "missing $src" }
 $dstDir = 'C:\Program Files\MojitoControlCenter'
-Get-Process MojitoControlCenter -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process MojitoControlCenter,MojitoRefreshApply -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
 Copy-Item -Path (Join-Path $SourceDir '*') -Destination $dstDir -Recurse -Force

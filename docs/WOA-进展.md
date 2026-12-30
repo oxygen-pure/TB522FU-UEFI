@@ -59,6 +59,10 @@
   configure 中幂等补回三层 `mojito_pwr` overlay EPP 键（`961cc777`/`3af9b8d9`/`ded574b5`）；
   实机已 `powercfg -restoredefaultschemes` 并恢复 `PBUTTONACTION=4` 与 overlay 键。提交
   `12dc367` 及后续脚本加固已推送 `main`。
+- **同类问题审计（2026-12-30）**：全仓 `.ps1` 排查 `New-Item -Force` 注册表重建（已全部改为先
+  `Test-Path`）；`control-center/install.ps1` 复制前同时停止 `MojitoRefreshApply`，避免升级/
+  重装时文件占用；`mojito_pen` 增加 Hall 初始化失败重试并把错误 power-cycle 移出 i2c 信号量；
+  `mojito_bl` 共享信号量等待 2 s 并检查获取结果。
 
 ## 2026-12-30：手写笔 BLE 配对（nxbt 0.2.1 手写笔 shim）
 

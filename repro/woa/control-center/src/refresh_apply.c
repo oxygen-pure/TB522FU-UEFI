@@ -230,7 +230,10 @@ void mainCRTStartup(void) {
   DWORD quiesceUntil = 0;
   BOOL armed120 = FALSE;
   BOOL penNative120 = FALSE;
+  BOOL startPenActive = FALSE;
   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\MojitoControlCenter\\Parameters", 0, KEY_READ | KEY_SET_VALUE, &k) != 0 || !k) ExitProcess(0);
+  (void)RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\mojito_touch\\Status", 0, KEY_READ | KEY_SET_VALUE, &touchSt);
+  (void)RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\mojito_pen\\Status", 0, KEY_READ, &penSt);
   for (;;) {
     static const wchar_t *counterNames[5] = { L"PenFrames", L"PenTailFrames", L"PenIdSeen", L"PenOtherCount", L"PenNonFF" };
     DWORD savedReg = reg_dword(k, L"RefreshRate", 0);
@@ -263,9 +266,18 @@ void mainCRTStartup(void) {
       savedShadow = savedReg;
       if (!osRateInit) {
         DWORD nowOs = read_os_rate();
+        DWORD pw = 0, pe = 0;
         osRateInit = 1;
         osRatePrev = nowOs;
-        if (nowOs && nowOs != baseRate && driver_native_hook()) {
+        /* Helper restarted while a pen session is already live (OS at 120
+           and touch pen engine armed): adopt that session instead of
+           reverting to BaseRefreshRate and dropping the pen. */
+        if (nowOs == 120 &&
+            reg_read_dword(touchSt, L"PenWant", &pw) && pw != 0 &&
+            reg_read_dword(touchSt, L"PenEnableStatus", &pe) && pe != 0) {
+          startPenActive = TRUE;
+        }
+        if (!startPenActive && nowOs && nowOs != baseRate && driver_native_hook()) {
           if (set_os_rate(baseRate)) {
             DWORD hw;
             osRatePrev = baseRate;
@@ -324,6 +336,10 @@ void mainCRTStartup(void) {
          left off the charger at boot: that produced a long black screen while
          the desktop was still starting.  Wait for a real dock->undock
          transition, touchfilm HidActivity, or a TDDI pen frame instead. */
+      if (penPriority && !docked && startPenActive) {
+        penMode = 1;
+        forceArm = TRUE;
+      }
       log_pen_state(penMode, docked, baseRate, activity);
       first = 0;
     } else {

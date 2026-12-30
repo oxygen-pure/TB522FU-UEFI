@@ -26,6 +26,11 @@
   `SemValid=1`；人工占锁会阻塞 `mojito_bl` IOCTL 并使 pen `SemTimeouts` 增加；
   原生 120↔144 切换期间 `I2cErrors`/`SecondaryErrors` 不再增长，双 KTZ8869
   亮度一致。
+- **笔端唤醒**：2026-12-31 实测笔在磁吸外偶发无笔帧时，触摸驱动已 arm
+  （`PenWant=1`、`PenEnableStatus=256`、`PenScanStatus=256`、`FwRec=0`）、
+  系统/硬件 120；停掉 `MojitoRefreshApply` 冻结所有软件状态不变，仅把笔放回
+  磁吸约 2 s 再拿起即恢复写字 → 该现象属笔端磁吸唤醒/复位，不是刷新率或触摸
+  pen 引擎命令问题。
 
 ## 构建
 

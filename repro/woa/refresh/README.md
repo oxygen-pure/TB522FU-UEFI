@@ -30,7 +30,7 @@ IOCTL `0x222080` 切换 30/60/90/120/144 Hz 硬件时序并把选择持久化到
   原 setter `0x140011dbc`，再把 qcom 上下文刷新率字段 `ctx+0x924` 同步为
   新 rate 并施加 MDSS 时序。不安装旧 `0x2c34c` legacy-surface skip（hook+skip
   会在 26300 登录时触发 `dwm.exe` 0xc00000fd 栈溢出）；
-- `MojitoRefreshApply.exe`（17,408 B `009484ed…`）在 hook 激活时用
+- `MojitoRefreshApply.exe`（17,920 B `5b012e4c…`）在 hook 激活时用
   `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW` 对齐 OS 模式：启动时把
   OS 模式对齐到 `BaseRefreshRate`；检测到原生 OS 刷新率变化时同步写入
   `BaseRefreshRate`/`RefreshRate` 并切换硬件；控制中心改 `RefreshRate` 时反向
@@ -79,9 +79,9 @@ repro/woa/refresh/
     （26300 登录可能触发 DWM 栈溢出）。
   - 源文件：`mojito_refresh.c` `5ce8bfb6…`、`setter_hook.S` `848260bf…`、
     `build.sh` `be10137f…`。
-  - 控制中心助手：`MojitoRefreshApply.exe` 17,408 B sha256
-    `009484ed62e6969000e7dfd45d1f1d434f7d167f6404fc6f1ffd2cd940330e66`
-    （源 `repro/woa/control-center/src/refresh_apply.c` `0aaed4e0…`）。
+  - 控制中心助手：`MojitoRefreshApply.exe` 17,920 B sha256
+    `5b012e4c2b5898ad83fac4084edcad654426bf7c625be21284a489fee00e424b`
+    （源 `repro/woa/control-center/src/refresh_apply.c` `21a3ac0e…`）。
 
 ## 2. 工作原理
 
@@ -211,7 +211,7 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
   - 重启持久化：`mojito_refresh` 服务 Auto/Running，`EnsureAutoPatched`
     开机自动安装 hook（`installed=1 mode=2`），首次启动 hookcalls=1，
     硬件为 UEFI 初始 144 时序，DWM 正常；
-  - `MojitoRefreshApply.exe`（17,408 B `009484ed…`）笔时序加固：笔模式
+  - `MojitoRefreshApply.exe`（17,920 B `5b012e4c…`）笔时序加固：笔模式
     调用原生 `ChangeDisplaySettingsExW(120)` 同步系统/qcom_gpu 模式与 MDSS
     时序；仅当 OS 从非 120 切到 120 且硬件已是 120（hook `HardwareMatches()`
     跳过 PLL/INTF 重初始化）时补发 `CMD_APPLY_FORCE`；随后才写 `PenWant=1`/
@@ -219,8 +219,12 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
     若目标本身是 120（电池动态/基础 120）则保持 120 不做系统模式切换，否则
     原生切回 `BaseRefreshRate`。为消除启动黑屏与放回/拿起闪屏：启动时若笔
     已在磁吸外不自动切 120（等磁吸→拿起/触摸膜/笔帧触发）；OS 已在 120 时
-    不再强制重初始化。用户实测磁吸→拿起后系统/硬件均 120，`PenFrames`
-    189→259，`FrameOk` +128 且 `FrameBad` 不增，笔可正常书写。
+    不再强制重初始化；若助手重启时已有活动笔会话（OS=120 且 `PenWant=1`、
+    `PenEnableStatus!=0`）直接接管该会话。用户实测磁吸→拿起后系统/硬件均
+    120，`PenFrames` 189→259，`FrameOk` +128 且 `FrameBad` 不增，笔可正常书写。
+    注（2026-12-31）：笔在磁吸外偶发完全无笔帧时，触摸/显示/助手状态均正常
+    （`En/Scan=256`、`FwRec=0`）；停掉助手冻结所有软件状态后把笔放回磁吸约
+    2 s 再拿起即可恢复写字 → 属笔端磁吸唤醒/复位，不是刷新率或触摸驱动问题。
 - **手写笔自动切换（2026-12-30 实机验收；1.3.28 触摸/首次拿笔回归修复后）**：`Parameters\PenPriority`（默认 1）
   开启；`BaseRefreshRate` 保存用户真实档位（Control Center 改刷新率时更新），
   笔离座/触膜活动期间硬件与 `RefreshRate` 临时为 120Hz，放回磁吸恢复

@@ -49,8 +49,10 @@
   `CMD_APPLY_FORCE` 强制一次真实时序重初始化后才 arm；离开笔模式先写
   `PenWant=0` 并保持 120 时序 250 ms 让触摸驱动关笔，目标为 120（电池动态/
   基础 120）时保持 120 不切系统模式，否则原生切回 `BaseRefreshRate`；笔拿起
-  时即使目标/硬件已经是 120 也重发 `PenArm`。为消除启动黑屏与放回/拿起闪屏：
-  OS 已 120 时不再强制重初始化；启动时若笔在磁吸外不自动切 120。实机验证
+  时即使目标/硬件已经是 120 也重发 `PenArm`；助手重启若检测到活动笔会话
+  （OS=120、`PenWant=1`、`PenEnableStatus!=0`）会直接接管。为消除启动黑屏与
+  放回/拿起闪屏：OS 已 120 时不再强制重初始化；启动时若笔在磁吸外不自动切
+  120。实机验证
   磁吸→拿起后系统/硬件均 120，`PenFrames` 增长、`FrameOk` +128 且
   `FrameBad` 不增、可正常书写（30/60/90/144 真实笔帧仍受 TDDI 原生 120Hz 限制）。
   **屏幕保持常亮**（PowerWrite AC/DC `VIDEOIDLE=0`，关闭时恢复 5 分钟）；
@@ -113,7 +115,7 @@ dotnet publish MojitoPen.csproj -c Release -r win-arm64 --self-contained true -o
 ```
 
 `MojitoRefreshApply.exe` 是无 CRT 原生 ARM64 小工具（源码 `src/refresh_apply.c`，
-17,408 B sha256 `009484ed62e6969000e7dfd45d1f1d434f7d167f6404fc6f1ffd2cd940330e66`），
+17,920 B sha256 `5b012e4c2b5898ad83fac4084edcad654426bf7c625be21284a489fee00e424b`），
 Linux 交叉构建后放进 `out/`（链接 kernel32/AdvAPI32/User32，因动态刷新与原生
 模式同步使用 `GetSystemPowerStatus`/`GetLastInputInfo`/`EnumDisplaySettingsW`/
 `ChangeDisplaySettingsExW`；2026-12-30 起还读 `mojito_touch`/`mojito_pen`
@@ -199,7 +201,7 @@ Power 设置和刷新率 IOCTL）；启动时会有一次 UAC 确认。
   144Hz 且不误跳 120；`BaseRefreshRate=144`/`RefreshRate` 随笔模式在 144/120 间
   切换，控制中心重启不再覆盖笔模式。用户确认“现在正常了”。
 - 2026-12-30 原生刷新率切换修复（native hook-only `mojito_refresh` 18,456 B
-  `4e92988d…` + `MojitoRefreshApply.exe` 17,408 B `009484ed…`）：标准
+  `4e92988d…` + `MojitoRefreshApply.exe` 17,920 B `5b012e4c…`）：标准
   `ChangeDisplaySettingsExW` 切 120→144 均 rc=0，OS `3840x2560@120/144`，
   MDSS 寄存器与模式表一致，钩子 `installed=1 mode=2` 且 `hookcalls` 递增，
   助手日志 `activity=5`、`RefreshRate`/`BaseRefreshRate` 同步；重启后服务

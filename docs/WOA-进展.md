@@ -33,7 +33,7 @@
   `SetVidPnSourceOwner`/`ReleaseVidPnSourceOwner` → `ClearPrimaryVidPnSource`
   清 bit8/bit9 → `SetVis(FALSE)`，黑屏约 15 s 回滚。hook 同步 `ctx+0x924`
   后频率检查通过、bit9 保持、呈现正常。
-- **助手同步**：`MojitoRefreshApply.exe`（17,408 B `009484ed…`）增加
+- **助手同步**：`MojitoRefreshApply.exe`（17,920 B `5b012e4c…`）增加
   `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`；hook 激活时（状态
   `installed=1 mode=2`）启动对齐 OS 模式到 `BaseRefreshRate`，检测到原生
   OS 刷新率变化回写 `BaseRefreshRate`/`RefreshRate`，控制中心改

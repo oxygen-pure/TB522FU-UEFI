@@ -5,6 +5,10 @@
 //           i2c11 (GPIO12 SDA / GPIO13 SCL) KTZ8869B @0x11.
 // Bit-bangs TLMM GPIO (base 0xF100000) with 5us delays; no PMIC/QUP writes.
 #include <ntddk.h>
+NTKERNELAPI NTSTATUS ZwCreateSemaphore(PHANDLE SemaphoreHandle, ACCESS_MASK DesiredAccess,
+                                       POBJECT_ATTRIBUTES ObjectAttributes, LONG InitialCount, LONG MaximumCount);
+NTKERNELAPI NTSTATUS ZwWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGER Timeout);
+NTKERNELAPI NTSTATUS ZwReleaseSemaphore(HANDLE SemaphoreHandle, LONG ReleaseCount, PLONG PreviousCount);
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 
 #define MOJITO_TLMM_BASE    0x0F100000ULL
@@ -31,6 +35,7 @@ typedef struct _MOJITO_I2C_BUS {
 } MOJITO_I2C_BUS;
 
 static volatile UINT8 *mTlmm;
+static HANDLE mBusSem;
 static MOJITO_I2C_BUS mBus[2] = {
   { 8, 9, 0, 0, 0, 0, 0 },    // i2c10: KTZ8869A
   { 12, 13, 0, 0, 0, 0, 0 },  // i2c11: KTZ8869B
@@ -48,6 +53,17 @@ static inline volatile UINT32 *PinIo(UINT32 pin) {
 static inline UINT32 Rd32(volatile UINT32 *p) { return READ_REGISTER_ULONG((PULONG)p); }
 static inline void Wr32(volatile UINT32 *p, UINT32 v) { WRITE_REGISTER_ULONG((PULONG)p, v); }
 static void I2cDelay(VOID) { KeStallExecutionProcessor(5); }
+
+static VOID BusLock(VOID) {
+  LARGE_INTEGER timeout;
+  if (mBusSem == NULL) return;
+  timeout.QuadPart = -2000000LL; /* 200 ms */
+  (VOID)ZwWaitForSingleObject(mBusSem, FALSE, &timeout);
+}
+static VOID BusUnlock(VOID) {
+  LONG prev = 0;
+  if (mBusSem != NULL) (VOID)ZwReleaseSemaphore(mBusSem, 1, &prev);
+}
 
 static VOID BusInit(MOJITO_I2C_BUS *b) {
   UINT32 sda = Rd32(PinCtl(b->SdaPin));
@@ -197,6 +213,7 @@ static NTSTATUS BlControl(PDEVICE_OBJECT DevObj, PIRP Irp) {
   NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
   ULONG info = 0;
   (VOID)DevObj;
+  BusLock();
   if (buf != NULL && code == IOCTL_ERHAI_BL_SET_RAW && inLen >= sizeof(ULONG)) {
     ULONG raw = buf[0];
     ULONG code4095;
@@ -220,6 +237,7 @@ static NTSTATUS BlControl(PDEVICE_OBJECT DevObj, PIRP Irp) {
     info = sizeof(ULONG);
     st = STATUS_SUCCESS;
   }
+  BusUnlock();
   Irp->IoStatus.Status = st;
   Irp->IoStatus.Information = info;
   IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -229,6 +247,7 @@ static NTSTATUS BlControl(PDEVICE_OBJECT DevObj, PIRP Irp) {
 static VOID BlUnload(PDRIVER_OBJECT DriverObject) {
   UNICODE_STRING link;
   SIZE_T i;
+  if (mBusSem != NULL) { ZwClose(mBusSem); mBusSem = NULL; }
   if (mTlmm != NULL) {
     for (i = 0; i < ARRAY_SIZE(mBus); i++) {
       if (mBus[i].OrigSdaCtl) Wr32(PinCtl(mBus[i].SdaPin), mBus[i].OrigSdaCtl);
@@ -251,12 +270,21 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) 
   pa.QuadPart = MOJITO_TLMM_BASE;
   mTlmm = (volatile UINT8 *)MmMapIoSpaceEx(pa, MOJITO_TLMM_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
   if (mTlmm == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+  {
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES oa;
+    RtlInitUnicodeString(&name, L"\\BaseNamedObjects\\MojitoI2c11");
+    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwCreateSemaphore(&mBusSem, SEMAPHORE_ALL_ACCESS, &oa, 1, 1))) mBusSem = NULL;
+  }
+  BusLock();
   mStage = 1;
   mPrimaryOk = KtzInitBus(&mBus[0]) ? 1 : 0;
   mStage = 2;
   mSecondaryOk = KtzInitBus(&mBus[1]) ? 1 : 0;
   mStage = 3;
   (VOID)KtzSetCode(1628);
+  BusUnlock();
   RtlInitUnicodeString(&dev, L"\\Device\\ErhaiBacklight");
   RtlInitUnicodeString(&link, L"\\DosDevices\\ErhaiBacklight");
   st = IoCreateDevice(DriverObject, 0, &dev, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN, FALSE, &devObj);

@@ -19,6 +19,7 @@ public sealed partial class MainWindow : Window
     private const string CcKey = @"SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters";
     private const string TouchStatusKey = @"SYSTEM\CurrentControlSet\Services\mojito_touch\Status";
     private const string PenStatusKey = @"SYSTEM\CurrentControlSet\Services\mojito_pen\Status";
+    private const string PenParamsKey = @"SYSTEM\CurrentControlSet\Services\mojito_pen\Parameters";
     private const uint IOCTL_MJTR = 0x222080;
     private const uint CMD_APPLY = 1;
     private const uint CMD_STATUS = 2;
@@ -113,6 +114,32 @@ public sealed partial class MainWindow : Window
 
     private static uint ReadDword(string subkey, string name, uint def)
         => TryReadDword(subkey, name, out var v) ? v : def;
+
+    private static string ReadString(string subkey, string name, string def)
+    {
+        try
+        {
+            using var k = Registry.LocalMachine.OpenSubKey(subkey, false);
+            if (k?.GetValue(name) is string s) return s;
+        }
+        catch { }
+        return def;
+    }
+
+    private static string PenActionName(uint action) => action switch
+    {
+        0 => "无操作",
+        1 => "复制 Ctrl+C",
+        2 => "粘贴 Ctrl+V",
+        3 => "PageUp",
+        4 => "PageDown",
+        5 => "音量+",
+        6 => "音量-",
+        7 => "打开控制中心",
+        8 => "撤销 Ctrl+Z",
+        9 => "截图 Win+Shift+S",
+        _ => $"动作 {action}"
+    };
 
     private static bool WriteDword(string subkey, string name, uint value)
     {
@@ -679,18 +706,52 @@ public sealed partial class MainWindow : Window
         if (PenRefreshStatus is not null)
             PenRefreshStatus.Text = rate == 120 ? "当前已是 120 Hz 手写笔模式" :
                 $"当前硬件时序 {rate} Hz；切换到 120 Hz 后手写笔才可用";
+        if (PenGestureText is not null)
+        {
+            uint tf = ReadDword(PenStatusKey, "TouchfilmEnabled", 0);
+            uint gLast = ReadDword(PenStatusKey, "GestureLast", 0);
+            string gName = ReadString(PenStatusKey, "GestureName", "");
+            uint gTime = ReadDword(PenStatusKey, "GestureTime", 0);
+            uint gCount = ReadDword(PenStatusKey, "GestureCount", 0);
+            uint now = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            string ago = gTime == 0 ? "" : (now <= gTime ? "刚刚" :
+                (now - gTime < 60 ? $"{now - gTime} 秒前" :
+                (now - gTime < 3600 ? $"{(now - gTime) / 60} 分钟前" : $"{(now - gTime) / 3600} 小时前")));
+            string last = gLast == 0 ? "尚未收到手势" :
+                $"上次手势：{(string.IsNullOrEmpty(gName) ? $"0x{gLast:X4}" : gName)}（0x{gLast:X4}）· {ago} · 累计 {gCount} 次";
+            string map = $"动作映射：双击 {PenActionName(ReadDword(PenParamsKey, "DoubleTapAction", 7))} · " +
+                $"上滑 {PenActionName(ReadDword(PenParamsKey, "SwipeUpAction", 3))} · " +
+                $"下滑 {PenActionName(ReadDword(PenParamsKey, "SwipeDownAction", 4))} · " +
+                $"捏压 {PenActionName(ReadDword(PenParamsKey, "SqueezeAction", 0))} · " +
+                $"笔尾 {PenActionName(ReadDword(PenParamsKey, "TailAction", 0))}";
+            PenGestureText.Text = (tf != 0 ? "触膜手势：已启用（MojitoPen 助手已连接）" : "触膜手势：未启用（等待 MojitoPen 助手连接手写笔）") +
+                "\n" + last + "\n" + map;
+            if (PenDetail is not null)
+                PenDetail.Text = detail + $" · 触膜手势累计 {gCount} 次" + (gLast != 0 && !string.IsNullOrEmpty(gName) ? $"（上次 {gName}）" : "");
+        }
         if (PenChargeText is not null)
         {
             if (ReadDword(PenStatusKey, "Present", 0) != 0 || ReadDword(PenStatusKey, "Docked", 0) != 0)
             {
                 bool charging = ReadDword(PenStatusKey, "Charging", 0) != 0;
                 uint soc = ReadDword(PenStatusKey, "Soc", 0xFF);
+                uint cs = ReadDword(PenStatusKey, "ChargeState", 0xFF);
+                string stateName = cs switch
+                {
+                    0 => "未充电",
+                    1 => "充电中",
+                    2 => "已充满",
+                    3 => "高温停充",
+                    4 => "低温停充",
+                    5 => "电量过低",
+                    _ => charging ? "充电中" : "未知"
+                };
                 PenChargeText.Text = $"磁吸就位：{(ReadDword(PenStatusKey, "Docked", 0) != 0 ? "是" : "否")} · " +
-                    $"充电：{(charging ? "是" : "否")}" + (soc <= 100 ? $" · 接收端电量 {soc}%" : "");
+                    $"{stateName}" + (soc <= 100 ? $" · 笔身电量 {soc}%" : "");
             }
             else
             {
-                PenChargeText.Text = "充电状态未知：CPS8601/Hall Windows 驱动尚未接入；当前电量来自手写笔自身报告。";
+                PenChargeText.Text = "笔未在磁吸位（或 mojito_pen 驱动尚未运行）；笔不在磁吸位时充电线圈断电，当前电量仍来自手写笔自身报告。";
             }
         }
     }

@@ -263,6 +263,7 @@ function Do-Stage() {
   }
   # Kernel services without INF.
   Ensure-KernelService 'mojito_bl' 'mojito_bl.sys' 'system'
+  Ensure-KernelService 'mojito_pen' 'mojito_pen.sys' 'demand'
   Ensure-KernelService 'mojito_pwr' 'mojito_pwr.sys' 'auto'
   Ensure-KernelService 'mojito_refresh' 'mojito_refresh.sys' 'demand'
   # Copy user-mode binaries for Phase Devices.

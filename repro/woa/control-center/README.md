@@ -30,16 +30,19 @@
   不是 Windows 原生 DRR；全屏视频/游戏无输入时也会在 8 s 后降 60 Hz。
   **屏幕保持常亮**（PowerWrite AC/DC `VIDEOIDLE=0`，关闭时恢复 5 分钟）；
   立即息屏；打开 Windows 显示设置。
-- **手写笔**（2026-12-29）：概览页新增手写笔卡片；独立“手写笔”页读取
+- **手写笔**（2026-12-29，2026-12-30 扩展）：概览页手写笔卡片；独立“手写笔”页读取
   `HKLM\SYSTEM\CurrentControlSet\Services\mojito_touch\Status` 的
   `PenFrames/PenTailFrames/PenTailReports/PenBattery/PenAuxByte/PenPressure/
   PenTiltX/PenTiltY/PenByte77/PenTouchInfo/PenId*`，显示手写笔电量、
   笔尖/笔尾帧数、最近压力/倾斜、笔身传感原始值、笔 ID 状态；
   **不再标注“侧键”**（原装笔无实体侧键）。提供“切换到 120 Hz（手写笔模式）”
-  和“恢复 144 Hz”按钮（复用
-  `mojito_refresh` 与 `RefreshRate` 持久化）。磁吸充电区块读取预留的
-  `Services\mojito_pen\Status`（`Present/Docked/Charging/Soc`），未安装
-  CPS8601/Hall 驱动时显示“充电状态未知”。
+  和“恢复 144 Hz”按钮（复用 `mojito_refresh` 与 `RefreshRate` 持久化）。
+  手写笔页顶部新增“触膜手势”卡片与电量卡片上的手势计数：读取
+  `Services\mojito_pen\Status` 的 `GestureName/GestureLast/GestureTime/
+  GestureCount/TouchfilmEnabled`（由 `MojitoPen` 助手写入），并显示
+  `Services\mojito_pen\Parameters` 的动作映射；磁吸充电卡片读取
+  `present/Docked/Charging/Soc/ChargeState`（由 `mojito_pen` 驱动写入），
+  显示“磁吸就位 / 充电中/已充满/… / 笔身电量”。
 - **USB 连接**：读取 `Services\MojitoLink\Parameters\DesiredRole`（服务持久
   权威，缺失才回退 `RoleSwitchMode`）；两个按钮无论当前显示为何都写
   `C:\ProgramData\MojitoLink\force_function.flag` /

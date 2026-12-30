@@ -13,6 +13,36 @@
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
 > 2026-12-28、2026-12-25 与 2026-12-24 条目。
 
+## 2026-12-30：手写笔触膜手势接入与 CPS8601 常驻充电遥测
+
+- **触膜手势协议**：由 `MojitoPen` 助手读取 BLE HID Report ID 2（COL02，21-bit
+  自定义 Consumer usage），实测映射：
+  `0x0601` 双击，`0x0613` 上滑，`0x0612` 下滑，`0x0619`/`0x0620` 捏压按下/松开，
+  `0x0623`/`0x0624` 笔尾按下/松开。原厂 ZUI `BluetoothPenUtils` 的
+  `buildTouchfilmEnable` 对应 FE41 命令 `08 06 flags`（bit0 双击、bit1 三击、
+  bit2/3 滑动、bit4 捏压、bit5 笔尾）；助手在连接时经 FE40/FE41 写 `08 05`
+  （触膜模式）和 `08 06 3F`（全开），笔回执 `08 06 3F 01`；仅有效手势按下事件
+  计入 `GestureCount`。默认动作：双击打开控制中心、上滑 PageUp、下滑 PageDown，
+  捏压/笔尾默认无操作；均在 `Services\mojito_pen\Parameters` 可调。
+- **用户态助手** `repro/woa/stylus/helper/`：`MojitoPen.exe` 由计划任务
+  `MojitoPen` 登录后 10s 启动（`MOJITO\mojito` 交互会话 Highest），负责 HID
+  读取、FE41 使能、状态写入、`StartService("mojito_pen")`；日志在
+  `C:\ProgramData\MojitoPen\MojitoPen.log`。
+- **常驻 CPS8601/Hall 驱动** `repro/woa/stylus/pen/`：`mojito_pen.sys`
+  - 通过 i2c11（GPIO12/13）初始化并轮询 OCH1909 Hall @0x0c 寄存器 0x14，
+    仅 `HallNear=1`（磁吸就位）时给 CPS8601 上电（GPIO127/129），离开即断电；
+  - 读取 CPS8601 @0x41 INT，bit5 ASK 时发 FSK 401（`20 04 01 01`）唤醒笔，
+    解析 0x85/0x84 包（pen_type、MAC、charging_status、soc），写
+    `Services\mojito_pen\Status` 的 `Present/Docked/Charging/Soc/ChargeState` 等；
+  - 实机验证：笔在磁吸位 `Present=1/Docked=1/Charging=1/Soc=97..100/ChargeState=1/HallNear=1`，
+    控制中心手写笔页磁吸卡片显示“磁吸就位：是 · 充电：是 · 笔身电量 97%”；
+    停止驱动时恢复 GPIO 并清空在位状态。
+  - i2c11 串行化：`mojito_pen` 与 `mojito_bl` 源码均使用命名信号量
+    `\BaseNamedObjects\MojitoI2c11`；当前设备上的 `mojito_bl.sys` 为旧构建，
+    为避免重载重置背光暂未替换，运行期间不调背光，下次 cleanroom/重启后生效。
+- **清理**：移除旧 `mojito_pen_ctl2` 服务与临时 `.sys`；`mojito_pen` 服务为
+  `DEMAND_START`，由助手拉起。
+
 ## 2026-12-30：手写笔 BLE 配对（nxbt 0.2.1 手写笔 shim）
 
 - **现象**：Lenovo Tab Pen Pro 2（Maxeye HVE7148T / PARKER-V3）在 Ubuntu BlueZ

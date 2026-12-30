@@ -76,6 +76,7 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
 | [gpu/](gpu/README.md) | `qcom_gpu` 26.12.4.137、144v8/144v14 补丁脚本与 D3D 验证 |
 | [dwm-stack-patch/](dwm-stack-patch/README.md) | DWM `0xc00000fd` 根因修复：`dwmredir.dll` LPC Port Thread 栈 128 KiB→1 MiB 补丁、安装/回滚脚本与 minidump 分析 |
 | [backlight/](backlight/README.md) | KTZ8869A/B 背光驱动 `mojito_bl` |
+| [stylus/](stylus/README.md) | Lenovo Tab Pen Pro 2：BLE 配对、`MojitoPen` 触膜手势助手（FE41 触膜使能/手势映射）与 `mojito_pen` CPS8601+OCH1909 磁吸充电遥测驱动 |
 | [refresh/](refresh/README.md) | 刷新率内核驱动 `mojito_refresh`（旧 `Mojito Refresh.exe` 已淘汰，UI 在 `control-center/`）与 26300 已知问题 |
 | [control-center/](control-center/README.md) | WinUI 3 `Mojito 控制中心`（充电阈值、刷新率/常亮、USB 手动角色；`WindowsAppSDKSelfContained=true` 自包含发布） |
 | [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.9.0.9（电池类 0.8.7.0 修复 + UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充 + GLINK IPCRTR/FastRPC 传感器传输）；旧 `charge-limit/` 仅历史归档，UI 已并入控制中心 |

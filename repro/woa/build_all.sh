@@ -5,7 +5,7 @@
 #   build_all.sh <YARP_ROOT> <OUT_DIR> [--only comp,comp] [--skip comp]
 #
 # Components (default: all):
-#   ufs touch keys link battery usbc audio cam cam_front bl pwr refresh
+#   ufs touch keys link battery usbc audio cam cam_front bl pen pwr refresh
 #   wcn qcom_wlan sensors sensors_live helper static
 #
 # Inputs (defaults under <YARP_ROOT>; override with env):
@@ -53,7 +53,7 @@ KIT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p "$OUT/deploy" "$OUT/stage" "$OUT/build" "$OUT/logs" "$OUT/certs"
 OUT=$(cd "$OUT" && pwd)
 YARP_ROOT=$(cd "$YARP_ROOT" && pwd)
-ALL=(ufs touch keys link battery usbc audio cam cam_front bl pwr refresh wcn qcom_wlan sensors sensors_live helper static)
+ALL=(ufs touch keys link battery usbc audio cam cam_front bl pen pwr refresh wcn qcom_wlan sensors sensors_live helper static)
 selected(){
   local c=$1
   if [ -n "$ONLY" ] && [[ ",$ONLY," != *",$c,"* ]]; then return 1; fi
@@ -168,6 +168,10 @@ if selected cam_front; then sign_camera mojito_cam_front build_front.sh; fi
 if selected bl; then
   run_logged bl env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/backlight/src/build.sh" "$YARP_ROOT" "$OUT/build/bl"
   mkdir -p "$OUT/deploy/services"; cp -f "$OUT/build/bl/mojito_bl.sys" "$OUT/deploy/services/"
+fi
+if selected pen; then
+  run_logged pen env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/stylus/pen/src/build.sh" "$YARP_ROOT" "$OUT/build/pen"
+  mkdir -p "$OUT/deploy/services"; cp -f "$OUT/build/pen/mojito_pen.sys" "$OUT/deploy/services/"
 fi
 if selected pwr; then
   run_logged pwr env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/power/src/build.sh" "$YARP_ROOT" "$OUT/build/pwr"

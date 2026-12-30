@@ -3,8 +3,9 @@
 本目录是 Windows on ARM 手写笔支持的可复现资料：
 
 - `pair/`：配对/解除配对 Windows BLE 设备的最小 C# 工具。笔地址从命令行传入，源码不保存任何设备地址。
-- `probe/`：只读探测 i2c11 上的 CPS8601 无线充电芯片（0x41）与 OCH1909 Hall（0x0c），不写外设。
-- `ctl/`：CPS8601 控制实验驱动，可发送 Qi FSK 命令 401（唤醒磁吸笔进入 BLE 广播并查询电量/充电）。目前是带诊断字段的实验版本；共享 i2c11 时不要同时调背光，完整产品化（名称 `mojito_pen`、常驻充电遥测、与 `mojito_bl` 串行化）留待后续整理。
+- `helper/`：`MojitoPen.exe` 用户会话助手：读取 BLE HID Report ID 2 触膜手势、自动向 FE41 发送 `08 05`/`08 06 3F` 使能、写手势状态、映射 Windows 动作，并确保 `mojito_pen` 驱动服务运行。
+- `pen/`：常驻 `mojito_pen.sys` 驱动：CPS8601 磁吸充电/唤醒（Qi 401 + 0x85/0x84 解析）与 OCH1909 Hall 在位检测，写入 `Services\mojito_pen\Status` 供控制中心显示；详见 [`pen/README.md`](pen/README.md)。
+- `probe/` / `ctl/`：历史只读探测与实验驱动（已由 `pen/` 替代；当前设备上的 `mojito_pen_ctl2` 已清理）。
 
 ## 与 Windows 配对（nxbt 0.2.1 手写笔 shim）
 
@@ -18,7 +19,7 @@
    - `PenLo`（DWORD，前 4 字节小端）、`PenHi`（DWORD，低 2 字节为后 2 字节小端）
    - `PenShim = 1`（DWORD）
    **不要把设备地址提交到仓库。**
-2. 让笔贴在磁吸充电位，运行 `ctl` 触发 401 唤醒（或由后续常驻驱动自动做）；笔会开始广播。
+2. 让笔贴在磁吸充电位：`MojitoPen` 助手会拉起 `mojito_pen` 驱动，驱动检测 Hall 就位后自动发 Qi FSK 401 唤醒，笔开始广播。
 3. 用 `pair` 工具配对（本机已安装 .NET 8 SDK 时）：
 
 ```powershell
@@ -47,5 +48,12 @@ dotnet publish pair.csproj -c Release -r win-arm64 --self-contained true -o out
 - Windows 的 ATT 长读在笔返回 22 字节 Read Response 时会跳到 MTU−1 偏移；shim 双向把
   Exchange MTU Response 强制为 23，使 BLE 长读按 22 字节步进。
 - 触摸笔尖/悬停/笔尾由 NT36536 触摸驱动走 HID 笔输入；BLE HID 的 Report ID 2 是笔身触摸膜
-  手势（当前上报非标准 Consumer usage 0x0600..0x0624），手势到系统动作的映射和常驻 Qi 充电
-  遥测尚未接入控制中心，属于后续工作。
+  手势（非标准 Consumer usage 0x0600..0x0624），映射见 `helper/README.md`：
+  `0x0601` 双击、`0x0613` 上滑、`0x0612` 下滑、`0x0619`/`0x0620` 捏压按下/松开、
+  `0x0623`/`0x0624` 笔尾按下/松开。`MojitoPen` 助手与控制中心手写笔页已接入；
+  默认双击打开控制中心、上滑 PageUp、下滑 PageDown，其余可在
+  `Services\mojito_pen\Parameters` 调整。
+- 磁吸充电由 `mojito_pen` 驱动读取（控制中心显示磁吸就位/充电中/电量）；
+  与 `mojito_bl` 的 i2c11 共享信号量已写入源码，但当前设备运行的是旧
+  `mojito_bl.sys`，重载会重置背光，故暂时避免在驱动轮询时调亮度；下次
+  cleanroom 用新构建的 `mojito_bl.sys` 即完整串行化。

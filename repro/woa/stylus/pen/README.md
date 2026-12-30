@@ -1,0 +1,45 @@
+# mojito_pen（CPS8601 磁吸充电 / 笔在位遥测驱动）
+
+`mojito_pen.sys` 是常驻内核驱动，替代实验性的 `ctl/`：
+
+- 通过 i2c11（GPIO12 SDA / GPIO13 SCL，bit-bang，CPS8601 @0x41）读取中断状态；
+  收到笔的 Qi ASK（INT bit5）时发送 Lenovo FSK 401（`20 04 01 01`）唤醒笔的
+  BLE 广播，并读取 `0x40` 起的 9 字节 Qi 包：
+  - `0x85`：[pen_type, MAC 6 字节逆序, soc]
+  - `0x84` 子类型 2：[charging_status, pen_type, soc]
+    （charging_status 1=充电中 2=已满 3/4=高低温停充 5=电量过低 0=未充电）
+- 通过 i2c11 @0x0c 初始化并轮询 OCH1909 Hall（寄存器 0x14）：只有 Hall 检测到
+  笔磁吸就位时才给 CPS8601 上电（GPIO127 boost / GPIO129 en）；笔离开后立即断电，
+  不在磁吸位时不驱动线圈。Hall 数值范围沿用原厂 `dhall_och1909.ko` 的 NEAR 判定。
+- 向 `HKLM\SYSTEM\CurrentControlSet\Services\mojito_pen\Status` 写入：
+  `Present` / `Docked` / `Charging` / `Soc` / `ChargeState` / `PenType` /
+  `QiSeen` / `FskSent` / `Polls` / `I2cErrors` / `LastStatus` / `LastPkt` /
+  `HallNear` / `HallRaw` 等；不删除同键下 `MojitoPen` 助手写的 `Gesture*` 值。
+  `Mojito 控制中心` 手写笔页的“磁吸充电”卡片直接读取这些值。
+- i2c11 与 `mojito_bl` 共享：驱动创建/获取命名信号量
+  `\BaseNamedObjects\MojitoI2c11`，`mojito_bl` 源码已加入同名信号量保护；
+  同时每次事务前检查 SDA/SCL 空闲。**当前设备上已运行的 `mojito_bl.sys` 是
+  旧构建（尚未包含信号量），重载它会重置背光；因此本版只在笔磁吸就位时
+  轮询，且不要在 `mojito_pen` 运行时调背光。下次 cleanroom/初始化时用新
+  `mojito_bl.sys` 即可获得完整互斥。**
+
+## 构建
+
+```bash
+bash repro/woa/stylus/pen/src/build.sh <YARP_ROOT> <OUT_DIR>
+# 产物: <OUT_DIR>/mojito_pen.sys
+```
+
+## 安装 / 启动
+
+驱动是签名内核服务，建议 `start= demand`，由登录后的 `MojitoPen` 助手自动
+`StartService("mojito_pen")`（避免与开机早期背光初始化争用 i2c11）：
+
+```powershell
+Copy-Item mojito_pen.sys C:\Windows\System32\drivers\mojito_pen.sys -Force
+sc.exe create mojito_pen type= kernel start= demand binPath= '\??\C:\Windows\System32\drivers\mojito_pen.sys'
+sc.exe start mojito_pen
+```
+
+停止/卸载：`sc.exe stop mojito_pen`（驱动会关闭 CPS 电源、恢复 GPIO127/129 与
+i2c11 引脚并清空 Present/Docked）。

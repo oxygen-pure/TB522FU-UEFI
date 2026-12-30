@@ -304,6 +304,13 @@
                             </Grid>
                         </Border>
                         <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="触膜手势" Style="{StaticResource CardTitle}" />
+                                <TextBlock x:Name="PenGestureText" Text="读取中..." Style="{StaticResource Body}" />
+                                <TextBlock Text="由 MojitoPen 助手读取 BLE HID Report ID 2 并自动向笔发送触膜使能命令；双击、上下滑、捏压、笔尾均可在 Services\mojito_pen\Parameters 调整动作。" Style="{StaticResource Body}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCard}">
                             <StackPanel Spacing="10">
                                 <TextBlock Text="手写笔模式" Style="{StaticResource CardTitle}" />
                                 <TextBlock Text="手写笔只在 120 Hz 硬件时序下有笔帧；144 Hz 下不可用。切换会记住选择并随下次启动自动应用。"
@@ -327,7 +334,7 @@
                             <StackPanel Spacing="8">
                                 <TextBlock Text="磁吸充电" Style="{StaticResource CardTitle}" />
                                 <TextBlock x:Name="PenChargeText" Text="读取中..." Style="{StaticResource Body}" />
-                                <TextBlock Text="硬件：CPS8601 无线充电发射器（i2c11 @0x41）与 OCH1909 Hall 磁吸检测；Windows 驱动接入后在此显示充电状态。"
+                                <TextBlock Text="由 mojito_pen 驱动读取 CPS8601 无线充电发射器（i2c11 @0x41）与 OCH1909 Hall（@0x0c）；仅在笔磁吸就位时给充电线圈供电并读取状态。"
                                            Style="{StaticResource Body}" />
                             </StackPanel>
                         </Border>

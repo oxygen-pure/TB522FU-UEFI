@@ -91,4 +91,29 @@ if (Test-Path -LiteralPath $helper) {
     Write-Output ('WARN: missing ' + $helper + '; skipping MojitoRefreshRestore task')
 }
 
+# Optional MojitoPen helper: publish it into <SourceDir>\MojitoPen (or alongside
+# this script) and it will be registered as the logon task that reads touchfilm
+# gestures, enables FE41 and starts the mojito_pen kernel service.
+$penDir = Join-Path $SourceDir 'MojitoPen'
+if (-not (Test-Path -LiteralPath (Join-Path $penDir 'MojitoPen.exe'))) { $penDir = $SourceDir }
+$penExe = Join-Path $penDir 'MojitoPen.exe'
+if (Test-Path -LiteralPath $penExe) {
+    $penDst = 'C:\Program Files\MojitoPen'
+    Get-Process MojitoPen -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Milliseconds 500
+    New-Item -ItemType Directory -Force -Path $penDst | Out-Null
+    Copy-Item -Path (Join-Path $penDir '*') -Destination $penDst -Recurse -Force
+    try { Unregister-ScheduledTask -TaskName 'MojitoPenTest' -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+    $penAct = New-ScheduledTaskAction -Execute (Join-Path $penDst 'MojitoPen.exe') -WorkingDirectory $penDst
+    $penTrg = New-ScheduledTaskTrigger -AtLogOn
+    $penTrg.Delay = 'PT10S'
+    $penPrin = New-ScheduledTaskPrincipal -UserId ('MOJITO\' + $User) -LogonType Interactive -RunLevel Highest
+    $penSet = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName 'MojitoPen' -Action $penAct -Trigger $penTrg -Principal $penPrin -Settings $penSet -Force | Out-Null
+    Start-ScheduledTask -TaskName 'MojitoPen'
+    Write-Output 'task MojitoPen (logon +10s, stylus helper)'
+} else {
+    Write-Output 'WARN: MojitoPen.exe not present; skipping stylus helper install'
+}
+
 Write-Output 'CONTROL_CENTER_INSTALL_OK'

@@ -127,3 +127,7 @@ KTZ8869 寄存器/初始化序列与引脚映射来自本机 Linux DTS 与主线
 `drivers/video/backlight/ktz8866.c`；IOCTL 兼容性根据 Erhai 参考驱动
 `erhai_bl.sys` 的接口事实实现（未包含/复制其二进制）。Erhai 参考包
 许可证/来源见 `THIRD_PARTY.md`。
+
+> **2026-12-30**：`mojito_bl` 源码已与 `mojito_pen` 共用命名信号量
+> `\BaseNamedObjects\MojitoI2c11` 串行化 i2c11 访问；为避免重载驱动重置
+> 用户亮度，当前设备仍运行旧构建，下次 cleanroom/重启起生效。

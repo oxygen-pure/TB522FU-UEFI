@@ -70,7 +70,7 @@ if ($refreshSvc) { Write-Output ('mojito_refresh ' + $refreshSvc.Status + ' ' + 
 # battery dynamic refresh running in the user session (GetLastInputInfo).
 $helper = Join-Path $dstDir 'MojitoRefreshApply.exe'
 $ccKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters'
-New-Item -Path $ccKey -Force | Out-Null
+if (-not (Test-Path -LiteralPath $ccKey)) { New-Item -Path $ccKey -Force | Out-Null }
 if (-not (Get-ItemProperty -Path $ccKey -Name 'RefreshRate' -ErrorAction SilentlyContinue)) {
     New-ItemProperty -Path $ccKey -Name 'RefreshRate' -Value 144 -PropertyType DWord -Force | Out-Null
 }

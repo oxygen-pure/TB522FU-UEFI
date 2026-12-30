@@ -28,7 +28,7 @@ if ($ChargeLimitStart -ge $ChargeLimitEnd) {
 # nxbt (WCN7861 Bluetooth UART) parameters
 $p = 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters'
 if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt') {
-  New-Item -Path $p -Force | Out-Null
+  if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p -Force | Out-Null }
   Set-ItemProperty -Path $p -Name Mode -Value 3 -Type DWord
   Set-ItemProperty -Path $p -Name FwDir -Value '\??\C:\Windows\System32\drivers\wcn7861-bt\' -Type String
   Set-ItemProperty -Path $p -Name BtEnCycle -Value 1 -Type DWord
@@ -47,10 +47,10 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt') {
 try { Set-Service -Name WlanSvc -StartupType Automatic -ErrorAction SilentlyContinue } catch {}
 try { Start-Service -Name WlanSvc -ErrorAction SilentlyContinue } catch {}
 $loc = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location'
-New-Item -Path $loc -Force | Out-Null
+if (-not (Test-Path -LiteralPath $loc)) { New-Item -Path $loc -Force | Out-Null }
 Set-ItemProperty -Path $loc -Name Value -Value 'Allow' -Type String
 $lfs = 'HKLM:\SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration'
-New-Item -Path $lfs -Force | Out-Null
+if (-not (Test-Path -LiteralPath $lfs)) { New-Item -Path $lfs -Force | Out-Null }
 Set-ItemProperty -Path $lfs -Name Status -Value 1 -Type DWord
 try { Start-Service -Name lfsvc -ErrorAction SilentlyContinue } catch {}
 Log 'configured WlanSvc/location'
@@ -59,7 +59,7 @@ Log 'configured WlanSvc/location'
 # -> qcom_wlan reassoc failure RSSI 255). See repro/woa/wcn/README.md.
 if (-not $SkipWifiMitigations) {
   $wlan = 'HKLM:\SOFTWARE\Microsoft\Wlansvc'
-  New-Item -Path $wlan -Force | Out-Null
+  if (-not (Test-Path -LiteralPath $wlan)) { New-Item -Path $wlan -Force | Out-Null }
   foreach ($n in @('NoDisconnectForLimitDetection','NoDisableEnableForLimitDetection',
                    'NoWdiRoamForLimitDetection','NoWdiRoamForGatewayUnreachable')) {
     New-ItemProperty -Path $wlan -Name $n -Value 1 -PropertyType DWord -Force | Out-Null
@@ -85,7 +85,7 @@ if (-not $SkipWifiMitigations) {
     if ($LASTEXITCODE -ne 0) { Log ("WARN powercfg $cmd rc=$LASTEXITCODE $($out.Trim())") }
   }
   $psKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes'
-  New-Item -Path $psKey -Force | Out-Null
+  if (-not (Test-Path -LiteralPath $psKey)) { New-Item -Path $psKey -Force | Out-Null }
   Set-ItemProperty -Path $psKey -Name 'ActiveOverlayDcPowerScheme' -Type String -Force `
     -Value '{961cc777-2547-4f9d-8174-7d86181b8a7a}' | Out-Null
   Log 'applied battery powercfg: AC ASPM off/wifi max; DC ASPM moderate/wifi medium + CPU efficiency overlay'
@@ -118,7 +118,7 @@ if (-not $SkipWiFiWatch) {
 # Charge limit defaults in mojito_batt Parameters (read every ~5 s; no reboot).
 if (-not $SkipChargeLimit) {
   $batt = 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters'
-  New-Item -Path $batt -Force | Out-Null
+  if (-not (Test-Path -LiteralPath $batt)) { New-Item -Path $batt -Force | Out-Null }
   New-ItemProperty -Path $batt -Name ChargeLimitEnable -Value 1 -PropertyType DWord -Force | Out-Null
   New-ItemProperty -Path $batt -Name ChargeLimitEnd -Value $ChargeLimitEnd -PropertyType DWord -Force | Out-Null
   New-ItemProperty -Path $batt -Name ChargeLimitStart -Value $ChargeLimitStart -PropertyType DWord -Force | Out-Null

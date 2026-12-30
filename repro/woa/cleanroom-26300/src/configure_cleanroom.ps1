@@ -180,6 +180,22 @@ if (-not $SkipPowerKey) {
     & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_BUTTONS $btnGuid 4 | Out-Null
     & powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_BUTTONS $btnGuid 4 | Out-Null
     & powercfg.exe /setactive SCHEME_CURRENT | Out-Null
+
+    # mojito_pwr creates these idempotently at boot; repeat here as a guard
+    # (Power Mode row requires PowerGetOverlaySchemes >= 2).
+    $ovBase = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes'
+    $procSub = '54533251-82be-4824-96c1-47b60b740d00'
+    $eppSet = '36687f9e-e3a5-4dbf-b1dc-15eb381c6863'
+    foreach ($ov in @(
+        @('961cc777-2547-4f9d-8174-7d86181b8a7a', 100, 100),
+        @('3af9b8d9-7c97-431d-ad78-34a8bfea439f', 0, 0),
+        @('ded574b5-45a0-4f42-8737-46345c09c238', 0, 0))) {
+      $p = Join-Path (Join-Path (Join-Path $ovBase $ov[0]) $procSub) $eppSet
+      if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p -Force | Out-Null }
+      $cur = Get-ItemProperty -Path $p -ErrorAction SilentlyContinue
+      if ($null -eq $cur.ACSettingIndex) { New-ItemProperty -Path $p -Name ACSettingIndex -Value $ov[1] -PropertyType DWord -Force | Out-Null }
+      if ($null -eq $cur.DCSettingIndex) { New-ItemProperty -Path $p -Name DCSettingIndex -Value $ov[2] -PropertyType DWord -Force | Out-Null }
+    }
     $keysDev = Get-PnpDevice -InstanceId 'ACPI\MJT4B59\0' -ErrorAction SilentlyContinue
     if ($keysDev) {
       $out = & pnputil.exe /restart-device 'ACPI\MJT4B59\0' 2>&1 | Out-String

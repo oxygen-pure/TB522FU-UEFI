@@ -51,6 +51,14 @@
   `MojitoPen` 通过 BLE Battery Service 读取的 `BleBattery`，最后回退
   `mojito_touch` 的 `PenBattery`；大卡片与磁吸卡片同源，解决 100% 与 98%
   不一致。
+- **注册表键重建事故与修复（2026-12-30 晚）**：`configure_cleanroom.ps1` 曾对已存在的
+  `Power\User\PowerSchemes` 等注册表键执行 `New-Item -Path ... -Force`；PowerShell 5.1
+  的注册表提供程序会删除并重建该键（已实机最小复现），导致 `PowerSchemes` 子键清空，
+  重启后电源按钮动作与 Power Mode 三档消失。已改为先 `Test-Path` 再创建（覆盖
+  nxbt/location/lfsvc/Wlansvc/PowerSchemes/mojito_batt/ControlCenter Parameters），并在
+  configure 中幂等补回三层 `mojito_pwr` overlay EPP 键（`961cc777`/`3af9b8d9`/`ded574b5`）；
+  实机已 `powercfg -restoredefaultschemes` 并恢复 `PBUTTONACTION=4` 与 overlay 键。提交
+  `12dc367` 及后续脚本加固已推送 `main`。
 
 ## 2026-12-30：手写笔 BLE 配对（nxbt 0.2.1 手写笔 shim）
 

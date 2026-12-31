@@ -162,6 +162,7 @@ typedef struct {
     PVOID PcmVa, PcmTmp;
     ULONG PcmLoadSeq, PcmLoadedSeq;
     ULONG Prop[BM_PROP_MAX], PropSeen, Usb[8], UsbSeen;
+    ULONG ReportFullUah, AdspFullUah, LearnedFullUah, AdspFullLogged;
     ULONG ReplySeq;
     /* charge-control threshold (ADSP battmgr opcode 0x48 + props 24..26) */
     ULONG ChargeAck, ChargeResult, ChargeRspLen;
@@ -292,6 +293,21 @@ static ULONG RegGetD(HANDLE h, PCWSTR Name, ULONG def)
     if (!NT_SUCCESS(ZwQueryValueKey(h, &n, KeyValuePartialInformation, k, sizeof(buf), &len)) || k->Type != REG_DWORD)
         return def;
     return *(ULONG *)k->Data;
+}
+
+static ULONG RegGetServiceD(PCWSTR Name, ULONG def)
+{
+    UNICODE_STRING k;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h = NULL;
+    ULONG v = def;
+    RtlInitUnicodeString(&k, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\mojito_batt\\Parameters");
+    InitializeObjectAttributes(&oa, &k, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenKey(&h, KEY_READ, &oa))) {
+        v = RegGetD(h, Name, def);
+        ZwClose(h);
+    }
+    return v;
 }
 
 static void RegSetBin(HANDLE h, PCWSTR Name, const void *Data, ULONG Len);
@@ -768,7 +784,19 @@ static void OnData(MJB *x, const UCHAR *D, ULONG Len)
     prop = *(ULONG UNALIGNED *)(D + 12); val = *(ULONG UNALIGNED *)(D + 16);
     res = *(ULONG UNALIGNED *)(D + 20);
     x->ReplySeq++;
-    if (op == BM_BAT_PROP_GET && prop < BM_PROP_MAX && res == 0) { x->Prop[prop] = val; x->PropSeen |= 1u << prop; }
+    if (op == BM_BAT_PROP_GET && prop < BM_PROP_MAX && res == 0) {
+        if (prop == 17) {
+            /* ADSP 'last full capacity' moves with SOC/temperature.  Windows
+               power manager keeps the MaxCapacity captured when the battery
+               class was first registered (our StartDevice placeholder for
+               this boot); report a fixed full capacity matching that
+               placeholder so GetSystemPowerStatus/WMI agree.  Keep the ADC
+               value for diagnostics and learn it at high SOC for next boot. */
+            x->AdspFullUah = val;
+            if (x->ReportFullUah) val = x->ReportFullUah;
+        }
+        x->Prop[prop] = val; x->PropSeen |= 1u << prop;
+    }
     else if (op == BM_USB_PROP_GET && prop < 8 && res == 0) { x->Usb[prop] = val; x->UsbSeen |= 1u << prop; }
 }
 
@@ -1723,12 +1751,13 @@ static NTSTATUS BQueryInfo0(PVOID C, ULONG Tag, BATTERY_QUERY_INFORMATION_LEVEL 
     switch (Level) {
     case BatteryInformation: {
         BATTERY_INFORMATION bi;
-        ULONG full_uah = P[17] ? P[17] : (P[16] ? P[16] : DEFAULT_UAH);
+        ULONG design_uah = P[16] ? P[16] : (P[17] ? P[17] : DEFAULT_UAH);
+        ULONG full_uah = P[17] ? P[17] : design_uah;
         RtlZeroMemory(&bi, sizeof(bi));
         bi.Capabilities = BATTERY_SYSTEM_BATTERY;
         bi.Technology = 1;
         RtlCopyMemory(bi.Chemistry, "LiP ", 4);
-        bi.DesignedCapacity = MwhFromUah(full_uah);
+        bi.DesignedCapacity = MwhFromUah(design_uah);
         bi.FullChargedCapacity = MwhFromUah(full_uah);
         bi.DefaultAlert1 = bi.FullChargedCapacity * 10 / 100;
         bi.DefaultAlert2 = bi.FullChargedCapacity * 5 / 100;
@@ -2008,6 +2037,9 @@ static void ApplyChargeConfig(MJB *x)
             RegDword(L"ChargeCmdStart", start);
             RegDword(L"ChargeCmdDelta", delta);
             RegDword(L"ChargeCmdLimit", en);
+            RegDword(L"ChargeLimitActive", en);
+            RegDword(L"ChargeLimitEffStart", start);
+            RegDword(L"ChargeLimitEffEnd", end);
             RegDword(L"ChargeSent", x->ChargeSent);
             RegDword(L"ChargeAck", x->ChargeAck);
             RegDword(L"ChargeResult", x->ChargeResult);
@@ -2204,6 +2236,21 @@ static void Session(MJB *x)
                 if (sig != x->ChargeUsbSig) { x->ChargeUsbSig = sig; x->ChargeLastValid = 0; x->ChargeTries = 0; }
                 if (x->Prop[0] != x->ChargeLastP0) { x->ChargeLastP0 = x->Prop[0]; x->ChargeLastValid = 0; x->ChargeTries = 0; }
                 ApplyChargeConfig(x);
+                if ((x->PropSeen & ((1u << 16) | (1u << 17))) == ((1u << 16) | (1u << 17))) {
+                    RegDword(L"DesignUah", x->Prop[16]);
+                    RegDword(L"ReportFullUah", x->ReportFullUah);
+                    if (x->AdspFullUah && x->AdspFullUah != x->AdspFullLogged) {
+                        RegDword(L"AdspFullUah", x->AdspFullUah);
+                        x->AdspFullLogged = x->AdspFullUah;
+                    }
+                    if ((x->PropSeen & (1u << 4)) && x->Prop[4] >= 9800u &&
+                        x->AdspFullUah >= 8000000u && x->AdspFullUah <= 16000000u &&
+                        (x->AdspFullUah > x->LearnedFullUah + 100000u ||
+                         x->AdspFullUah + 100000u < x->LearnedFullUah)) {
+                        x->LearnedFullUah = x->AdspFullUah;
+                        RegDword(L"LearnedFullUah", x->AdspFullUah);
+                    }
+                }
             }
         } else {
             if (!Ask(x, BM_USB_PROP_GET, 0) || !Ask(x, BM_USB_PROP_GET, 1)) return;
@@ -2221,7 +2268,7 @@ static VOID Worker(PVOID Ctx)
 {
     MJB *x = (MJB *)Ctx;
     PHYSICAL_ADDRESS pa;
-    RegDword(L"DriverBuild", 0x0909);   /* 0.9.0.9: boot fake-unplug pulses removed */
+    RegDword(L"DriverBuild", 0x0910);   /* 0.9.1.0: stable reported full capacity + design split */
     pa.QuadPart = SMEM_PA;  x->Smem = (volatile UCHAR *)MmMapIoSpaceEx(pa, SMEM_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
     pa.QuadPart = MUTEX_PA; x->Mutex = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
     pa.QuadPart = IPCC_PA;  x->Ipcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
@@ -2410,16 +2457,22 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
                notifications cannot undo.  Real ADSP data replaces these
                placeholders in Publish(). */
             if (!x->Class) {
+                ULONG learned = RegGetServiceD(L"LearnedFullUah", 0);
+                if (learned < 8000000u || learned > 16000000u) learned = 0;
+                x->LearnedFullUah = learned;
+                x->ReportFullUah = learned ? learned : DEFAULT_UAH;
+                x->AdspFullUah = 0;
+                x->AdspFullLogged = 0;
                 RtlZeroMemory(x->Prop, sizeof(x->Prop));
                 x->Prop[0] = 2;              /* discharging placeholder */
-                x->Prop[2] = DEFAULT_UAH;    /* design capacity */
+                x->Prop[2] = DEFAULT_UAH;    /* present/design placeholder */
                 x->Prop[4] = 5000;           /* 50.00% placeholder */
                 x->Prop[7] = 3900000;        /* voltage, uV (3900 mV) */
                 x->Prop[9] = 0;              /* current */
                 x->Prop[12] = 2500;          /* temperature */
                 x->Prop[15] = 0;             /* cycle count */
-                x->Prop[16] = DEFAULT_UAH;   /* full charge */
-                x->Prop[17] = DEFAULT_UAH;   /* design charge */
+                x->Prop[16] = DEFAULT_UAH;   /* design capacity placeholder */
+                x->Prop[17] = x->ReportFullUah; /* reported full (learned/default) */
                 x->Usb[0] = 0;
                 x->Usb[1] = 0;
                 KeAcquireSpinLock(&x->Lock, &q);
@@ -2755,7 +2808,7 @@ static NTSTATUS AddDevice(PDRIVER_OBJECT Drv, PDEVICE_OBJECT Pdo)
     }
     RegDword(L"FrpcPrealloc0", 0);
     RegDword(L"FrpcPrealloc1", 0);
-    RegDword(L"DriverBuild", 0x970);
+    RegDword(L"DriverBuild", 0x0910);
     RegDword(L"AddDevMs", (ULONG)((DiagNow() - tAdd0) / 10000ULL));
     RegDword(L"AddDevSinceEntryMs", (ULONG)((DiagNow() - gDiagLoadTick) / 10000ULL));
     return STATUS_SUCCESS;

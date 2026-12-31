@@ -178,7 +178,7 @@ static DWORD read_os_rate(void) {
   return valid_rate(dm.dmDisplayFrequency) ? dm.dmDisplayFrequency : 0;
 }
 
-static BOOL set_os_rate(DWORD rate) {
+static BOOL set_os_rate_flags(DWORD rate, BOOL persist) {
   DEVMODEW dm;
   if (!valid_rate(rate)) return FALSE;
   memset(&dm, 0, sizeof(dm));
@@ -189,10 +189,12 @@ static BOOL set_os_rate(DWORD rate) {
   dm.dmPelsHeight = 2560;
   dm.dmDisplayFrequency = rate;
   dm.dmFields = 0x400000UL /* DM_DISPLAYFREQUENCY */ | 0x80000UL /* DM_PELSWIDTH */ | 0x100000UL /* DM_PELSHEIGHT */;
-  /* CDS_UPDATEREGISTRY: persist the chosen OS mode so Windows boots in the
-     user's BaseRefreshRate instead of a stale mode (a persisted 120 Hz boot
-     left the panel black until the helper switched to 144 after logon). */
-  return ChangeDisplaySettingsExW(0, &dm, 0, 0x00000001UL /* CDS_UPDATEREGISTRY */, 0) == 0;
+  /* Only 144 Hz is persisted as the Windows boot mode.  A cold boot directly
+     at a non-144 mode (notably 120 Hz) initializes the panel black with
+     backlight because the boot mode set runs before the qcom setter hook is
+     installed; the helper switches to the user's saved rate natively after
+     logon with the hook active. */
+  return ChangeDisplaySettingsExW(0, &dm, 0, persist ? 0x00000001UL /* CDS_UPDATEREGISTRY */ : 0UL, 0) == 0;
 }
 
 static BOOL driver_native_hook(void) {
@@ -285,14 +287,38 @@ void mainCRTStartup(void) {
             reg_read_dword(touchSt, L"PenEnableStatus", &pe) && pe != 0) {
           startPenActive = TRUE;
         }
-        if (!startPenActive && nowOs && nowOs != baseRate && driver_native_hook()) {
-          bump_mode_switch(touchSt);
-          if (set_os_rate(baseRate)) {
-            DWORD hw;
-            osRatePrev = baseRate;
-            hw = read_hw_rate();
-            if (hw) current = hw;
-            log_pen_state(0, 1, baseRate, 6);
+        if (!startPenActive && nowOs && driver_native_hook()) {
+          if (nowOs != 144) {
+            /* Booted at a non-144 mode (legacy persisted mode, normally
+               black screen): re-establish 144 with the hook active, persist
+               it as the boot mode, then switch to the saved base rate without
+               persisting it. */
+            bump_mode_switch(touchSt);
+            if (set_os_rate_flags(144, TRUE)) {
+              osRatePrev = read_os_rate();
+              if (baseRate != 144) {
+                bump_mode_switch(touchSt);
+                if (set_os_rate_flags(baseRate, FALSE)) {
+                  DWORD hw;
+                  osRatePrev = read_os_rate();
+                  hw = read_hw_rate();
+                  if (hw) current = hw;
+                }
+              } else {
+                DWORD hw = read_hw_rate();
+                if (hw) current = hw;
+              }
+              log_pen_state(0, 1, baseRate, 6);
+            }
+          } else if (nowOs != baseRate) {
+            bump_mode_switch(touchSt);
+            if (set_os_rate_flags(baseRate, FALSE)) {
+              DWORD hw;
+              osRatePrev = read_os_rate();
+              hw = read_hw_rate();
+              if (hw) current = hw;
+              log_pen_state(0, 1, baseRate, 6);
+            }
           }
         }
       }
@@ -390,12 +416,14 @@ void mainCRTStartup(void) {
         if (baseRate == 120) forceArm = TRUE;
         if (driver_native_hook()) {
           DWORD nowOs = read_os_rate();
-          if (nowOs && nowOs != baseRate) bump_mode_switch(touchSt);
-          if (nowOs && nowOs != baseRate && set_os_rate(baseRate)) {
-            DWORD hw;
-            osRatePrev = read_os_rate();
-            hw = read_hw_rate();
-            if (hw) current = hw;
+          if (nowOs && nowOs != baseRate) {
+            bump_mode_switch(touchSt);
+            if (set_os_rate_flags(baseRate, baseRate == 144)) {
+              DWORD hw;
+              osRatePrev = read_os_rate();
+              hw = read_hw_rate();
+              if (hw) current = hw;
+            }
           }
         }
         log_pen_state(penMode, docked, baseRate, 2);
@@ -417,6 +445,15 @@ void mainCRTStartup(void) {
             manualOverride = 1;
             penMode = 0;
             if (baseRate == 120) forceArm = TRUE;
+            if (nowOs != 144 && driver_native_hook()) {
+              /* External app / Settings switched to a non-144 mode and may
+                 have persisted it; keep boot mode at 144 so next boot is not
+                 black, then restore the active user rate without persisting. */
+              (void)set_os_rate_flags(144, TRUE);
+              bump_mode_switch(touchSt);
+              (void)set_os_rate_flags(nowOs, FALSE);
+              osRatePrev = read_os_rate();
+            }
             hw = read_hw_rate();
             if (hw) current = hw;
             log_pen_state(0, docked, baseRate, 5);

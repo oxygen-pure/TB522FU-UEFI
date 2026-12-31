@@ -1,17 +1,21 @@
 # Windows 硬件刷新率切换（mojito_refresh 内核驱动）
 
-**状态：2026-12-30（笔优先自动 120Hz 落地；Windows 原生刷新率切换已修复）。
-内核驱动 `mojito_refresh.sys` 升级为 hook-only 原生模式修复版（18,456 B，
-hook + `ctx+0x924` 刷新率同步）；旧的独立 `Mojito Refresh.exe`、桌面/启动
-快捷方式与 `MojitoRefreshDriver` 任务已淘汰。**
+**状态：2026-12-31（显示页原生直调、启动模式安全修复；笔优先自动 120Hz 与
+Windows 原生刷新率切换已修复）。内核驱动 `mojito_refresh.sys` 为 hook-only
+原生模式修复版（18,456 B，hook + `ctx+0x924` 刷新率同步）；旧的独立
+`Mojito Refresh.exe`、桌面/启动快捷方式与 `MojitoRefreshDriver` 任务已淘汰。**
 刷新率 UI 统一由 WinUI 3 **`Mojito 控制中心`** 提供（见
-[`../control-center/README.md`](../control-center/README.md)）：2026-12-31 起
-显示页直接调用 Windows 原生 `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`
-（`CDS_UPDATEREGISTRY`）切换 30/60/90/120/144 Hz，由本驱动 setter 钩子同步
-MDSS 时序，并在切换前递增 `mojito_touch\Status\ModeSwitchSeq`；选择持久化到
+[`../control-center/README.md`](../control-center/README.md)）：显示页直接调用
+Windows 原生 `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW` 切换
+30/60/90/120/144 Hz，由本驱动 setter 钩子同步 MDSS 时序，并在切换前递增
+`mojito_touch\Status\ModeSwitchSeq`。**只有 144 Hz 持久化为 Windows 启动模式**
+（`CDS_UPDATEREGISTRY`）；其他档位用 flags=0 只切当前会话，选择另存到
 `Services\MojitoControlCenter\Parameters\RefreshRate` 与 `BaseRefreshRate`。
-本驱动 IOCTL `0x222080` 保留给状态/诊断读取（以及助手的笔时序控制），UI 不再
-用 `CMD_APPLY` 改档。登录后 +20 s 的
+冷启动直接按非 144（实测 120）初始化会带背光黑屏（boot mode set 早于
+qcom 钩子安装）；助手启动时若 OS 不是 144，先原生切 144 并持久化，再以
+不持久化方式切到 `BaseRefreshRate`；外部应用/设置切到非 144 时也由助手
+短暂经 144 重置启动模式再回目标档。本驱动 IOCTL `0x222080` 保留给状态/诊断
+读取（以及助手的笔时序控制），UI 不再用 `CMD_APPLY` 改档。登录后 +20 s 的
 `MojitoRefreshRestore` 任务（`MOJITO\<User>` 交互会话）运行
 `MojitoRefreshApply.exe`：插电应用保存值；用电池且保存 144/`DynamicRefresh=1`
 时按最近输入在 120 Hz（活跃，兼容手写笔）与 60 Hz（空闲 8 s）间自动切换
@@ -34,11 +38,14 @@ MDSS 时序，并在切换前递增 `mojito_touch\Status\ModeSwitchSeq`；选择
   原 setter `0x140011dbc`，再把 qcom 上下文刷新率字段 `ctx+0x924` 同步为
   新 rate 并施加 MDSS 时序。不安装旧 `0x2c34c` legacy-surface skip（hook+skip
   会在 26300 登录时触发 `dwm.exe` 0xc00000fd 栈溢出）；
-- `MojitoRefreshApply.exe`（17,408 B `81bb0281…`）在 hook 激活时用
-  `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW` 对齐 OS 模式：启动时把
-  OS 模式对齐到 `BaseRefreshRate`；检测到原生 OS 刷新率变化时同步写入
-  `BaseRefreshRate`/`RefreshRate` 并切换硬件；控制中心本身直接调用原生 API
-  改档，助手只在其后确认 OS/注册表一致（不再由助手代替 UI 发起切档）。
+- `MojitoRefreshApply.exe`（18,944 B `0bd2008c…`，源 `refresh_apply.c`
+  `b6e6f0cd…`）在 hook 激活时用 `EnumDisplaySettingsW`/
+  `ChangeDisplaySettingsExW` 对齐 OS 模式：启动时把 OS 模式对齐到
+  `BaseRefreshRate`（仅 144 持久化；非 144 用 flags=0）；若发现启动于非 144
+  （旧的持久化模式导致黑屏），先切 144 持久化再切回目标档；检测到原生 OS
+  刷新率变化时同步写入 `BaseRefreshRate`/`RefreshRate`；若外部切到非 144，
+  短暂经 144 重置启动模式再恢复目标档。控制中心本身直接调用原生 API 改档，
+  助手只在其后确认 OS/注册表一致。
 - **手写笔与刷新率（2026-12-23 记录，2026-12-30 自动笔优先落地）**：OEM 在
   Android 中明确说明开启全局手写笔功能时刷新率会降到 120Hz；Windows 侧实测
   NT36536 手写笔只在硬件 120Hz 时序下产生笔帧（144/90/60/30Hz 均无笔帧；
@@ -83,9 +90,10 @@ repro/woa/refresh/
     （26300 登录可能触发 DWM 栈溢出）。
   - 源文件：`mojito_refresh.c` `5ce8bfb6…`、`setter_hook.S` `848260bf…`、
     `build.sh` `fc279997…`（链接加 `/Brepro`；helper 同）。
-  - 控制中心助手：`MojitoRefreshApply.exe` 17,408 B sha256
-    `81bb0281f2c3dcdc92f8742db59190a0c9812d91474a3ff5d545463284f52212`
-    （源 `repro/woa/control-center/src/refresh_apply.c` `aba1ddd6…`）。
+  - 控制中心助手：`MojitoRefreshApply.exe` 18,944 B sha256
+    `0bd2008cbed22287f5e7b07ece1306f7246e0d49fac3abea8e1b6baed08904c5`
+    （源 `repro/woa/control-center/src/refresh_apply.c` `b6e6f0cd…`；历史
+    `81bb0281…`/`aba1ddd6…`）。
 
 ## 2. 工作原理
 

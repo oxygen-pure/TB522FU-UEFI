@@ -363,12 +363,17 @@ public sealed partial class MainWindow : Window
         var lines = new System.Text.StringBuilder();
         lines.Append(en != 0 ? $"设置：停止 {limEnd}% / 恢复 {limStart}%\n" : "设置：不限制（充满 100%）\n");
         if ((seen & 0x06000000) == 0x06000000)
-            lines.Append($"ADSP 回报：停止 {ctrlEnd}% / 恢复 {ctrlStart}%\n");
+        {
+            if (en == 0 && ctrlEnd == 100 && ctrlStart >= 95)
+                lines.Append("ADSP 回报：不限制（阈值目标 100% / 95%，允许充满；ADSP Enable=1 为固件常态）\n");
+            else
+                lines.Append($"ADSP 回报：停止 {ctrlEnd}% / 恢复 {ctrlStart}%\n");
+        }
         else if (cmdEnd != unchecked((uint)-1))
             lines.Append($"已下发目标：停止 {cmdEnd}% / 恢复 {cmdStart}%（等待 ADSP 回报）\n");
         else
             lines.Append("ADSP 回报：等待驱动读取\n");
-        if (lastOk == 1) lines.Append($"驱动状态：已应用（Ack={ack}）");
+        if (lastOk == 1) lines.Append(en != 0 ? $"驱动状态：已应用（Ack={ack}）" : $"驱动状态：已应用，不限制充电（Ack={ack}）");
         else if (fails > 0) lines.Append($"驱动状态：下发失败 ×{fails}（Result={Hex(res)}）");
         else lines.Append($"驱动状态：等待下发（Ack={ack}）");
         if (ChargeDiagText is not null) ChargeDiagText.Text = lines.ToString();
@@ -538,7 +543,12 @@ public sealed partial class MainWindow : Window
         dm.dmDisplayFrequency = rate;
         dm.dmFields = 0x400000u /* DM_DISPLAYFREQUENCY */ | 0x80000u /* DM_PELSWIDTH */ | 0x100000u /* DM_PELSHEIGHT */;
         if (changing) BumpModeSwitch();
-        result = ChangeDisplaySettingsExW(null, ref dm, IntPtr.Zero, 0x00000001u /* CDS_UPDATEREGISTRY */, IntPtr.Zero);
+        // Persist only 144 Hz as the Windows boot mode.  Cold-booting directly
+        // at a non-144 mode (notably 120 Hz) leaves the panel black with
+        // backlight because the boot mode set runs before the qcom hook is
+        // installed; the helper applies the saved rate natively after logon.
+        uint flags = rate == 144 ? 0x00000001u /* CDS_UPDATEREGISTRY */ : 0u;
+        result = ChangeDisplaySettingsExW(null, ref dm, IntPtr.Zero, flags, IntPtr.Zero);
         return result == 0;
     }
 

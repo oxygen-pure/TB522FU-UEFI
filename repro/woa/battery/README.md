@@ -1,14 +1,26 @@
 # Windows 电池（ADSP pmic_glink + `mojito_batt.sys`）
 
-**状态：2026-12-28 设备运行 `mojito_batt` 0.9.0.9（源码/安装包版本；
-`DriverBuild=0x0909`）。0.9.0.9 在 0.9.0.8 基础上**删除 0.8.6 遗留的开机
-伪拔插/通知脉冲**（`NotifyPulse`、`Flip` 及反复 `SendChargingUpdate`），
-只保留 `StartDevice` 占位电池注册 + 真实状态变化通知；2026-12-28 在
-cleanroom 26300 / acpi221 上连续 71.5 s 采样电池稳定 `AC=1 Flag=10`、
-`BattNotifyCnt=3/BattUpdateCnt=1`，无周期性 AC/电流翻转。现网通过
-`C:\Windows\System32\drivers\mojito_batt_099.sys` + 服务 `ImagePath`
-加载（避免在线重启电池 PnP）；DriverStore 已 Stage `oem27.inf` 0.9.0.9，
-新鲜 cleanroom 可由 Stage 流程直接绑定。0.9.0.8 的电池类历史验证（2026-12-23，
+**状态：2026-12-31 设备运行 `mojito_batt` 0.9.1.0（源码/安装包版本；
+`DriverBuild=0x0910`），通过 `C:\Windows\System32\drivers\mojito_batt_0910.sys`
++ 服务 `ImagePath` 加载（旧 `_099.sys` 未动；DriverStore PnP 元数据仍为旧包）。
+0.9.1.0 修复电池遥测百分比不一致：Windows 电源管理器在 `StartDevice` 占位
+注册时缓存 FullChargedCapacity/MaxCapacity；旧版占位默认 12.7 Ah
+（49149 mWh），但运行时 `BatteryInformation.DesignedCapacity` 与
+`FullChargedCapacity` 都误用 ADSP 动态属性 17（满电 47713 mWh、低电
+46142 mWh），导致 `GetSystemPowerStatus` 按 49149 分母算 97% 而
+`Win32_Battery` 报 100%。0.9.1.0 改为：`DesignedCapacity` 用属性 16；
+`FullChargedCapacity` 使用本 boot 固定 `ReportFullUah`（`StartDevice` 从
+`Parameters\LearnedFullUah` 读取，缺失用 `DEFAULT_UAH=12700000 uAh`
+= 49149 mWh），`BatteryStatus.Capacity = ReportFull * SOC / 10000`；原始
+属性 17 存 `AdspFullUah`，仅当 SOC ≥ 98% 时更新 `LearnedFullUah` 供下次
+启动使用（首 boot 健康度按设计容量占位，满充学习并下一次启动后反映真实
+满容量）。实测重启后内核 `MaxCapacity` = WMI `FullChargedCapacity` =
+`DesignedCapacity` = 49149 mWh，`GetSystemPowerStatus=24%` 与内核
+`SystemBatteryState` 24.00% 一致（WMI `EstimatedChargeRemaining` 在
+23.998% 边界向下取整为 23%，属 API 取整差异）。诊断字段
+`DesignUah`/`ReportFullUah`/`AdspFullUah`/`LearnedFullUah`。
+0.9.0.9 的 ADSP/传感器/UCSI 传输与 0.8.7.0 占位注册修复继续沿用。
+0.9.0.8 的电池类历史验证（2026-12-23，
 `oem59.inf`，新增 ADSP GLINK IPCRTR + FastRPC 传感器传输，见 §3.5，电池类
 行为沿用 0.8.7.0）见下文；0.8.7.0 修复启动期电池被 Windows 电源管理器标记为 **Abandoned** 的问题
 （`Kernel-Power` 521 `ValidBatteryCount=0 / AbandonedBatteryCount=1`，
@@ -231,8 +243,12 @@ GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/O
 
 - `BATTERY_MINIPORT_INFO_V1_1`（含 `Fdo`）+ WMI 回调
   （`IoWMIRegistrationControl`、`BatteryClassSystemControl`、`BatteryClassQueryWmiDataBlock`）；
-- 容量/满充使用 `NOMINAL_MV=3870` 做 `uAh→mWh` 换算；`FullChargedCapacity`
-  优先用属性 17，缺失用 16/默认 12.7 Ah；
+- 容量/满充使用 `NOMINAL_MV=3870` 做 `uAh→mWh` 换算；0.9.1.0 起
+  `DesignedCapacity` 用属性 16，`FullChargedCapacity` 用本次启动固定的
+  `ReportFullUah`（StartDevice 占位注册值/上次 `LearnedFullUah`），避免
+  Windows 内核缓存的 MaxCapacity 与 ADSP 动态属性 17 不一致导致
+  `GetSystemPowerStatus` 百分比偏差；ADSP 原始属性 17 保存在 `AdspFullUah`，
+  SOC≥98% 时学习写入 `LearnedFullUah` 供下次启动；
 - ADSP 拔线后有时仍报 USB online=1，驱动用 USB 电压 `<3.5 V` 强制在线=0；
   0.8.0 起移除旧版“弱 USB 源负电流（`< -30 mA`）判成未充电”的保护：SM8750
   ADSP 在 PD 快充时把电流上报为负值（与 Linux `qcom_battmgr.c` 注释一致），
@@ -283,8 +299,9 @@ pnputil /add-driver C:\Windows\Temp\batt\mojito_batt.inf /install
 # 安装/更新后重启 Windows（让 ADSP GLINK 重新握手）
 ```
 
-INF `DriverVer = 12/28/2026,0.9.0.9`（电池类行为保持 0.8.7.0 修复，0.9.0.9 移除开机伪拔插脉冲）；
-catalog 需要用本地测试证书重签，测试证书/私钥不随仓库分发。
+INF `DriverVer = 12/31/2026,0.9.1.0`（0.9.1.0 修复遥测容量基数/设计容量
+并补充阈值有效状态诊断；0.9.0.9 移除开机伪拔插脉冲）；catalog 需要用本地
+测试证书重签，测试证书/私钥不随仓库分发。
 
 **多版本并存/回退注意**：DriverStore 中保留旧 `mojito_batt.inf_arm64_*`
 包时，Windows 重启后可能仍选中旧绑定（实测 0.8.4/oem21 覆盖 0.8.5/oem22）。
@@ -306,12 +323,18 @@ Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
 从 0.8.1–0.8.4 升级时，注册表 `Parameters` 下可能残留 `Dbg*` 调试值；
 0.8.5 已不再写入，但不会自动删除旧值，可手动清理。
 
-**源码/产物指纹（0.9.0.9，2026-12-28）**：`mojito_batt.c`
+**源码/产物指纹（0.9.1.0，2026-12-31）**：`mojito_batt.c`
+`7d3fa1dfa9fffc31e9ba2b17559f50a1c8f5c64b0e7025d108360b86384d5ed1`；
+`mojito_batt.inf` `67e902cbcae7ffd8282f2d1ba88d71ea1be1c26c5832fa28ed4c7d8a6f566c90`；
+`src/build.sh` 重建 `mojito_batt.sys` 63,512 B
+`fa9f2353e78c9f4125b184a637f66d10849cd98dde292b6d3abaa3d9d1e5f958`（本机
+`mojito_batt_0910.sys` 同哈希）。
+历史 0.9.0.9（2026-12-28）：`mojito_batt.c`
 `1caa2ac5bb89789d0a15c0a1c86ba55ae51486a58cc0f73bc85047fb031aa5f7`；
 `mojito_batt.inf` `7c8b4694497bc7322e84f89c757aeb0189c6517114c6def57c82bbaac7dee648`；
 `src/build.sh` 重建（`mjt.crt` 自签）`mojito_batt.sys` 62,488 B
 `0791afdf9050e9d1a32987284a7ac91c94a4f17b64986dbabd37d3a2e9d8c518`；
-设备现网 `C:\Windows\System32\drivers\mojito_batt_099.sys` 同哈希
+历史设备暂存 `C:\Windows\System32\drivers\mojito_batt_099.sys` 同哈希
 （`build.sh` 重建时 PE TimeDateStamp/签名时刻不同，代码节一致）。
 历史 0.9.0.8：`mojito_batt.c`
 `543c9e2789b0cc78b40dc6fbac16724dfc5f4ce6096ba16ada7143d546bdba1d`、
@@ -356,11 +379,20 @@ Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
   prop10=limMax。启动/重新初始化时若已 ≥End 也立即停充；
 - 停充态下若 AC 在线且 `|Prop[9]| > 400 mA`（0.8.3 曾出现 prop10=0 与
   0x48 状态翻转的竞态），每轮重发 prop10=0，直到实际电流收敛到 0（0.8.4）；
-- 禁用限制时写回 limMax；诊断寄存器：`ChargeCtrlEn/Start/End`、
-  `ChargeCtrlSeen`、`ChargeCmdTarget/Start/Delta/Limit`、
+- 禁用限制时写回 limMax，并仍发送 `0x48 {enable=1, target=100, delta=5}`：
+  这与 Linux `qcom_battmgr` 一致（固件 API 始终 enable=1，100/95 即“不限制”），
+  因此 ADSP 回读 `ChargeCtrlEn=1/Start=95/End=100` 是固件常态，不代表限制
+  仍生效；0.9.1.0 增加 `ChargeLimitActive`（有效开关）、
+  `ChargeLimitEffStart/EffEnd`（有效目标）明确语义，Control Center 关闭时
+  显示“不限制（充满 100%）/ 阈值目标 100%/95%”。诊断寄存器：
+  `ChargeCtrlEn/Start/End`、`ChargeCtrlSeen`、
+  `ChargeCmdTarget/Start/Delta/Limit`、`ChargeLimitActive/EffStart/EffEnd`、
   `ChargeSent/Ack/Result/RspLen/Fails/LastOk`（0x48 回执）、
   `ChargeLimitStopped`、`ChargeLimitCmd`（最近一次 prop10 目标值）、
-  `ChargeLimitAck`、`ChargeLimitFails`。
+  `ChargeLimitAck`、`ChargeLimitFails`。2026-12-31 实测启用 80/75：驱动
+  `CmdTarget=80/CmdStart=75/Active=1/Ack=2/Fails=0/LastOk=1`，ADSP 回读
+  1/75/80；关闭后驱动与 ADSP 回到 `Active=0/CmdTarget=100/CmdStart=95`、
+  `CtrlEn=1/Start=95/End=100`，物理限流恢复 `12400000`。
 
 **实机验证（2026-12-22，官方 26300 cleanroom）**：
 

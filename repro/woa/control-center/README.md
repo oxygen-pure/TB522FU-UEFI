@@ -15,17 +15,28 @@ Windows 原生显示 API，保留笔优先自动 120Hz 与触摸 1.3.29.0 WDT �
   `ChargeLimitEnable` / `ChargeLimitEnd`（55–100，步进 5）/
   `ChargeLimitStart`（50–95，步进 5）；切换开关与滑块自动保存（350 ms 防抖），
   约 5 秒下发到 ADSP；显示驱动回读 `ChargeCtrlSeen/End/Start`、
-  `ChargeCmdTarget/Start`、`ChargeAck/LastOk/Fails/Result`。
+  `ChargeCmdTarget/Start`、`ChargeAck/LastOk/Fails/Result`。关闭限制时
+  ADSP 原生回读 `ChargeCtrlEn=1 / Start=95 / End=100` 是固件常态（API 始终
+  enable=1，target=100/delta=5 表示不限制），UI 明确显示“不限制（充满 100%）/
+  阈值目标 100% / 95%”，不再让用户误以为阈值仍生效。
 - **显示**：2026-12-31 起显示页改档直接调用 Windows 原生显示 API
   `EnumDisplaySettingsW` + `ChangeDisplaySettingsExW`（3840×2560、
-  30/60/90/120/144 Hz，`CDS_UPDATEREGISTRY` 持久化），由 `mojito_refresh`
-  native hook-only 驱动同步 MDSS 时序与 qcom 上下文；真正切换前先在 UI 侧递增
+  30/60/90/120/144 Hz），由 `mojito_refresh` native hook-only 驱动同步 MDSS
+  时序与 qcom 上下文；真正切换前先在 UI 侧递增
   `Services\mojito_touch\Status\ModeSwitchSeq`（配合触摸 1.3.29.0 的 WDT 抑制，
-  不必等助手检测），成功后写 `RefreshRate` 与 `BaseRefreshRate`。驱动
-  `\\.\MjtRefresh`（`IOCTL 0x222080`）仅用于读回硬件时序/钩子状态和笔页诊断，
-  UI 不再用 `CMD_APPLY` 改档（旧 `mojito_rate_ui.c` 已移除）。
-  `MojitoRefreshApply.exe` 仍负责登录恢复、电池动态刷新、笔优先策略，以及外部
-  OS 模式变化的回写（保持 `BaseRefreshRate`/`RefreshRate` 一致）。
+  不必等助手检测），成功后写 `RefreshRate` 与 `BaseRefreshRate`。**只有
+  144 Hz 用 `CDS_UPDATEREGISTRY` 持久化为 Windows 启动模式**；30/60/90/120
+  用 flags=0 仅切换当前会话，不写启动模式。原因：冷启动直接按非 144 档
+  （实测 120 Hz）初始化面板会带背光黑屏——启动模式设置早于 qcom setter 钩子
+  安装；`MojitoRefreshApply.exe` 启动时若发现 OS 不是 144，先原生切到 144
+  并持久化，再以不持久化方式切到 `BaseRefreshRate`；正常开机始终 144，登录
+  +20 s 后助手再原生切到用户档位（120/90/60/30），下次启动不会再黑屏。
+  外部应用/Windows 设置切到非 144 时，助手检测到 OS 变化后也会短暂经 144
+  重置持久化启动模式再回到目标档。驱动 `\\.\MjtRefresh`（`IOCTL 0x222080`）
+  仅用于读回硬件时序/钩子状态和笔页诊断，UI 不再用 `CMD_APPLY` 改档（旧
+  `mojito_rate_ui.c` 已移除）。`MojitoRefreshApply.exe` 仍负责登录恢复、
+  电池动态刷新、笔优先策略，以及外部 OS 模式变化的回写（保持
+  `BaseRefreshRate`/`RefreshRate` 一致）。
   登录后 +20 s 的任务 `MojitoRefreshRestore`（`MOJITO\<User>` 交互会话，
   Highest，无执行时长限制）运行 `MojitoRefreshApply.exe`，启动时应用上次
   选择并常驻检测输入；**电池动态刷新**（2026-12-28）：插电时应用保存的
@@ -126,6 +137,20 @@ dotnet publish MojitoControlCenter.csproj -c Release -r win-arm64 `
 > `CMD_APPLY`）；`ModeSwitchSeq` 每次 +2（UI 自增 + 助手检测 OS 变化回写），
 > `FwRecoveryCount` 9→9 不增长；状态文本显示“已切换到 X Hz（Windows 原生显示
 > 模式）”。验证后已清理设备端 SDK/feed/临时脚本与测试任务。
+
+> **2026-12-31 电池/启动模式修复重建**：`MainWindow.xaml.cs` 源
+> `08c672ee…`，`MojitoControlCenter.dll` 238,592 B
+> `5655CF89F9E0652491FFEBEBE1D3C0560823D0FF53475DBE406D29D9AAAD3D73`
+> （apphost `9F71B4D5…` 未变，499 文件，PRI 1,363,032 B）；重编助手
+> `MojitoRefreshApply.exe` 18,944 B `0bd2008c…`（源 `refresh_apply.c`
+> `b6e6f0cd…`，两次 `/Brepro` 构建一致），安装保留 `MojitoPen`。UIA 实测
+> 144→120：active/OS 与 `RefreshRate/BaseRefreshRate` 为 120/120，但
+> `GraphicsDrivers\Configuration` 的 `VSyncFreq` 仍为 144
+> (`1456358400/10113600`)；模拟 Windows 设置外部 `ChangeDisplaySettingsExW`
+> 144→120（带 `CDS_UPDATEREGISTRY`）后持久值仍被助手重置为 144、active 120；
+> 电池页文案实测包含“不限制（充满 100%）/ 阈值目标 100% / 95% / ADSP Enable=1”。
+> 同时验证助手重启时非 144 启动恢复路径（144→120 两次原生切换，hook 调用计数
+> 增加 2、持久启动模式保持 144）。设备端 SDK/feed/临时脚本后续清理。
 
 同时发布 `MojitoPen` 手写笔助手（可选但推荐；不发布时控制中心仍可显示已有状态，
 但触膜手势和 `mojito_pen` 服务自动拉起不会启用）：

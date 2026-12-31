@@ -89,7 +89,8 @@
   - **Control Center 显示页原生直调**：`MainWindow.xaml.cs`（源
     `82121c2b…`）新增 `DEVMODEW` 与 `EnumDisplaySettingsW`/
     `ChangeDisplaySettingsExW`；`ApplyRefreshRate` 直接调用原生显示 API
-    （3840×2560、30/60/90/120/144 Hz、`CDS_UPDATEREGISTRY`），真正切换前先递增
+    （3840×2560、30/60/90/120/144 Hz；当时所有档位均 `CDS_UPDATEREGISTRY`，
+    2026-12-31 后续修正为仅 144 持久化），真正切换前先递增
     `mojito_touch\Status\ModeSwitchSeq`，成功后同时写 `RefreshRate` 与
     `BaseRefreshRate`；驱动 IOCTL 仅用于读回硬件时序/钩子状态和笔页诊断，
     UI 不再使用 `CMD_APPLY`。助手仍负责登录恢复、电池动态、笔优先与外部
@@ -103,6 +104,38 @@
     `ModeSwitchSeq` 5→7→9→11→13→15（UI 自增 + 助手 OS 变化回写各一次），
     `FwRecoveryCount` 9→9 不增长；状态文本更新为“已切换到 X Hz（Windows 原生
     显示模式）”。设备端 SDK/feed/临时脚本和测试任务已清理。
+  - **电池遥测与充电阈值修复（2026-12-31）**：`mojito_batt` **0.9.1.0**
+    （`DriverBuild=0x0910`，63,512 B `fa9f2353…`，源 `mojito_batt.c`
+    `7d3fa1df…`、inf `67e902cb…`，经 `mojito_batt_0910.sys` + 服务 ImagePath
+    加载，旧 `_099.sys` 未动）。修复遥测百分比不一致：旧版占位注册缓存
+    `MaxCapacity=49149 mWh`，但运行时 `DesignedCapacity`/`FullChargedCapacity`
+    都误用 ADSP 动态属性 17（满电 47713、低电 46142 mWh），导致
+    `GetSystemPowerStatus` 97% vs WMI 100%；新版 `DesignedCapacity` 用属性 16、
+    `FullChargedCapacity` 用本次启动固定的 `ReportFullUah`（StartDevice 从
+    `LearnedFullUah` 读取，缺失用 12700000 uAh=49149 mWh），
+    `Capacity=ReportFull*SOC/10000`；原始属性 17 存 `AdspFullUah`，SOC≥98%
+    时学习到 `LearnedFullUah` 供下次启动反映真实满容量。实机重启后
+    `SystemBatteryState.MaxCapacity`=WMI `FullChargedCapacity`=Design=49149 mWh，
+    GSP `Pct=24` 与内核 24.00% 一致（WMI 在 23.998% 边界向下取整 23%）。
+    充电阈值新增 `ChargeLimitActive/EffStart/EffEnd` 诊断并明确 ADSP
+    `ChargeCtrlEn=1/95/100` 为“不限制”固件常态；实测切换 80/75→关闭：
+    `Ack` 递增、`Fails=0/LastOk=1`，ADSP 回读 75/80→95/100，物理限流恢复
+    12400000 uA；Control Center 文案更新为“不限制（充满 100%）/ 阈值目标
+    100%/95%/ADSP Enable=1”。
+  - **启动显示模式安全修复（2026-12-31）**：发现 Control Center 原生直调
+    把 120 Hz 以 `CDS_UPDATEREGISTRY` 持久化后，冷启动会带背光黑屏（启动模式
+    set 早于 qcom hook 安装，`hookcalls=0`、`ctxref=0`；助手切到 144 立即恢复）。
+    修复：Control Center 只对 144 Hz 用 `CDS_UPDATEREGISTRY`，其他档位 flags=0；
+    助手 `MojitoRefreshApply.exe` 改为 18,944 B `0bd2008c…`（源
+    `refresh_apply.c` `b6e6f0cd…`），仅持久化 144，启动若 OS 非 144 先原生
+    切 144 持久化再切到 `BaseRefreshRate`（不持久化），外部应用/设置切到
+    非 144 也短暂经 144 重置启动模式再回目标档。设备端重建 Control Center
+    `MojitoControlCenter.dll` 238,592 B `5655CF89…`（源 `MainWindow.xaml.cs`
+    `08c672ee…`，apphost 不变）；UIA 验证 144→120 后 active/注册表为 120/120
+    但 `GraphicsDrivers` `VSyncFreq` 保持 144（1456358400/10113600）；模拟
+    设置型外部 144→120 持久调用后仍保持 144/active120；重启后新增 0.9.1.0
+    电池验证通过（验证期间一次重启触发既有 EBS 卡徽标，按恢复流程重启后
+    进入系统并完成上述验证）。
 - **提交记录**：`64be392`（原生刷新率 + 背光/笔信号量）、`f213028`（活动笔
   会话接管 + 笔端唤醒记录）、`4e3f878`（笔模式硬件-only 消闪）、`7e68373`
   （ADS610X0 ToF）、`34719a8`（复现审计）、`764d2de`（MojitoLink 启动自动恢复

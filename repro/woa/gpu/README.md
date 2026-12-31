@@ -1,4 +1,12 @@
-# Windows Adreno 830 GPU（acpi208/acpi217 + qcom_gpu.sys）
+# Windows Adreno 830 GPU（历史 137/144v14 栈；当前为 v3 栈）
+
+> **2026-12-31 晚更新：当前部署的是 Erhai 源码 v3 KMD `26.12.31.2`**
+>（`oem72.inf`，`qcom_gpu` 31.2 + 官方 v3 211 UMD/GL/Vulkan/D3D12；原生
+> 30/60/90/120/144 切档、触控/手写笔、D3D11/D3D12/Vulkan 均已在实机验证）。
+> **新流程、脚本、哈希与已知限制一律以 [v3/README.md](v3/README.md) 为准；**
+> 本文 §0–§5 保留为 137 闭源栈（144v14/idle-timer + `mojito_refresh` hook
+> 驱动）的历史记录与回滚参考。v3 KMD 下不要使用旧 hook 驱动，改用
+> `repro/woa/refresh/src/mojito_refresh_diag.c` 的状态/笔时序变体。
 
 **状态：2026-12-21 更新（Windows 11 Pro 26200 实机验证）；2026-12-22
 官方 26300 cleanroom（acpi221/acpi220）安装 144v14 后 `ACPI\HMRG0830\0`
@@ -11,8 +19,8 @@ acpi217 固件 + 下方 144v8
 `qcom_gpu.sys` 补丁可把 Windows 固定到 **3840×2560@144**
 （`Win32_VideoController` Current/Min/MaxRefreshRate=144，用户会话
 `EnumDisplaySettings` 唯一模式 `3840x2560@144`，硬件 DSI/PLL/INTF
-144.00 Hz）；未打补丁的原始驱动基线为 119/120 Hz。作者机当前使用
-3.4 节的 **144v14 五模式补丁**：Windows 枚举出 30/60/90/120/144 五个
+144.00 Hz）；未打补丁的原始驱动基线为 119/120 Hz。2026-12-31 之前作者机使用
+3.4 节的 **144v14 五模式补丁**（历史 137 栈）：Windows 枚举出 30/60/90/120/144 五个
 3840×2560 模式，切换由 [`../refresh/README.md`](../refresh/README.md)
 （`mojito_refresh.sys` + `Mojito 控制中心` / 原生 `ChangeDisplaySettingsEx`）
 完成；`mojito_refresh` 通过 `qcom_gpu` setter 钩子同步 qcom 上下文并写 MDSS

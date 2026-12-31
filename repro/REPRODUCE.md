@@ -37,16 +37,16 @@ ARM64 26300.9457 ISO** 完成 cleanroom 安装（A 方案落 UFS 21 号分区；
 起的 B 方案纯 WOA 落 19 号分区、默认直启 Windows；acpi221 合体 BOOT，
 官方启动文件 + 官方 `boot.wim` 注入 UFS/触摸/安装助手），OOBE 完成、触控
 正常、MojitoLink 正常；驱动栈
-（2026-12-31 当前：`qcom_smmu`/`qcom_wlan 26.12.19.24`/`qcom_gpu` 144v14+idle-timer、`nxbt` 0.2.1、
+（2026-12-31 当前：`qcom_smmu`/`qcom_wlan 26.12.19.24`/`qcom_gpu` v3 26.12.31.2（Erhai 源码 KMD + 官方 v3 211 UMD；旧 137 144v14+idle-timer 保留回滚）、`nxbt` 0.2.1、
 `mojito_keys`、`mojito_batt` 0.9.1.0、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
 `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_sensors` 1.0.0.8、
 `mojito_touch` 1.3.29.0、`mojito_bl`、`mojito_pen`、`mojito_pwr`、`mojito_refresh`
-native hook-only；2026-12-22 初次 cleanroom 安装时的历史版本为 0.9.0.8/0.1.3.0/1.0.0.6/1.3.15.0）重装后
+（v3 栈为 status/笔时序 `mojito_refresh_diag` 17,944 B `cd2c1021…`；cleanroom 137 默认仍为 native hook-only `4e92988d…`；2026-12-22 初次 cleanroom 安装时的历史版本为 0.9.0.8/0.1.3.0/1.0.0.6/1.3.15.0）重装后
 所有目标 PnP 设备 OK，显示支持 3840×2560@30–144（设备当前活动 120）、Wi‑Fi/PD 快充、电池充电与充电
 阈值（80/75 物理停充/恢复；旧 `充电阈值` 桌面 UI 已淘汰，功能并入
 `Mojito 控制中心`）、蓝牙 transport、音频端点加载（cleanroom 未复测出声）、
 前后摄预览/拍照、环境光/陀螺仪/加速度计 + Simple Device Orientation
-自动旋转已实测。Wi‑Fi 仍偶发掉线，详见 `docs/status.md`。`mojito_refresh` 2026-12-30 升级为 native hook-only 版，解决 26300 登录 DWM 崩溃并修复 Windows 原生刷新率切换；`Mojito 控制中心`（旧 `Mojito Refresh.exe` 已淘汰）与 Windows 原生“设置 → 高级显示”/`ChangeDisplaySettingsEx` 均支持 30/60/90/120/144 切换。
+自动旋转已实测。Wi‑Fi 仍偶发掉线，详见 `docs/status.md`。`mojito_refresh` 2026-12-30 在 137 栈升级为 native hook-only 版，解决 26300 登录 DWM 崩溃并修复 Windows 原生刷新率切换；2026-12-31 v3 GPU 栈（`oem72.inf` `qcom_gpu` 26.12.31.2 + v3 211 UMD）已实机验证原生 30/60/90/120/144、触控/笔、D3D11/D3D12/Vulkan 与 FurMark（GL 31fps / Vulkan 34fps @1080p），详见 [`repro/woa/gpu/v3/README.md`](woa/gpu/v3/README.md)；`Mojito 控制中心`（旧 `Mojito Refresh.exe` 已淘汰）与 Windows 原生“设置 → 高级显示”/`ChangeDisplaySettingsEx` 均支持 30/60/90/120/144 切换。
 详见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)、
 [`../docs/status.md`](../docs/status.md) 与 [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。

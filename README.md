@@ -44,7 +44,7 @@ Recovery 路径不被替换，Fedora 与 Windows 各自使用独立分区。
   （Windows 11 专业版，2026-12-24 第三轮 A 三系统实测；2026-12-24/28 B 纯 WOA
   主用：UFS 19 号 Windows、默认直启，现网 UBR 10253；A 方案 Windows 在 21 号
   分区、128G/24G/285G 布局）；同一条合体 BOOT 启动链进入 Windows 桌面；
-  触摸/音量键/手写笔、Adreno 830 30–144Hz（当前活动 120）、亮度、Wi‑Fi/蓝牙、
+  触摸/音量键/手写笔、Adreno 830 原生 30/60/90/120/144 Hz（v3 KMD 26.12.31.2 + v3 UMD；当前保存/活动 144）、亮度、Wi‑Fi/蓝牙、
   真实电池、原生 USB-C/PD、电源模式、扬声器/麦克风、前后摄预览/拍照、环境光/
   陀螺仪/加速度计与 ToF 近接、自动旋转均有实机验证；S0 Modern Standby
   进入/电源键唤醒已复测（自动唤醒定时器未生效）。详见
@@ -94,8 +94,8 @@ flowchart LR
 | 功能 | Fedora 45 | Windows 11（WOA） | 说明 |
 | --- | --- | --- | --- |
 | 启动 | ✅ | ✅ | 合体 BOOT 选择页；Android 保留；Fedora 最近验证于 acpi218，Windows 于 acpi221 cleanroom |
-| 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：`mojito_refresh` native hook-only 修复版 + **Mojito 控制中心** 与 Windows 原生设置/`ChangeDisplaySettingsEx` 均支持 30/60/90/120/144 Hz 切换（144v14 五模式；2026-12-30 原生切换已修复）；DWM `0xc00000fd` 老毛病已通过 `dwmredir` LPC 线程栈补丁修复（128 KiB→1 MiB，2026-12-28 实机验证，见 [`repro/woa/dwm-stack-patch/README.md`](repro/woa/dwm-stack-patch/README.md)） |
-| GPU | ✅ | ✅ | Adreno 830；Windows `qcom_gpu` 26.12.4.137（144v14 补丁）、WDDM 3.1、D3D11 FL 11_0 |
+| 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：**v3 KMD 26.12.31.2** 原生实现 30/60/90/120/144 时序 + `mojito_refresh` 状态/笔时序变体（`HookInstalled=1/HookMode=2` 兼容位）+ **Mojito 控制中心** 与 Windows 原生设置/`ChangeDisplaySettingsEx` 均支持五档切换（2026-12-31 实测 30→120→90→30→144 全通过；旧 137 栈的 hook-only `mojito_refresh` 仅用于回滚，见 [`repro/woa/gpu/v3/README.md`](repro/woa/gpu/v3/README.md)）；DWM `0xc00000fd` 老毛病已通过 `dwmredir` LPC 线程栈补丁修复（128 KiB→1 MiB，2026-12-28 实机验证，见 [`repro/woa/dwm-stack-patch/README.md`](repro/woa/dwm-stack-patch/README.md)） |
+| GPU | ✅ | ✅ | Adreno 830；Windows **v3 栈** `qcom_gpu` 26.12.31.2（`oem72.inf`，Erhai 源码 + mojito 补丁 KMD + 官方 v3 211 UMD/GL/Vulkan/D3D12，D3D11 FL 11_0、D3D12 12_0、Vulkan 1.4 已验证）；旧 137 栈（26.12.4.137 144v14+idle-timer）保留为回滚；FurMark 1080p Vulkan 34 fps（GL/Zink 31 fps），毒蘑菇轻/中/变态 62/9/0.44 fps，真实游戏/3DMark 未测；详见 [`repro/woa/gpu/v3/README.md`](repro/woa/gpu/v3/README.md) |
 | 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 触控笔已配置 `pen_scan` 持久化；Windows `mojito_touch` 1.3.29.0（`oem69.inf`，触摸 HID ContactCount/ScanTime 修复，Report ID 4 手写笔；`PenWant`/`PenArm`/`WorkerSeq` 120Hz 重使能 + `ModeSwitchSeq` 切档 WDT 抑制；**手写笔仅 120Hz 原生时序可用**，`MojitoRefreshApply` 自动笔优先切 120Hz；144Hz/90/60/30Hz 无笔帧）、音量键、电源键（短按熄屏/亮屏，长按 5 秒 Win+X 电源菜单） |
 | 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.9.1.0（音频桥不变；cleanroom 已加载端点，未复测出声） |
 | 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows 后摄 `mojito_cam` 1.0.0.3 + 前摄 `mojito_cam_front` 1.0.6.0 预览/拍照，视频录制受 MF 管线限制 |

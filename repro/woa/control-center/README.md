@@ -7,6 +7,16 @@ Windows 原生显示 API，保留笔优先自动 120Hz 与触摸 1.3.29.0 WDT �
 与开始菜单只保留一个 **`Mojito 控制中心`** 图标，不再向启动目录放任何快捷方式
 或旧 UI。
 
+> **2026-12-31 晚 v3 GPU 栈说明：** Helper 二进制/源码未变
+> （`MojitoRefreshApply.exe` 18,944 B `0bd2008c…`）。v3 KMD 下使用
+> `repro/woa/refresh/src/mojito_refresh_diag.c` 构建的状态/笔时序驱动；它
+> 在状态里报告 `HookInstalled=1,HookMode=2` 作为“原生切档就绪”兼容位，
+> 使 helper 的 `driver_native_hook()` 走原生 `ChangeDisplaySettingsExW`
+> 并同步 OS/硬件，而不是只写 MDSS；笔优先 120Hz 仍由 helper 通过
+> `\\.\MjtRefresh` `CMD_APPLY` 直接切硬件时序。详见
+> [`../gpu/v3/README.md`](../gpu/v3/README.md) 与
+> [`../refresh/README.md`](../refresh/README.md)。
+
 ## 功能
 
 - **概览**：电池电量/充电状态/充电上限、当前硬件刷新率、USB 角色与

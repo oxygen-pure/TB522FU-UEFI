@@ -1,5 +1,23 @@
 # Windows 硬件刷新率切换（mojito_refresh 内核驱动）
 
+
+> **2026-12-31 晚 — v3 GPU 栈（KMD 26.12.31.2）使用状态/笔时序变体
+> `mojito_refresh_diag.sys`：** 源码
+> [`src/mojito_refresh_diag.c`](src/mojito_refresh_diag.c)，构建
+> [`src/build_diag.sh`](src/build_diag.sh)（`build_all.sh --only refresh` 同时
+> 产出 `deploy/services/mojito_refresh.sys` 旧 hook 变体和
+> `deploy/gpu_v3/mojito_refresh_v3_diag.sys`）。v3 KMD 自己实现
+> 30/60/90/120/144 时序，不再需要/不能使用 137 `qcom_gpu` 的 setter 钩子；
+> diag 变体保留 `\\.\MjtRefresh` `IOCTL 0x222080` 的 `CMD_APPLY`（助手笔模式
+> 直接写 MDSS）与状态读取，并报告 `HookInstalled=1,HookMode=2` 兼容位让
+> `MojitoRefreshApply` 使用原生 `ChangeDisplaySettingsExW` 对齐 OS（否则只改
+> 硬件导致 OS/硬件不一致）。`/Brepro` unsigned 17,944 B
+> `223ad2da6e2c990e1d861e5724c52695817315b2084638c07347190088ed8783`（两次
+> 一致）；作者机实机签名体 `cd2c1021…`。v3 部署/回滚与验证见
+> [`../gpu/v3/README.md`](../gpu/v3/README.md)；**v3 下不要安装本页旧 hook
+> 驱动**。以下 §0–§6 为 137 闭源栈与旧 hook 方案的历史记录（仍用于默认
+> cleanroom 137 路径/回滚）。
+
 **状态：2026-12-31（显示页原生直调、启动模式安全修复；笔优先自动 120Hz 与
 Windows 原生刷新率切换已修复）。内核驱动 `mojito_refresh.sys` 为 hook-only
 原生模式修复版（18,456 B，hook + `ctx+0x924` 刷新率同步）；旧的独立

@@ -141,16 +141,24 @@ Wi‑Fi 驱动验证参考了公开 WOA 参考项目
 **本仓库不包含该驱动包的任何二进制、证书或固件**；`repro/woa/wcn/README.md`
 只记录安装步骤、INF/catalog 修改与自备文件的哈希；`repro/woa/gpu/README.md`
 记录其 GPU 驱动（`qcom_gpu.sys`/UMD/固件，从 `01_DriverPack.zip` 自备）与
-catalog 重签步骤。使用者需自行取得合法副本并遵守其许可；固件必须从
-自己设备的 stock 分区提取。`repro/woa/backlight/src/mojito_bl.c` 是本项目
+catalog 重签步骤。2026-12-31 起新增 v3 栈复现
+[`repro/woa/gpu/v3/`](repro/woa/gpu/v3/README.md)：基于同一上游仓库
+pinned 提交 `df4d7bdc4a3339d51d9ea1c2545072a237a6e282` 的源码，用
+`mojito_v3_kmd.patch`（本项目 GPL-2.0 补丁，6 个 `kernel_km_erhai_gpu` 文件）
+重建 mojito KMD；官方 v3 包 `Erhai-WoA-Drivers-Standard-1226-1942.zip`
+（sha256 `fc85b90c…`）只由使用者自行取得并提供路径，仓库不包含其
+UMD/GL/Vulkan/D3D12/固件/证书/源码全文；上游仓库没有显式 LICENSE 文件，
+`NOTICE.md` 声明原创 GPU KMD/D3D11 UMD 版权归其作者，使用者须自行确认
+许可与合法副本；固件仍从自己设备的 stock 分区提取/旧驱动目录继承。`repro/woa/backlight/src/mojito_bl.c` 是本项目
 按 KTZ8869A/B 硬件事实与 Linux `ktz8866.c`/mojito DTS 编写的 GPL-2.0
 驱动（未复制 Erhai `erhai_bl.sys` 二进制），仅实现其 `\Device\ErhaiBacklight`
 IOCTL 兼容接口。`repro/woa/gpu/patch_qcom_gpu_144.py`、
-`patch_qcom_gpu_multimode.py` 与 `repro/woa/refresh/src/mojito_refresh.c`
-均为本项目编写的 GPL-2.0 补丁/代码，只记录对用户自备
-`qcom_gpu.sys`（26.12.4.137）的偏移、指令字与接口事实，不包含或分发其
+`patch_qcom_gpu_multimode.py`、`repro/woa/refresh/src/mojito_refresh.c` 与
+`repro/woa/refresh/src/mojito_refresh_diag.c` 均为本项目编写的 GPL-2.0
+补丁/代码，只记录对用户自备 `qcom_gpu.sys`（26.12.4.137 旧栈或 v3 源码
+重建 26.12.31.2）的偏移、接口事实与 mojito 时序实现，不包含或分发其
 二进制、UMD、证书或固件；旧 `Mojito Refresh.exe`/`mojito_rate_ui.c` 已淘汰
-并从仓库移除。
+并从仓库移除。`repro/woa/gpu/v3/probes/` 三个探针为本项目 GPL-2.0 测试代码。
 
 ## AnyLaySys qcom-wlan（WCN7861 Wi‑Fi 开源源码驱动）
 

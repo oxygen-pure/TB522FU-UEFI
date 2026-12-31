@@ -180,6 +180,10 @@ fi
 if selected refresh; then
   run_logged refresh env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/refresh/src/build.sh" "$YARP_ROOT" "$OUT/build/refresh"
   mkdir -p "$OUT/deploy/services"; cp -f "$OUT/build/refresh/mojito_refresh.sys" "$OUT/deploy/services/"
+  # v3 qcom_gpu KMD does timing natively; deploy this status/pen-timing
+  # variant instead of the 137 hook driver when using the v3 GPU stack.
+  run_logged refresh_diag env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/refresh/src/build_diag.sh" "$YARP_ROOT" "$OUT/build/refresh"
+  mkdir -p "$OUT/deploy/gpu_v3"; cp -f "$OUT/build/refresh/mojito_refresh_diag.sys" "$OUT/deploy/gpu_v3/mojito_refresh_v3_diag.sys"
   # The headless refresh/pen helper is a native ARM64 exe compiled on Linux
   # (User32/kernel32 imports + EnumDisplaySettingsW/ChangeDisplaySettingsExW).
   run_logged refresh_apply env SDK_PKG="$SDK_PKG" CLANG_BIN="$CLANG_BIN"     bash "$KIT/repro/woa/control-center/src/build_refresh_apply.sh" "$OUT/build/refresh/MojitoRefreshApply.exe"

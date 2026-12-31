@@ -174,6 +174,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
 - `stage_external.sh` 默认用 `patch_qcom_gpu_multimode.py`（144v14）、
   `patch_qcom_gpu_idle_timer.py`（跳过 StartDevice 的 0.5 ms timer 请求）和
   `patch_a830_umd_memory.py` 处理 Erhai `pkg_gpu`；`--no-gpu-patch` 可关闭。
+  **注意：这是 137 旧栈 cleanroom 默认流程。** 2026-12-31 作者机已迁移到
+  **v3 GPU 栈 overlay**（Erhai 源码 KMD 26.12.31.2 + 官方 v3 211 UMD +
+  `mojito_refresh_diag`），**本 cleanroom 默认脚本未改成 v3**，v3 需按
+  [`../gpu/v3/README.md`](../gpu/v3/README.md) 在 cleanroom 基础上单独部署
+  （且该 overlay 尚未在全新 cleanroom 重跑一遍；作者机实机状态见 v3 README）。
 - 仍需自备/不可分发的输入不变：官方 ISO、Erhai 参考包中的 `pkg_smmu`/`pkg_gpu`
   与证书（`pkg_wlan` 已由 `build_all.sh` 从 `repro/woa/wcn/qcom-wlan` 构建，
   不再采用 Erhai 闭源 Wi-Fi；仅当未构建 qcom_wlan 时才 fallback 并告警）、
@@ -190,6 +195,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   [`../link/README.md`](../link/README.md)）；
 - Erhai 参考驱动包中的 `qcom_gpu` / `qcom_smmu` 及其证书（`qcom_wlan` 已由
   `build_all.sh` 构建开源版，不再需要 Erhai 闭源包）、`qcom-gpu` GPU 固件；
+  v3 overlay 另需 pinned Erhai 源码 `df4d7bd…`（自行 clone）与官方 v3 包
+  `Erhai-WoA-Drivers-Standard-1226-1942.zip`（sha256 `fc85b90c…`）；
 - 从本机 stock 固件提取的 WCN7861 Wi-Fi 七件套与 WCN7861 蓝牙固件；
 - 自写驱动（由 `build_all.sh` 构建，不随仓库提交二进制）：`mojito_keys` / `mojito_batt` **0.9.1.0**（`DriverBuild=0x0910`；0.9.0.8 传感器传输 + 0.9.0.9 去伪拔插 + 0.9.1.0 稳定容量遥测/阈值诊断）/ `mojito_ucsi` 0.3.1.0 /
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
@@ -462,7 +469,7 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   （`ACPI\HMRW7861`，INF 需在 `[Version]` 加 `CatalogFile=qcom_wlan.cat`）；
   先装 SMMU 再装 WLAN。`sc config WlanSvc start= auto`，另写位置权限
   `ConsentStore\location\Value=Allow` 与 `lfsvc` 配置。
-- **GPU/显示**：Erhai `pkg_gpu` 全部文件 + `qcom_gpu.sys` 替换为 144v14 +
+- **GPU/显示（137 默认流程；作者机 2026-12-31 已切 v3 overlay，见 `../gpu/v3/README.md`）**：Erhai `pkg_gpu` 全部文件 + `qcom_gpu.sys` 替换为 144v14 +
   idle-timer 已签名版本（未签名体 220,808 B `e24e50c9…`；作者机签名体
   220,688 B `6e842104…`，cleanroom 本地重签后哈希随签名时间变化）+
   上述 3 个 GPU 固件 + 重签 catalog；安装后应出现 `ACPI\HMRG0830\0` OK、
@@ -574,6 +581,12 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `prober-0` boot_a，A 用默认 `--plan a` + `FEDORA_IMG` + A 的 boot_a/ESP。
 
 ### 6.3 Windows 26300 刷新率切换：控制中心 + 原生设置均可用（2026-12-30 修复）
+
+> **2026-12-31 晚 v3 栈说明：** 本节 hook-only `mojito_refresh` 18,456 B
+> `4e92988d…` 仍用于 137 默认 cleanroom/回滚；v3 KMD `26.12.31.2` 下改用
+> `mojito_refresh_diag.c`（17,944 B，实机签名体 `cd2c1021…`，报告
+> `HookInstalled=1/HookMode=2` 兼容位让 helper 走原生 `ChangeDisplaySettingsExW`），
+> 部署脚本/验证见 [`../gpu/v3/README.md`](../gpu/v3/README.md)。
 
 2026-12-22 旧版 `mojito_refresh.sys` 在 26300 登录时因同时安装
 `qcom_gpu` hook+skip 补丁触发 `dwm.exe` 栈溢出（`0xc00000fd`），随后临时改为

@@ -1,0 +1,238 @@
+--- a/kernel_km_erhai_gpu/adapter.h
++++ b/kernel_km_erhai_gpu/adapter.h
+@@ -184,7 +184,8 @@
+ NTSTATUS A830DisplayStart(A830_ADAPTER *adapter);
+ NTSTATUS A830DisplayLayout(const DXGK_DISPLAY_INFORMATION *display,SIZE_T *bytes);
+ ULONG A830RefreshRate(const A830_ADAPTER *adapter);
+-extern const ULONG A830RefreshRates[4];
++extern const ULONG A830RefreshRates[5];
++BOOLEAN A830IsMojitoPanel(const A830_ADAPTER *adapter);
+ D3DKMDT_VIDEO_SIGNAL_INFO A830SignalAtRate(const A830_ADAPTER *adapter,ULONG hz);
+ D3DKMDT_VIDEO_SIGNAL_INFO A830Signal(const A830_ADAPTER *adapter);
+ VOID A830Edid(const A830_ADAPTER *adapter,UCHAR edid[128]);
+--- a/kernel_km_erhai_gpu/adapter-info.c
++++ b/kernel_km_erhai_gpu/adapter-info.c
+@@ -1,13 +1,16 @@
+ #include "adapter.h"
+ #include "dpu.h"
+ 
+-const ULONG A830RefreshRates[4]={120,144,90,60};
++const ULONG A830RefreshRates[5]={144,120,90,60,30};
++BOOLEAN A830IsMojitoPanel(const A830_ADAPTER *a) {
++    return a && a->DisplayInfo.Width==3840 && a->DisplayInfo.Height==2560;
++}
+ ULONG A830RefreshRate(const A830_ADAPTER *a) {return (ULONG)ReadAcquire(&a->RefreshRate);}
+ D3DKMDT_VIDEO_SIGNAL_INFO A830SignalAtRate(const A830_ADAPTER *a,ULONG hz) {
+     D3DKMDT_VIDEO_SIGNAL_INFO s={0};s.VideoStandard=D3DKMDT_VSS_OTHER;
+     s.ActiveSize.cx=a->DisplayInfo.Width;s.ActiveSize.cy=a->DisplayInfo.Height;
+     s.TotalSize.cx=s.ActiveSize.cx+80;s.TotalSize.cy=s.ActiveSize.cy+20;
+-    s.PixelRate=(UINT64)s.TotalSize.cx*s.TotalSize.cy*hz/10000*10000;
++    s.PixelRate=(UINT64)s.TotalSize.cx*s.TotalSize.cy*hz; /* mojito: exact pixel clock (no 10 kHz rounding) */
+     s.VSyncFreq.Numerator=(UINT)s.PixelRate;s.VSyncFreq.Denominator=s.TotalSize.cx*s.TotalSize.cy;
+     s.HSyncFreq.Numerator=(UINT)s.PixelRate;s.HSyncFreq.Denominator=s.TotalSize.cx;s.ScanLineOrdering=D3DDDI_VSSLO_PROGRESSIVE;
+ 
+@@ -27,7 +30,7 @@
+         c.BluePoint.cx,c.BluePoint.cy,c.WhitePoint.cx,c.WhitePoint.cy};
+     for(ULONG i=0;i<8;i++){e[25+i/4]|=(UCHAR)((points[i]&3u)<<(6-(i%4)*2));e[27+i]=(UCHAR)(points[i]>>2);}
+     for(ULONG i=38;i<54;i++)e[i]=1;
+-    for(ULONG i=0;i<RTL_NUMBER_OF(A830RefreshRates);i++) {
++    for(ULONG i=0;i<4 && i<RTL_NUMBER_OF(A830RefreshRates);i++) {
+         UCHAR *d=e+54+i*18;
+         if(i && !A830DpuCanRefresh((PVOID)a)){d[3]=0x10;continue;}
+         D3DKMDT_VIDEO_SIGNAL_INFO signal=A830SignalAtRate(a,A830RefreshRates[i]);
+--- a/kernel_km_erhai_gpu/display.c
++++ b/kernel_km_erhai_gpu/display.c
+@@ -109,10 +109,10 @@
+         if (addr0 && addr0 != MAXULONG && (addr0 & 0xFFF) == 0) fbPhys = addr0;
+         MmUnmapIoSpace(m, 0x2000);
+     }
+-    if (!fbPhys) fbPhys = 0xCF0E8000ULL; /* OnePlus Pad 2 Pro UEFI GOP 默认帧缓冲物理地址兜底 */
+-    d->Width = 3392;
+-    d->Height = 2400;
+-    d->Pitch = 3392 * 4;
++    if (!fbPhys) fbPhys = 0xCF0E8000ULL; /* UEFI GOP fallback framebuffer */
++    d->Width = 3840;
++    d->Height = 2560;
++    d->Pitch = 3840 * 4;
+     d->ColorFormat = D3DDDIFMT_A8R8G8B8;
+     d->PhysicAddress.QuadPart = (LONGLONG)fbPhys;
+     d->TargetId = 0;
+@@ -139,7 +139,7 @@
+     InterlockedExchange(&a->SourceHeight,(LONG)d->Height);
+     InterlockedExchange(&a->SourceScaling,(LONG)D3DKMDT_VPPS_IDENTITY);
+     LoadScalingMode(a);
+-    InterlockedExchange(&a->HdrEnabled,0);InterlockedExchange(&a->RefreshRate,120);
++    InterlockedExchange(&a->HdrEnabled,0);InterlockedExchange(&a->RefreshRate,A830IsMojitoPanel(a)?144:120);
+     InterlockedExchange(&a->DisplayBlanked,0);
+     a->PanelOn=a->AdapterOn=a->MonitorOn=TRUE;return STATUS_SUCCESS;
+ }
+--- a/kernel_km_erhai_gpu/display-power.c
++++ b/kernel_km_erhai_gpu/display-power.c
+@@ -106,8 +106,9 @@
+         }
+     } else {
+         /* 亮屏：先恢复 0.5ms 时钟精度与 Host 满压 -> 唤醒面板双路与双 INTF -> 广播唤醒外设 -> 再由 QueueFade 恢复背光 */
++        /* mojito: keep the system at default timer resolution (no 0.5ms request). */
+         if (!a->TimerResActual && !a->Stopping) {
+-            a->TimerResActual = ExSetTimerResolution(5000, TRUE);
++            a->TimerResActual = 0;
+         }
+         a->Hardware.DisplayInactive = FALSE;
+         a->Hardware.PanelEnginesStopped = FALSE;
+--- a/kernel_km_erhai_gpu/dpu.c
++++ b/kernel_km_erhai_gpu/dpu.c
+@@ -287,6 +287,7 @@
+     A830_ADAPTER *Adapter;
+     PUCHAR Registers,Smmu,Gcc,Dispcc;
+     PUCHAR Dsi[2];
++    BOOLEAN DsiCombined;
+     ULONG ClockAdded;
+     PEX_TIMER Timer;
+     DPU_PIPE Pipes[10];ULONG PipeCount;
+@@ -563,18 +564,58 @@
+     }
+     KeMemoryBarrier();return TRUE;
+ }
++
++/* ---- mojito 3840x2560 timing table / apply (ported from mojito_refresh.sys) ---- */
++typedef struct { ULONG Rate,DsiH,DsiV,DsiTot,DsiHs,DsiVs,Hsync,Vperiod,Vpulse,Vstart,Vend,Hctl,Data,PllLo,PllMid,PllHi,Fetch; } MOJITO_TIMING;
++static const MOJITO_TIMING MojitoTimings[]={
++  {144,0x02400040u,0x0a360036u,0x0a4f0267u,0x00100000u,0x00020000u,0x02680010u,0x0018d080u,0x000004d0u,0x000081f0u,0x001891efu,0x023f0040u,0x017f0040u,0xd5u,0xb8u,0x02u,0x0018cd19u},
++  {120,0x025a005au,0x0b120112u,0x0b2b02a9u,0x001a0000u,0x00020000u,0x02aa001au,0x001dc338u,0x00000554u,0x0002d9f4u,0x001d7df3u,0x0259005au,0x0199005au,0x48u,0xabu,0x02u,0x001dc08fu},
++  { 90,0x02ea00eau,0x0a360036u,0x0a4f03d9u,0x00100000u,0x00020000u,0x03da0010u,0x0027b820u,0x000007b4u,0x0000cffcu,0x002753fbu,0x02e900eau,0x022900eau,0xecu,0xc3u,0x02u,0x0027b447u},
++  { 60,0x025a005au,0x0b120112u,0x165702a9u,0x001a0000u,0x00020000u,0x02aa001au,0x003b8670u,0x00000554u,0x0002d9f4u,0x001d7df3u,0x0259005au,0x0199005au,0x48u,0xabu,0x02u,0x003b83c7u},
++  { 30,0x025a005au,0x0b120112u,0x2caf02a9u,0x001a0000u,0x00020000u,0x02aa001au,0x00770ce0u,0x00000554u,0x0002d9f4u,0x001d7df3u,0x0259005au,0x0199005au,0x48u,0xabu,0x02u,0x00770a37u},
++};
++static const MOJITO_TIMING *FindMojitoTiming(ULONG hz){ for(ULONG i=0;i<RTL_NUMBER_OF(MojitoTimings);i++) if(MojitoTimings[i].Rate==hz) return &MojitoTimings[i]; return NULL; }
++#define MJT_DSI_OFF_DSI1 0x2000u
++#define MJT_DSI_OFF_PLL  0x1500u
++static VOID MojitoDsiWrite(A830_DPU *d,ULONG off,ULONG val){ WRITE_REGISTER_ULONG((PULONG)(d->Dsi[0]+off),val); }
++static ULONG MojitoDsiRead(A830_DPU *d,ULONG off){ return READ_REGISTER_ULONG((PULONG)(d->Dsi[0]+off)); }
++static VOID MojitoApplyDsi(A830_DPU *d,const MOJITO_TIMING *t,ULONG base){
++    MojitoDsiWrite(d,base+0x24,t->DsiH); MojitoDsiWrite(d,base+0x28,t->DsiV); MojitoDsiWrite(d,base+0x2c,t->DsiTot);
++    MojitoDsiWrite(d,base+0x30,t->DsiHs); MojitoDsiWrite(d,base+0x34,0); MojitoDsiWrite(d,base+0x38,t->DsiVs);
++    MojitoDsiWrite(d,base+0xbc,0x0003fd08u); MojitoDsiWrite(d,base+0xa4,0x00010100u); MojitoDsiWrite(d,base+0x1e4,1u);
++}
++static VOID MojitoApplyIntf(A830_DPU *d,const MOJITO_TIMING *t,ULONG baseoff){
++    Write(d,d->Intf+baseoff+0x08,t->Hsync); Write(d,d->Intf+baseoff+0x0c,t->Vperiod);
++    Write(d,d->Intf+baseoff+0x14,t->Vpulse); Write(d,d->Intf+baseoff+0x1c,t->Vstart);
++    Write(d,d->Intf+baseoff+0x24,t->Vend); Write(d,d->Intf+baseoff+0x3c,t->Hctl);
++    Write(d,d->Intf+baseoff+0x64,t->Data); Write(d,d->Intf+baseoff+0x170,t->Fetch);
++}
++static NTSTATUS MojitoApplyTiming(A830_DPU *d,ULONG hz){
++    const MOJITO_TIMING *t=FindMojitoTiming(hz); if(!t) return STATUS_INVALID_PARAMETER;
++    if(!d->Dsi[0]) return STATUS_DEVICE_NOT_READY;
++    MojitoDsiWrite(d,MJT_DSI_OFF_PLL+0x0bc,0x12u); MojitoDsiWrite(d,MJT_DSI_OFF_PLL+0x0e0,0x1au);
++    MojitoDsiWrite(d,MJT_DSI_OFF_PLL+0x0e4,t->PllLo); MojitoDsiWrite(d,MJT_DSI_OFF_PLL+0x0e8,t->PllMid); MojitoDsiWrite(d,MJT_DSI_OFF_PLL+0x0ec,t->PllHi);
++    MojitoDsiWrite(d,MJT_DSI_OFF_PLL+0x158,0x40u); MojitoDsiWrite(d,MJT_DSI_OFF_PLL+0x194,0x06u); MojitoDsiWrite(d,MJT_DSI_OFF_PLL+0x250,0u);
++    KeMemoryBarrier();
++    { BOOLEAN lock=FALSE; for(ULONG i=0;i<100;i++){ if(MojitoDsiRead(d,MJT_DSI_OFF_PLL+0x1b0)&1u){lock=TRUE;break;} KeStallExecutionProcessor(100); } if(!lock) return STATUS_IO_TIMEOUT; }
++    Write(d,d->Intf+0x000,0); Write(d,d->Intf+0x1000+0x000,0); KeMemoryBarrier(); KeStallExecutionProcessor(10000);
++    MojitoApplyDsi(d,t,0); MojitoApplyDsi(d,t,MJT_DSI_OFF_DSI1);
++    MojitoApplyIntf(d,t,0); MojitoApplyIntf(d,t,0x1000); KeMemoryBarrier(); KeStallExecutionProcessor(2000);
++    Write(d,d->Intf+0x000,1); Write(d,d->Intf+0x1000+0x000,1); KeMemoryBarrier(); KeStallExecutionProcessor(5000); return STATUS_SUCCESS;
++}
++
+ NTSTATUS A830DpuSetRefresh(PVOID context,ULONG hz) {
+     A830_ADAPTER *a=context;
+-    if(hz!=60 && hz!=72 && hz!=90 && hz!=120 && hz!=144)return STATUS_INVALID_PARAMETER;
++    if(hz!=30 && hz!=60 && hz!=90 && hz!=120 && hz!=144)return STATUS_INVALID_PARAMETER;
+     if(KeGetCurrentIrql()!=PASSIVE_LEVEL)return STATUS_INVALID_DEVICE_STATE;
+     KeWaitForSingleObject(&a->DisplayPowerLock,Executive,KernelMode,FALSE,NULL);
+     A830_DPU *d=NULL;KIRQL old;NTSTATUS status=STATUS_DEVICE_BUSY;
+     ULONGLONG end=PreciseTime()+2000000;LARGE_INTEGER delay;delay.QuadPart=-10000;
+     do {
+         KeAcquireSpinLock(&a->QueueLock,&old);d=a->Dpu;
+-        if(!d || !d->Enabled || d->Stopping || ReadAcquire(&d->PanelSleeping) || (!d->VsyncHz && !d->VideoDfps)){status=hz==120?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;d=NULL;}
++        if(!d || !d->Enabled || d->Stopping || ReadAcquire(&d->PanelSleeping) || (!d->VsyncHz && !d->VideoDfps && !A830IsMojitoPanel(a))){status=hz==120?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;d=NULL;}
+         else if(A830RefreshRate(a)==hz){status=STATUS_SUCCESS;d=NULL;}
+-        else if(d->VideoDfps && !FindVideoDfps(hz)){status=STATUS_NOT_SUPPORTED;d=NULL;}
++        else if(!A830IsMojitoPanel(a) && d->VideoDfps && !FindVideoDfps(hz)){status=STATUS_NOT_SUPPORTED;d=NULL;}
+         else if(!d->Changing && (!d->TransactionState || d->TransactionState==4)) {
+             InterlockedExchange(&d->Changing,1);status=STATUS_SUCCESS;
+         } else {d=NULL;status=STATUS_DEVICE_BUSY;}
+@@ -583,6 +624,25 @@
+         KeDelayExecutionThread(KernelMode,FALSE,&delay);
+     } while(PreciseTime()<end);
+     if(d) {
++        if(A830IsMojitoPanel(a)) {
++            NTSTATUS mst=MojitoApplyTiming(d,hz);
++            if(NT_SUCCESS(mst)) {
++                d->Period=10000000ULL/hz;
++                InterlockedExchange(&a->RefreshRate,hz);
++                d->SavedSync=Read(d,d->Intf+0x288);d->SavedAuto=Read(d,d->Intf+0x2b4);
++                d->AutoRefresh=d->SavedAuto&(1u<<31);
++                d->LastEdge=d->LastSample=0;
++                InterlockedExchange(&d->Changing,0);
++                SetPoll(d,PreciseTime()+10000);
++                status=STATUS_SUCCESS;
++            } else {
++                InterlockedExchange(&d->Changing,0);
++                status=mst;
++            }
++            A830WakeDisplay(a);
++            KeReleaseMutex(&a->DisplayPowerLock,FALSE);
++            return status;
++        }
+         if(d->VideoDfps) {
+             const DPU_VIDEO_DFPS *mode=FindVideoDfps(hz);
+             ULONGLONG waitEnd=PreciseTime()+300000;
+@@ -643,7 +703,7 @@
+ }
+ BOOLEAN A830DpuCanRefresh(PVOID context) {
+     A830_ADAPTER *a=context;KIRQL old;KeAcquireSpinLock(&a->QueueLock,&old);A830_DPU *d=a->Dpu;
+-    BOOLEAN ready=d && d->Enabled && !d->Stopping && (d->VsyncHz || d->VideoDfps);
++    BOOLEAN ready=d && d->Enabled && !d->Stopping && (d->VsyncHz || d->VideoDfps || A830IsMojitoPanel(a));
+     KeReleaseSpinLock(&a->QueueLock,old);return ready;
+ }
+ static ULONG TxFrame(A830_DPU *d) {return Read(d,d->Intf+0xac);}
+@@ -1238,6 +1298,11 @@
+         for(ULONG i=0;i<4;i++)if(intfs&(1u<<i)){intf0=0x34000+i*0x1000;break;}
+         if(!intf0)DPU_START_FAIL(11,STATUS_NOT_SUPPORTED);
+         d->Intf=intf0;g_DpuDiag.Intf=intf0;
++        if(A830IsMojitoPanel(a)) {
++            PHYSICAL_ADDRESS dp0; dp0.QuadPart=0xae94000;
++            d->Dsi[0]=MmMapIoSpaceEx(dp0,0x3000,PAGE_READWRITE|PAGE_NOCACHE);
++            if(d->Dsi[0]) { d->Dsi[1]=d->Dsi[0]+0x2000; d->DsiCombined=TRUE; }
++        }
+         /* 读取 Video-Mode 核心状态寄存器并落盘 */
+         ULONG offsets[16];ULONG tags[16];ULONG total=0;
+         offsets[total]=intf0+0x000;tags[total++]=1; /* INTF_TIMING_ENGINE_EN */
+@@ -1281,7 +1346,7 @@
+             g_DpuDiag.ProbeDone=14;
+             if(!FlushComplete(d) || TxFrame(d)==beforeFlush)DPU_START_FAIL(22,STATUS_IO_TIMEOUT);
+             d->LastFrame=TxFrame(d);d->LastEdge=PreciseTime();
+-            if(intfs==0x6u && Read(d,0x35008)==0x02c80020u && Read(d,0x3500c)==0x001ce090u &&
++            if(!A830IsMojitoPanel(a) && intfs==0x6u && Read(d,0x35008)==0x02c80020u && Read(d,0x3500c)==0x001ce090u &&
+                Read(d,0x36008)==0x02c80020u && Read(d,0x3600c)==0x001ce090u) {
+                 PHYSICAL_ADDRESS dp0,dp1;
+                 dp0.QuadPart=0xae94000;dp1.QuadPart=0xae96000;
+@@ -1590,7 +1655,7 @@
+     g_DpuDiag.StopStage=7;DpuDiagFlushStop(STATUS_SUCCESS);
+     if(d->Registers)MmUnmapIoSpace(d->Registers,DPU_REGISTER_BYTES);
+     if(d->Smmu)MmUnmapIoSpace(d->Smmu,0x1000);
+-    for(ULONG i=0;i<2;i++){if(d->Dsi[i])MmUnmapIoSpace(d->Dsi[i],PAGE_SIZE);GpuFree(&d->CursorBuf[i]);}
++    for(ULONG i=0;i<2;i++){if(d->Dsi[i] && !(i==1 && d->DsiCombined))MmUnmapIoSpace(d->Dsi[i],(i==0 && d->DsiCombined)?0x3000:PAGE_SIZE);GpuFree(&d->CursorBuf[i]);}
+     ExFreePoolWithTag(d,GPU_TAG);return RestoreAhb(a);
+ }
+ 
+--- a/kernel_km_erhai_gpu/miniport.c
++++ b/kernel_km_erhai_gpu/miniport.c
+@@ -160,7 +160,7 @@
+     if(NT_SUCCESS(status)){failStage=6;status=A830MemoryStart(a);}
+     /* 提升内核定时器精度到 0.5ms：119Hz/120Hz 需要 8.3ms 级唤醒，提前生效以便
+        DPU 初始化自检与高分辨率 VSync 定时器获得亚毫秒精度。 */
+-    a->TimerResActual=ExSetTimerResolution(5000,TRUE);
++    a->TimerResActual=0; /* mojito: preserve default timer resolution */
+     if(NT_SUCCESS(status)) {
+         /* GPU scanout must be available before enabling display submission.
+            DPU initialization may retain that GPU-only scanout path. A failure
+@@ -285,7 +285,7 @@
+     if(!a)return STATUS_INVALID_PARAMETER;
+     if(on) {
+         if(!a->TimerResActual && !a->Stopping) {
+-            a->TimerResActual=ExSetTimerResolution(5000,TRUE);
++            a->TimerResActual=0; /* mojito: preserve default timer resolution */
+         }
+         a->Hardware.DisplayInactive=FALSE;
+         a->Hardware.PanelEnginesStopped=FALSE;

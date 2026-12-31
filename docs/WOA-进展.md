@@ -11,9 +11,94 @@
 > 当前固件为 **acpi221**（2026-12-22 夜间；UBR 10253 沿用 10248 布局），
 > Windows 为官方 26300 ISO cleanroom（Windows Update 已升到 26100.10253 /
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
-> 2026-12-31、2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
+> 2026-12-31（深夜 v3 GPU 栈、下午审计/扩展坞）、2026-12-30、2026-12-28、
+> 2026-12-25 与 2026-12-24 条目。
 
-## 2026-12-31（晚，最新）：USB-C 扩展坞 Host 里程碑与 UCSI 状态字段排查
+## 2026-12-31（深夜，最新）：GPU v3 栈迁移（Erhai 源码 KMD 26.12.31.2 + v3 UMD）
+
+> 复现入口与完整脚本/哈希/限制：[`repro/woa/gpu/v3/README.md`](../repro/woa/gpu/v3/README.md)；
+> 总审计：[`docs/审计-2026-12-31-可复现性.md`](审计-2026-12-31-可复现性.md) §9。
+> 本条目取代旧 137 栈的“当前”描述；旧 137/144v14 保留为回滚。
+
+- **目标与授权**：用户确认“不丢此前成果（手写笔、原生帧率切换等）”，在 2026-12-31 晚
+  把旧闭源 `qcom_gpu` 26.12.4.137 + 144v14/idle-timer 栈升级为 **Erhai 开源
+  v3 栈**：KMD 由上游 pinned `df4d7bdc4a3339d51d9ea1c2545072a237a6e282`
+  （2026-12-30）的源码 + 本项目 `mojito_v3_kmd.patch` 重建为 **26.12.31.2**，
+  UMD/GL/Vulkan/D3D12/编解码/固件来自官方 v3 包
+  `Erhai-WoA-Drivers-Standard-1226-1942.zip`（sha256 `fc85b90c…`，v3 211）。
+  KMD 源码在源码级实现 mojito 3840×2560 五档时序（30/60/90/120/144）、精确
+  144 像素时钟（`PixelRate=(W+80)*(H+20)*hz`）、去掉两处 0.5 ms
+  `ExSetTimerResolution(5000,TRUE)`；Umd 仍为官方 211（混版限制见下）。
+- **安装踩坑与恢复（真机记录）**：
+  1. 第一次 31.1 构建曾误签仓库根目录旧 `qcom_gpu.unsigned.sys`（取整版，代码
+     与 214 相同），`pnputil /add-driver /install` 报 `oem72.inf` RC=3010
+     `CM_PROB_NEED_RESTART`；随后的重启落入 `0xD1` 蓝屏（`ufxsynopsys.sys`，
+     独立 UFS 家庭）或 Code 31 `CM_PROB_FAILED_ADD`（`0xC0000182`，基本显示）。
+     用 `pnputil /delete-driver oem72.inf /uninstall /force` 删除失败包后自动回到
+     `oem71.inf`（214）并恢复显示。
+  2. 正确签名 `build_v3_mojito/pkg_gpu/qcom_gpu.unsigned.sys` 并重建 31.2
+     （`oem72.inf`）后，在线 `/install` 仍要求重启（RC=3010）；正常重启经
+     强制断电/再开机后 PnP OK、`qcom_gpu` Running、`VC 3840×2560@144` 成功。
+     **结论：GPU driver store 在线热替换会触发 Code31/待重启状态，重装/排错
+     先备份并按 `repro/woa/gpu/v3/README.md` §5 处理。**
+  3. 验证 `oem72` 当前 DriverStore `…81b892396342ecfe`：sys 332,320 B
+     `42bbf24f…`、inf 8,769 B `96a0f375…`、cat 13,248 B `0bed26c4…`；EDID/
+     驱动代码含精确 144 特征（`09d852b90bdc52b9ed1f8052`）；`StartDiag` stage=10。
+  4. 冒烟/回滚：`pre_state/pre_gpu_backup.zip`（19 MB）保存旧驱动/注册表导出；
+     旧 137 栈保留回滚步骤；未提交私有文件/固件。
+- **原生刷新率 & helper 兼容回退根因修复**：
+  - v3 KMD 自己处理 30/60/90/120/144 原生时序，旧的 `mojito_refresh` hook
+    驱动不适用；改用 `mojito_refresh_diag.c`（状态/笔时序变体，17,944 B
+    `cd2c1021…`），保留 `\\.\MjtRefresh` `IOCTL 0x222080` 的 `CMD_APPLY` 供
+    笔优先 120Hz 硬件直写，并报告 `HookInstalled=1/HookMode=2` 兼容位。
+  - 该兼容位让 `MojitoRefreshApply` 的 `driver_native_hook()` 为真，从而使用
+    原生 `ChangeDisplaySettingsExW` 对齐 OS/硬件；否则会出现“OS 报 144、硬件
+    已切 60”的错配（实测发现并修复）。原生五档 30→120→90→30→144 全 rc=0，
+    硬件 DSI/PLL/INTF 寄存器逐档匹配；重启后 helper 自动从启动 144 对齐到
+    保存档。
+  - 所有旧成果保留：触控 `mojito_touch 1.3.29.0`（最终 `touch-parsed`、
+    `FC=4576 Ok=4576 Bad=0 TF=4165 Vhf=4517`），手写笔 `PenFrames=50`、
+    `PenArm=68/68`、`PenScan=256`（磁吸需多放回几次，已知），`mojito_bl Raw=509`，
+    `dwmredir.dll e1c06362…`，DWM 启动后 0 崩溃；首次 60→120 切档曾
+    `FwRecoveryCount=1` 后自愈，属已知切档瞬态。
+- **GPU API / 性能实测（2026-12-31）**：
+  - `gpubench.exe`（D3D11 1920×1080 256-loop 同步 400 帧）：27.41 ms/帧
+    ≈36.47 fps，与旧 137 栈 27.55 ms≈36.29 fps 持平（略快 0.5%）；HLSL 编译、
+    staging/map 回读正确。
+  - `d3d12mini.exe`：`D3D12CreateDevice(12_0) hr=0`；Queue/Allocator/List 成功。
+  - `vkmini.exe`：`vulkan-1.dll` 加载、`vkCreateInstance rc=0`、1 个物理设备。
+  - FurMark 2.11.0.4（TubaWinUi3 内）：1920×1080 `FurMark (GL)`（OpenGL 4.6
+    Compatibility / Zink on Vulkan 1.4 Turnip / Mesa 26.2.4）31 fps（avg30/
+    min29/max33，36.41 ms）；切 **Vulkan 原生**（Adreno 830 / Vulkan 1.4.354）
+    **34 fps（avg35/min34/max38，27.55 ms）**，提升 ~10–17%。两轮都 99–100%
+    满载、1.1 GHz 起步后热降频到 900–1050 MHz、温度 106–121°C（Sensor 读数），
+    无 DWM 崩溃/TDR/重置。
+  - TubaWinUi3 毒蘑菇 WebGL（ANGLE→D3D11→Vulkan）：轻松 640×360 62 fps
+    （avg59/min5，16.1 ms）、中等 1280×720 9 fps（avg9/min7，110 ms）、
+    变态 3206×1800 ~0.44 fps（0 FPS、2249–2636 ms，平均 1）；GPU 99–100%
+    满载，中等温升 87→93°C；不是挂起，属于重 shader/ANGLE 负载。
+  - 与 NX789J（同 SM8750，FurMark 1080p 31–35 fps）相比：**合成 FurMark GPU
+    原始能力已同一档**；但真实游戏（CS2 等）与 3DMark 尚未测，且 WebGL/ANGLE
+    重负载、持续散热与 UMD/KMD 配套仍是弱项。
+- **复现资产（已入库，不包含 Erhai 源码/官方包/固件/证书）**：
+  `repro/woa/gpu/v3/{README.md, mojito_v3_kmd.patch, build_v3_kmd.sh,
+  make_catalog.ps1, install_v3_gpu.ps1, install_refresh_diag.ps1,
+  verify_v3_gpu.ps1, test_native_refresh.ps1, deploy_v3.sh, probes/*}`；
+  `repro/woa/refresh/src/mojito_refresh_diag.c` + `build_diag.sh`；`build_all.sh`
+  refresh 组件同时构建 hook 与 v3 diag；`repro/woa/gpu/README.md`/`refresh/README.md`/
+  `control-center/README.md`/`THIRD_PARTY.md` 已加版本说明。
+  `build_v3_kmd.sh` `/Brepro` unsigned 可复现 `729fb198…`，`build_diag.sh`
+  unsigned `223ad2da…`；`verify_v3_gpu.ps1`/`make_catalog.ps1` 已实机只读/临时目录
+  验证通过。
+- **仍未闭合/风险**：KMD 31.2（源码 214）与官方 UMD 211 混版（上游提醒需配套，
+  实测稳定但非官方组合）；`user_umd_erhai` 源码构建缺未公开的
+  `hevc-stream.h`/`h264-stream.h`，未替换 UMD；当前 `oem72` INF 未带
+  `Firmware.Files`，依赖旧 137 留下的 `drivers\qcom-gpu` 固件（脚本已提供
+  `--fw-copy` 干净安装修正但未重刷验证）；真实游戏/3DMark 未测；旧 DriverStore
+  仍有 3 个 214 内容目录待清理（保留回退）；`0xD1 ufxsynopsys.sys` 蓝屏与
+  link 半枚举/卡徽标属独立 UFS/启动挂起族，未在本次处理。
+
+## 2026-12-31（晚）：USB-C 扩展坞 Host 里程碑与 UCSI 状态字段排查
 
 > 本节晚于下方“2026-12-31（下午）”审计快照；源码无变更，驱动基线仍为
 > `mojito_ucsi` 0.3.1.0、`mojito_link` 6404275e，新增 cleanroom 的 USB 电源

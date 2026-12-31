@@ -4,7 +4,7 @@
 [`AnyLaySys/woa_oneplus_ace5_pro`](https://github.com/AnyLaySys/woa_oneplus_ace5_pro)
 的 `src/qcom-wlan`（pinned 提交 `edf722772aba19589a64fef9eeff7a3cd40d2cad`，
 上游版本 `26.12.19.3`）替换只枚举 802.11ac、链路 173.3 Mbps 的 Erhai 闭源
-`qcom_wlan.sys`。本快照版本 `26.12.19.24`，在 stock 076 固件 / Windows 11
+`qcom_wlan.sys`。本快照版本 `26.12.19.29`，在 stock 076 固件 / Windows 11
 26300 ARM64 / acpi221 上验证：2026-12-28 在全新 Plan B 纯 WOA cleanroom
 中复测，先确认 19.10 自适应轮询会带来 ~52 ms 空闲 RTT/偶发 700 ms 尖峰
 （19.11 固定 1 ms 后空闲 2–4 ms），再定位下载长期卡在 ~25–40 Mbps 的真正
@@ -25,11 +25,23 @@ data 1）**，旧代码 `if (N != 9) return` 把请求全部丢弃，导致
 修正 HE160 `band_center_freq1/2`（5210/5250）与
 `WMI_VDEV_START_LDPC_RX_ENABLED`。
 
+2026-12-31 进一步定位并修复长时间下载间歇掉线的真正根因：驱动创建了
+**REO2SW0 异常目的环（ring 0，128 项）却从未消费**；异常/去分片 link
+descriptor 进入 ring 0，累计 127 项填满后固件整个 RX 数据面停摆（RX 冻结、
+主机 RX 缓冲 4095/4095 与队列均正常）。19.27 在 `WcnStage7DpPoll` 中消费
+ring 0，19.28/19.29 进一步解析 ring 0 的 LINK_DESC 条目，回收其中 MSDU
+缓冲并把 link descriptor 经 WBM SW release ring 121 归还 WBM
+（`DrxExcept`/`DrxRecycle`/`DrxReturnLink`）。19.27 在 30 MB/s 连续下载下
+验证超过 **68.3 GB**（此前在 2.9 GB / 17.3 GB 必掉），ring 0 始终 head=rdp
+并回绕 300+ 异常；19.29 为清理调试代码后的最终版。另 19.25 将运行期扫描
+失败从永久锁死改为 200 ms 后自动恢复（不再因后台扫描失败断开活动连接），
+作为独立健壮性修复保留。
+
 ## 目录
 
 | 路径 | 说明 |
 |---|---|
-| `src/` | 上游 `src/qcom-wlan/` 源码快照 + 本项目改动 + `compat.S`（ARM64 MSVC `/GS`/interlocked/byteswap 辅助）；`src/kmdf/qcom_wlan.inx` 的 `DriverVer` 已升到 `12/28/2026,26.12.19.24` |
+| `src/` | 上游 `src/qcom-wlan/` 源码快照 + 本项目改动 + `compat.S`（ARM64 MSVC `/GS`/interlocked/byteswap 辅助）；`src/kmdf/qcom_wlan.inx` 的 `DriverVer` 已升到 `12/31/2026,26.12.19.29` |
 | `qcom-smmu/client.h`、`abi.h` | 上游 `src/qcom-smmu/` 的 SMMU 客户端头文件（`pcie.c` 通过 `../qcom-smmu/client.h` 引用） |
 | `build.sh` | 用 clang‑19/lld‑link + WDK/WDF 1.33 构建、签名 `qcom_wlan.sys` 并生成签名 catalog；构建时在 `$OUT/overlay` 生成 WDF 头副本（仅 `wdfrequest.h` 补 `: int` 枚举底层类型）与 `TLVGeneratorParser.hpp` 大小写兼容符号链接 |
 | `LICENSE-UPSTREAM-AGPL-3.0.txt` | 上游仓库 `LICENSE` 原文（见“许可”） |
@@ -91,11 +103,41 @@ data 1）**，旧代码 `if (N != 9) return` 把请求全部丢弃，导致
      `Jstart` 加 `WMI_VDEV_START_LDPC_RX_ENABLED`（bit 3）且 preferred
      Tx/Rx streams 用实际 RF chain 数（`src/stage7.c`），HE peer 的
      80/160 flags 不再依赖 VHT IE。
-5. **保留的诊断 instrumentation（非周期性）**
+5. **REO 异常环（REO2SW0 ring 0）消费与缓冲回收（`src/stage7-dp.c`，19.27/19.29 实机验证）**
+   `dp.c` 在 `WcnDpInitialize` 创建了 `REO2SW0`（ring 0，128 项 8 dword）
+   作为 exception/defrag 目的环，但 `stage7-dp.c` 的 `DcompletionRing()` 原先
+   只轮询 ring 1..8/21/131/128/130/132，**从未消费 ring 0**。在持续下载时
+   ring 0 会积累异常条目（`buffer_type=LINK_DESC`、`push_reason=ROUTING_
+   INSTRUCTION`，指向 host `LinkBank` 的 link descriptor）；到 127/128 项时
+   环满，固件 REO RX 数据面整体停摆（主机侧 `RxPosted=4095/pending=0/
+   RxBlocked=0`，TCP RX 冻结；3 s 不可达看门狗随后断开连接，teardown 卡在
+   `ReoPending` 15 s 后进入 Fatal，需重启恢复）。修复：
+   - `DcompletionRing()` 纳入 `Id==0`，`WcnStage7DpPoll()` 调用
+     `DrxExcept(D,B)`；`DrxExcept` 解析 MSDU/LINK_DESC 两类条目。
+   - `DrxRecycle()`：按 `JRXPPT` cookie 与 buffer address 校验，把异常条目
+     引用的 MSDU RX buffer 标记回收并压入 `RxPending` 供 `Drefill` 重新发布。
+   - LINK_DESC 条目：B0/B1 映射到 `D->Dp.LinkBank[0..2]`，解析最多 6 个
+     `msdu_link[i]`（offset 32、stride 16）并回收其 MSDU 缓冲；随后通过
+     `DrxReturnLink()` 在 WBM SW release ring 121 填 8 dword 描述符
+     `O[0]=B[0], O[1]=B[1], O[2]=0x44`（`REL_SRC_MODULE_SW=4 |
+     PUT_IN_IDLE<<3 | DESC_TYPE_MSDU_LINK<<6`）归还 WBM，避免 link
+     descriptor 泄漏。
+   - 验证：19.27 在 ImmortalWrt 160 MHz 连续下载 30 MB/s 达 68.3 GB+，ring 0
+     持续 head=rdp（`r0` 回绕 300+ 次，`ex=317`），未再掉线；19.29 清理诊断
+     后的最终版。
+6. **运行期扫描失败自恢复（`src/stage6.c`、`src/stage7.c`，19.25 实机验证）**
+   `S6Fail` 原先将 `Dev->Scan.Failed` 置 TRUE 后永不清除：后台扫描失败会使
+   `WcnStage6Rescan` 持续返回 `STATUS_DEVICE_NOT_READY`，且 `Jservice` 会
+   因 `Scan.Failed` 断开活动连接。19.25 记录 `FailedAt/FailCount`，在
+   `Passed && 200 ms` 后清理 runtime scan 状态并写 `ScanRecoverCount`，
+   `Jservice` 不再因后台扫描失败断开活动 join。该项与掉线根因（5）无关，
+   是独立的健壮性修复；`WcnDiag` 保留非周期性的 `ScanFail*/ScanRecover*`。
+7. **保留的诊断 instrumentation（非周期性）**
    `WcnDiag/WcnDiagBlob` 在初始化/扫描/关联 select 路径把 radio cap、扫描/PHY 结果、MSI 计数等写到
    `HKLM\SYSTEM\CurrentControlSet\Services\qcom_wlan\Diag`；不在数据路径周期写，
-   不影响空闲；后续可按需精简。
-6. **构建适配**：`build.sh`、`src/compat.S`、`src/kmdf/qcom_wlan.inx`
+   不影响空闲；后续可按需精简。19.26/19.27/19.28 曾带临时 `DbgSnap` 周期快照
+   用于定位 ring 0，19.29 已移除。
+8. **构建适配**：`build.sh`、`src/compat.S`、`src/kmdf/qcom_wlan.inx`
    的 DriverVer；上游 `.vcxproj` 不用于 Linux 交叉构建。
 
 ## 许可
@@ -124,13 +166,21 @@ data 1）**，旧代码 `if (N != 9) return` 把请求全部丢弃，导致
 | 26.12.19.19 | 移除强制 `WcnStationPower(FALSE)`，保留固件 Wi‑Fi 省电；ImmortalWrt 上 `oem26.inf` 链路 2.4 Gbps，30 次快速 ping 2–29 ms 平均 8.3 ms（较长尾），已与动态刷新/电池电源策略一起部署；TWT 与长时间稳定性待验证 |
 | 26.12.19.23 | 诊断版（带 Live* Diag）：修复主路由 ADDBA Extension EID 159、HE160 中心频率、LDPC RX；80 MHz 下 `LiveBaMask=9`，下载 8.5 MB/s |
 | 26.12.19.24 | 清理诊断/测试开关后的最终版：主路由 160 MHz `WLAN Up 2.4 Gbps`、`BaActiveTid=3/Window=256`，清华镜像下载稳定 ~30 MB/s（29.8/30.0/30.2，主机同位置 29.8 MB/s）、上传 23.6 MB/s；`oem25.inf`，保留固件 Wi‑Fi 省电；TWT 仍未启用；长时间稳定性待继续观察 |
+| 26.12.19.25 | 运行期扫描失败自恢复（`S6Fail` 200 ms 恢复、Jservice 不再因 Scan.Failed 断连、Diag `ScanFail*/ScanRecover*`）；`oem73.inf`；**未解决间歇掉线**（随后 21:56 仍出现 RX 冻结，Diag 扫描计数为空；证明掉线根因不是扫描锁死） |
+| 26.12.19.26 | 诊断版：每 5 s 把 DP 环/缓冲/Stage8/worker 快照写 `Diag\DbgSnap`；`oem74.inf`；22:22 下载至 2.895 GB 复现，快照确认 `RxPosted=4095/pending=0/RxBlocked=0` 且 ring 0 满（127/128），锁定根因 |
+| 26.12.19.27 | 修复 ring 0：`WcnStage7DpPoll` 消费 `REO2SW0` 异常环并回收 type-0 缓冲（仍带 DbgSnap）；`oem75.inf`；22:54 安装，连续 30 MB/s 下载至 68.3 GB+ 无掉线（超过旧 2.9 GB/17.35 GB 失败点），`ex=452`、ring 0 保持 head=rdp 回绕；仅 drain 不回收 LINK_DESC 内 MSDU，长时会缓慢泄漏缓冲 |
+| 26.12.19.28 | 增加 LINK_DESC 异常条目解析：`DrxExcept` 读 LinkBank link descriptor、回收 6 个 `msdu_link` 中的 RX 缓冲并通过 WBM ring 121 以 `PUT_IN_IDLE` 归还 link descriptor；带 DbgSnap 诊断，待验证回收计数 |
+| 26.12.19.29 | 清理 DbgSnap/周期诊断后的最终版（保留 ring 0 消费+回收与 19.25 扫描恢复；无周期性 Diag 写）；`oem77.inf` 实机安装（2027-01-01 00:00），WLAN Up 2.4 Gbps、网关可达，恢复下载越过 12 GB+ 稳定，17+ 异常回收验证来自 19.28 同源逻辑 |
 
 ### 已明确的边界/下一步
 
-- **未验证/未完成**：19.24 长时间稳定性/间歇掉线复测；更高 AP/6 GHz
-  吞吐上限未测（手机 5 GHz 80 MHz 热点 4 流 346.6 Mbps 已接近手机实测
-  30–50 MB/s）；与 WlanSvc 掉线抑制标志的配合；`WcnDiag` 诊断后续可按需
-  精简（当前仅 setup/join 期写）。
+- **已验证**：19.27 在 160 MHz 主路由连续下载 30 MB/s 至 **68.3 GB+**
+  （此前 2.9 GB / 17.3 GB 必掉）保持 `Up`、网关可达，ring 0 持续消费并回绕
+  300+ 异常；19.24 的 160 MHz 吞吐（~30 MB/s）与低延迟保持。**19.28/19.29**
+  加入 LINK_DESC/MSDU 回收；19.28 诊断版实测异常 17/17 回收、`RxExceptUnknown=0`、WBM ring 121 归还；19.29 为清理诊断版本，`oem77.inf` 实机安装并恢复下载，越过 12 GB 稳定。
+- **未验证/未完成**：更高 AP/6 GHz 吞吐上限未测（手机 5 GHz 80 MHz 热点
+  4 流 346.6 Mbps 已接近手机实测 30–50 MB/s）；WCN0 中断方案仍待做；
+  `WcnDiag` 当前仅初始化/扫描/关联与扫描失败事件写，非周期。
 - **更彻底的中断方案（待做）**：给 WCN0 动态 SSDT 的 `_CRS` 添加
   PCIe0 MSI 中断资源（SM8750 DTS `pcie0` 的 `msi0 = GIC_SPI 141`），让
   WDF 连上中断后移除 1 ms 轮询；这需要改
@@ -170,11 +220,11 @@ legacy fallback 并告警）。cleanroom 标准流程无需单独手动构建。
 
 产物在 `/tmp/qcom_wlan_out/package/`：`qcom_wlan.sys`（已用 osslsigncode
 签名）、`qcom_wlan.inf`（由 `src/kmdf/qcom_wlan.inx` 展开 `$ARCH$`/
-`$KMDFVERSION$`，`DriverVer=12/28/2026,26.12.19.24`）、`qcom_wlan.cat`
+`$KMDFVERSION$`，`DriverVer=12/31/2026,26.12.19.29`）、`qcom_wlan.cat`
 （`make_cat.py` 生成并签名）。构建时间戳/签名时间变化会使 `.sys`/`.cat`
-哈希变化，不要求逐字节一致；作者机 19.24 清理版 `.sys` 416,784 B、sha256
-`edceea6510a8e16ad335b7818f54c323d2369276be9151a0439ddbcfa1ade107`
-（19.18 同尺寸；19.9/19.10 约 417,296 B）。**注意**：2026-12-28 设备端 `pnputil /add-driver`
+哈希变化，不要求逐字节一致；作者机 19.29 清理版 `.sys` 418,320 B、sha256
+`c3b12fb22ed09bd0b9a08d6867afc5d71a4970db87dc5cbf234a1ddd896a935a`
+（19.27 诊断版 419,344 B；19.24 416,784 B）。**注意**：2026-12-28 设备端 `pnputil /add-driver`
 拒绝过 Linux 侧生成的 `.cat`（`文件的哈希值不在指定的目录文件中`）；干净
 部署仍由 cleanroom `install_all.ps1` 的 `Ensure-Catalog` 在 Windows 上用
 `New-FileCatalog` + `Set-AuthenticodeSignature` 重签，或手动按同法重签。
@@ -190,7 +240,7 @@ fwpkclnt netio bufferoverflowfastfailk ntoskrnl hal`。
 2. **更新统一走 cleanroom 首启/Stage 流程**：`build_all.sh` 构建最新源码 →
    `stage_external.sh` 保留 `deploy/pkg_wlan` → `install_all.ps1 -Phase Stage`
    （仅 `pnputil /add-driver`，**不带 `/install`**）→ 重启由 PnP 绑定新驱动。
-   当前基线：`DEVPKEY_Device_DriverVersion=26.12.19.24`、`oem25.inf`。
+   当前基线：`DEVPKEY_Device_DriverVersion=26.12.19.29`、`oem77.inf`（19.27 验证版为 `oem75.inf`）。
    **禁止对正在运行的 WLAN 在线执行 `pnputil /add-driver qcom_wlan.inf /install`**
    （会卡停旧驱动，普通重启后 WLAN Disabled，只能长按电源强制冷重启恢复）；
    日后更新流程、应急恢复与验收清单见

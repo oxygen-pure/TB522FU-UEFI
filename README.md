@@ -100,7 +100,7 @@ flowchart LR
 | 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.9.1.0（音频桥不变；cleanroom 已加载端点，未复测出声） |
 | 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows 后摄 `mojito_cam` 1.0.0.3 + 前摄 `mojito_cam_front` 1.0.6.0 预览/拍照，视频录制受 MF 管线限制 |
 | 传感器 | ⚠️ | ✅ | Linux accel/环境光/proximity 走 iio、gyro/计步走 D-Bus，未标定；Windows `mojito_sensors` 1.0.0.8 VHF HID + 开机 SSC 客户端：环境光/陀螺仪/加速度计 + ADS610X0 ToF Human Proximity（`ProximitySensor`）+ Simple Device Orientation 自动旋转 |
-| Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；开源源码驱动 `qcom_wlan` 26.12.19.24（已合入 `main`）：双频 RadioCap 修复后 5 GHz 160 MHz 802.11ax 链路 2402 Mbps（原 Erhai 二进制仅 802.11ac/173.3 Mbps）；修复 WPA3‑SAE/PMF 下 RX A‑MPDU/ADDBA 协商（Block Ack Policy 位误判 + 受保护 action frame 未剥 8 字节 CCMP MIC + HE AP 的 ADDBA Extension element EID 159 被误拒），并按 Linux ath12k 修正 HE160 中心频率与 LDPC RX；手机 5 GHz 80 MHz 热点实测 **100 MB 单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)**；主路由 ImmortalWrt 160 MHz 实测 **下载 ~30 MB/s（与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s**；19.11 固定 1 ms 轮询空闲 ping 2–4 ms（19.10 自适应因 ~52 ms/700 ms 尖峰废弃）；19.19 起保留固件 Wi‑Fi 省电（TWT 未启用）；间歇掉线缓解与长期稳定性继续验证；蓝牙 `nxbt` 0.2.1 transport + 手写笔 `PenShim`（完整 WCN7861 Peripheral 初始化 + 8 Mbaud 无 pacing + 500 ms 启动延时，`PhaseMs≈3.3–3.6 s`，Bluetooth Radio/BTH 服务正常，Lenovo Tab Pen Pro 2 已配对；其他键鼠/耳机配对未验证） |
+| Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；开源源码驱动 `qcom_wlan` 26.12.19.29（已合入 `main`）：双频 RadioCap 修复后 5 GHz 160 MHz 802.11ax 链路 2402 Mbps（原 Erhai 二进制仅 802.11ac/173.3 Mbps）；修复 WPA3‑SAE/PMF 下 RX A‑MPDU/ADDBA 协商（Block Ack Policy 位误判 + 受保护 action frame 未剥 8 字节 CCMP MIC + HE AP 的 ADDBA Extension element EID 159 被误拒），并按 Linux ath12k 修正 HE160 中心频率与 LDPC RX；手机 5 GHz 80 MHz 热点实测 **100 MB 单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)**；主路由 ImmortalWrt 160 MHz 实测 **下载 ~30 MB/s（与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s**；19.11 固定 1 ms 轮询空闲 ping 2–4 ms（19.10 自适应因 ~52 ms/700 ms 尖峰废弃）；19.19 起保留固件 Wi‑Fi 省电（TWT 未启用）；2026-12-31 修复 REO2SW0（ring 0）异常环未消费导致的长时间下载掉线（19.27 连续 30 MB/s 下载验证 >68 GB 无掉线；19.28/19.29 补齐异常 LINK_DESC 的 MSDU/link descriptor 回收；19.29 最终版 oem77 已验证 12 GB+）；蓝牙 `nxbt` 0.2.1 transport + 手写笔 `PenShim`（完整 WCN7861 Peripheral 初始化 + 8 Mbaud 无 pacing + 500 ms 启动延时，`PhaseMs≈3.3–3.6 s`，Bluetooth Radio/BTH 服务正常，Lenovo Tab Pen Pro 2 已配对；其他键鼠/耳机配对未验证） |
 | 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.9.1.0（`DriverBuild=0x0910`，修复 GSP/WMI/内核容量百分比不一致，Design=prop16/Full=稳定 `ReportFullUah`，SOC≥98% 学习下一次满充；`ChargeLimitActive/EffStart/EffEnd` 诊断；0.9.0.9 起移除开机伪拔插脉冲），原生 UCSI/PD；PD 快充遥测修复，**Mojito 控制中心** 电池与充电页可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证；ADSP 回读 `ChargeCtrlEn=1/95/100` 为不限制常态） |
 | USB | ✅ 设备模式 / ❌ Host | ✅ Host（扩展坞） | **Fedora**：USB-NCM/SSH 设备模式可用；**USB Host/OTG 实测不可用**（接鼠标/手机均无充电、无数据；`pmic_glink_altmode`/xHCI 在位于不代表可用），USB-C DP alt 未验证。**Windows**：`MojitoLink`（`1209:8752`，SYSTEM shell/文件读写）只做 PC link；**Mojito 控制中心 → USB 连接** 手动切换 function / 外设（Host）并重启生效，不再自动切换、不在运行时调用 `pnputil`。2026-12-31 扩展坞 Host 实测：xHCI + `USB2.1 Hub`/`USB3.2 Hub`、ASUS 鼠标、Kingston U 盘、vivo X300（MTP+ADB）与扩展坞 PD 充电均正常；**必须关闭 USB 选择性暂停 AC/DC**（否则空载 USB2.1 Hub 约 12 s 掉线），且 USB-C 接头方向决定是否出现 USB3.2 Hub（cleanroom `configure_cleanroom.ps1` 已禁用选择性暂停）。扩展坞 PD 充电时 `mojito_ucsi` 状态字段 `Connected=0` 是 ADSP PPM 上报限制，USB/充电不受影响。已知重启后偶尔 link 不枚举，可在设备管理器重启 `Synopsys USB 3.0 Dual-Role Controller` 或用控制中心重启 |
 | 电源模式 | ✅ | ✅ | Linux tuned-ppd；Windows `mojito_pwr` SCMI 三档 CPU 频率 + 原生设置卡片 |
@@ -118,13 +118,20 @@ flowchart LR
 - **Fedora USB Host/OTG**：用户实测接鼠标/手机均无充电、无数据，结论为不可用（不是未验证）；USB-C DP alt 未验证。Windows 外设角色（手动切换）已通过 USB-C 扩展坞验证鼠标/U 盘/手机与 PD 充电（需禁用 USB 选择性暂停并注意 USB-C 朝向），见上表与 [link README](repro/woa/link/README.md) §7。
 - **Windows UCSI 状态上报**：扩展坞 PD 充电器接入时 ADSP PPM 返回 `Connected=0/StatusRaw=0`（拔掉 PD 充电器立即恢复）；USB/充电/MojitoLink 手动角色均不受影响，详见 [usbc README](repro/woa/usbc/README.md)。
 - **microSD / 磁吸键盘**：无硬件/配件未验证。
-- **Windows Wi‑Fi 间歇掉线**：NCSI Bad L3 → WLAN AutoConfig 恢复 → `qcom_wlan`
-  重连失败；已设 WlanSvc 断连抑制标志与 `MojitoWiFiWatch` 取证，长期稳定待验证。
+- **Windows Wi‑Fi 间歇掉线（2026-12-31 根因修复）**：原 `qcom_wlan` 从未消费
+  `REO2SW0`（ring 0）异常目的环，127/128 项填满后固件 RX 数据面停摆（主机
+  RX 缓冲/队列均正常），随后 3 s 不可达看门狗断链、teardown 卡 `ReoPending`
+  进入 Fatal 需重启。19.27 起在 `WcnStage7DpPoll` 消费 ring 0，19.28/19.29
+  解析异常 LINK_DESC 回收 MSDU 缓冲并经 WBM SW release ring 121 归还 link
+  descriptor；19.27 连续 30 MB/s 下载实测 **68.3 GB 无掉线**（此前 2.9 GB /
+  17.3 GB 必掉）。旧版下的 NCSI/WLAN AutoConfig 抑制标志与 `MojitoWiFiWatch`
+  取证保留。
 - **Windows Wi‑Fi 开源源码驱动（已合入 `main`）**：AnyLaySys `qcom_wlan`
-  26.12.19.24 已修复双频 RadioCap、RX 轮询（固定 1 ms，空闲 ping 2–4 ms）、
+  26.12.19.29 已修复双频 RadioCap、RX 轮询（固定 1 ms，空闲 ping 2–4 ms）、
   WPA3‑SAE/PMF 下 RX A‑MPDU/ADDBA（Block Ack Policy 位误判、受保护 action
-  frame 未剥 8 字节 CCMP MIC），以及主路由 HE AP 的 ADDBA Extension element
-  （EID 159）被误拒（含 HE160 中心频率/LDPC RX 修正）。2026-12-28 手机
+  frame 未剥 8 字节 CCMP MIC）、主路由 HE AP 的 ADDBA Extension element
+  （EID 159）被误拒（含 HE160 中心频率/LDPC RX 修正）以及上述 REO ring 0
+  异常环掉线根因；19.25 另含运行期扫描失败 200 ms 自恢复。2026-12-28 手机
   80 MHz 热点实测单流 135 Mbps、4 流 346.6 Mbps；主路由 160 MHz 实测下载
   ~30 MB/s（同位置主机 29.8 MB/s）、上传 23.6 MB/s；19.10 自适应轮询与
   19.12 busy-poll 已废弃/撤销。保留 setup/join 期诊断（非周期性）；更彻底的
@@ -158,7 +165,7 @@ Windows WinPE/OOBE → `install_all.ps1 -Phase Stage` → 重启 → `install_al
 [WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md) 与
 [RUNBOOK](repro/RUNBOOK.md)。2026-12-24 已实机走通并验证 8 次启动；
 ABI/A-B 槽修补由 `fix_boot_slot.py` 自动完成。2026-12-28 起 `build_all.sh`
-构建开源 `qcom_wlan 26.12.19.24` 与 `nxbt 0.2.1`，`configure_cleanroom.ps1` 自动
+构建开源 `qcom_wlan 26.12.19.29` 与 `nxbt 0.2.1`，`configure_cleanroom.ps1` 自动
 应用 DWM 栈补丁（重启生效）；A/B 共用同一套自动化，B 为主用路径。
 
 ### 参考方案 B：纯 WOA（Windows-only，无 Fedora / 无 Android 用户数据）

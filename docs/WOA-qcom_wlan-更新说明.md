@@ -17,13 +17,19 @@
    不会走在线停止路径，也不会留下 Disabled 状态。
 3. **日常使用、普通重启、Windows Update 其他组件不会触发该问题**；
    该陷阱只来自“运行中在线替换 `qcom_wlan`”。当前设备已固定为
-   `qcom_wlan 26.12.19.24`（`oem25.inf`），旧 qcom_wlan 测试包已删除。
+   `qcom_wlan 26.12.19.29`（`oem77.inf`）；DriverStore 仍保留早期测试包
+   `oem25`、`oem73`–`oem76` 等（回滚/历史用，可用 `pnputil /enum-drivers`
+   核对并按需清理；当前活动绑定为 `oem77.inf`）。
 
 ## 2. 为什么必须规避（已实机观察）
 
 - `qcom_wlan` 的停止/卸载收尾路径（`WcnEvtD0ExitPreInterruptsDisabled` 等
   worker 线程等待 + NetAdapterCx/MHI 收尾）在 Windows 要求的时间内可能不返回，
   `pnputil /install` 就无限停在“停止旧驱动”。
+- 实机补充（2026-12-31）：旧驱动已经处于掉线后 **Fatal** 状态时，停止路径必挂
+  （19.25→19.26 实测，只能强制冷重启恢复）；旧驱动健康时，独立计划任务
+  `/install` 可能成功返回 RC=0（19.24→19.25、19.26→19.27 实测，WLAN 短暂
+  Disabled 后恢复），但这仍属应急手段，不改变“禁止在线 /install”的规避规则。
 - 强制结束 `pnputil` 后，NDIS 接口已处于 `AdminStatus=Down`（`Disabled`）；
   普通重启会保留这个状态，所以重启后 WLAN 仍显示 Disabled。
 - **长按电源键约 10 秒强制断电重启**可清掉该状态，新驱动会正常启动并连接。
@@ -77,7 +83,7 @@ powershell -NoProfile -ExecutionPolicy Bypass \
 **应急流程**操作（需要人在设备旁，准备强制冷重启；不要把它写成自动更新）：
 
 1. 先确认新包来自 `build_all.sh` 且签名/catalog 有效；备份/记录当前版本
-   （当前基线 `26.12.19.24`、`oem25.inf`）。
+   （当前基线 `26.12.19.29`、`oem77.inf`）。
 2. 把新包放到 `C:\Windows\Temp\qcom_wlanNN\pkg`；用设备上的 `New-FileCatalog
    -CatalogVersion 2.0` + `Set-AuthenticodeSignature`（`deploy\certs\mjt.pfx`，
    口令 `mojito`）重签 catalog。
@@ -96,11 +102,12 @@ powershell -NoProfile -ExecutionPolicy Bypass \
 ### 场景 C：Windows Update / 系统升级之后
 
 - 普通 Windows Update 不会主动更新自签名 `qcom_wlan`；若更新后 Wi‑Fi 异常，
-  先查驱动版本/绑定是否仍是 `oem25.inf`，必要时按场景 A 重新 cleanroom 带入。
+  先查驱动版本/绑定是否仍是 `oem77.inf`，必要时按场景 A 重新 cleanroom 带入。
 - 不要为了“回退”或“重装”对运行中的 WLAN 在线 `/install`；用 cleanroom
   的 Stage 包覆盖部署树后重装，或走场景 B 应急流程。
-- 任何更新前保留当前 `deploy/pkg_wlan`（19.24）与 cleanroom 产物；旧
-  DriverStore 包已在 2026-12-28 清理为仅剩 `oem25.inf`。
+- 任何更新前保留当前 `deploy/pkg_wlan`（19.29）与 cleanroom 产物；旧
+  DriverStore 测试包按需清理，当前绑定与回滚包以 `pnputil /enum-drivers`
+  核对（当前基线 `oem77.inf`）。
 
 ### 场景 D：意外触发后的恢复（WLAN 显示 Disabled）
 
@@ -117,7 +124,7 @@ powershell -NoProfile -ExecutionPolicy Bypass \
 
 - `Get-PnpDeviceProperty -InstanceId 'ACPI\HMRW7861\0' -KeyName DEVPKEY_Device_DriverVersion`
   与 `DEVPKEY_Device_DriverInfPath` 指向预期版本/包（当前基线
-  `26.12.19.24`、`oem25.inf`）；
+  `26.12.19.29`、`oem77.inf`）；
 - `Get-NetAdapter -Name WLAN`：`Status=Up`、`AdminStatus=Up`、`LinkSpeed` 约
   `2.4 Gbps`（160 MHz HE）；
 - `Get-Process pnputil` 无残留挂起进程；

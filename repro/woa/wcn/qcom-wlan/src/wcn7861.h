@@ -387,7 +387,8 @@ BOOLEAN TxMaskSent, RxMaskSent, NssSent;
     BOOLEAN ScanSent, ScanStarted, ScanCompleted, Passed, Failed, AbortSent, RuntimeScan;
     ULONG ScanVdev,RequestedCount,RequestedFrequency[WCN_SCAN_MAX_CHANNELS];
     WCN_SCAN_TARGET Target;
-    LONGLONG StateAt, StartedAt, ScanAt, CompletedAt;
+    LONGLONG StateAt, StartedAt, ScanAt, CompletedAt, FailedAt;
+    ULONG FailCount, RecoverCount;
 } WCN_SCAN, *PWCN_SCAN;
 
 typedef struct _WCN_JOIN_AP {

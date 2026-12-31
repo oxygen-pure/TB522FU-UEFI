@@ -14,7 +14,35 @@
 > 2026-12-31（深夜 v3 GPU 栈、下午审计/扩展坞）、2026-12-30、2026-12-28、
 > 2026-12-25 与 2026-12-24 条目。
 
-## 2026-12-31（深夜，最新）：GPU v3 栈迁移（Erhai 源码 KMD 26.12.31.2 + v3 UMD）
+## 2026-12-31（晚，Wi‑Fi qcom_wlan 间歇掉线根因修复：REO2SW0 ring 0）
+
+> 复现/源码：[`repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)
+> 与 `repro/woa/wcn/qcom-wlan/src/{stage7-dp.c,wcn7861.h}`；最终版 `26.12.19.29`。
+
+- **现象**：长时间下载时 WLAN 突然 RX 冻结（`Get-NetAdapterStatistics` ReceivedBytes
+  停在 2.9 GB / 17.3 GB 等），但适配器仍 `Up`、`gw=False`；几秒后 WLAN AutoConfig
+  8003 ReasonCode=13（驱动不可达看门狗），teardown 卡在 `ReoPending=1/ReoDone=0`
+  15 s 进入 Fatal，WLAN 断开且 0 可见网络，只能重启恢复。19.25 的扫描失败修复
+  （`ScanFail*` 非空）并非本掉线根因（19.25 掉线时计数为空）。
+- **根因**：`dp.c` 初始化了 `REO2SW0`（ring 0，128 项，exception/defrag 目的环），
+  但 `stage7-dp.c` 的 `DcompletionRing()` 只轮询 ring 1..8/21/131/128/130/132，
+  **从未消费 ring 0**。诊断版（19.26）在 2.895 GB 冻结时抓到 `R id=0 ent=128
+  head=0 rdp=1016`（127/128 填满），而主机侧 `RxPosted=4095`、pending=0、
+  RxBlocked=0、Stage8/OS ring 全空。ring 0 条目为 `LINK_DESC` +
+  `ROUTING_INSTRUCTION`（指向 host LinkBank link descriptor）。
+- **修复**：`DcompletionRing` 纳入 id 0；`DrxExcept()` 消费 ring 0：type-0
+  直接 `DrxRecycle()` 回收；`LINK_DESC` 解析 `LinkBank` 中最多 6 个 `msdu_link`
+  回收 MSDU RX 缓冲，并通过 WBM SW release ring 121 以 `O[2]=0x44`
+  （`SW|PUT_IN_IDLE|MSDU_LINK`）归还 link descriptor。19.27 先仅 drain（验证）；
+  19.28 加回收；19.29 清理调试快照（DBG_SNAP）为最终版。19.25 保留运行期扫描
+  失败 200 ms 自恢复作为独立健壮性修复。
+- **验证**：19.27（`oem75.inf`）2026-12-31 22:54 安装后连续 30 MB/s 下载至
+  **>60 GB** 保持 `Up`/`gw=True`，ring 0 持续 head=rdp 且回绕 300+ 异常（旧版
+  127 项即死），跨越此前 2.9 GB / 17.35 GB 全部失败点；`RxPosted=4095` 不变。
+  19.29 最终清理版构建通过（`.sys` 418,320 B `c3b12fb2…`），`oem77.inf` 已实机安装，恢复下载至 10 GB+
+  稳定；旧 DriverStore 测试包待按需清理。
+
+## 2026-12-31（深夜）：GPU v3 栈迁移（Erhai 源码 KMD 26.12.31.2 + v3 UMD）
 
 > 复现入口与完整脚本/哈希/限制：[`repro/woa/gpu/v3/README.md`](../repro/woa/gpu/v3/README.md)；
 > 总审计：[`docs/审计-2026-12-31-可复现性.md`](审计-2026-12-31-可复现性.md) §9。

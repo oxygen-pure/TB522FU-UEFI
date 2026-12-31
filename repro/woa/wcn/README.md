@@ -17,8 +17,8 @@ Policy 位误判 + action frame 8 字节 CCMP MIC 未剥离），手机 5 GHz 80
 的 **ADDBA Extension element（EID 159）** 被 `N!=9` 丢弃导致 `BaActive=0`
 的问题（同时按 Linux ath12k 修正 HE160 中心频率与 `LDPC_RX_ENABLED`），
 主路由 160 MHz 下 `BaActiveTid=3/Window=256`，清华镜像下载 ~30 MB/s
-（与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s。已随 dev 分支审计合并到 main，详见
-[`qcom-wlan/README.md`](qcom-wlan/README.md)）。2026-12-28 晚蓝牙高速打通（`nxbt` 0.1.62 完整移植 WCN7861 Peripheral 初始化与
+（与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s。**2026-12-31 定位并修复长时间下载间歇掉线根因（26.12.19.29）**：`REO2SW0`（ring 0）异常目的环从未被消费，127/128 项填满后固件 RX 数据面停摆；现由 `DrxExcept` 消费 ring 0、回收异常 LINK_DESC 的 MSDU 缓冲并通过 WBM ring 121 归还 link descriptor；19.27 连续 30 MB/s 下载已验证到 **68.3 GB** 不再掉线。详见
+[`qcom-wlan/README.md`](qcom-wlan/README.md)。2026-12-28 晚蓝牙高速打通（`nxbt` 0.1.62 完整移植 WCN7861 Peripheral 初始化与
 8 Mbaud 运行、0ms pacing、500ms 启动延时）；**2026-12-30 更新 `nxbt` 0.2.1**：
 增加手写笔 `PenShim`（注册表 `PenShim=1` + 私有地址 `PenLo/PenHi`），
 Lenovo Tab Pen Pro 2 已配对为 HID mouse+consumer+电量；`PhaseMs≈3.3–3.6 s`、
@@ -57,8 +57,10 @@ Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys
 WlanSvc/定位、WlanSvc 掉线抑制标志（`NoDisconnectForLimitDetection`、
 `NoDisableEnableForLimitDetection`、`NoWdiRoamForLimitDetection`、
 `NoWdiRoamForGatewayUnreachable`）、PCIe ASPM 关闭、无线节能最高性能，以及
-`MojitoWiFiWatch` 任务安装/启动。Wi‑Fi 仍为间歇掉线状态（根因未解），这些
-是缓解与取证措施，不宣称已修复。
+`MojitoWiFiWatch` 任务安装/启动。Wi‑Fi 间歇掉线根因已定位为
+`qcom_wlan` 未消费 `REO2SW0` 异常环（见 [`qcom-wlan/README.md`](qcom-wlan/README.md)
+与 2026-12-31 版本记录），19.29 已修复；这些 WlanSvc 标志与 `MojitoWiFiWatch`
+仍作为旧版驱动/NCSI 路径的独立缓解与取证措施保留。
 
 ## 2. 前置
 

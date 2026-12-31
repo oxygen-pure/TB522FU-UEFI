@@ -262,7 +262,8 @@ static VOID Jservice(PWCN_DEVICE Dev,PWCN_JOIN J)
     if(J->Failed||J->Resetting||!Dev->Ce.WmiReady)return;
     if(Dev->Ce.SourceFailed){WcnStage7Fail(J);return;}
     if(Dev->Mhi.SysErr||Dev->Mhi.RddmFailed||Dev->Dp.Failed){WcnStage7Fail(J);return;}
-    if(Dev->Scan.Failed){WcnStage7Fail(J);return;}
+    /* Runtime scan failures are recovered in stage6; never drop an active or
+       connecting join because a background/other-interface scan failed. */
     if(!Dev->Scan.Passed)return;
     if(!WcnStage8ConnectRequested(Dev,J))return;
     if(!J->Created){St=WcnStage7EnsureVdev(Dev,J);if(!NT_SUCCESS(St)&&St!=STATUS_DEVICE_BUSY)WcnStage7Fail(J);return;}if(J->VdevAt&&Now-J->VdevAt<200)return;

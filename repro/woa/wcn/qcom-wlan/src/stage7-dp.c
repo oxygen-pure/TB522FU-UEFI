@@ -12,7 +12,7 @@
 static PWCN_DP_RING Dring(PWCN_DEVICE D,ULONG Id)
 {ULONG I;for(I=0;I<D->Dp.RingCount;I++)if(D->Dp.Ring[I].Id==Id)return &D->Dp.Ring[I];return NULL;}
 static BOOLEAN DcompletionRing(PWCN_DP_RING R)
-{return !R->Source&&!R->Lmac&&((R->Id>=1&&R->Id<=8)||R->Id==21||R->Id==128||R->Id==130||R->Id==131||R->Id==132);}
+{return !R->Source&&!R->Lmac&&(R->Id==0||(R->Id>=1&&R->Id<=8)||R->Id==21||R->Id==128||R->Id==130||R->Id==131||R->Id==132);}
 static BOOLEAN Dpointer(PWCN_DEVICE D,PWCN_DP_RING R,ULONG *Value)
 {
     if(!R||!R->Desc.Buffer)return FALSE;
@@ -180,6 +180,51 @@ static BOOLEAN Dmpdu(PWCN_RX_MPDU C,UCHAR *Start,ULONG Info,ULONG Peer,ULONG Msd
     }
     RtlCopyMemory(Start,C->Start,sizeof(C->Start));C->Left--;return TRUE;
 }
+static BOOLEAN DrxRecycle(PWCN_DEVICE D,ULONG Cookie,ULONG64 Pa)
+{
+    if(Cookie<JRXPPT||Cookie>=JRXPPT+4095)return FALSE;
+    ULONG Index=Cookie-JRXPPT;
+    if(!D->Runtime.RxPosted[Index]||Pa!=D->Dp.Cookies[Cookie].BufferAddress)return FALSE;
+    ULONG Head=(D->Runtime.RxPendingHead+1)&4095;
+    if(Head==D->Runtime.RxPendingTail)return FALSE;
+    D->Runtime.RxPosted[Index]=0;D->Runtime.RxPending[D->Runtime.RxPendingHead]=Index;
+    D->Runtime.RxPendingHead=Head;return TRUE;
+}
+static VOID DrxReturnLink(PWCN_DEVICE D,const ULONG *B)
+{
+    PWCN_DP_RING R=Dring(D,121);ULONG Tail,Next,*O;
+    if(!R||!R->Desc.Buffer||!Dpointer(D,R,&Tail))return;
+    Next=(R->Head+8)%(R->Entries*8);if(Next==Tail)return;
+    O=(ULONG*)(R->Desc.Va+R->Head*4);RtlZeroMemory(O,32);
+    O[0]=B[0];O[1]=B[1];O[2]=0x44; /* SW release, PUT_IN_IDLE, MSDU link desc */
+    R->Head=Next;Dpublish(D,R);
+}
+/* REO2SW0 (ring 0) is the REO exception/defrag destination ring. It must be
+   drained like rings 1..8 or it fills (128 entries) and stalls the whole RX
+   datapath. Exception entries carry link descriptors: free their MSDU buffers
+   back to the RX pool and return the link descriptor to WBM via ring 121. */
+static VOID DrxExcept(PWCN_DEVICE D,const ULONG *B)
+{
+    ULONG Info=B[7];
+    if(!(Info&1)){
+        DrxRecycle(D,B[1]>>12,(ULONG64)B[0]|((ULONG64)(B[1]&0xff)<<32));
+        return;
+    }
+    ULONG64 Pa=(ULONG64)B[0]|((ULONG64)(B[1]&0xff)<<32);PUCHAR Ld=NULL;ULONG I;
+    for(I=0;I<3;I++){
+        PWCN_DMA Bank=&D->Dp.LinkBank[I];
+        if(Bank->Buffer&&Pa>=Bank->La&&Pa+128<=Bank->La+Bank->Length){Ld=Bank->Va+(ULONG)(Pa-Bank->La);break;}
+    }
+    if(Ld){
+        ULONG *W=(ULONG*)Ld;KeMemoryBarrier();
+        for(I=0;I<6;I++){
+            ULONG *M=&W[8+I*4];
+            if(M[0]==0)break;
+            DrxRecycle(D,(M[1]>>12)&0xfffff,(ULONG64)M[0]|((ULONG64)(M[1]&0xff)<<32));
+        }
+    }
+    DrxReturnLink(D,B);
+}
 static VOID DrxDone(PWCN_DEVICE D,const ULONG *B,BOOLEAN Error,ULONG Ring)
 {
     ULONG ClearBytes=2048;
@@ -314,7 +359,8 @@ VOID WcnStage7DpPoll(PWCN_DEVICE D)
         for(Count=0;R->Head!=Head&&Count<256;Count++){
             RtlCopyMemory(B,R->Desc.Va+R->Head*4,32);
             if(R->Id>=1&&R->Id<=8&&WcnStage8RxBlocked(D,(B[3]>>16)&255))break;
-            if(R->Id==21)DreoStatus(D,B);
+            if(R->Id==0)DrxExcept(D,B);
+            else if(R->Id==21)DreoStatus(D,B);
             else if(R->Id==128||R->Id==130||R->Id==132)DtxDone(D,B);
             else if(R->Id==131)DrxDone(D,B,TRUE,R->Id);
             else if(!(B[7]&1))DrxDone(D,B,FALSE,R->Id);

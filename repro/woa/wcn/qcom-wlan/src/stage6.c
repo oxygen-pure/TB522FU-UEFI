@@ -12,7 +12,17 @@
 #define S6_PASSIVE_FLAGS 0x10001u
 
 static VOID S6Fail(PWCN_DEVICE Dev)
-{Dev->Scan.Failed=TRUE;}
+{
+    PWCN_SCAN S = &Dev->Scan;
+    if (!S->Failed) {
+        S->FailedAt = WcnNowMs ();
+        S->FailCount++;
+        WcnDiag (L"ScanFailCount", S->FailCount);
+        WcnDiag (L"ScanFailState", S->State);
+        WcnDiag (L"ScanFailRuntime", S->RuntimeScan ? 1u : 0u);
+    }
+    S->Failed = TRUE;
+}
 
 static VOID S6Regulatory (PWCN_DEVICE Dev, const UCHAR *Data, ULONG Length, BOOLEAN Extended)
 {
@@ -334,6 +344,33 @@ VOID WcnStage6Service (PWCN_DEVICE Dev)
     if (S->Failed) {
         if (S->ScanSent && !S->ScanCompleted && !S->AbortSent && S->AbortAttempts++ < 20) {
             Status = S6AbortSend (Dev); if (NT_SUCCESS (Status)) { S->AbortSent = TRUE;  }
+        }
+        /* A runtime scan failure after initial setup must not poison the scan
+           engine forever (S6Fail was a sticky latch: after one failed scan,
+           WcnStage6Rescan/P2P/scans all returned NOT_READY and Jservice failed
+           the active connection -> 0 visible APs until reboot). Give S8 one
+           tick to complete its pending scan with an error, then re-arm only
+           the scan state while keeping Country/Channel/Vdev/Nss/Passed. */
+        if (S->Passed && S->FailedAt && Now - S->FailedAt >= 200) {
+            S->Failed = FALSE;
+            S->RuntimeScan = FALSE;
+            S->ScanSent = FALSE;
+            S->ScanStarted = FALSE;
+            S->ScanCompleted = TRUE;
+            S->ScanReason = 0;
+            S->AbortSent = FALSE;
+            S->AbortAttempts = 0;
+            S->ScanAt = 0;
+            S->CompletedAt = Now;
+            S->State = 7;
+            S->StateAt = Now;
+            S->StartedAt = 0;
+            S->FailedAt = 0;
+            S->ApCount = 0;
+            S->ForeignChannels = 0;
+            RtlZeroMemory (&S->Target, sizeof (S->Target));
+            S->RecoverCount++;
+            WcnDiag (L"ScanRecoverCount", S->RecoverCount);
         }
         return;
     }

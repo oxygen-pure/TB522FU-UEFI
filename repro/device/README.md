@@ -20,11 +20,14 @@ sha256sum boot_a_stock.img        # 作者机 5cc96eae41268d8a…
 - 主 LUN（EDL LUN 0）：`tools/edl.sh printgpt --lun=0` 或
   `sgdisk --backup`。
 - boot LUN（EDL LUN 4）：`tools/edl.sh printgpt --lun=4`；boot_a 在
-  `/dev/sde12`。当前（2026-12-16 WOA 后）主 LUN 关键分区：`#16 userdata`、
-  `#17 sunuefi_root`（48G，原 128G）、`#18 sunuefi_esp`、`#19 win_install`、
-  `#20 MSR`、`#21 Windows`；旧 128G 两设备方案的 `extra #19` 已不存在。
-  改 GPT 前先备份；详见 `docs/WOA-进展.md` 与
-  `repro/uefi/stages/woa-windows-offline-install.md`。
+  `/dev/sde12`。当前布局（2026-12-24 起）：
+  - **A 方案（三系统参考）**：`#16 userdata` 128 GiB、`#17 sunuefi_root`
+    **24 GiB**、`#18 sunuefi_esp` 1 GiB、`#19 win_install` 9 GiB、
+    `#20 MSR`、`#21 Windows` 约 285 GiB；
+  - **B 方案（纯 WOA 主用）**：1–15 平台分区，`#16 sunuefi_esp` 1 GiB、
+    `#17 win_install` 9 GiB、`#18 MSR`、`#19 Windows` 436.984 GiB，20–32 清空。
+  历史 48G/71G 与 128G 两设备方案的 `extra #19` 已不存在。改 GPT 前先备份；
+  详见 `docs/WOA-进展.md` 与 `repro/woa/cleanroom-26300/README.md`。
 
 ## 3. uefi_a（Lenovo EDK2 DXE 集合）
 
@@ -43,9 +46,9 @@ adb pull /sdcard/uefi_a.img
   `peach/phy_ucode20.elf`（`abadac3b…`）、`peach/bdwlan.elf`
   （`1a6dd9f0…`）、`regdb`、`tmel_peach_20.elf`、`aux_ucode20.elf`、
   `qdss_trace_config_v2.cfg`。
-- ADSP：`adsp.mdt`、`adsp.b00..b14`、`adsp_dtb.mdt`、`adsp_dtb.b00..b02`。
+- ADSP：共 **68 个文件**（`adsp.mdt`、`adsp.b00..b57` + `adsp.b59` 共 58 段、`adsp_dtb.mdt`+`adsp_dtb.b00..b02`、`adspr/adsps/adspua/adspuo/battmgr.jsn`）；完整清单/哈希见 `repro/uefi/stages/woa-acpi216-adsp-battery.md`（`adsp.b29`/`b58` 为 BSS-only，无文件）。旧文档的 `adsp.b00..b14` 已过时。
 - BT：`bluetooth` 分区的 `image/brhbtfw20.tlv`（`1d55257c…`）、
-  `brhbtnv20.bin`（`4bd714fa…`）；peri 三件套 `brhperifw20.tlv`、
+  `brhbtnv20.bin`（`34450975983f8a26a32ab067489e3f7bcdd55378ce322271921918491a42b284`，14,139 B）；peri 三件套 `brhperifw20.tlv`、
   `brhperinv20.bin`、`tmel_peach_20.elf`。
 
 注意：BT 不是上游 WCN7850 的 `hmt*`；Wi-Fi 的 `m3.bin` 必须是
@@ -61,7 +64,7 @@ adb pull /sdcard/uefi_a.img
 ## 6. EDL programmer
 
 9008 包里的 `image/xbl_s_devprg_ns.melf`（作者机
-`72c7b57d…`）。`tools/edl.sh` 默认路径需改成你自己的。
+`72c7b57d…`）。`tools/edl.sh` 通过 `EDL_LOADER` 指向你自己的 programmer（默认查找工作区 `private/firmware_TZ_2.5.10.076/...`）。
 
 ## 7. 身份数据（仅本机）
 

@@ -41,6 +41,9 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt') {
     Remove-ItemProperty -Path $p -Name $k -ErrorAction SilentlyContinue
   }
   Log 'configured nxbt parameters (8 Mbaud peripheral path, 500 ms delay, no pacing)'
+  if (-not (Get-ItemProperty -Path $p -Name 'PenShim' -ErrorAction SilentlyContinue)) {
+    Log 'NOTE: nxbt PenShim/PenLo/PenHi not set; BLE stylus pairing needs manual private-MAC config (see wcn/README.md 4.6)'
+  }
 }
 
 # WLAN service + location consent (required for scan on Windows 11)

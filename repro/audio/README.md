@@ -21,10 +21,10 @@
 就是该版本的拷贝。之前“m4 丢失 / `decoded.conf` 不能反编译”的判断是
 搜索输出被截断造成的误判；`decoded.conf` 确实不能反编译，但不再需要它。
 
-从 m4 重建（主机没装 `m4` 时用 TWRP prebuilts 里的 1.4.21）：
+从 m4 重建（规范要求 GNU m4 1.4.21；主机已装 `m4` 即可，TWRP prebuilts 里的 `m4` 仅作可选来源，部分主机不可用）：
 
 ```bash
-M4="$YARP/twrp/prebuilts/build-tools/linux-x86/bin/m4"
+M4="${M4:-m4}"   # 或指向你的 GNU m4 1.4.21
 $M4 -I repro/audio/tb522fu-m4 -I repro/audio/topology-src \
     repro/audio/tb522fu-m4/TB522FU.m4 > /tmp/TB522FU.conf
 alsatplg -c /tmp/TB522FU.conf -o /tmp/TB522FU-tplg.bin

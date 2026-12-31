@@ -1,20 +1,23 @@
 # TB522FU（mojito）完整复现指南
 
-_最后同步：2026-12-24。这是本项目 Fedora/Linux 线的构建/刷写/验证总清单；
+_最后同步：2026-12-31（可复现性审计；从下面布局/旧版本/128G 记录中分离当前状态）。这是本项目 Fedora/Linux 线的构建/刷写/验证总清单；
 **从缩分区之后（合体 BOOT + Fedora）的线性标准流程见
 [`RUNBOOK.md`](RUNBOOK.md)**（9008/缩分区路径见其附录 A）。**Windows 11
 ARM64（WOA）的当前标准流程已改为官方 26300 ISO cleanroom，见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)；
 当前状态见 [`../docs/status.md`](../docs/status.md)。**_
 
-> **当前布局（2026-12-22 cleanroom）**：`sunuefi_root` 48 GiB btrfs；
-> 19 `win_install` 9 GiB NTFS、20 MSR 16 MiB、21 `Windows` 约 71 GiB NTFS
-> （19/21 置 GPT BIT1）；18 `sunuefi_esp` 1 GiB。下文 §6/§8 仍保留旧的
-> “32G + 96G 两设备”（`sda17`+`sda19`）变体，涉及 `device=/dev/sda19` 的
-> 段落只适用于后者；旧 128 GiB root 与 2026-12-16 的 3 GiB `win_install`
-> 说明为历史容量。硬件细节见
-> [`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与
-> [`../README.md`](../README.md)。_
+> **当前布局（2026-12-24 第三轮 cleanroom；2026-12-28 B 方案为主用路径）**：
+> - **A 方案（三系统参考）**：16 `userdata` 128 GiB、17 `sunuefi_root` **24 GiB**
+>   btrfs（subvol `root`）、18 `sunuefi_esp` 1 GiB、19 `win_install` 9 GiB、
+>   20 MSR 16 MiB、21 `Windows` 约 **285 GiB**（19/21 置 GPT BIT1）。
+> - **B 方案（纯 WOA，当前主用）**：保留 1–15 平台分区，16 ESP 1 GiB /
+>   17 `win_install` 9 GiB / 18 MSR / 19 `Windows` 436.984 GiB，20–32 清空。
+>
+> 下文 §7 的 128G/两设备（`sda17`+`sda19`）、48G/71G 等为历史方案；旧 128 GiB
+> root 与 2026-12-16 的 3 GiB `win_install` 说明为历史容量。当前状态与审计见
+> [`../docs/status.md`](../docs/status.md)、[`../docs/审计-2026-12-31-可复现性.md`](../docs/审计-2026-12-31-可复现性.md)、
+> [`../docs/实验8-已装Linux.md`](../docs/实验8-已装Linux.md) 与 [`../README.md`](../README.md)。_
 
 ## 0. 状态：已实机验证，clean-room 部分通过
 
@@ -27,18 +30,19 @@ ARM64（WOA）的当前标准流程已改为官方 26300 ISO cleanroom，见
 > shrink 的安全性背书，也不会再为它做额外防护。
 
 本机（作者设备）已经验证：Android + UEFI 双启动、Fedora 45
-root（btrfs，当前单分区 `sda17`；2026-12-16 为 WOA 缩至 48 GiB，原
-128G 容量与旧 sda17+sda19 两设备方案为历史，见 §6）、
-Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版 26300**
-于 2026-12-22 用**官方 Windows 11 ARM64 26300.9457 ISO** 完成 cleanroom
-安装到 UFS 21 号分区（acpi221 合体 BOOT，官方启动文件 + 官方 `boot.wim`
-注入 UFS/触摸/安装助手），OOBE 完成、触控正常、MojitoLink 正常；驱动栈
-（`qcom_smmu`/`qcom_wlan`/`qcom_gpu` 144v14、`nxbt`、`mojito_keys`、
-`mojito_batt` 0.9.0.8（电池类 0.8.7.0 修复 + 传感器 GLINK/FastRPC 传输）、
-`mojito_ucsi` 0.1.3.0、`mojito_audio` 1.1.0.6、`mojito_cam` 1.0.0.3、
-`mojito_cam_front` 1.0.6.0、`mojito_sensors` 1.0.0.6、`mojito_bl`、
-`mojito_pwr`、`mojito_refresh`（2026-12-30 起 native hook-only）、`mojito_touch` 1.3.15.0）重装后
-所有目标 PnP 设备 OK，显示 3840×2560@144、Wi‑Fi/PD 快充、电池充电与充电
+root（A 方案单分区 `sda17` **24 GiB**；2026-12-16 的 48 GiB、原 128G 容量与
+旧 sda17+sda19 两设备方案为历史见 §7）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、
+10.6 s 启动；**Windows 11 专业版 26300** 于 2026-12-22 用**官方 Windows 11
+ARM64 26300.9457 ISO** 完成 cleanroom 安装（A 方案落 UFS 21 号分区；2026-12-24
+起的 B 方案纯 WOA 落 19 号分区、默认直启 Windows；acpi221 合体 BOOT，
+官方启动文件 + 官方 `boot.wim` 注入 UFS/触摸/安装助手），OOBE 完成、触控
+正常、MojitoLink 正常；驱动栈
+（2026-12-31 当前：`qcom_smmu`/`qcom_wlan 26.12.19.24`/`qcom_gpu` 144v14+idle-timer、`nxbt` 0.2.1、
+`mojito_keys`、`mojito_batt` 0.9.1.0、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
+`mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_sensors` 1.0.0.8、
+`mojito_touch` 1.3.29.0、`mojito_bl`、`mojito_pen`、`mojito_pwr`、`mojito_refresh`
+native hook-only；2026-12-22 初次 cleanroom 安装时的历史版本为 0.9.0.8/0.1.3.0/1.0.0.6/1.3.15.0）重装后
+所有目标 PnP 设备 OK，显示支持 3840×2560@30–144（设备当前活动 120）、Wi‑Fi/PD 快充、电池充电与充电
 阈值（80/75 物理停充/恢复；旧 `充电阈值` 桌面 UI 已淘汰，功能并入
 `Mojito 控制中心`）、蓝牙 transport、音频端点加载（cleanroom 未复测出声）、
 前后摄预览/拍照、环境光/陀螺仪/加速度计 + Simple Device Orientation
@@ -118,14 +122,15 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
 ## 1. 设备前提
 
 - 联想拯救者 Y900 13（TB522FU，`mojito`，SM8750P），bootloader 已解锁。
-- 系统为 ZUX OS 2.5.10.093（A17 BETA）；分区布局与本文一致：
-  `sda16` userdata、`sda17` sunuefi_root（当前 48 GiB，原 128G）、
-  `sda18` sunuefi_esp（1 GiB）、`sda19` win_install（9 GiB，2026-12-22
-  cleanroom；2026-12-16 的 3 GiB 为历史）、
-  `sda20` MSR（16 MiB）、`sda21` Windows（约 71 GiB，2026-12-22 cleanroom；
-  76.98 GiB 为历史）。
-  注：GPT entry 18/19/20/21 对应 Linux 设备 `sda18`/`sda19`/`sda20`/`sda21`；
-  旧 32G+96G 方案的 `sunuefi_extra`（`sda19`）已不存在。
+- 系统为 ZUX OS 2.5.10.093（A17 BETA）；当前设备可能处于 A 方案（三系统）
+  或 B 方案（纯 WOA），分区布局不再是 2026-12-16 的旧 48G/71G：
+  - **A 方案**：`sda16` userdata 128 GiB、`sda17` sunuefi_root **24 GiB**、
+    `sda18` sunuefi_esp 1 GiB、`sda19` win_install 9 GiB、`sda20` MSR 16 MiB、
+    `sda21` Windows 约 285 GiB（19/21 GPT BIT1）。
+  - **B 方案**：1–15 平台分区，16 ESP 1 GiB / 17 win_install 9 GiB / 18 MSR /
+    19 Windows 436.984 GiB，20–32 清空（17/19 GPT BIT1）。
+  注：GPT entry 18/19/20/21 对应 Linux 设备 `sda18`/`sda19`/`sda20`/`sda21`
+  （仅 A 方案）；旧 32G+96G 方案的 `sunuefi_extra` 已不存在。
 - 能进 9008 EDL（本机 programmer 见 `device/README.md`），并能进
   YARP/TWRP recovery（initramfs 的 ramdisk 来源）。
 - 设备 UFS 4K 逻辑扇区；boot_a 在 UFS boot LUN（EDL LUN 4，Linux
@@ -202,7 +207,7 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
    `Silicium-ACPI`/openssl，以及 Mu_Basecore 的 Brotli×2、oniguruma、
    libfdt、mipisyst、libspdm。**必须在 foundation stage 之前**初始化
    `Binaries`（否则 stage 写进去后子模块 clone 失败）→
-   `python3 tools/apply_firmware_patches.py` →
+   `$SUN/.venv/bin/python $SUN/tools/apply_firmware_patches.py`（`$SUN` 为 SunUEFI 树）→
    `git apply repro/uefi/prepare_simpleinit-ui-hooks.patch`。
 1. 放回 probe 骨架：`cp -a repro/uefi/mojitoProbePkg
    $SUN/upstream/Mu-Silicium/Platforms/Xiaomi/mojitoProbePkg`
@@ -264,23 +269,17 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
    注意 `759` 不是 arkylin 旧默认分支 `y900/diag-7.3` 的 tip
    （`623188dd0`），而是其后的 28 个提交；这 28 个提交的作者为
    19×arkylin、8×`Codex <codex@localhost>`、1×`y900 <y900@local>`。
-   然后应用 `y900-linux-working.patch`，再应用
-   `repro/kernel/seamless-refresh.patch`（30/60/90/120/144 Hz 无缝刷新）；然后把
-   `repro/kernel/untracked/` 里**全部未跟踪源文件**按相对路径放回树
-   （camera.dtsi、yoga keyboard、ov02b10、camss、csi2 PHY、pwrseq WCN、
-   aw88461、nt36536 等；`.orig`/构建产物不要）。这些不在 `git diff` 里，
-   漏一个 dtb/模块就编不过（2026-12-07 clean-room 实际踩到 camera.dtsi）。
-   然后应用 `repro/kernel/touch-144-irq-falling.patch`（触摸 IRQ 改
-   falling、checksum 改为告警）；它修改 `nt36536.c`/`nt36536.h` 和 y900 DTS，
-   必须在 untracked 触摸源放回之后再应用。**接着**应用
-   `repro/kernel/touch-esd-idle-keep-irq.patch`（follower 空闲/IRQ 风暴时
-   重下固件的自愈；只改 `nt36536.c`/`nt36536.h`，必须在 144 补丁之后）。
-   触摸补丁之后应用 `repro/kernel/hdr-wcg.patch`（只改 `msm_kms.c`）：在
-   `drm_mode_config_reset()` 后给 DSI 挂 `max bpc`/`Colorspace`/
-   `HDR_OUTPUT_METADATA`，并给无 EDID 的内屏补合成 EDID。再应用
-   `repro/kernel/hdr-color.patch`（DPU 输出色彩：DTS regdma 区、
-   REGDMA3/IGCv5/GCv2/Gamut v4.3、校准加载和 EDID 亮度修正）。
-   只打 hdr-wcg 时开启 HDR 会惨白；两个补丁都打后按
+   然后按 [`kernel/README.md`](kernel/README.md) 的**完整 12 步顺序**应用补丁：
+   1 `y900-linux-working.patch` → 2 `seamless-refresh.patch` → 3 放回
+   `repro/kernel/untracked/` 全部未跟踪源文件（camera.dtsi、yoga keyboard、
+   ov02b10、camss、csi2 PHY、pwrseq WCN、aw88461、nt36536 等；`.orig`/构建产物不要）
+   → 4 `touch-144-irq-falling.patch` → 5 `touch-esd-idle-keep-irq.patch`
+   → 6 `hdr-wcg.patch` → 7 `battmgr-current-sign.patch`
+   → 8 `panel-retained-power.patch` → 9 `dpu-video-stop-order.patch`
+   → 10 `dsi-disable-video.patch` → 11 `touch-wdt-recovery.patch`
+   → 12 `hdr-color.patch`（必须在 hdr-wcg 之后）。`y900-linux-working.patch`
+   不再包含绝对 `.incbin` 路径（上游 6fee4c8e1 已改为相对 objtree 路径）；
+   只打 hdr-wcg 时开启 HDR 会惨白；两个 HDR 补丁都打后按
    `repro/display/README.md` 生成/安装校准固件，HDR 才可用（默认关闭）。
    视频硬解（Iris）不在上述内核 patch 中：按 `repro/iris/README.md` 单独
    构建运行时 overlay 模块，装进 `modules.tar.gz` 的
@@ -288,8 +287,10 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
    `modules-load.d/mojito-iris.conf`（先加载 overlay，udev 再自动加载
    `qcom_iris`）。固件 `vpu35_p4.mbn` 从**自己的** vendor 分区提取
    （`extract-vendor-fw.sh`），不随仓库分发。
-2. 配置：defconfig + `tb522fu-debian/configs/ram-probe.fragment` +
-   `repro/configs/linux-mojito.fragment`；`build-kernel.sh` 设
+2. 配置：defconfig → `repro/configs/linux-mojito.fragment` →
+   `tb522fu-debian/configs/ram-probe.fragment`（按 `build-kernel.sh` 顺序，
+   Debian fragment 最后合并以保留其 cmdline 优先级；默认 `FRAGMENT` 已指向仓库
+   fragment，可用环境变量覆盖）；`build-kernel.sh` 设
    `INITRAMFS_SOURCE` 并强制 cmdline（`selinux=0`、
    `probe_edl_return=0`、去掉显示/触摸 blacklist）。相机模块仍保留在
    cmdline blacklist 里，由 Fedora 侧 `mojito-camera.service` 显式
@@ -301,8 +302,9 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
    已补进 fragment。
 3. initramfs：`repro/configs/mojito_ramlinux_initramfs.py`（需要
    YARP v7 recovery 镜像作为 ramdisk 来源；用 `YARP_IMG` 指定）。
-   **128G root 必须在挂载时显式**：
-   `mount -t btrfs -o rw,subvol=root,device=/dev/sda19 /dev/sda17 /newroot`
+   生成器先尝试多设备挂载（旧 128G `sda17`+`sda19` 方案需要
+   `device=/dev/sda19`），失败后回退普通 `subvol=root` 单分区挂载；当前 24 GiB
+   单分区无需设备参数。
    生成器已把该形式放在首位；否则内核不扫描第二块设备，会掉到
    initramfs shell。
 4. 构建：`make O=$OUT ARCH=arm64 LLVM=1 -j32 qcom/sm8750-lenovo-y900-acm.dtb Image`；
@@ -324,8 +326,8 @@ Wi-Fi/蓝牙/六扬声器/触控笔/GPU、10.6 s 启动；**Windows 11 专业版
   `audioreach-topology` `d6bb205a`（BSD-3-Clause）的 `topology-src/`。
 - **源在**：`TB522FU.m4` + `tb522fu/` 三个子模板来自
   `tb522fu-debian` `e77aeae` 的 `configs/audio/`，已放入
-  `repro/audio/tb522fu-m4/`。用 m4 1.4.21（主机没有可用 TWRP
-  prebuilts 的 `build-tools/linux-x86/bin/m4`）展开，再
+  `repro/audio/tb522fu-m4/`。用 GNU m4 1.4.21（`M4=${M4:-m4}`；不要依赖不可用的 TWRP
+  prebuilts `m4`）展开，再
   `alsatplg -c`，作者机得到与出货 `TB522FU-tplg.bin` 逐字节一致的
   `87ab7a2b…`。`decoded.conf` 只是只读解码，不能反编译，重建不要用它。
 - ACF `aw88461_acf.bin` 从自己的 vendor 镜像提取；`snd_soc_wcd939x` 随
@@ -398,9 +400,9 @@ EDID 取模式。
 
 ## 7. Fedora root 与 128G
 
-> 本节是 2026-12-16 之前的 128G Fedora root 历史方案；当前设备 root 为 48 GiB
-> 单分区并新增 19/20/21 号 Windows 分区，见 `docs/WOA-进展.md` 与
-> `uefi/stages/woa-windows-offline-install.md`。
+> 本节是 2026-12-16 之前的 128G Fedora root 历史方案；当前 A 方案 root 为
+> **24 GiB** 单分区（16 `userdata` 128 GiB/19 `win_install`/20 MSR/21 Windows），
+> B 方案无 Fedora root。见 `docs/WOA-进展.md` 与 `woa/cleanroom-26300/README.md`。
 
 1. Fedora 45 Cloud aarch64 解到 `sunuefi_root`（btrfs，subvol
    `root`），`btrfs filesystem resize max /`；KDE、NetworkManager、
@@ -470,11 +472,13 @@ EDID 取模式。
 - `sha256sum boot_a` = dual2；`sha256sum sunuefi_esp` = ESP。
 - Android：`getprop sys.boot_completed`=1，`df -h /data`=318G，
   原数据在。
-- Fedora（历史 128G 两设备方案；当前 48G 单分区见 WOA 文档）：
-  `uname -r`=7.3.0-tb522fu-probe01+；当时 `df -h /`=128G；
-  当时 `btrfs filesystem show /`=2 devices；`ls /home/mojito`；
+- Fedora（本节为历史 128G 两设备方案；当前 A 方案 24 GiB 单分区、B 方案
+  无 Fedora root，当前验证见 `docs/status.md` 与 `RUNBOOK.md`）：
+  `uname -r`=7.3.0-tb522fu-probe01+；历史 128G 时 `df -h /`=128G、
+  `btrfs filesystem show /`=2 devices；`ls /home/mojito`；
   `systemctl is-active sshd`。
-- 双启动：默认 Android；音量下+电源进 Fedora。
+- 双启动（历史默认 Android）：当前 B 方案固件默认 Windows（`boot.default=prober-0`，
+  menu 关闭），A/选择器固件可用音量下+电源进 UEFI；详见 `docs/status.md`。
 - 相机：`systemctl is-active mojito-camera.service`；`cam -l` 列出
   OV02B10；`cam -c1 -C1 --file=/tmp/cam.ppm` 生成 1592×1200 帧；
   `wpctl status` 有 “Built-in Back Camera”；`pipewiresrc` 抓
@@ -658,8 +662,9 @@ EDID 取模式。
 - 标准化安装（只使用官方 Windows 11 ARM64 26300.9457 ISO）：
   [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)
   （helper 构建、官方 `boot.wim`/BCD 处理、GPT/`win_install`、ESP 组装、
-  EDL 刷写、驱动部署与验证；2026-12-22 完成，Windows 11 Pro 26300，
-  OOBE/触控/MojitoLink 正常，所有目标 PnP 设备 OK）。
+  EDL 刷写、驱动部署与验证；2026-12-24 第三轮 A 三系统与 B 纯 WOA 均实机
+  通过，2026-12-28 B 方案复测；Windows 11 Pro 26300 UBR 10253，OOBE/触控/
+  MojitoLink 与所有目标 PnP 设备 OK）。
 - 当前状态与待完善项：[`../docs/status.md`](../docs/status.md)
   （`mojito_refresh` native hook-only + `Mojito 控制中心` 与 Windows 原生
   “设置 → 高级显示”/`ChangeDisplaySettingsEx` 均可切换 30/60/90/120/144、
@@ -671,11 +676,16 @@ EDID 取模式。
   EbsMarkerDxe 支持旧 winload 26100.6584、官方 26300 的 winload
   26100.9444 / ntoskrnl 26300、以及 Windows 更新 26100.10248/10253 三套
   布局）、[`uefi/stages/README.md`](uefi/stages/README.md)。
-- 驱动源码/构建说明索引：[`woa/README.md`](woa/README.md)。关键驱动指纹与
-  历史验证环境：`mojito_audio` 1.1.0.6、`mojito_batt` 0.9.0.8（电池类
-  0.8.7.0 修复；音频/相机历史验证环境 0.7.2.0/0.8.5.0）、`mojito_cam`
-  1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_sensors` 1.0.0.6、
-  `mojito_ucsi` 0.1.3.0、`mojito_pwr`、`mojito_bl`、`mojito_touch` 1.3.15.0、
-  `mojito_keys`、`nxbt`、`qcom_gpu` 144v14；早期 26200 实机细节保留在各
-  README 与 [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
+- 驱动源码/构建说明索引：[`woa/README.md`](woa/README.md)。2026-12-31 当前
+  栈：`mojito_batt` **0.9.1.0**（`DriverBuild=0x0910`，`fa9f2353…`，源
+  `7d3fa1df…`）、`mojito_touch` **1.3.29.0**（`oem69.inf`，`3f680faf…`，源
+  `7344e2db…`）、`mojito_sensors` **1.0.0.8**（`oem68.inf`）、`mojito_ucsi`
+  **0.3.1.0**、`mojito_audio` 1.1.0.6、`mojito_cam` 1.0.0.3、`mojito_cam_front`
+  1.0.6.0、`mojito_bl` `82d9bffd…`、`mojito_pen` `8d94060d…`、`mojito_refresh`
+  native hook-only 18,456 B `4e92988d…`、`MojitoRefreshApply` 18,944 B
+  `0bd2008c…`、Control Center DLL 238,592 B `5655CF89…`、`nxbt` **0.2.1**、
+  `qcom_wlan` **26.12.19.24**（`oem25.inf`）、`qcom_gpu` 144v14+idle-timer、
+  `mojito_link` `6404275e…`、`mojito_keys`、`dwmredir.dll` 补丁 `e1c06362…`。
+  历史版本（0.9.0.8/0.1.3.0/1.0.0.6/1.3.15.0/nxbt 0.1.62）保留在各 README 与
+  [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
 - 阶段存档：[`uefi/stages/`](uefi/stages/)（acpi160–acpi221）。

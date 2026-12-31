@@ -194,7 +194,8 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
 
 4. 安装 WinUI 3 `Mojito 控制中心`；它的 `install.ps1` 会清理旧
    `Mojito Refresh.exe` 与 `MojitoRefreshDriver` 任务，并注册
-   `MojitoRefreshRestore`（SYSTEM，开机 +20 s）。
+   `MojitoRefreshRestore`（`MOJITO\<User>` 交互会话，`AtLogOn +20 s`，
+   `MojitoRefreshApply.exe`）。
 
 ## 5. 使用与验证
 
@@ -204,8 +205,9 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
   同一档位；反过来，原生设置/应用调用 `ChangeDisplaySettingsExW` 切模式时，
   驱动钩子同步 qcom 上下文并写入 MDSS 时序，助手检测到 OS 刷新率变化后把
   `BaseRefreshRate`/`RefreshRate` 同步回注册表。登录后任务
-  `MojitoRefreshRestore` 运行 `MojitoRefreshApply.exe`：启动时对齐 OS 模式到
-  `BaseRefreshRate`；插电应用保存值；电池 + `RefreshRate=144` +
+  `MojitoRefreshRestore` 运行 `MojitoRefreshApply.exe`：启动时若 OS 非 144，
+  先持久化切到 144 再以 flags=0 对齐到 `BaseRefreshRate`（当前仅 144 持久化为
+  启动模式）；插电应用保存值；电池 + `RefreshRate=144` +
   `DynamicRefresh=1` 时 8 s 无输入降到 `BatteryIdleRate`（默认 60），有输入
   升到 `BatteryActiveRate`（默认 120），参数在
   `Services\MojitoControlCenter\Parameters` 下。
@@ -223,7 +225,8 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
   - 重启持久化：`mojito_refresh` 服务 Auto/Running，`EnsureAutoPatched`
     开机自动安装 hook（`installed=1 mode=2`），首次启动 hookcalls=1，
     硬件为 UEFI 初始 144 时序，DWM 正常；
-  - `MojitoRefreshApply.exe`（17,408 B `81bb0281…`）笔时序：**笔模式只做
+  - `MojitoRefreshApply.exe`（当时 17,408 B `81bb0281…`，2026-12-31 后续更新为
+    18,944 B `0bd2008c…`）笔时序：**笔模式只做
     硬件 MDSS 时序切换（`CMD_APPLY`，不调用 `ChangeDisplaySettingsExW`）**，
     所以拿起/放回笔不会触发 Windows 显示模式切换/黑屏闪烁，系统模式保持用户
     选择的档位（如 144），仅面板内部切到 120；放回磁吸先写 `PenWant=0` 并保持
@@ -232,11 +235,13 @@ sc failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restar
     `ChangeDisplaySettingsExW` 同步系统与硬件）。笔抬起在 120 确认后写
     `PenWant=1`/递增 `PenArm`；助手重启若检测到活动笔会话（硬件 120、`PenWant=1`、
     `PenEnableStatus!=0`）会直接接管；启动时若笔在磁吸外不自动切 120（等磁吸
-    →拿起/触摸膜/笔帧触发）。`set_os_rate` 使用 `CDS_UPDATEREGISTRY` 持久化
-    系统显示模式，避免遗留 120Hz 启动配置导致开机长黑屏；每次原生切档前写
-    `mojito_touch\Status\ModeSwitchSeq`，配合 `mojito_touch 1.3.29.0` 抑制
-    切档瞬时 FD/FE WDT 误判。用户实测：笔拿起可写、放回/拿起不闪屏，系统/硬件
-    在放回后同步回 144（笔使用期间 OS 仍显示 144，实际面板 120，属临时硬件时序）。
+    →拿起/触摸膜/笔帧触发）。当时 `set_os_rate` 使用 `CDS_UPDATEREGISTRY` 持久化
+    系统显示模式；**2026-12-31 启动模式安全修复后改为仅目标 144 Hz 持久化，
+    非 144 用 flags=0 仅切当前会话（启动于非 144 时先持久化切 144 再用 flags=0
+    切回 `BaseRefreshRate`；外部切非 144 也短暂经 144 重置持久值）**；每次原生
+    切档前写 `mojito_touch\Status\ModeSwitchSeq`，配合 `mojito_touch 1.3.29.0`
+    抑制切档瞬时 FD/FE WDT 误判。用户实测：笔拿起可写、放回/拿起不闪屏，
+    系统/硬件在放回后同步回 144（笔使用期间 OS 仍显示 144，实际面板 120，属临时硬件时序）。
     注（2026-12-31）：笔在磁吸外偶发完全无笔帧时，触摸/显示/助手状态均正常
     （`En/Scan=256`、`FwRec=0`）；停掉助手冻结所有软件状态后把笔放回磁吸约
     2 s 再拿起即可恢复写字 → 属笔端磁吸唤醒/复位，不是刷新率或触摸驱动问题。

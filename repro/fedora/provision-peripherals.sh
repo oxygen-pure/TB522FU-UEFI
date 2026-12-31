@@ -3,8 +3,8 @@
 # firmware.  Run as root on the device with the modem partition mounted
 # read-only (e.g. mount -o ro /dev/disk/by-partlabel/modem_b /mnt/modem).
 #
-# WiFi (ath12k Peach) mapping is from docs/UEFI-实验8-已装Linux-Fedora.md
-# §6.6; sizes/hashes below are the author-device values for a sanity check.
+# WiFi (ath12k Peach) mapping matches docs/实验8-已装Linux.md and the
+# hashes below are author-device values for a sanity check.
 # The kit does NOT ship these binaries: they come from your own modem/
 # vendor partitions.
 set -e

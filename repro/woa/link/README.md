@@ -11,7 +11,7 @@ function 模式启动后若主机 10 s 内未完成配置/未收到主机帧，�
 1=host（服务空闲，鼠标/手机/键盘可用，PC link 关闭）。角色切换完全手动：
 用户在 WinUI 3 **Mojito 控制中心**（[`../control-center/README.md`](../control-center/README.md)）
 选择模式，服务写入 `RoleSwitchMode` 后重启 Windows 让 URS 以目标角色初始化；
-运行时不再调用 `pnputil /restart-device`，也没有自动 host/function 切换。
+角色切换/正常运行时不再调用 `pnputil /restart-device`，也没有自动 host/function 切换；**仅 function 模式启动后发现主机 10 s 未配置或接口缺失时**做最多 2 次有界 `pnputil /restart-device "ACPI\QCOM0C8B\0"` 自动恢复（6 s 超时；见 §4）。
 2026-12-24 的动态自动角色版本已弃用（曾出现 60 秒 `restart URS timeout`、
 外设不工作/插回 PC 后 link 不枚举；复现注意事项见 §8）。
 宿主机 Linux 通过 `mojitolink.py` 获得 SYSTEM 权限远程 shell 与分块文件读写。
@@ -247,9 +247,11 @@ schtasks /Run /TN MjtLinkUpd
 >   `pnputil /enable-device "ACPI\QCOM0C8B\0"`，必要时再重启）恢复。
 > - **不要**用 `devcon restart "@ACPI\QCOM0C8B\0"` 做替代：它返回 `rc=1` 并
 >   提示 `Requires reboot`，并不会现场重启设备。
-> - 历史动态版（已删除）的 `pnputil /restart-device` 在 host/function 切换或
->   长时间运行后偶发卡死 60 秒并持续超时；当前手动角色版服务本身不再调用
->   `pnputil`。复现机上仍不要用自动重启看门狗或反复 disable/remove 测试 URS；
+> - 历史动态版（已删除）在 host/function 切换或长时间运行后调用
+>   `pnputil /restart-device` 偶发卡死 60 秒并持续超时；当前手动角色版已删除
+>   动态切换与看门狗，仅在 function 启动未配置/接口缺失时做**最多 2 次有界**
+>   `pnputil /restart-device` 自动恢复（6 s 超时）。复现机上仍不要用无限自动重启
+>   看门狗或反复 disable/remove 测试 URS；
 >   如果重启后 link 不枚举，操作设备管理器“重启设备”或在控制中心点
 >   “重启设备（重新初始化 USB）”。
 
@@ -287,7 +289,8 @@ schtasks /Run /TN MjtLinkUpd
 
 | 产物 | sha256 |
 |---|---|
-| `mojito_link.c`（源码快照，手动角色版，DesiredRole/STOP 修复） | `ef03aa82a892e3955e43430eae514a786c339ea8a3e2eb89d964cc72288e6b85` |
+| `mojito_link.c`（当前启动自动恢复版） | `ebf3e1bae4422956796d897e2e4566e2b2537390751be10606558d06639f6b26` |
+| `mojito_link.c`（历史手动角色版） | `ef03aa82a892e3955e43430eae514a786c339ea8a3e2eb89d964cc72288e6b85` |
 | `mojitolink.py` | `54a0ecce2d7c716ef5c4e37a2a2d304bab147e0b1d0e15baecc93961fc4e6825` |
 | `build.sh` | `0f0dd66df056c8d9bbc4df0aea512b2574c30fec3e2bf5b210711b08f4f0e998` |
 | 实测 `mojito_link.exe`（28,160 B，动态角色版） | `4e7ac09fea08f7c03df958dbb0f4519ecb2e65ee966b551e190f34998adaf57d` |

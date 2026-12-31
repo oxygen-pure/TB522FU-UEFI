@@ -12,10 +12,10 @@ Get-PnpDevice -PresentOnly | Where-Object { $_.Status -ne 'OK' } | ForEach-Objec
   $_.Status + ' | ' + $_.Class + ' | ' + $_.InstanceId + ' | ' + $_.Problem
 }
 Write-Output '---SERVICES---'
-Get-Service qcom_smmu,qcom_wlan,qcom_gpu,mojito_bl,mojito_pen,mojito_pwr,mojito_refresh,mojito_batt,mojito_ucsi,mojito_audio,mojito_cam,mojito_cam_front,nxbt,mojito_keys,mojito_touch,mojito_sensors,QcomSensors,WlanSvc -ErrorAction SilentlyContinue |
+Get-Service qcom_smmu,qcom_wlan,qcom_gpu,mojito_bl,mojito_pen,mojito_pwr,mojito_refresh,mojito_batt,mojito_ucsi,mojito_audio,mojito_cam,mojito_cam_front,nxbt,mojito_keys,mojito_touch,mojito_sensors,QcomSensors,WlanSvc,MojitoLink -ErrorAction SilentlyContinue |
   ForEach-Object { $_.Name + ' ' + $_.Status + ' ' + $_.StartType }
 Write-Output '---TASKS---'
-Get-ScheduledTask -TaskName MojitoSensorsLive,MojitoWiFiWatch,MojitoRefreshRestore -ErrorAction SilentlyContinue |
+Get-ScheduledTask -TaskName MojitoSensorsLive,MojitoWiFiWatch,MojitoRefreshRestore,MojitoPen -ErrorAction SilentlyContinue |
   ForEach-Object { $_.TaskName + ' ' + $_.State }
 Write-Output '---SENSORS---'
 Get-PnpDevice -PresentOnly -Class Sensor -ErrorAction SilentlyContinue | ForEach-Object {
@@ -56,6 +56,10 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters') 
   $bp = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters'
   'DriverBuild=' + $bp.DriverBuild + ' ChargeLimitEnable=' + $bp.ChargeLimitEnable +
     ' ChargeLimitEnd=' + $bp.ChargeLimitEnd + ' ChargeLimitStart=' + $bp.ChargeLimitStart +
+    ' ChargeLimitActive=' + $bp.ChargeLimitActive + ' EffStart=' + $bp.ChargeLimitEffStart +
+    ' EffEnd=' + $bp.ChargeLimitEffEnd + ' DesignUah=' + $bp.DesignUah +
+    ' ReportFullUah=' + $bp.ReportFullUah + ' AdspFullUah=' + $bp.AdspFullUah +
+    ' LearnedFullUah=' + $bp.LearnedFullUah +
     ' BattUpdateCnt=' + $bp.BattUpdateCnt + ' UcsiOps=' + $bp.UcsiOps + ' UcsiFails=' + $bp.UcsiFails
 }
 Write-Output '---WIFI---'
@@ -83,6 +87,14 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters') {
   Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters' |
     Select-Object Phase,PhaseMs,Baud,BaudActive,PatchSegs,NvmSegs,ChildD0,Writes,Reads,EvtDelivered,Dropped,Overruns,Stray |
     Format-List | Out-String | Write-Output
+}
+Write-Output '---APP-HASH---'
+foreach ($f in 'C:\Program Files\MojitoControlCenter\MojitoControlCenter.dll',
+               'C:\Program Files\MojitoControlCenter\MojitoRefreshApply.exe') {
+  if (Test-Path -LiteralPath $f) {
+    $i = Get-Item -LiteralPath $f
+    $f + ' ' + $i.Length + ' ' + (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower()
+  } else { $f + ' MISSING' }
 }
 Write-Output '---BL---'
 if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_bl\Status') {

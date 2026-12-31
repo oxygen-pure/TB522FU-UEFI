@@ -21,7 +21,7 @@ CLANG_BIN=${CLANG_BIN:-$YARP_ROOT/twrp/prebuilts/clang/host/linux-x86/clang-r530
 CERT=${CERT:-$OUT/mjt.crt}
 KEY=${KEY:-$OUT/mjt.key}
 OSSLSIGNCODE=${OSSLSIGNCODE:-osslsigncode}
-MAKE_CAT=${MAKE_CAT:-$YARP_ROOT/release/TB522FU-UEFI/repro/woa/ufs-winpe/src/make_cat.py}
+MAKE_CAT=${MAKE_CAT:-$here/../../ufs-winpe/src/make_cat.py}
 
 CC=$CLANG_BIN/clang-19
 LD=$CLANG_BIN/lld-link

@@ -248,6 +248,8 @@ UEFI 的 Linux `Image` 内嵌 initramfs（`CONFIG_INITRAMFS_SOURCE`），其中
 | 项目 | 许可 | 用途 |
 |---|---|---|
 | AOSP `mkbootimg`（经 Mu-Silicium `Resources/Scripts`） | Apache-2.0 | 生成 boot 镜像 |
+| AOSP `unpack_bootimg.py`（`tools/unpack_bootimg.py`） | Apache-2.0 | 从 YARP v7 boot 镜像解出 ramdisk（initramfs 生成器） |
+| `tools/lz4legacy.py`（作者实现） | 随项目 | 纯 Python LZ4 legacy ramdisk 解码，无外部依赖 |
 | `bkerler/edl` | GPL-3.0 | 9008 EDL 恢复 |
 | TWRP 工具链 / AOSP clang r522817 预编译 | 各自许可 | 交叉编译（选择器、Shim、产品 FD） |
 | f2fs-tools `origin/dev` | GPL-2.0 | 128G partial-shrink 的 `fsck.f2fs`/`resize.f2fs` |

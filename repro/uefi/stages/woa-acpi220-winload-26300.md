@@ -1,5 +1,7 @@
 # acpi220：EbsMarkerDxe 双 winload/ntoskrnl 布局支持（官方 26300 WinPE）
 
+> **历史阶段（已被 acpi221 + dwmredir 补丁 + native hook-only mojito_refresh 取代）**：文中“mojito_refresh 导致 DWM 栈溢出并默认禁用”是当时状态；2026-12-28 后 DWM 栈补丁 `dwmredir.dll e1c06362…`，2026-12-30 起 native hook-only `mojito_refresh` 18,456 B `4e92988d…` 正常启用，见 `docs/status.md`。
+
 > 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
 
 **状态：2026-12-22 实机验证。** 官方 Windows 11 ARM64 26300 ISO 的

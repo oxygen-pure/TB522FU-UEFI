@@ -4,21 +4,23 @@
 # sources/uefi_ref/tb522fu-debian, twrp/prebuilts/..., private/linux/...
 set -e
 ROOT=${ROOT:?set ROOT to your mojito workspace}
+HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 Y900=${Y900:-$ROOT/sources/uefi_ref/y900-linux}
 CLANG=${CLANG:-$ROOT/twrp/prebuilts/clang/host/linux-x86/clang-r522817/bin}
 BUILD_TOOLS=${BUILD_TOOLS:-$ROOT/twrp/prebuilts/build-tools/linux-x86/bin}
 TOOLROOT=${TOOLROOT:-$ROOT/private/linux/toolroot}
 OUT=${OUT:-$ROOT/private/linux/build}
 DEB=${DEB:-$ROOT/sources/uefi_ref/tb522fu-debian}
-FRAGMENT=${FRAGMENT:-$ROOT/private/linux-mojito.fragment}
+FRAGMENT=${FRAGMENT:-$HERE/linux-mojito.fragment}
 INITRAMFS=${INITRAMFS:-$ROOT/private/linux/initramfs/initramfs.cpio}
 cd "$Y900"
 export PATH="$CLANG:$ROOT/private/linux/hostbin:$TOOLROOT/usr/bin:$BUILD_TOOLS:$PATH"
 export M4="$TOOLROOT/usr/bin/m4"
 export BISON_PKGDATADIR="$TOOLROOT/usr/share/bison"
-# Debian port recipe (eccf7f8c + 113 patches): defconfig, then their RAM-probe
-# fragment (proven USB/UFS display policy), then our mojito fragment (initramfs
-# embedding, forced cmdline). Their fragment is merged last so its cmdline wins.
+# Debian port recipe (eccf7f8c + 113 patches): defconfig, then our
+# repro/configs/linux-mojito.fragment (initramfs embedding, forced cmdline),
+# then their RAM-probe fragment (proven USB/UFS display policy) merged last so
+# its cmdline wins.  Override FRAGMENT/INITRAMFS/DEB/OUT/Y900/CLANG via env.
 if [ ! -f "$OUT/.config" ]; then
   make O=$OUT ARCH=arm64 LLVM=1 defconfig
 fi

@@ -17,18 +17,20 @@ Recovery 路径不被替换，Fedora 与 Windows 各自使用独立分区。
 > 9008 EDL，并备份 `boot_a`、GPT 与 `userdata`。
 
 > [!WARNING]
-> **推荐参考方案 A（2026-12-24 第三轮 cleanroom 实机验证）**：主 LUN 4Kn GPT
-> 采用 Android `userdata` **128 GiB** + Fedora 救援 `sunuefi_root` **24 GiB** +
-> `Windows` **约 285 GiB**（另含 1 GiB ESP、9 GiB `win_install`、16 MiB MSR）。
-> 同日另有**纯 WOA 参考方案 B**：从纯 9008 QFIL 076 开始，保留 1–15 平台分区，
-> 连续 16 ESP / 17 `win_install`(9 GiB) / 18 MSR / 19 `Windows` **436.984 GiB**，
-> 新 UEFI 默认直启 Windows；实测服务/传感器/Wi‑Fi/显示全部正常，详见
-> [WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md)。
-> 旧的 318G/48G/71G 布局与 Fedora-only 128G 方案为历史。全流程脚本与步骤见
-> [WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md)，Fedora 救援系统
-> 构建/启动细节见 [RUNBOOK](repro/RUNBOOK.md)。
+> **当前主用路径为纯 WOA 方案 B（2026-12-28 复测）**：从纯 9008 QFIL 076 开始，
+> 保留 1–15 平台分区，连续 16 `sunuefi_esp`（1 GiB）/ 17 `win_install`（9 GiB）/
+> 18 MSR / 19 `Windows`（**436.984 GiB**），20–32 清空；新 UEFI 默认直启 Windows。
+> **方案 A（2026-12-24 第三轮 cleanroom 实测的三系统参考布局）**：16
+> `userdata` **128 GiB** + 17 `sunuefi_root` **24 GiB** + 18 `sunuefi_esp` 1 GiB
+> + 19 `win_install` 9 GiB + 20 MSR + 21 `Windows` **约 285 GiB**。
+> 全流程脚本与步骤见 [WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md)，
+> Fedora 救援系统构建/启动细节见 [RUNBOOK](repro/RUNBOOK.md)。
+> 旧的 318G/48G/71G 布局与 Fedora-only 128G 方案为历史。
 > 仍在旧数据上做 128G f2fs `partial-shrink` 的人请先阅读
 > [128G 风险说明](docs/警告-128G-userdata-风险.md)。
+>
+> **可复现性审计（2026-12-31）**：标准化入口、手工/脚本化缺口、外部不可分发
+> 输入与文档过时项清单见 [全面审计](docs/审计-2026-12-31-可复现性.md)。
 
 ## 能做什么
 
@@ -38,13 +40,15 @@ Recovery 路径不被替换，Fedora 与 Windows 各自使用独立分区。
   7.3 内核与 Fedora 45 KDE；显示 3840×2560（30/60/90/120/144 Hz 无缝切换）、
   HDR/WCG、触摸与触控笔、Adreno 830 GPU、Wi‑Fi/蓝牙、六扬声器与麦克风、
   相机、传感器、电池/PD 充电与电源模式。
-- **Windows 11 ARM64（WOA 线）**：2026-12-24 第三轮纯 9008 cleanroom 使用**官方**
-  Windows 11 ARM64 26300 ISO 完成安装（Windows 11 专业版，UFS 21 号分区，
-  128G/24G/~285G 布局；UBR 9457，acpi221 支持后续 10253 更新），
-  同一条合体 BOOT 启动链进入 Windows 桌面；触摸/音量键/手写笔、Adreno 830
-  @144Hz、亮度、Wi‑Fi/蓝牙、真实电池、原生 USB-C/PD、电源模式、扬声器/
-  麦克风、前后摄预览/拍照、环境光/陀螺仪/加速度计与自动旋转均有实机验证。详见
-  [WOA cleanroom 文档](repro/woa/cleanroom-26300/README.md)。
+- **Windows 11 ARM64（WOA 线）**：官方 Windows 11 ARM64 26300 ISO cleanroom
+  （Windows 11 专业版，2026-12-24 第三轮 A 三系统实测；2026-12-24/28 B 纯 WOA
+  主用：UFS 19 号 Windows、默认直启，现网 UBR 10253；A 方案 Windows 在 21 号
+  分区、128G/24G/285G 布局）；同一条合体 BOOT 启动链进入 Windows 桌面；
+  触摸/音量键/手写笔、Adreno 830 30–144Hz（当前活动 120）、亮度、Wi‑Fi/蓝牙、
+  真实电池、原生 USB-C/PD、电源模式、扬声器/麦克风、前后摄预览/拍照、环境光/
+  陀螺仪/加速度计与 ToF 近接、自动旋转均有实机验证；S0 Modern Standby
+  进入/电源键唤醒已复测（自动唤醒定时器未生效）。详见
+  [WOA cleanroom 文档](repro/woa/cleanroom-26300/README.md) 与 [项目状态](docs/status.md)。
 - **Mojito 控制中心（WinUI 3 设备管理软件）**：自包含 WinUI 3（Windows App
   SDK 1.8，Windows 11 设置风格）应用，统一管理充电阈值、显示刷新率
   （30/60/90/120/144 Hz、屏幕常亮/立即息屏）、USB 手动角色（连接电脑/外设并
@@ -78,7 +82,7 @@ flowchart LR
 - UEFI 分支通过 BootShim 把产品 FD 搬到 `0xA7100000`，并用 `SUNUEFI-EMBEDv1`
   记录交接 APPv1 载荷（SimpleInit）；产品核校验记录、映射范围与 SHA-256。
 - SimpleInit 之后由 UEFI Boot Manager 扫描 ESP：`\EFI\BOOT\BOOTAA64.EFI`
-  是 Fedora UKI；选择 Windows 时由 Windows Boot Manager 启动 UFS 21 号分区。
+  是 Fedora UKI；选择 Windows 时由 Windows Boot Manager 启动 Windows 分区（方案 A 为 21 号，方案 B 为 19 号）。
 - 请求页、`boot_a` 与 GPT 的写入必须走 **EDL（LUN 4 / LUN 0）** 并回读
   校验；从 Linux 直接用 `dd` 写 UFS boot LUN 会被静默丢弃。
 
@@ -92,12 +96,12 @@ flowchart LR
 | 启动 | ✅ | ✅ | 合体 BOOT 选择页；Android 保留；Fedora 最近验证于 acpi218，Windows 于 acpi221 cleanroom |
 | 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：`mojito_refresh` native hook-only 修复版 + **Mojito 控制中心** 与 Windows 原生设置/`ChangeDisplaySettingsEx` 均支持 30/60/90/120/144 Hz 切换（144v14 五模式；2026-12-30 原生切换已修复）；DWM `0xc00000fd` 老毛病已通过 `dwmredir` LPC 线程栈补丁修复（128 KiB→1 MiB，2026-12-28 实机验证，见 [`repro/woa/dwm-stack-patch/README.md`](repro/woa/dwm-stack-patch/README.md)） |
 | GPU | ✅ | ✅ | Adreno 830；Windows `qcom_gpu` 26.12.4.137（144v14 补丁）、WDDM 3.1、D3D11 FL 11_0 |
-| 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 触控笔已配置 `pen_scan` 持久化；Windows `mojito_touch` 1.3.15.0（修复触摸 HID ContactCount/ScanTime，用户实测触摸正常；1.3.11.0 起含手写笔 Report ID 4，**120Hz 下可用**；144Hz 手写笔受 OEM/TDDI 限制不可用；90/60/30Hz 暂未支持，短期不跟进）、音量键、电源键（短按熄屏/亮屏，长按 5 秒 Win+X 电源菜单，2026-12-24 实测） |
-| 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.9.0.9（音频桥不变；cleanroom 已加载端点，未复测出声） |
+| 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 触控笔已配置 `pen_scan` 持久化；Windows `mojito_touch` 1.3.29.0（`oem69.inf`，触摸 HID ContactCount/ScanTime 修复，Report ID 4 手写笔；`PenWant`/`PenArm`/`WorkerSeq` 120Hz 重使能 + `ModeSwitchSeq` 切档 WDT 抑制；**手写笔仅 120Hz 原生时序可用**，`MojitoRefreshApply` 自动笔优先切 120Hz；144Hz/90/60/30Hz 无笔帧）、音量键、电源键（短按熄屏/亮屏，长按 5 秒 Win+X 电源菜单） |
+| 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.9.1.0（音频桥不变；cleanroom 已加载端点，未复测出声） |
 | 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows 后摄 `mojito_cam` 1.0.0.3 + 前摄 `mojito_cam_front` 1.0.6.0 预览/拍照，视频录制受 MF 管线限制 |
 | 传感器 | ⚠️ | ✅ | Linux accel/环境光/proximity 走 iio、gyro/计步走 D-Bus，未标定；Windows `mojito_sensors` 1.0.0.8 VHF HID + 开机 SSC 客户端：环境光/陀螺仪/加速度计 + ADS610X0 ToF Human Proximity（`ProximitySensor`）+ Simple Device Orientation 自动旋转 |
-| Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；开源源码驱动 `qcom_wlan` 26.12.19.24（已合入 `main`）：双频 RadioCap 修复后 5 GHz 160 MHz 802.11ax 链路 2402 Mbps（原 Erhai 二进制仅 802.11ac/173.3 Mbps）；修复 WPA3‑SAE/PMF 下 RX A‑MPDU/ADDBA 协商（Block Ack Policy 位误判 + 受保护 action frame 未剥 8 字节 CCMP MIC + HE AP 的 ADDBA Extension element EID 159 被误拒），并按 Linux ath12k 修正 HE160 中心频率与 LDPC RX；手机 5 GHz 80 MHz 热点实测 **100 MB 单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)**；主路由 ImmortalWrt 160 MHz 实测 **下载 ~30 MB/s（与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s**；19.11 固定 1 ms 轮询空闲 ping 2–4 ms（19.10 自适应因 ~52 ms/700 ms 尖峰废弃）；19.19 起保留固件 Wi‑Fi 省电（TWT 未启用）；间歇掉线缓解与长期稳定性继续验证；蓝牙 `nxbt` 0.1.62 transport（完整 WCN7861 Peripheral 初始化 + 8 Mbaud 无 pacing + 500 ms 启动延时，`PhaseMs≈3.3–3.6 s`，Bluetooth Radio/BTH 服务正常，键鼠配对未验证） |
-| 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.9.0.9（电池类 0.8.7.0 修复，0.9.0.9 移除开机伪拔插脉冲），原生 UCSI/PD；PD 快充遥测修复，**Mojito 控制中心** 电池与充电页可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证） |
+| Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；开源源码驱动 `qcom_wlan` 26.12.19.24（已合入 `main`）：双频 RadioCap 修复后 5 GHz 160 MHz 802.11ax 链路 2402 Mbps（原 Erhai 二进制仅 802.11ac/173.3 Mbps）；修复 WPA3‑SAE/PMF 下 RX A‑MPDU/ADDBA 协商（Block Ack Policy 位误判 + 受保护 action frame 未剥 8 字节 CCMP MIC + HE AP 的 ADDBA Extension element EID 159 被误拒），并按 Linux ath12k 修正 HE160 中心频率与 LDPC RX；手机 5 GHz 80 MHz 热点实测 **100 MB 单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)**；主路由 ImmortalWrt 160 MHz 实测 **下载 ~30 MB/s（与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s**；19.11 固定 1 ms 轮询空闲 ping 2–4 ms（19.10 自适应因 ~52 ms/700 ms 尖峰废弃）；19.19 起保留固件 Wi‑Fi 省电（TWT 未启用）；间歇掉线缓解与长期稳定性继续验证；蓝牙 `nxbt` 0.2.1 transport + 手写笔 `PenShim`（完整 WCN7861 Peripheral 初始化 + 8 Mbaud 无 pacing + 500 ms 启动延时，`PhaseMs≈3.3–3.6 s`，Bluetooth Radio/BTH 服务正常，Lenovo Tab Pen Pro 2 已配对；其他键鼠/耳机配对未验证） |
+| 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.9.1.0（`DriverBuild=0x0910`，修复 GSP/WMI/内核容量百分比不一致，Design=prop16/Full=稳定 `ReportFullUah`，SOC≥98% 学习下一次满充；`ChargeLimitActive/EffStart/EffEnd` 诊断；0.9.0.9 起移除开机伪拔插脉冲），原生 UCSI/PD；PD 快充遥测修复，**Mojito 控制中心** 电池与充电页可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证；ADSP 回读 `ChargeCtrlEn=1/95/100` 为不限制常态） |
 | USB | ✅ 设备模式 / ❌ Host | 🟡 手动角色 | **Fedora**：USB-NCM/SSH 设备模式可用；**USB Host/OTG 实测不可用**（接鼠标/手机均无充电、无数据；`pmic_glink_altmode`/xHCI 在位于不代表可用），USB-C DP alt 未验证。**Windows**：`MojitoLink`（`1209:8752`，SYSTEM shell/文件读写）只做 PC link；**Mojito 控制中心 → USB 连接** 手动切换 function / 外设（Host）并重启生效，外设模式下鼠标/手机可用，不再自动切换、不在运行时调用 `pnputil`；已知重启后偶尔 link 不枚举，可在设备管理器重启 `Synopsys USB 3.0 Dual-Role Controller` 或用控制中心重启 |
 | 电源模式 | ✅ | ✅ | Linux tuned-ppd；Windows `mojito_pwr` SCMI 三档 CPU 频率 + 原生设置卡片 |
 
@@ -108,7 +112,7 @@ flowchart LR
 ### 尚未完成 / 待完善
 
 - **suspend**：Linux s2idle 走不完挂起，RTC/电源键唤不醒；deep 不可行
-  （面板无 Linux 可用复位）。Windows 睡眠未做。
+  （面板无 Linux 可用复位）。Windows 11 已实测 **S0 Modern Standby** 进入/电源键唤醒（`506 Idle Timeout → 507 Power Button`，120Hz 下 DSI/INTF/SSPP 与背光正常、用户确认屏幕亮起）；Task Scheduler `WakeToRun` 自动唤醒未生效，`SetSuspendState` 在该平台走 Hibernate（未验证/会挂起），详见 [`docs/status.md`](docs/status.md)。
 - **NPU**：Linux CDSP 在 DTS 中 `disabled`，缺少 Linux QNN 运行时；Windows
   侧没有 CDSP/QNN/HTP 驱动栈与 ARM64 QNN 运行时，基本不可行，暂挂。
 - **Fedora USB Host/OTG**：用户实测接鼠标/手机均无充电、无数据，结论为不可用（不是未验证）；USB-C DP alt 未验证。Windows 外设角色（手动切换）可接鼠标/手机，见上表。
@@ -126,7 +130,7 @@ flowchart LR
   中断方案需要在 UEFI WCN0 SSDT 添加 `GIC_SPI 141` 中断资源并重刷固件。详见
   [`repro/woa/wcn/qcom-wlan/README.md`](repro/woa/wcn/qcom-wlan/README.md)。
 - **Windows 相机视频录制**：受 Media Foundation 编码/D3D 类型管线限制。
-- **Windows 睡眠/休眠、蓝牙键鼠/耳机配对**：未完成（高速波特率 8 Mbaud 已修复；电源键短按熄屏/长按 5 秒 Win+X 菜单已生效）。
+- **Windows 蓝牙键鼠/耳机配对**：未完成（`nxbt 0.2.1` 高速 8 Mbaud + WCN7861 Peripheral 初始化已正常，手写笔 BLE 已配对；其他键鼠/耳机未验证）。**Windows 休眠**未验证（`SetSuspendState` 测试实际进入 Hibernate 并挂起，需强断电；S0 Modern Standby 已实测基本进入/电源键唤醒，自动唤醒定时器未生效）。
 - **相机标定、Linux 传感器标定、HDR/游戏基准、任务栏电池图标视觉**：未完成。
 - 当前 A 方案 Fedora root 为 24 GiB；Android 128G `userdata` 在 cleanroom 后尚未
   启动，首次使用 Android 前需按 128G 初始化/处理 f2fs；旧数据上的 f2fs
@@ -148,12 +152,12 @@ flowchart LR
 从 9008 全量 076 开始的完整脚本路径：`edl_backup.sh` → `gpt_resize_win.py`
 （生成 `layout.json`）→ `edl_flash_cleanroom.sh`（`boot_a`/GPT/24G Fedora root/
 ESP/`win_install`/`fix_boot_slot.py`）→ Fedora `setup-base.sh` →
-Windows WinPE/OOBE → `install_all.ps1 -Phase Stage/Devices` →
+Windows WinPE/OOBE → `install_all.ps1 -Phase Stage` → 重启 → `install_all.ps1 -Phase Devices` →
 `configure_cleanroom.ps1` → `check_cleanroom.ps1`。详见
 [WOA cleanroom 26300](repro/woa/cleanroom-26300/README.md) 与
 [RUNBOOK](repro/RUNBOOK.md)。2026-12-24 已实机走通并验证 8 次启动；
 ABI/A-B 槽修补由 `fix_boot_slot.py` 自动完成。2026-12-28 起 `build_all.sh`
-构建开源 `qcom_wlan 19.24` 与 `nxbt 0.1.62`，`configure_cleanroom.ps1` 自动
+构建开源 `qcom_wlan 26.12.19.24` 与 `nxbt 0.2.1`，`configure_cleanroom.ps1` 自动
 应用 DWM 栈补丁（重启生效）；A/B 共用同一套自动化，B 为主用路径。
 
 ### 参考方案 B：纯 WOA（Windows-only，无 Fedora / 无 Android 用户数据）
@@ -196,7 +200,9 @@ python3 repro/woa/cleanroom-26300/src/gpt_resize_win.py --plan b \
   --outdir "$WORK/gpt_new"
 
 # 2) 刷写 boot_a（LUN4）+ B GPT/ESP/win_install（LUN0），回读校验
-YARP_ROOT=/path/to/YARP WORK="$WORK" LAYOUT_PLAN=b \
+# 纯 stock 起点：STAGE=$OUT/stage ESP_FRESH=1 LAYOUT_PLAN=b \
+#   bash repro/woa/cleanroom-26300/src/prepare_cleanroom_media.sh <ISO> "$WORK"
+CONFIRM_FLASH=1 YARP_ROOT=/path/to/YARP WORK="$WORK" LAYOUT_PLAN=b \
 FLASH_BOOT_A=1 BOOT_IMG=/path/to/wrapped_boot_b_win.img \
 ESP_IMG="$WORK/esp_install_26300_v2.img" \
 PERSIST_IMG="$WORK/persist_clean.img" \
@@ -205,7 +211,7 @@ PERSIST_IMG="$WORK/persist_clean.img" \
 
 随后 SimpleInit 默认进入 Windows WinPE 安装（diskpart→apply `install.wim`→
 BCD/证书/`mojito_ufs`/`mojito_touch`→自动重启→OOBE），再按
-`install_all.ps1 -Phase Stage/Devices` → `configure_cleanroom.ps1`（自动
+`install_all.ps1 -Phase Stage` → 重启 → `install_all.ps1 -Phase Devices` → `configure_cleanroom.ps1`（自动
 应用 DWM 补丁，需重启）→ `check_cleanroom.ps1` 完成部署与检查。完整步骤、指纹与排错见
 [WOA cleanroom 26300 §3.1](repro/woa/cleanroom-26300/README.md)；
 `gpt_resize_win.py`/`edl_backup.sh` 会按主/备 GPT 头动态读取 stock 备份表，
@@ -218,8 +224,9 @@ BCD/证书/`mojito_ufs`/`mojito_touch`→自动重启→OOBE），再按
   `boot_a` 在 UFS boot LUN（EDL LUN 4）。
 - 先备份原厂 `boot_a`、GPT、`userdata` 与各分区（哈希留档），并确认能进
   9008 EDL（详见 [刷入与恢复](docs/刷入与恢复.md)）。
-- 当前脚本中的 `tools/edl.sh` 是作者工作区的 EDL 封装（bkerler/edl +
-  本机 programmer），不随仓库分发；请用自己的 EDL 流程等价替换。
+- 仓库提供 `tools/edl.sh` 封装（bkerler/edl），自动定位工作区并可覆盖
+  `EDL_LOADER`/`EDL_SOURCE`/`EDL_PYTHON`；**原厂 programmer 与固件不随仓库
+  分发**，需自备（详见 [tools/README.md](tools/README.md)）。
 
 ### 构建 UEFI
 

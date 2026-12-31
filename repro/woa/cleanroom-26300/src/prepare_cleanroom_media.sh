@@ -14,7 +14,11 @@
 #
 # Environment:
 #   STAGE       staging directory (default: $WORK/stage)
-#   ESP_BACKUP  current 1 GiB ESP image from edl_backup.sh (required)
+#   ESP_BACKUP  current 1 GiB ESP image from edl_backup.sh (required unless ESP_FRESH=1)
+#   ESP_FRESH=1 create a new 1 GiB FAT32 4Kn ESP from the official ISO instead of
+#               cloning ESP_BACKUP (pure-stock Plan B / no ESP backup yet)
+#   LAYOUT_PLAN=a|b layout plan (default a); b requires a plan-b helper and
+#               auto-rebuilds stage/mjt_init.exe when SDK_PKG is set
 #   ESP_OUT     output helper ESP (default: $WORK/esp_install_26300_v2.img)
 #   WIMLIB      wimlib-imagex binary (default: wimlib-imagex)
 #   SDK_PKG, CLANG_BIN, CERT
@@ -101,14 +105,31 @@ log "bootmgr.efi sha256=$BOOTMGR_SHA (expected $EXPECTED_BOOTMGR_SHA)"
 log "[4] patching official WinPE BCD"
 python3 "$HERE/../../touch-winpe/src/patch_bcd.py" "$BCD_SRC" "$WORK/iso_boot/bcd_patched" >> "$LOG"
 
+helper_plan() {
+  if grep -aq 'select partition 17' "$1"; then echo b
+  elif grep -aq 'select partition 21' "$1"; then echo a
+  else echo unknown; fi
+}
+WANT_PLAN=${LAYOUT_PLAN:-a}
+NEED_HELPER=0
 if [ ! -f "$STAGE/mjt_init.exe" ] || [ "${REBUILD_HELPER:-0}" = 1 ]; then
-  log "[4b] building cleanroom mjt_init.exe into stage"
-  [ -n "${SDK_PKG:-}" ] || die "mjt_init.exe missing and SDK_PKG is unset"
+  NEED_HELPER=1
+elif [ "$(helper_plan "$STAGE/mjt_init.exe")" != "$WANT_PLAN" ]; then
+  log "staged mjt_init.exe is plan $(helper_plan "$STAGE/mjt_init.exe"), need plan $WANT_PLAN; rebuilding"
+  NEED_HELPER=1
+fi
+if [ "$NEED_HELPER" = 1 ]; then
+  log "[4b] building cleanroom mjt_init.exe (plan $WANT_PLAN) into stage"
+  [ -n "${SDK_PKG:-}" ] || die "mjt_init.exe missing/plan mismatch and SDK_PKG is unset (set SDK_PKG to build plan $WANT_PLAN helper)"
   CERT_ARG=()
   [ -n "${CERT:-}" ] && CERT_ARG=(CERT="$CERT")
   env "${CERT_ARG[@]}" SDK_PKG="$SDK_PKG" CLANG_BIN="${CLANG_BIN:-}" \
+    PLAN="$WANT_PLAN" \
     bash "$HERE/build_cleanroom_helper.sh" "$STAGE/mjt_init.exe" >> "$LOG"
+elif [ "$(helper_plan "$STAGE/mjt_init.exe")" != "$WANT_PLAN" ]; then
+  die "staged mjt_init.exe does not match plan $WANT_PLAN; rebuild with build_cleanroom_helper.sh PLAN=$WANT_PLAN"
 fi
+log "cleanroom helper plan=$(helper_plan "$STAGE/mjt_init.exe")"
 for f in \
   "$STAGE/mjt_init.exe" "$STAGE/mojito_link.exe" "$STAGE/mjt.crt" \
   "$STAGE/mojito_ufs/mojito_ufs.inf" "$STAGE/mojito_ufs/mojito_ufs.cat" "$STAGE/mojito_ufs/mojito_ufs.sys" \
@@ -129,9 +150,17 @@ else
 fi
 
 log "[7] assembling helper ESP"
-[ -n "$ESP_BACKUP" ] || die "set ESP_BACKUP to the 1 GiB ESP image produced by edl_backup.sh"
-[ -f "$ESP_BACKUP" ] || die "missing ESP backup: $ESP_BACKUP"
-cp --reflink=auto --sparse=always "$ESP_BACKUP" "$ESP_OUT"
+if [ "${ESP_FRESH:-0}" = 1 ]; then
+  command -v mkfs.vfat >/dev/null || die "ESP_FRESH=1 needs mkfs.vfat (dosfstools)"
+  log "creating fresh 1 GiB FAT32 4Kn ESP (no prior ESP backup)"
+  rm -f "$ESP_OUT"
+  truncate -s 1G "$ESP_OUT"
+  mkfs.vfat -S 4096 -F 32 -n SUNUEFI_ESP "$ESP_OUT" >/dev/null
+else
+  [ -n "$ESP_BACKUP" ] || die "set ESP_BACKUP to the 1 GiB ESP image produced by edl_backup.sh (or ESP_FRESH=1 for pure-stock Plan B)"
+  [ -f "$ESP_BACKUP" ] || die "missing ESP backup: $ESP_BACKUP"
+  cp --reflink=auto --sparse=always "$ESP_BACKUP" "$ESP_OUT"
+fi
 FAT="$REPO/tools/fat32.py"
 
 # Copy the official EFI/Microsoft/Boot tree first; later steps overwrite the

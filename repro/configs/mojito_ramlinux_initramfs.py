@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(os.environ.get("MOJITO_ROOT", Path(__file__).resolve().parents[2]))
+KIT = Path(__file__).resolve().parents[2]
 YARP_IMG = Path(os.environ.get(
     "YARP_IMG",
     ROOT / "builds/YARP-4.0.0-16-TB522FU-yarp-local-landscape-v7-20261206.img"))
@@ -42,11 +43,11 @@ SYMLINKS = {
 def unpack_ramdisk() -> Path:
     tmp = ROOT / "private/linux/yarp_ramdisk.cpio"
     if not tmp.exists():
-        subprocess.run([sys.executable, str(ROOT / "sources/mkbootimg/unpack_bootimg.py"),
+        subprocess.run([sys.executable, str(KIT / "tools/unpack_bootimg.py"),
                         "--boot_img", str(YARP_IMG), "--out", str(ROOT / "private/linux/yarp_unpack")],
                        check=True, stdout=subprocess.DEVNULL)
         raw = (ROOT / "private/linux/yarp_unpack/ramdisk").read_bytes()
-        sys.path.insert(0, str(ROOT / "tools"))
+        sys.path.insert(0, str(KIT / "tools"))
         import lz4legacy
         tmp.write_bytes(lz4legacy.lz4_legacy_decompress(raw))
     out = ROOT / "private/linux/yarp_ramdisk_root"

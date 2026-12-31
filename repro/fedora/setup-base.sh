@@ -3,12 +3,14 @@
 # into the project root IN PLACE.
 #
 # Starting point: Fedora Cloud Base aarch64 written to sunuefi_root
-# (/dev/sda17, 128G), booted through the UEFI/UKI/initramfs chain, root
+# (/dev/sda17, A-plan 24 GiB since 2026-12-24; 48/128G historical), booted
+# through the UEFI/UKI/initramfs chain, root
 # serial console available (initramfs injects serial-getty autologin).
 # Run as root ON THE DEVICE: bash setup-base.sh
 #
-# Host side: HTTP server on 10.42.0.215:8001 serving this bundle, user-level
-# CONNECT proxy on 10.42.0.215:8899 (tools/mojito_usb_proxy.py).
+# Host side: HTTP server on 10.42.0.215:8001 serving this bundle and a
+# user-level HTTP CONNECT proxy on 10.42.0.215:8899
+# (tools/mojito_usb_proxy.py). Substitute your own NCM host address if different.
 set -ex
 export https_proxy=http://10.42.0.215:8899 http_proxy=$https_proxy
 S=/var/tmp/serve

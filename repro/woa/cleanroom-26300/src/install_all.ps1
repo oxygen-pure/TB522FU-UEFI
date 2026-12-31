@@ -25,7 +25,7 @@ External files not produced by repro/woa/build_all.sh (see EXTERNAL-INPUTS.txt):
   sensors/qcom_sensors.exe (patched), tools/devcon.exe
 
 Options:
-  -Phase Stage|Devices|All   (default: Stage)
+  -Phase Stage|Devices       (default: Stage; no All: reboot is required between phases)
   -Deploy <dir>              (default: C:\Windows\Temp\deploy)
   -PfxPass <pass>            PFX passphrase for on-device catalog signing
                              (default: mojito; build_all.sh creates mjt.pfx)
@@ -35,7 +35,7 @@ Options:
                              with mjt.pfx present, all custom packages are refreshed)
 #>
 param(
-  [ValidateSet('Stage','Devices','All')]
+  [ValidateSet('Stage','Devices')]
   [string]$Phase = 'Stage',
   [string]$Deploy = 'C:\Windows\Temp\deploy',
   [string]$PfxPass = 'mojito',
@@ -331,8 +331,8 @@ function Ensure-LiveTask() {
 function Do-Devices() {
   Write-Log '=== Phase: Devices ==='
   Ensure-UserProvisioning
-  # The WinPE helper injects mojito_touch 1.2.0.0; update the bound touch driver
-  # to the current package (1.3.15.0+) now that it is in DriverStore.
+  # The WinPE helper injects a minimal touch driver; update the bound touch
+  # driver to the current package (1.3.29.0) now that it is in DriverStore.
   # pnputil may return 259 (ERROR_NO_MORE_ITEMS) when the package is already
   # current while still reporting the device update; do not treat it as fatal.
   $touchInf = Join-Path $Deploy 'mojito_touch\mojito_touch.inf'
@@ -371,7 +371,6 @@ Write-Log "install_all.ps1 Phase=$Phase Deploy=$Deploy"
 switch ($Phase) {
   'Stage'   { Do-Stage }
   'Devices' { Do-Devices }
-  'All'     { Do-Stage; Do-Devices }
 }
 Remove-SigningCert
 if ($script:Failed.Count -gt 0) {

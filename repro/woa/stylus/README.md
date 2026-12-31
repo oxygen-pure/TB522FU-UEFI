@@ -59,6 +59,7 @@ dotnet publish pair.csproj -c Release -r win-arm64 --self-contained true -o out
   `Mojito 控制中心` 手写笔页直接选择动作（或写
   `Services\mojito_pen\Parameters`），修改立即生效。
 - 磁吸充电由 `mojito_pen` 驱动读取（控制中心显示磁吸就位/充电中/电量）；
-  与 `mojito_bl` 的 i2c11 共享信号量已写入源码，但当前设备运行的是旧
-  `mojito_bl.sys`，重载会重置背光，故暂时避免在驱动轮询时调亮度；下次
-  cleanroom 用新构建的 `mojito_bl.sys` 即完整串行化。
+  与 `mojito_bl` 的 i2c11 共享信号量已落地并部署：当前 `mojito_bl.sys`
+  12,304 B `82d9bffd…`（`SemValid=1`，PASSIVE 重试线程）与 `mojito_pen.sys`
+  21,016 B `8d94060d…`（`SemValid=1`），原生 120↔144 切换时两侧 I2C 错误不增长。
+  该共享仅串行化 I2C 访问；不要用亮度过低/过高测试来验证，亮度保持用户设定。

@@ -1,5 +1,48 @@
 # 验证清单
 
+> **2026-12-31 审计状态：下方“作者机镜像哈希 / 最小验证 / clean-room 清单”主体是
+> 2026-12-07 至 2026-12-16 的 Fedora clean-room 历史记录，其中 318G `/data`、
+> 128G/48G root、Windows 71G、默认 Android 等数字均已过时。** 当前标准入口与
+> 最新状态见：[项目状态](../../docs/status.md)、[WOA cleanroom 26300](../woa/cleanroom-26300/README.md)、
+> [Fedora RUNBOOK](../RUNBOOK.md) 与 [可复现性审计](../../docs/审计-2026-12-31-可复现性.md)。
+
+## 当前布局与快速验证（2026-12-31）
+
+- 方案 A（三系统参考）：16 `userdata` 128 GiB / 17 `sunuefi_root` 24 GiB /
+  18 `sunuefi_esp` 1 GiB / 19 `win_install` 9 GiB / 20 MSR / 21 `Windows` ~285 GiB；
+  GPT BIT1 在 19/21。
+- 方案 B（当前主用，纯 WOA）：1–15 平台分区；16 `sunuefi_esp` 1 GiB /
+  17 `win_install` 9 GiB / 18 MSR / 19 `Windows` 436.984 GiB；GPT BIT1 在 17/19。
+- 当前 WOA 栈（2026-12-31）：`mojito_batt` 0.9.1.0（`DriverBuild=0x0910`，
+  `C:\Windows\System32\drivers\mojito_batt_0910.sys`）、
+  `mojito_touch` 1.3.29.0（`oem69.inf`，`3f680faf…`）、
+  `mojito_refresh` native hook-only 18,456 B `4e92988d…`、
+  `MojitoRefreshApply` 18,944 B `0bd2008c…`、
+  `MojitoControlCenter.dll` 238,592 B `5655CF89…`、
+  `mojito_bl` 12,304 B `82d9bffd…`、`mojito_pen` 21,016 B `8d94060d…`、
+  `mojito_link` 28,672 B `6404275e…`、`nxbt` 0.2.1、
+  `qcom_wlan` 26.12.19.24（`oem25.inf`）、`qcom_gpu` 144v14+idle-timer、
+  `mojito_sensors` 1.0.0.8（`oem68.inf`）。
+- 当前设备活动显示 3840×2560@120 Hz（`RefreshRate/BaseRefreshRate=120/120`），
+  亮度 40、`mojito_bl Raw=509`、`PrimaryErrors=SecondaryErrors=0`、
+  `SemValid=1`；常驻任务仅 `MojitoPen` / `MojitoRefreshRestore` /
+  `MojitoSensorsLive` / `MojitoWiFiWatch`。
+- WOA 验证命令：`check_cleanroom.ps1`（只读）与
+  `repro/woa/sensors-win/scripts/verify_sensors.ps1`；
+  详见 [cleanroom README](../woa/cleanroom-26300/README.md) §1.1/§7/§8。
+- Windows S0 Modern Standby（2026-12-31）：Idle Timeout 进入 506、电源键退出 507，
+  120Hz 下 DSI/INTF/SSPP/背光正常，用户确认屏幕亮起；Task Scheduler
+  `WakeToRun` 自动唤醒未生效；`SetSuspendState` 会进入 Hibernate，不要用它
+  测 Modern Standby。
+- 构建可复现性（作者机 2026-12-31 复核）：`build_all.sh --only battery,refresh,bl,pen`
+  在 `/tmp/woa-audit-out` 干净构建通过；`MojitoRefreshApply.exe` 两次构建
+  同为 `0bd2008c…`；`mojito_batt` 加 `/Brepro` 后 unsigned 两次同为
+  `34d3a82f…`（签名产物随签名时刻变化）；其余驱动源码/构建脚本请按各 README。
+
+---
+
+## 历史 clean-room 清单（2026-12-07–16，仅存档；数字与布局已过时）
+
 本目录记录作者机的期望哈希与最小验证命令。复现时把“作者机”列换成
 你自己的输入哈希，但**输出**（dual2/Image/ESP/root 大小/双启动）应
 一致。

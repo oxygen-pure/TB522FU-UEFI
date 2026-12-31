@@ -1,4 +1,6 @@
 # WOA acpi183：实体按键 HID（电源/音量）+ 非破坏性维护 helper
+
+> **后续状态（2026-12-31）**：`configure_cleanroom.ps1` 默认设置 `PowerEnable=1`、`LongPressMs=5000`、`PBUTTONACTION=4`；S0 Modern Standby 已实机验证可进入/电源键唤醒（120Hz 显示正常，自动唤醒定时器未生效），见 `docs/status.md`。
 > 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
 
 > **历史阶段说明（2026-12-17 审计）**：本文件是当时阶段的记录与作者机指纹；

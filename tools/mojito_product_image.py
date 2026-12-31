@@ -72,6 +72,8 @@ def main():
                              "vbmeta blob/footer kept at their stock offsets (ABL v3 uses the "
                              "boot ramdisk and skips the v4 init_boot replacement)")
     args = parser.parse_args()
+    for pth in (args.kernel_name, args.payload_name, args.out):
+        Path(pth).parent.mkdir(parents=True, exist_ok=True)
 
     fd = args.fd.read_bytes()
     if len(fd) != 0x300000:
@@ -92,7 +94,6 @@ def main():
     args.kernel_name.write_bytes(kernel)
     args.payload_name.write_bytes(payload)
 
-    args.out.parent.mkdir(parents=True, exist_ok=True)
     page = 4096
     if args.v3_keep_avb:
         args.header_version = 3

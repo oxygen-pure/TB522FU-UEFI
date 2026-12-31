@@ -12,7 +12,7 @@ _最后同步：2026-12-12（补充 HDR/传感器/计步与 Fedora root 非破�
 > `docs/status.md`）；熄屏→亮屏已修复；
 > 电源键改为切换屏幕；sleep target 已 mask。本文中的 32G+96G、
 > 128G root、NoAction、"DPMS 不可靠" 等描述只反映当时状态；当前 Fedora
-> root 为 48 GiB。_
+> root 为 24 GiB（2026-12-24 第三轮 cleanroom A 方案；B 方案无 Fedora root）。_
 设备从合体 BOOT 的 UEFI 分支进入产品核心，经
 `sunuefi_esp` 上的标准 UKI（systemd-stub direct entry）启动主线 7.3.0 内核，
 再进入 Fedora 45 Cloud 的 btrfs root（`sunuefi_root`）。USB-NCM/SSH root

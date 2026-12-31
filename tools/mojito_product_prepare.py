@@ -5,7 +5,7 @@ One idempotent pipeline: the target package is recreated from the probe
 skeleton on every run, so generated headers/stubs and DSC/FDF wiring are never
 lost. Host-only; nothing touches a device.
 
-Deviations from the piano product (documented in docs/UEFI-实验5-产品核心.md):
+Deviations from the piano product (documented in repro/uefi/README.md):
   * no pogo cover keyboard on mojito  -> service stubs report the owner absent
   * touchscreen NT36536E                -> GENI SPI/GPI service, firmware blob
     extracted from the device (private/touch, never published)

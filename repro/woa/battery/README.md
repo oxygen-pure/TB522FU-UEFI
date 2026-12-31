@@ -209,7 +209,7 @@ status 24（`AR_EDUPLICATE`），播放驱动初始化失败并导致重启后�
 `GprTxSeq` 现值、`PcmLoadedSeq` 设为 `PcmLoadSeq` 现值，只接受之后新的 host
 写入；实测重启后 `Graph0Status=0`、`Graph40Status=0`、`GraphRsp=2`。
 
-## 3. Windows 驱动（`mojito_batt.sys` 0.9.0.9 / 电池类 0.8.7.0）
+## 3. Windows 驱动（`mojito_batt.sys` 0.9.1.0 / 电池类 0.8.7.0）
 
 源码：[`src/mojito_batt.c`](src/mojito_batt.c)，INF：
 [`src/mojito_batt.inf`](src/mojito_batt.inf)，构建脚本：
@@ -283,7 +283,8 @@ GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/O
 SDK_PKG=/path/to/sdk/pkg \
 CLANG_BIN=/path/to/clang-19/bin CERT=/path/mjt.crt KEY=/path/mjt.key \
   bash repro/woa/battery/src/build.sh /path/to/YARP /tmp/batt_out
-# -> mojito_batt.sys（约 62,488 B 签名后，0.9.0.9）、mojito_batt.inf
+# -> mojito_batt_unsigned.sys（/Brepro，sha256 34d3a82f… 可复现）与
+#    mojito_batt.sys（63,512 B 签名后；签名时刻不同会改变哈希）、mojito_batt.inf
 
 # 2) Windows 上生成可被 pnputil 接受的 catalog（离线 make_cat.py 布局会被拒：
 #    "hash for INF not present in catalog"）
@@ -294,9 +295,14 @@ powershell -NoProfile -Command "New-FileCatalog -Path C:\Windows\Temp\batt `
 UNSIGNED_CAT=/tmp/batt_unsigned.cat ... bash repro/woa/battery/src/build.sh ...
 #    （或直接调用 repro/woa/wcn/src/sign_windows_cat.py）
 
-# 3) 上传 staging 三个文件并用测试签名环境安装
-pnputil /add-driver C:\Windows\Temp\batt\mojito_batt.inf /install
-# 安装/更新后重启 Windows（让 ADSP GLINK 重新握手）
+# 3) 上传 staging 三个文件。**不要对运行中的系统执行 pnputil /add-driver ... /install**
+#    （或重启 ACPI\MJTB0001\0），已知会触发秒卡徽标/挂起；只 Stage 后重启由 PnP 绑定：
+#    powershell -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_all.ps1 -Phase Stage
+#    重启 Windows（让 ADSP GLINK 重新握手并由 PnP 绑定新驱动）
+# 现网服务 ImagePath 暂存方式（当前 _0910 更新是手工步骤，尚无脚本）：
+#   copy /Y C:\Windows\Temp\batt\mojito_batt.sys C:\Windows\System32\drivers\mojito_batt_0910.sys
+#   sc config mojito_batt binPath= C:\Windows\System32\drivers\mojito_batt_0910.sys
+#   （sc config 需要重启生效；不要在运行中重启电池 PnP）
 ```
 
 INF `DriverVer = 12/31/2026,0.9.1.0`（0.9.1.0 修复遥测容量基数/设计容量
@@ -314,9 +320,9 @@ pnputil /scan-devices
 Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
   -KeyName DEVPKEY_Device_DriverInfPath   # 以实际发布的 oemXX.inf 为准
 Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
-  -KeyName DEVPKEY_Device_DriverVersion   # 应为 0.9.0.9（现网暂存方式时 PnP 元数据仍可能是 oem7/0.9.0.8）
-# 现网也可用暂存方式：C:\Windows\System32\drivers\mojito_batt_098.sys
-# （service ImagePath 指向该文件），升级后确认 sc qc mojito_batt。
+  -KeyName DEVPKEY_Device_DriverVersion   # 发布包应为 0.9.1.0；现网 _0910 暂存方式下 PnP 元数据仍可能是旧 oem7/0.9.0.8
+# 现网可用服务 ImagePath 暂存：C:\Windows\System32\drivers\mojito_batt_0910.sys
+# （service ImagePath 指向该文件；0.9.1.0 尚无自动脚本），升级后确认 sc qc mojito_batt。
 # 重启 Windows 完成旧包卸载/GLINK 重新握手
 ```
 
@@ -326,9 +332,10 @@ Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
 **源码/产物指纹（0.9.1.0，2026-12-31）**：`mojito_batt.c`
 `7d3fa1dfa9fffc31e9ba2b17559f50a1c8f5c64b0e7025d108360b86384d5ed1`；
 `mojito_batt.inf` `67e902cbcae7ffd8282f2d1ba88d71ea1be1c26c5832fa28ed4c7d8a6f566c90`；
-`src/build.sh` 重建 `mojito_batt.sys` 63,512 B
-`fa9f2353e78c9f4125b184a637f66d10849cd98dde292b6d3abaa3d9d1e5f958`（本机
-`mojito_batt_0910.sys` 同哈希）。
+`src/build.sh` `bb6e3454…`（已加 `/Brepro`，两次重建 unsigned
+`mojito_batt_unsigned.sys` 均为 34d3a82f…；签名后 `mojito_batt.sys` 63,512 B，
+签名时刻不同哈希会变；设备现网 `mojito_batt_0910.sys` 为加 `/Brepro` 前同源
+签名产物 63,512 B `fa9f2353e78c9f4125b184a637f66d10849cd98dde292b6d3abaa3d9d1e5f958`）。
 历史 0.9.0.9（2026-12-28）：`mojito_batt.c`
 `1caa2ac5bb89789d0a15c0a1c86ba55ae51486a58cc0f73bc85047fb031aa5f7`；
 `mojito_batt.inf` `7c8b4694497bc7322e84f89c757aeb0189c6517114c6def57c82bbaac7dee648`；

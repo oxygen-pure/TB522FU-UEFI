@@ -7,13 +7,14 @@
 #   - $WORK/win_install_9g.img (9 GiB NTFS with /install.wim)
 #   - device already in EDL 05c6:9008 (use a background watcher to enter)
 #
-# Usage:
-#   YARP_ROOT=/path/to/YARP WORK=/path/to/cleanroom-work edl_flash_cleanroom.sh
+# Usage (destructive: requires explicit CONFIRM_FLASH=1; preflight validates all
+# inputs before the first write; stale boot_a backups are rotated automatically):
+#   CONFIRM_FLASH=1 YARP_ROOT=/path/to/YARP WORK=/path/to/cleanroom-work edl_flash_cleanroom.sh
 # Optional 9008 combined BOOT flash first (backup + readback verified):
-#   FLASH_BOOT_A=1 BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img \
+#   CONFIRM_FLASH=1 FLASH_BOOT_A=1 BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img \
 #     YARP_ROOT=/path/to/YARP WORK=/path/to/cleanroom-work edl_flash_cleanroom.sh
 # Optional Fedora Cloud root slice write to the generated sunuefi_root start:
-#   FEDORA_IMG=/path/to/fedora45-lxroot.img \
+#   CONFIRM_FLASH=1 FEDORA_IMG=/path/to/fedora45-lxroot.img \
 #     YARP_ROOT=/path/to/YARP WORK=/path/to/cleanroom-work edl_flash_cleanroom.sh
 # Layout plans (gpt_resize_win.py --plan, default a):
 #   a = A 方案三系统: 128 GiB userdata / 24 GiB Fedora root / ~285 GiB Windows
@@ -25,26 +26,76 @@
 # Optional overrides:
 #   ESP_IMG=/path/to/esp.img        helper ESP image (default $WORK/esp_install_26300_v2.img)
 #   PERSIST_IMG=/path/to/persist.img write + verify persist (e.g. cleaned B persist)
+#   REUSE_BOOT_BACKUP=1 reuse an existing boot_a_before.img (default: rotate old one)
 # All starts come from layout.json; backup GPT entry/header LBAs are read from b_hdr.
 set -euo pipefail
-YARP_ROOT=${YARP_ROOT:?set YARP_ROOT to the workspace containing tools/edl.sh}
+YARP_ROOT=${YARP_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../.." && pwd)}
 WORK=${WORK:?set WORK to the cleanroom work directory}
-EDL=${EDL:-$YARP_ROOT/tools/edl.sh}
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd -- "$HERE/../../../.." && pwd)
+EDL=${EDL:-$REPO/tools/edl.sh}
 BK=$WORK/backup
 LOG=$WORK/flash.log
 : > "$LOG"
 log(){ echo "$(date +%H:%M:%S) $*" | tee -a "$LOG"; }
 lsusb | grep -q '05c6:9008' || { log "ERROR: device not in EDL 9008"; exit 1; }
 
+[ "${CONFIRM_FLASH:-0}" = 1 ] || { log "ERROR: destructive flash refused; re-run with CONFIRM_FLASH=1 after verifying backups"; exit 1; }
+for f in "$BK/p_hdr.bin" "$BK/p_ent.bin" "$BK/b_hdr.bin" "$BK/b_ent.bin"; do
+  [ -s "$f" ] || { log "ERROR: missing/empty GPT backup: $f"; exit 1; }
+done
+[ "${FLASH_BOOT_A:-0}" = 1 ] && {
+  [ -n "${BOOT_IMG:-}" ] && [ -f "$BOOT_IMG" ] || { log "ERROR: FLASH_BOOT_A=1 needs existing BOOT_IMG"; exit 1; }
+  [ "$(stat -c%s "$BOOT_IMG")" = 100663296 ] || { log "ERROR: BOOT_IMG must be 100663296 B"; exit 1; }
+}
+ESP=${ESP_IMG:-$WORK/esp_install_26300_v2.img}
+WIN=$WORK/win_install_9g.img
+[ -s "$ESP" ] || { log "ERROR: missing helper ESP image: $ESP"; exit 1; }
+[ "$(stat -c%s "$ESP")" = 1073741824 ] || { log "ERROR: ESP image must be 1 GiB: $ESP"; exit 1; }
+[ -s "$WIN" ] || { log "ERROR: missing win_install image: $WIN"; exit 1; }
+[ "$(stat -c%s "$WIN")" = 9663676416 ] || { log "ERROR: win_install image must be exactly 9 GiB: $WIN"; exit 1; }
+if [ -n "${PERSIST_IMG:-}" ]; then
+  [ -s "$PERSIST_IMG" ] || { log "ERROR: missing PERSIST_IMG: $PERSIST_IMG"; exit 1; }
+fi
+if [ -n "${FEDORA_IMG:-}" ]; then
+  [ "${LAYOUT_PLAN:-a}" = a ] || { log "ERROR: FEDORA_IMG only valid with LAYOUT_PLAN=a"; exit 1; }
+  [ -s "$FEDORA_IMG" ] || { log "ERROR: missing FEDORA_IMG: $FEDORA_IMG"; exit 1; }
+fi
+log "PREFLIGHT_OK plan=${LAYOUT_PLAN:-a} boot_a=${FLASH_BOOT_A:-0}"
+log "[1] generating new GPT from current backup (plan ${LAYOUT_PLAN:-a})"
+python3 "$HERE/gpt_resize_win.py" --plan "${LAYOUT_PLAN:-a}" \
+  --p-hdr "$BK/p_hdr.bin" --p-ent "$BK/p_ent.bin" \
+  --b-ent "$BK/b_ent.bin" --b-hdr "$BK/b_hdr.bin" --outdir "$WORK/gpt_new" | tee -a "$LOG"
+LAYOUT=$WORK/gpt_new/layout.json
+[ -f "$LAYOUT" ] || { log "ERROR: missing layout.json"; exit 1; }
+layout_field(){ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get(sys.argv[2],{}).get(sys.argv[3],""))' "$LAYOUT" "$1" "$2"; }
+WIN_START=$(layout_field win_install start)
+case "$WIN_START" in ''|*[!0-9]*) log "ERROR: bad win_install start"; exit 1;; esac
+if [ "${LAYOUT_PLAN:-a}" = b ] && [ -n "${FEDORA_IMG:-}" ]; then
+  log "ERROR: plan B has no sunuefi_root for FEDORA_IMG"; exit 1
+fi
+if [ -n "${FEDORA_IMG:-}" ]; then
+  ROOT_START=$(layout_field sunuefi_root start)
+  ROOT_SECTORS=$(layout_field sunuefi_root sectors)
+  case "$ROOT_START$ROOT_SECTORS" in ''|*[!0-9]*) log "ERROR: bad root layout values"; exit 1;; esac
+  log "layout: root_start=$ROOT_START root_sectors=$ROOT_SECTORS win_install_start=$WIN_START"
+else
+  log "layout: win_install_start=$WIN_START (no Fedora root write)"
+fi
 if [ "${FLASH_BOOT_A:-0}" = 1 ]; then
   [ -n "${BOOT_IMG:-}" ] || { log "ERROR: FLASH_BOOT_A=1 needs BOOT_IMG"; exit 1; }
   [ -f "$BOOT_IMG" ] || { log "ERROR: BOOT_IMG missing: $BOOT_IMG"; exit 1; }
   BOOT_IMG=$(realpath "$BOOT_IMG")
   [ "$(stat -c%s "$BOOT_IMG")" = 100663296 ] || { log "ERROR: BOOT_IMG must be 100663296 B"; exit 1; }
+  if [ -f "$BK/boot_a_before.img" ] && [ "${REUSE_BOOT_BACKUP:-0}" != 1 ]; then
+    OLD="$BK/boot_a_before.$(date +%Y%m%d-%H%M%S).img"
+    mv -f "$BK/boot_a_before.img" "$OLD"
+    log "[0] rotated stale boot_a backup to $OLD (set REUSE_BOOT_BACKUP=1 to reuse)"
+  fi
   if [ ! -f "$BK/boot_a_before.img" ]; then
     log "[0] backing up current boot_a (LUN4)"
     timeout 180 "$EDL" r boot_a "$BK/boot_a_before.img" --lun=4 > "$WORK/read_boot_a.log" 2>&1 || { log "ERROR: boot_a backup failed"; exit 1; }
+    [ "$(stat -c%s "$BK/boot_a_before.img")" = 100663296 ] || { log "ERROR: boot_a backup wrong size"; exit 1; }
     ls -l "$BK/boot_a_before.img" | tee -a "$LOG"
     sha256sum "$BK/boot_a_before.img" | tee -a "$LOG"
   fi
@@ -66,26 +117,6 @@ if [ "${FLASH_BOOT_A:-0}" = 1 ]; then
   fi
 fi
 
-log "[1] generating new GPT from current backup (plan ${LAYOUT_PLAN:-a})"
-python3 "$HERE/gpt_resize_win.py" --plan "${LAYOUT_PLAN:-a}" \
-  --p-hdr "$BK/p_hdr.bin" --p-ent "$BK/p_ent.bin" \
-  --b-ent "$BK/b_ent.bin" --b-hdr "$BK/b_hdr.bin" --outdir "$WORK/gpt_new" | tee -a "$LOG"
-LAYOUT=$WORK/gpt_new/layout.json
-[ -f "$LAYOUT" ] || { log "ERROR: missing layout.json"; exit 1; }
-layout_field(){ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get(sys.argv[2],{}).get(sys.argv[3],""))' "$LAYOUT" "$1" "$2"; }
-WIN_START=$(layout_field win_install start)
-case "$WIN_START" in ''|*[!0-9]*) log "ERROR: bad win_install start"; exit 1;; esac
-if [ "${LAYOUT_PLAN:-a}" = b ] && [ -n "${FEDORA_IMG:-}" ]; then
-  log "ERROR: plan B has no sunuefi_root for FEDORA_IMG"; exit 1
-fi
-if [ -n "${FEDORA_IMG:-}" ]; then
-  ROOT_START=$(layout_field sunuefi_root start)
-  ROOT_SECTORS=$(layout_field sunuefi_root sectors)
-  case "$ROOT_START$ROOT_SECTORS" in ''|*[!0-9]*) log "ERROR: bad root layout values"; exit 1;; esac
-  log "layout: root_start=$ROOT_START root_sectors=$ROOT_SECTORS win_install_start=$WIN_START"
-else
-  log "layout: win_install_start=$WIN_START (no Fedora root write)"
-fi
 edl_ws(){ local start="$1" file="$2" name="$3" ok=0; for i in 1 2 3 4 5; do
   timeout 300 "$EDL" ws "$start" "$file" --lun=0 > "$WORK/ws_${name}_$i.log" 2>&1 || true
   if grep -q 'Wrote ' "$WORK/ws_${name}_$i.log"; then ok=1; log "WS_OK $name attempt $i"; break; fi

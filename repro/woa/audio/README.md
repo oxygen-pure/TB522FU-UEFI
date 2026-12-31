@@ -2,7 +2,7 @@
 
 **状态：2026-12-22 实机验证（历史环境 acpi219/26200；Windows 11 ARM64，
 `mojito_audio` 1.1.0.6 + `mojito_batt` 0.7.2.0）。2026-12-22 官方 26300
-cleanroom（现网 acpi221 + `mojito_batt` 0.9.0.8，音频桥行为不变）已安装
+cleanroom（现网 acpi221 + `mojito_batt` 0.9.1.0，音频桥行为不变）已安装
 同版本驱动并加载扬声器/麦克风端点（`AudStage=11`、`AudAmpMask=63`）；
 按用户要求 cleanroom 当次**未做**播放/录音测试。**
 Windows 默认扬声器端点 `Speakers (Mojito TB522FU Speakers (AW88461))`
@@ -39,7 +39,7 @@ SoundWire → LPASS 的 PCM 采集路径。
 | `tools/gen_graph.py` | 生成 `graph_pkts.h`（`kGraph0` / `kGraph40`，供 `mojito_batt` 打开图） |
 | `tools/gen_a5_capture.py` | 生成 `a5_capture_pkts.h`（WCD9390 采集图 0x4009/0x4003 的 18 个包） |
 | `tools/miccap.cpp`、`tools/mcarec_test.ps1` | WASAPI 共享捕获自测（写 `C:\Windows\Temp\miccap.log/.raw`）与 WinRT `MediaCapture` 纯音频 AAC 录制示例 |
-| `../battery/src/mojito_batt.c`、`.inf`、`graph_pkts.h` | 0.7.2.0：`adsp_apps` GPR 通道、图打开与 `\Device\MojitoAdsp` 桥（0.7.1.0 加入）；0.7.2.0 修复开机重放残留 host 调试包；当前 0.9.0.8 保留音频桥并增加传感器 GLINK/FastRPC |
+| `../battery/src/mojito_batt.c`、`.inf`、`graph_pkts.h` | 0.7.2.0：`adsp_apps` GPR 通道、图打开与 `\Device\MojitoAdsp` 桥（0.7.1.0 加入）；0.7.2.0 修复开机重放残留 host 调试包；当前 0.9.1.0 保留音频桥并增加传感器 GLINK/FastRPC |
 
 `acf_regs.h`、`audio_cmd_blobs.h`、`a5_capture_pkts.h` 不随仓库保存，构建时在
 输出目录 `gen/` 生成；`repro/woa/battery/src/graph_pkts.h` 是生成结果

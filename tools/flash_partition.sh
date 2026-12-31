@@ -1,7 +1,10 @@
 #!/bin/bash
 # 分区镜像刷写（自动适配 Android(su) / TWRP recovery(root adbd) 环境 + 强制落盘）
-# 用法: flash_partition.sh <镜像文件> <分区设备(如 sde26)> [serial]
+# 用法: CONFIRM_FLASH=1 flash_partition.sh <镜像文件> <分区设备(如 sde26)> [serial]
+# 警告：手工低层工具，无自动分区大小/身份校验；写前请确认已有备份。boot_a 在 UFS boot LUN 时 Linux dd 会被静默丢弃，请走 EDL/fastbootd。
 set -e
+[ "${CONFIRM_FLASH:-0}" = 1 ] || { echo 'refusing raw dd write without CONFIRM_FLASH=1' >&2; exit 1; }
+[ $# -ge 2 ] || { echo 'usage: CONFIRM_FLASH=1 flash_partition.sh <image> <block-device-name> [serial]' >&2; exit 2; }
 export PATH="$HOME/.bin/platform-tools:$HOME/.bin:$PATH"
 IMG="$1"; DEV="$2"; S="${3:-${MOJITO_SERIAL:-}}"
 IMG_SHA=$(sha256sum "$IMG" | cut -d' ' -f1)

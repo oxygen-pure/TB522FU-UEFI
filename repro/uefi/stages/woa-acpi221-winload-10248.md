@@ -1,5 +1,7 @@
 # acpi221：EbsMarkerDxe 第三套 winload/ntoskrnl 布局（Windows 更新 26100.10248/10251）
 
+> **补充（2026-12-31）**：B 方案纯 WOA 固件的内置 SimpleInit 配置 `boot.default="prober-0"`、`boot.timeout=0`、`boot.uefi_bootmenu=false`（无菜单、无 Fedora root），不能按文中 Plan A 的“在 SimpleInit 选择”操作；恢复/更新 ACPI/启动请参考 `docs/status.md`、`repro/woa/cleanroom-26300/README.md` 与 `docs/审计-2026-12-31-可复现性.md`。
+
 > 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
 
 **状态：2026-12-22 夜间实机验证；2026-12-23 更新到 UBR 10253 后

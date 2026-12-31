@@ -3,11 +3,14 @@
 # Usage:
 #   YARP_ROOT=/path/to/YARP WORK=/path/to/cleanroom-work edl_backup.sh
 #   BACKUP_PERSIST=1 YARP_ROOT=... WORK=... edl_backup.sh  # also save persist (32 MiB)
+#   BACKUP_ESP=0 ...                                       # pure-stock 076 has no sunuefi_esp
 # The device must be in EDL 9008 before running or within 30 minutes.
 set -euo pipefail
-YARP_ROOT=${YARP_ROOT:?set YARP_ROOT to the workspace containing tools/edl.sh}
+YARP_ROOT=${YARP_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../.." && pwd)}
 WORK=${WORK:?set WORK to the cleanroom work directory}
-EDL=${EDL:-$YARP_ROOT/tools/edl.sh}
+HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd -- "$HERE/../../../.." && pwd)
+EDL=${EDL:-$REPO/tools/edl.sh}
 BK=$WORK/backup
 mkdir -p "$BK"
 LOG=$BK/backup.log
@@ -39,17 +42,25 @@ raw = open(os.path.join(bk, 'b_ent_raw.bin'), 'rb').read()
 open(os.path.join(bk, 'b_ent.bin'), 'wb').write(raw[:n * e])
 PYE
 echo "read b_hdr $(stat -c%s "$BK/b_hdr.bin") B; b_ent $(stat -c%s "$BK/b_ent.bin") B (header@$BAK_HDR entries@$BAK_ENT)" | tee -a "$LOG"
-echo "[1] reading current ESP (1 GiB, can take a minute)..." | tee -a "$LOG"
-rm -f "$BK/esp_current.img"
-timeout 300 "$EDL" r sunuefi_esp "$BK/esp_current.img" --lun=0 > "$BK/read_esp.log" 2>&1 || { echo "FAIL read esp" | tee -a "$LOG"; exit 1; }
-ls -l "$BK/esp_current.img" | tee -a "$LOG"
+if [ "${BACKUP_ESP:-1}" = 1 ]; then
+  echo "[1] reading current ESP (1 GiB, can take a minute)..." | tee -a "$LOG"
+  rm -f "$BK/esp_current.img"
+  timeout 300 "$EDL" r sunuefi_esp "$BK/esp_current.img" --lun=0 > "$BK/read_esp.log" 2>&1 || { echo "FAIL read esp" | tee -a "$LOG"; exit 1; }
+  ls -l "$BK/esp_current.img" | tee -a "$LOG"
+else
+  echo "[1] BACKUP_ESP=0: skipping ESP read (pure-stock layout; use ESP_FRESH=1 later)" | tee -a "$LOG"
+fi
 if [ "${BACKUP_PERSIST:-0}" = 1 ]; then
   echo "[2] reading current persist (32 MiB)..." | tee -a "$LOG"
   rm -f "$BK/persist_current.img"
   timeout 120 "$EDL" r persist "$BK/persist_current.img" --lun=0 > "$BK/read_persist.log" 2>&1 || { echo "FAIL read persist" | tee -a "$LOG"; exit 1; }
   ls -l "$BK/persist_current.img" | tee -a "$LOG"
-  sha256sum "$BK"/p_hdr.bin "$BK"/p_ent.bin "$BK"/b_ent.bin "$BK"/b_hdr.bin "$BK"/esp_current.img "$BK"/persist_current.img | tee -a "$LOG"
+  files=("$BK"/p_hdr.bin "$BK"/p_ent.bin "$BK"/b_ent.bin "$BK"/b_hdr.bin "$BK"/persist_current.img)
+  [ -f "$BK/esp_current.img" ] && files+=("$BK"/esp_current.img)
+  sha256sum "${files[@]}" | tee -a "$LOG"
 else
-  sha256sum "$BK"/p_hdr.bin "$BK"/p_ent.bin "$BK"/b_ent.bin "$BK"/b_hdr.bin "$BK"/esp_current.img | tee -a "$LOG"
+  files=("$BK"/p_hdr.bin "$BK"/p_ent.bin "$BK"/b_ent.bin "$BK"/b_hdr.bin)
+  [ -f "$BK/esp_current.img" ] && files+=("$BK"/esp_current.img)
+  sha256sum "${files[@]}" | tee -a "$LOG"
 fi
 echo BACKUP_OK | tee -a "$LOG"

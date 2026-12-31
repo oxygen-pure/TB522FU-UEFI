@@ -67,10 +67,10 @@ if [ -n "$ERHAI" ]; then
     log "copied $d ($(find "$DEPLOY/$d" -maxdepth 1 -type f | wc -l) files)"
   done
   if [ -f "$DEPLOY/pkg_wlan/qcom_wlan.sys" ]; then
-    log "keeping build_all qcom_wlan package (open-source 26.12.19.19); not overwriting with Erhai pkg_wlan"
+    log "keeping build_all qcom_wlan package (open-source 26.12.19.24); not overwriting with Erhai pkg_wlan"
   elif [ -n "$SRC_WLAN" ]; then
     mkdir -p "$DEPLOY/pkg_wlan"; cp -a "$SRC_WLAN"/. "$DEPLOY/pkg_wlan"/
-    log "WARN: copied legacy Erhai pkg_wlan (run build_all.sh incomplete? this is NOT the latest 26.12.19.19 driver)"
+    log "WARN: copied legacy Erhai pkg_wlan (run build_all.sh incomplete? this is NOT the latest 26.12.19.24 driver)"
   else
     die "pkg_wlan missing: run build_all.sh with qcom_wlan or supply Erhai pkg_wlan (legacy fallback)"
   fi

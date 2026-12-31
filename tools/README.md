@@ -57,30 +57,44 @@
     先试多设备挂载，失败后回退到普通 `subvol=root`）
 11. `../repro/configs/build-kernel.sh`（y900-linux + 补丁 + config +
     initramfs；`ROOT=` 指向你的工作区；fragment 已含 zram/zsmalloc）
-12. `mojito_gpt_shrink.py`（Fedora root 在线缩至 48 GiB 并更新 GPT 主/备分区表；
-    写盘后校验 CRC）
+12. `mojito_gpt_shrink.py`（历史：Fedora root 在线缩至 48 GiB；当前 A 方案为 24 GiB root，
+    重排用 `repro/woa/cleanroom-26300/src/gpt_resize_win.py`；写盘后校验 CRC）
 13. `mojito_gpt_add_windows.py`（历史：2026-12-16 从 80 GiB 空区生成初始
-    19/20/21 分区；当前 cleanroom 重排用
-    `repro/woa/cleanroom-26300/src/gpt_resize_win.py`：19 `win_install` 9 GiB、
-    20 MSR、21 `Windows` 约 71 GiB，19/21 置 GPT BIT1）
+    19/20/21 分区；当前 A 方案重排用
+    `repro/woa/cleanroom-26300/src/gpt_resize_win.py`：16 `userdata` 128 GiB、
+    17 `sunuefi_root` 24 GiB、19 `win_install` 9 GiB、20 MSR、21 `Windows`
+    约 285 GiB；B 方案（当前主用）为 16 ESP/17 `win_install`/18 MSR/19 `Windows`
+    436.984 GiB）
 14. `make_mojito_win_install_img.sh`（历史：从 Windows ARM64 ISO 的
     `sources/install.esd` 生成 3 GiB 4Kn-NTFS `win_install.img`；当前官方
     26300 cleanroom 改用 `repro/woa/cleanroom-26300/src/make_install_img.sh`
     生成 9 GiB `install.wim` 镜像；ISO/ESD/WIM 不随仓库分发）
-15. `mojito_gpt_hide_windows.py`（给 19 `win_install` / 21 `Windows` 设置
-    GPT 属性 BIT1；`--clear` 撤销。原厂 UEFI 的 `SPSSDxe` 要求唯一的
+15. `mojito_gpt_hide_windows.py`（给 A 方案 19 `win_install` / 21 `Windows`
+    或 B 方案 17 `win_install` / 19 `Windows` 设置 GPT 属性 BIT1；`--clear` 撤销。原厂 UEFI 的 `SPSSDxe` 要求唯一的
     Microsoft Basic Data 分区（`modem_a`），否则 Android 启动会在
     `qcom_spss auth_and_reset` panic；产品固件需同时应用
     `repro/uefi/patches/woa-partitiond-bit1-expose.patch` 才能继续看到
     Windows 分区。步骤见
     `repro/uefi/stages/woa-android-spss-gpt-bit1.md`）
 
+## USB-NCM 代理
+
+`mojito_usb_proxy.py --bind 10.42.0.215 --port 8899` 是 `repro/RUNBOOK.md` /
+`repro/fedora/setup-base.sh` 使用的用户态 HTTP CONNECT + 明文 HTTP 代理
+（仅标准库），让设备经 USB-NCM 用主机的网络执行 dnf。绑定 IPv6 可用
+`--bind ::`（双栈）；不要把主机私网 IP 写死到脚本里，按实际 NCM 接口改。
+
 ## 注意
 
 - 所有脚本只在本机生成/校验镜像，不自动刷写设备。
-- 文档里的 `tools/edl.sh` 是作者工作区的 EDL 封装（bkerler/edl + 本机
-  programmer），**不随本仓库分发**；请用你自己的 EDL 流程等价替换
-  （`edl w/r/printgpt`、LUN 0/4 的用法不变）。
+- 本仓库提供 `tools/edl.sh` 作为 bkerler/edl 的可移植封装（自动定位工作区
+  `YARP_ROOT`，默认使用 `$YARP_ROOT/sources/edl` 与 SunUEFI venv；可用
+  `EDL_SOURCE`/`EDL_PYTHON`/`EDL_DEPS` 覆盖）。**EDL programmer
+  `xbl_s_devprg_ns.melf` 与原厂固件不随仓库分发**，需从自己的设备/固件包
+  提取并通过 `EDL_LOADER` 或默认
+  `$YARP_ROOT/private/firmware_TZ_2.5.10.076/.../image/xbl_s_devprg_ns.melf`
+  提供；`sources/edl` 需自备 bkerler/edl 检出版本。若使用自己的 EDL/QFIL
+  流程，保持 `edl w/r/printgpt` 与 LUN 0/4 语义等价即可。
 - `mojito_boot_repack.py` 生成/解析请求页（boot_a 内 4 KiB 区域的前
   512B，sector 73352）。写 `boot_a` 必须走 EDL（LUN 4）/fastbootd；
   Fedora/Linux 的 dd 会被 UFS boot LUN 静默丢弃，写后要用 `edl.sh r`

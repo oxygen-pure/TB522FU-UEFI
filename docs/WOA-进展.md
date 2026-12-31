@@ -13,6 +13,47 @@
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
 > 2026-12-31、2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
 
+## 2026-12-31（下午，最新）：电池 0.9.1.0、Modern Standby 复测与可复现性审计
+
+> 本节是当前最新状态；下方“2026-12-31（凌晨）”中的 `MojitoRefreshApply` 17,408 B
+> `81bb0281…`、Control Center DLL 238,080 B `F9829A4D…` 是当日上午中间态，已被
+> 本节的 18,944 B `0bd2008c…` / 238,592 B `5655CF89…` 取代。完整审计见
+> [`审计-2026-12-31-可复现性.md`](审计-2026-12-31-可复现性.md)。
+
+- **电池遥测/充电阈值（`mojito_batt` 0.9.1.0）**：`DriverBuild=0x0910`，源
+  `7d3fa1df…`，inf `67e902cb…`，设备暂存 `mojito_batt_0910.sys` 63,512 B
+  `fa9f2353…`（旧 `_099.sys` 保留）；`DesignedCapacity` 用 prop16，
+  `FullChargedCapacity` 固定为 `ReportFullUah`（StartDevice 占位/`LearnedFullUah`），
+  SOC≥98% 学习 prop17；新增 `ChargeLimitActive/EffStart/EffEnd` 诊断。
+  实机 GSP/内核/WMI 百分比一致（24% ↔ 24.00%，WMI 23.998% 边界向下取整 23%），
+  80/75↔关闭 `Ack++ / Fails=0 / LastOk=1`、ADSP 回读 75/80↔95/100、prop10
+  12400000 µA 恢复。`src/build.sh` 加 `/Brepro`，unsigned 可复现
+  `34d3a82f…`（签名产物随签名时刻变化）。
+- **启动显示模式安全修复**：Control Center 仅 144Hz `CDS_UPDATEREGISTRY` 持久化；
+  非 144 flags=0；助手 `18,944 B 0bd2008c…`（源 `b6e6f0cd…`）启动若 OS 非 144
+  先持久化切 144 再 flags=0 切 `BaseRefreshRate`，外部切非 144 也短暂经 144
+  重置持久值；Control Center DLL 238,592 B `5655CF89…`（源 `08c672ee…`），
+  apphost 276,992 B `9F71B4D5…`。实机 144→120 与外设持久化切档后
+  `GraphicsDrivers\VSyncFreq` 保持 144、active 120。
+- **Modern Standby（2026-12-31 两次干净复测）**：11:04:28 506 Idle Timeout →
+  11:15:16 507 Power Button；11:34:54 506 Idle Timeout → 11:38:15 507 Power Button。
+  两次唤醒后 `vc=3840x2560@120`、DSI `025a005a/0b120112`、INTF `001dc338`、
+  PLL `48/ab/2`、SSPP 地址有效、`BL Raw=509`、`Monitor Active=True`、亮度 40；
+  第一次有桌面截图，第二次用户确认“刚才我按电源键亮了”。`SetSuspendState(false,true,false)`
+  10:40 实测进入 Hibernate（SleepStudy Type 5、Event 41 SleepInProgress=5、无
+  hiberfil.sys，挂起至强断电）≠ Modern Standby；Task Scheduler `WakeToRun` 定时器
+  未注册为有效唤醒源（`powercfg /waketimers` 空、任务未运行），合成鼠标输入可
+  退出（507 Input Mouse）。Dec30 18:30 “带背光黑屏”前日志为 `SetHz120 rc=0`
+  但 DSI/PLL 仍 144（旧原生刷新 bug），不是 Modern Standby 状态丢失。
+- **可复现性审计（2026-12-31）**：全面检查 48+30 篇文档、110 个脚本与补丁；
+  修正内核 `y900-linux-working.patch` 绝对 `.incbin`（恢复上游相对路径）、
+  补交 `tools/mojito_usb_proxy.py` 与可移植 `tools/edl.sh`、`build-kernel.sh`
+  默认 fragment、cleanroom 脚本 B helper 分区号（`PLAN=b`：16/17/19）与纯
+  stock `ESP_FRESH=1`、flash preflight/`CONFIRM_FLASH=1`、`stage_external.sh`
+  版本日志、`check_cleanroom.ps1` 新字段；同步 README/status/verify/REPRODUCE/
+  RUNBOOK/WOA cleanroom/各驱动 README 的版本与布局。未解决/需用户决策项见审计文档
+  （最重要：Git 历史仍含已清除的蓝牙 MAC/序列号路径等，需要单独决定是否重写历史）。
+
 ## 2026-12-31（凌晨）：里程碑收尾 —— 原生刷新率、无闪屏笔模式、双芯片互斥
 
 - **原生刷新率切换（Windows 设置 / 标准 API）**：`mojito_refresh` native
@@ -1567,7 +1608,7 @@ SSPP 切全黑，证明问题在 qcom_gpu/Windows 确认流程而非本驱动钩
   与 `repro/woa/touch-hid/src/mojito_touch.c`（`792b473e…`）、
   `mojito_touch.inf`（`fdbcb595…`）。
 
-## 当前状态（2026-12-25：acpi221 + Windows 11 Pro 26300 UBR 10253 / Fedora 45）
+## 历史快照（2026-12-25：acpi221 + Windows 11 Pro 26300 UBR 10253 / Fedora 45；已过时，当前见 2026-12-31 与 status.md）
 
 > **最新（2026-12-25）**：官方 26300 ISO cleanroom 的 Windows 11 专业版
 > 26300（UFS 21 号分区，UBR 10253，acpi221）所有目标 PnP 设备 OK；驱动栈为

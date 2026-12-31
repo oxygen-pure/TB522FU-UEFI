@@ -6,3 +6,9 @@ private/
 *.efi
 build/
 out/
+__pycache__/
+*.pyc
+bin/
+obj/
+repro/uefi/mojitoProductPkg/FoundationProbeTable.h
+repro/uefi/mojitoProductPkg/FoundationProbe.fdf.inc

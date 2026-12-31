@@ -257,9 +257,9 @@ if selected static; then
     rm -rf "$OUT/deploy/control-center"
     mkdir -p "$OUT/deploy/control-center"
     cp -a "$CC_SRC"/. "$OUT/deploy/control-center"/
-    if [ ! -f "$OUT/deploy/control-center/install.ps1" ]; then
-      cp -f "$KIT/repro/woa/control-center/install.ps1" "$OUT/deploy/control-center/install.ps1"
-    fi
+    # Always stage the install script from repo source so a stale copy in the
+    # publish directory cannot drift from the documented install behavior.
+    cp -f "$KIT/repro/woa/control-center/install.ps1" "$OUT/deploy/control-center/install.ps1"
     # Always replace any prebuilt helper in the publish directory with the
     # one just built from repo source (if refresh component was built).
     if [ -f "$OUT/build/refresh/MojitoRefreshApply.exe" ]; then
@@ -274,7 +274,6 @@ if selected static; then
 External inputs NOT produced by build_all.sh (see cleanroom-26300/README.md):
   certs/erhai_test.cer, certs/erhai_driver_codesign.cer   from Erhai reference pack
   pkg_smmu/   qcom_smmu.{inf,sys,cat}                     from Erhai reference pack
-  pkg_wlan/   qcom_wlan.{inf,sys,cat}                     built by build_all.sh (open-source 26.12.19.24)
   pkg_gpu/    Erhai pkg_gpu + 144v14 qcom_gpu.sys/cat     from Erhai reference pack + patch scripts
   firmware/qcom-gpu/   gen80000_{gmu.bin,sqe.fw,aqe.fw}   from your own device stock firmware
   firmware/wcn7861/    amss.bin board.bin m3.bin tmel.bin aux_ucode.bin regdb.bin qdss_trace_config.bin
@@ -282,7 +281,11 @@ External inputs NOT produced by build_all.sh (see cleanroom-26300/README.md):
                                                          from your own device stock firmware
   sensors/qcom_sensors.exe  patched qcom_sensors.exe      (or set QCOM_SENSORS_ORIG etc.)
   tools/devcon.exe                                           WDK ARM64 devcon.exe
+  control-center/MojitoPen/  MojitoPen helper publish dir (Windows/Linux dotnet publish; optional)
   control-center/  prebuilt WinUI 3 publish dir (Windows dotnet publish; optional, set CONTROL_CENTER_OUT)
+Built by build_all.sh (not external):
+  pkg_wlan/   qcom_wlan.{inf,sys,cat}                     open-source 26.12.19.24
+  control-center/MojitoRefreshApply.exe                   native helper (refresh component)
 TXT
 fi
 

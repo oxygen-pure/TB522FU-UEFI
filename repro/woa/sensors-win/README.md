@@ -43,7 +43,7 @@ ICM4X6XA (accel/gyro)   STK6B9X (ALS)   ADS610X0 ToF (proximity)
 前置依赖（不在本目录，复现者需自备）：
 - `mojito_batt.sys` 0.9.0.8 或更新（GLINK IPCRTR + FastRPC + `\Device\MojitoSsc` /
   `\Device\QcomSensorData` + `MJT_SSC_SET_RECORD` IOCTL，见 battery 线源码）。
-- 补丁过的 `qcom_sensors.exe`（`tools/patch_qcom_sensors.py`：把嵌入归档替换为
+- 补丁过的 `qcom_sensors.exe`（`repro/woa/sensors-win/tools/patch_qcom_sensors.py`：把嵌入归档替换为
   从自己设备提取的精简 `vendor/etc/sensors/config` + persist 注册表，去掉 odm
   配置；部署到 `C:\Windows\System32\qcom_sensors.exe`，服务 `QcomSensors`
   auto-start 依赖 `mojito_batt`）。本仓库不附带高通 exe。

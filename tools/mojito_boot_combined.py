@@ -147,6 +147,8 @@ def main():
                     help="build a WOA-only boot_a that always enters UEFI "
                          "(no Android/UEFI picker and no request-page fallback)")
     args = ap.parse_args()
+    (YARP / 'private/analysis').mkdir(parents=True, exist_ok=True)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
 
     if not args.stock.is_file():
         raise SystemExit(

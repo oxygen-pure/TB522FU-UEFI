@@ -64,8 +64,11 @@ Windows 原生显示 API，保留笔优先自动 120Hz 与触摸 1.3.29.0 WDT �
   助手重启若检测到活动笔会话（硬件 120、`PenWant=1`、`PenEnableStatus!=0`）
   直接接管；启动时若笔在磁吸外不自动切 120。Windows 原生模式切换用于用户/
   应用改档（系统设置或 `RefreshRate` 变化时助手用 `ChangeDisplaySettingsExW`
-  同步）；`set_os_rate` 使用 `CDS_UPDATEREGISTRY` 持久化系统显示模式，避免
-  启动使用陈旧的 120Hz 配置而长黑屏；每次原生切档前递增
+  同步）；**2026-12-31 启动模式安全修复后，助手只在目标为 144 Hz 时使用
+  `CDS_UPDATEREGISTRY` 持久化启动模式，非 144 用 flags=0 仅切当前会话**；若
+  检测到启动于非 144（旧持久化配置），先持久化切 144 再以非持久方式切回
+  `BaseRefreshRate`；外部应用/设置切非 144 也短暂经 144 重置启动模式再回目标档
+  （避免启动使用陈旧 120Hz 配置而长黑屏）；每次原生切档前递增
   `Services\mojito_touch\Status\ModeSwitchSeq`，配合 `mojito_touch 1.3.29.0`
   抑制切档瞬时 FD/FE WDT 误判。实机验证笔可正常书写、放回/拿起不闪屏、Windows 模式与硬件在放回后
   同步回 144（30/60/90/144 真实笔帧仍受 TDDI 原生 120Hz 限制）。
@@ -119,17 +122,17 @@ dotnet publish MojitoControlCenter.csproj -c Release -r win-arm64 `
 > `Microsoft.UI.Xaml.dll`（`0xc000027b`/`0x802b000a`）。正确产物 PRI 约
 > 1.36 MB（内嵌 `App.xbf`/`MainWindow.xbf`），无需散装 XBF 文件。
 
-> **2026-12-31 重建验证**：在 Windows ARM64 设备上安装 .NET 8 SDK（`win-arm64`）
+> **2026-12-31 重建验证（当时版）**：在 Windows ARM64 设备上安装 .NET 8 SDK（`win-arm64`）
 > + 离线 NuGet feed，执行同一条 `dotnet publish ... -o out` 成功（41 s，
 > 499 文件，`MojitoControlCenter.pri` 1,363,032 B，`MojitoControlCenter.exe`
-> 276,992 B `9F71B4D5…`）；`install.ps1` 保留 `MojitoRefreshApply.exe`
-> `81bb0281…` 与 `MojitoPen` 目录，安装后实机启动验证（session 1 PID 存活）并
+> 276,992 B `9F71B4D5…`）；`install.ps1` 当时保留 `MojitoRefreshApply.exe`
+> `81bb0281…`（历史值，当前见下方 `0bd2008c…`）与 `MojitoPen` 目录，安装后实机启动验证（session 1 PID 存活）并
 > 更新状态文字为“助手同步 Windows 显示模式”。
 
-> **2026-12-31 原生直调重建验证**：`MainWindow.xaml.cs` 源 `82121c2b…`；设备端
+> **2026-12-31 原生直调重建验证（当时版，后续被下方 `5655CF89…` 电池/启动模式版取代）**：`MainWindow.xaml.cs` 源 `82121c2b…`；设备端
 > `dotnet publish` 24 s，499 文件，`MojitoControlCenter.pri` 1,363,032 B；apphost
 > `MojitoControlCenter.exe` 276,992 B `9F71B4D5…`（未变），托管程序集
-> `MojitoControlCenter.dll` 238,080 B `F9829A4D79D22CCB5E5E07096C105602A4B06927244DF4C027189F68A6D927ED`；
+> `MojitoControlCenter.dll` 238,080 B `F9829A4D79D22CCB5E5E07096C105602A4B06927244DF4C027189F68A6D927ED`（历史值）；
 > `install.ps1` 保留 `MojitoRefreshApply.exe 81bb0281…` 与 `MojitoPen`。UIA
 > 实机逐档点击 120→90→60→30→144：每次 OS 模式、`RefreshRate/BaseRefreshRate`
 > 与 MDSS 硬件时序一致；`mojito_refresh` `HookCalls` 0→5、`LastHookRate`
@@ -162,12 +165,13 @@ dotnet publish MojitoPen.csproj -c Release -r win-arm64 --self-contained true -o
 ```
 
 `MojitoRefreshApply.exe` 是无 CRT 原生 ARM64 小工具（源码 `src/refresh_apply.c`，
-17,408 B sha256 `81bb0281f2c3dcdc92f8742db59190a0c9812d91474a3ff5d545463284f52212`），
-Linux 交叉构建后放进 `out/`（`build_refresh_apply.sh` `d18f1f70…`，链接
-`/Brepro` 所以同一源码产物 sha256 可复现；链接 kernel32/AdvAPI32/User32，因动态刷新与原生
+**18,944 B sha256 `0bd2008cbed22287f5e7b07ece1306f7246e0d49fac3abea8e1b6baed08904c5`**；
+历史 17,408 B `81bb0281…` 已随 2026-12-31 启动模式安全修复被取代），
+Linux 交叉构建后放进 `out/`（`build_refresh_apply.sh` 链接 `/Brepro`，
+所以同一源码产物 sha256 可复现；链接 kernel32/AdvAPI32/User32，因动态刷新与原生
 模式同步使用 `GetSystemPowerStatus`/`GetLastInputInfo`/`EnumDisplaySettingsW`/
-`ChangeDisplaySettingsExW`；2026-12-30 起还读 `mojito_touch`/`mojito_pen`
-Status 并写 `PenArm`/`RefreshRate`/`BaseRefreshRate`）：
+`ChangeDisplaySettingsExW`；还读 `mojito_touch`/`mojito_pen` Status 并写
+`PenArm`/`RefreshRate`/`BaseRefreshRate`，且仅对 144 持久化启动模式）：
 
 ```bash
 SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
@@ -250,7 +254,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
   144Hz 且不误跳 120；`BaseRefreshRate=144`/`RefreshRate` 随笔模式在 144/120 间
   切换，控制中心重启不再覆盖笔模式。用户确认“现在正常了”。
 - 2026-12-30 原生刷新率切换修复（native hook-only `mojito_refresh` 18,456 B
-  `4e92988d…` + `MojitoRefreshApply.exe` 17,408 B `81bb0281…`）：标准
+  `4e92988d…` + 当时 `MojitoRefreshApply.exe` 17,408 B `81bb0281…`，后者
+  2026-12-31 更新为 18,944 B `0bd2008c…`）：标准
   `ChangeDisplaySettingsExW` 切 120→144 均 rc=0，OS `3840x2560@120/144`，
   MDSS 寄存器与模式表一致，钩子 `installed=1 mode=2` 且 `hookcalls` 递增，
   助手日志 `activity=5`、`RefreshRate`/`BaseRefreshRate` 同步；重启后服务

@@ -68,19 +68,22 @@ B 为主路径，A 通过 `--plan a` / `LAYOUT_PLAN=a` 及对应 ESP/boot_a/Fedo
 | `src/fat32_replace_first.py` | 先释放旧簇再替换 ESP 内文件（替换 ~700 MB `boot.wim` 时必需） |
 | `src/edl_backup.sh` / `src/edl_flash_cleanroom.sh` | EDL 备份当前 GPT/ESP（可选 persist）与按 4Kn LBA 写入 cleanroom 布局；`LAYOUT_PLAN=b ESP_IMG=... PERSIST_IMG=...` 支持纯 WOA B 方案 |
 | `src/fix_boot_slot.py` | 重置 LUN4 GPT 的 Android A/B 槽属性：`boot_a` 标记 active+successful+最大重试，核心/备份 GPT CRC 一并重算 |
-| `src/prepare_cleanroom_media.sh` | 从官方 ISO 一键生成 WinPE WIM、9 GiB install 镜像并组装 helper ESP（自动修复 4Kn FAT 目录/长文件名） |
+| `src/prepare_cleanroom_media.sh` | 从官方 ISO 一键生成 WinPE WIM、9 GiB install 镜像并组装 helper ESP（`ESP_BACKUP` 克隆现有 A 方案 ESP，或 `ESP_FRESH=1` 新建纯 B ESP；`LAYOUT_PLAN=a|b` 决定 helper 分区号；自动修复 4Kn FAT 目录/长文件名） |
 | `src/stage_external.sh` | 把 Erhai 参考驱动、设备固件、补丁后的 `qcom_sensors.exe` 与 `devcon.exe` 放入 `build_all.sh` 的 deploy 树 |
 | `src/install_all.ps1` | 两阶段部署：Stage（证书/固件/catalog/DriverStore/kernel service）→ 重启 → Devices（root 设备/QcomSensors/MojitoSensorsLive） |
 | `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | post-install 配置（nxbt/WLAN/定位/Wi‑Fi 抑制/watch/充电阈值参数/`mojito_refresh` 服务并清理旧 UI，界面统一由 `Mojito 控制中心` 提供）与只读检查 |
-| `src/edl_flash_cleanroom.sh` | EDL 刷写 GPT/ESP/win_install；可选 `FLASH_BOOT_A=1 BOOT_IMG=...` 备份并回读校验 `boot_a` |
+| `src/edl_flash_cleanroom.sh` | EDL 刷写 GPT/ESP/win_install；**必须 `CONFIRM_FLASH=1`**，先完整 preflight（GPT 备份、ESP 1GiB、win_install 9GiB、可选的 boot_a/Fedora/persist）再写设备，旧 `boot_a_before.img` 自动轮转；可选 `FLASH_BOOT_A=1 BOOT_IMG=...` 备份并回读校验 `boot_a` |
 | `../../woa/build_all.sh` | 构建全部自写驱动/工具，产出 `deploy/`（设备部署树）与 `stage/`（WinPE helper 输入） |
 
 宿主工具：`7z`、`wimlib-imagex`（wimtools + libwim15t64）、`libhivex0`（供
 `patch_cmdline_only.py` / `patch_bcd.py` 或直接使用 `hivexsh`）、ntfs-3g
-（`mkntfs`、`ntfscp`）、Python 3；设备操作沿用 `tools/edl.sh` 与
-`tools/fat32.py`（本仓库 `tools/`；已支持 4Kn FAT 的 mkdir/add/copy-tree）。
-构建驱动另需 `clang-19`/`lld-link`/`llvm-dlltool`、WDK/SDK（见
-`../touch-winpe/src/setup_sdk.sh`）与 `osslsigncode`。
+（`mkntfs`、`ntfscp`）、`dosfstools`（`mkfs.vfat`，仅 `ESP_FRESH=1` 新建纯 B
+ESP 时需要）、Python 3；设备操作沿用仓库 `tools/edl.sh`（需自备 bkerler/edl
+源码与 programmer，见 `tools/README.md`）与 `tools/fat32.py`（已支持 4Kn FAT
+的 mkdir/add/copy-tree）。构建驱动另需 `clang-19`/`lld-link`/`llvm-dlltool`、
+WDK/SDK（见 `../touch-winpe/src/setup_sdk.sh`）与 `osslsigncode`；在线
+catalog/传感器补丁另需 Python `asn1crypto`、`cryptography`、`pefile`；
+`mojitolink.py` 需 `pyusb`（建议用 venv）。
 
 ### 1.1 标准流程（2026-12-25 起）
 
@@ -89,9 +92,7 @@ B 为主路径，A 通过 `--plan a` / `LAYOUT_PLAN=a` 及对应 ESP/boot_a/Fedo
 > [`docs/WOA-预9008与QFIL-076标准流程.md`](../../../docs/WOA-预9008与QFIL-076标准流程.md)。
 > 纯 B 方案请先按该文档 §2 做 QFIL 076、§3 读 stock GPT，再从本文 §3.1 继续。
 
-前提：已完成 UEFI/Fedora 基线（19/20/21 分区与含 `/FW`、Fedora UKI 的 ESP
-备份，见 [`../../RUNBOOK.md`](../../RUNBOOK.md)），并合法取得 Erhai 参考包 +
-本机 stock 固件 dump。
+前提：**方案 A** 需已完成 UEFI/Fedora 基线（24 GiB Fedora 救援 root、ESP 含 `/FW`/UKI 备份，见 [`../../RUNBOOK.md`](../../RUNBOOK.md)）；**方案 B** 从纯 stock 076（9008 QFIL 恢复后）直接开始，不要求已有 Fedora 基线或 ESP 备份。两种方案都需合法取得 Erhai 参考包 + 本机 stock 固件 dump。
 
 ```bash
 KIT=/path/to/TB522FU-UEFI
@@ -99,7 +100,7 @@ YARP_ROOT=/path/to/YARP
 OUT=/path/to/woa-out
 WORK=/path/to/cleanroom-work
 
-# 1) 构建自写驱动/工具（含开源 qcom_wlan 26.12.19.24、nxbt 0.1.62），产出 deploy/ 与 stage/
+# 1) 构建自写驱动/工具（含开源 qcom_wlan 26.12.19.24、nxbt 0.2.1），产出 deploy/ 与 stage/
 #    控制中心是 Windows-only WinUI 构建：先按 ../control-center/README.md 在 Windows
 #    dotnet publish；把输出目录给 CONTROL_CENTER_OUT（或放 $OUT/control-center）
 CONTROL_CENTER_OUT=/path/to/control-center-publish-out \
@@ -116,12 +117,15 @@ bash "$KIT/repro/woa/cleanroom-26300/src/stage_external.sh" "$OUT/deploy" \
 # 3) 备份当前 GPT/ESP；用官方 ISO 生成 WIM、win_install 与 helper ESP
 YARP_ROOT="$YARP_ROOT" WORK="$WORK" \
   bash "$KIT/repro/woa/cleanroom-26300/src/edl_backup.sh"
-STAGE="$OUT/stage" ESP_BACKUP="$WORK/backup/esp_current.img" \
+STAGE="$OUT/stage" ESP_BACKUP="$WORK/backup/esp_current.img" LAYOUT_PLAN=a \
   bash "$KIT/repro/woa/cleanroom-26300/src/prepare_cleanroom_media.sh" \
   /path/to/Windows11_Client_arm64_zh-cn_26300_9457.iso "$WORK"
+#    纯 stock 的 B 方案没有 ESP 备份：改用 ESP_FRESH=1 LAYOUT_PLAN=b（从官方 ISO
+#    新建 1 GiB FAT32 4Kn ESP，并按 B 分区号 16/17/19 重新构建 mjt_init.exe）
 
-# 4) EDL 刷写（设备在 9008；先刷 acpi221 合体 BOOT，再写新 GPT/24G Fedora root/ESP/win_install）
-BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img FLASH_BOOT_A=1 \
+# 4) EDL 刷写（设备在 9008；破坏性操作需 CONFIRM_FLASH=1；先刷 acpi221 合体 BOOT，
+#    再写新 GPT/24G Fedora root/ESP/win_install；脚本会先校验全部输入与尺寸）
+CONFIRM_FLASH=1 BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img FLASH_BOOT_A=1 \
 FEDORA_IMG=/path/to/fedora45-lxroot.img \
   YARP_ROOT="$YARP_ROOT" WORK="$WORK" \
   bash "$KIT/repro/woa/cleanroom-26300/src/edl_flash_cleanroom.sh"
@@ -177,8 +181,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   WinUI 3 控制中心发布目录；`devcon` 与 `qcom_sensors.exe` 的放置由
   `stage_external.sh` 完成。
 
-不随仓库分发、需自备的二进制/固件：
-- `mjt.crt` / `mjt.key` 自签测试证书；
+不随仓库分发、需自备/自行构建的输入与产物（仓库不提交二进制）：
+- `mjt.crt` / `mjt.key` 自签测试证书（`build_all.sh` 在缺失时会自动生成 `$OUT/certs/mjt.{crt,key}`，也可用你自己的证书）；
 - `mojito_ufs`（`.inf/.sys/.cat`）、`mojito_touch`（`.inf/.sys/.cat`）、
   `mojito_link.exe` 的构建产物（源码/构建脚本见
   [`../ufs-winpe/README.md`](../ufs-winpe/README.md)、
@@ -187,10 +191,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
 - Erhai 参考驱动包中的 `qcom_gpu` / `qcom_smmu` 及其证书（`qcom_wlan` 已由
   `build_all.sh` 构建开源版，不再需要 Erhai 闭源包）、`qcom-gpu` GPU 固件；
 - 从本机 stock 固件提取的 WCN7861 Wi-Fi 七件套与 WCN7861 蓝牙固件；
-- 自写驱动 `mojito_keys` / `mojito_batt` 0.9.0.9（0.9.0.8 的传感器传输保持；0.9.0.9 移除开机伪拔插脉冲）/ `mojito_ucsi` 0.3.1.0 /
+- 自写驱动（由 `build_all.sh` 构建，不随仓库提交二进制）：`mojito_keys` / `mojito_batt` **0.9.1.0**（`DriverBuild=0x0910`；0.9.0.8 传感器传输 + 0.9.0.9 去伪拔插 + 0.9.1.0 稳定容量遥测/阈值诊断）/ `mojito_ucsi` 0.3.1.0 /
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
-  `mojito_sensors` 1.0.0.6 + `mojito_sensors_live.exe` / `mojito_bl` /
-  `mojito_pen` / `mojito_pwr` / `mojito_refresh` 的构建产物；
+  `mojito_touch` **1.3.29.0** / `mojito_sensors` **1.0.0.8** + `mojito_sensors_live.exe` / `mojito_bl` /
+  `mojito_pen` / `mojito_pwr` / `mojito_refresh`（native hook-only 18,456 B `4e92988d…`）；
 - 充电阈值/刷新率/USB 手动角色/手写笔 UI：`Mojito 控制中心`（WinUI 发布目录按
   `../control-center/README.md` 在 Windows 上发布 `out/`；`MojitoRefreshApply.exe`
   由 `build_all.sh` 的 `refresh` 组件在 Linux 用 clang 交叉构建并自动写入
@@ -304,7 +308,9 @@ bash repro/woa/cleanroom-26300/src/make_install_img.sh \
 ```bash
 # 9008 QFIL 076 整包恢复原厂基线后（设备仍在 9008），动态读取 stock GPT 备份；
 # 备份文件放到 $WORK/backup/{p_hdr,p_ent,b_hdr,b_ent}.bin，然后：
-YARP_ROOT=/path/to/YARP WORK="$WORK" LAYOUT_PLAN=b \
+# 先为 B 构建 B 分区号 helper ESP（若还没有）：STAGE=$OUT/stage ESP_FRESH=1 \
+#   LAYOUT_PLAN=b bash .../prepare_cleanroom_media.sh <ISO> "$WORK"
+CONFIRM_FLASH=1 YARP_ROOT=/path/to/YARP WORK="$WORK" LAYOUT_PLAN=b \
 FLASH_BOOT_A=1 BOOT_IMG=/path/to/wrapped_boot_b_win.img \
 ESP_IMG="$WORK/esp_install_26300_v2.img" \
 PERSIST_IMG="$WORK/persist_clean.img" \
@@ -314,8 +320,11 @@ PERSIST_IMG="$WORK/persist_clean.img" \
 B 布局固定：16 `sunuefi_esp`（123365032..123627175）、17 `win_install`（9 GiB）、
 18 MSR（16 MiB）、19 `Windows`（至 123365031，436.984 GiB）；20..32 清空。
 `esp_install_26300_v2.img` 内的 WinPE helper 需使用 B 分区号（ESP/win_install/Windows =
-diskpart 16/17/19）；`BOOT_IMG` 需使用默认 `prober-0` Windows 的 `boot_a`，否则
-SimpleInit 仍按内置默认配置走旧 Linux/菜单。实测纯净安装后 C: 为
+diskpart 16/17/19）：用 `LAYOUT_PLAN=b` 构建 `mjt_init.exe`（`build_cleanroom_helper.sh`
+内部把 `select partition 18/19/21` 重映射为 16/17/19），纯 stock 起点没有 ESP
+备份时用 `ESP_FRESH=1` 从官方 ISO 新建 1 GiB FAT32 4Kn ESP（`prepare_cleanroom_media.sh`
+§1.1 第 3 步）；`BOOT_IMG` 需使用默认 `prober-0` Windows 的 `boot_a`（`189cd784…`），否则
+SimpleInit 仍按内置默认配置走旧 Linux/菜单。2026-12-24 实测纯净安装后 C: 为
 **436.984 GiB**，`check_cleanroom.ps1` 无 BAD 设备、无 PnP 错误。
 
 ## 4. 组装 helper ESP
@@ -344,12 +353,11 @@ python3 repro/woa/cleanroom-26300/src/fat32_replace_first.py \
 先用 acpi221 合体 BOOT 刷写 `boot_a`（LUN4，EDL），再刷 GPT/ESP/
 `win_install`（LUN0，EDL）。所有写入都必须回读校验；`edl_flash_cleanroom.sh`
 从 `gpt_new/layout.json` 读取各分区起始 LBA，按 4Kn 写 GPT 主/备表、ESP、
-`win_install` 并 reset。传入 `FEDORA_IMG` 时还会把 Fedora Cloud root 镜像
-写入 `sunuefi_root` 起始 LBA 并回读校验 btrfs 超级块；不传则保留 17 号
-分区原内容。
+`win_install` 并 reset。**方案 A** 传入 `FEDORA_IMG` 时还会把 Fedora Cloud root 镜像写入
+`sunuefi_root`（17 号）起始 LBA 并回读校验 btrfs 超级块；方案 B 没有该分区，不要传 `FEDORA_IMG`。
 
 ```bash
-FEDORA_IMG=/path/to/fedora45-lxroot.img \
+CONFIRM_FLASH=1 FEDORA_IMG=/path/to/fedora45-lxroot.img \
 YARP_ROOT=/path/to/YARP WORK="$WORK" \
   bash repro/woa/cleanroom-26300/src/edl_flash_cleanroom.sh
 ```
@@ -467,47 +475,48 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   保持 ACL 可被 `Users`/`ALL APPLICATION PACKAGES` 读取，再重签 catalog；
   开机 Commit 约 8.27→5.18 GB；2026-12-22 WebGL 3200×1800「毒蘑菇」压力测试通过
 （内存 7.0/14.7 GB 稳定、无泄漏/TDR；详见 [`../gpu/README.md`](../gpu/README.md) §0）。
-- **蓝牙**：`nxbt` **0.1.62**（`ACPI\HMRB7861`，作者机 `oem40.inf`），注册表
+- **蓝牙**：`nxbt` **0.2.1**（`ACPI\HMRB7861`；0.1.62 完整 WCN7861 Peripheral 初始化 +
+  8 Mbaud 无 pacing，0.2.1 增加手写笔 `PenShim`），注册表
   `HKLM\SYSTEM\CurrentControlSet\Services\nxbt\Parameters`：
   `Mode=3`、`FwDir=\??\C:\Windows\System32\drivers\wcn7861-bt\`、
   `BtEnCycle=1`、`StartDelayMs=500`、`Baud=0x15`、`BaudPeri=1`、
-  `PeriFull=1`、`SegGapUs=0`（`configure_cleanroom.ps1` 自动写入）。0.1.62
-  完整初始化 WCN7861 Peripheral（wake/version/8M 切速/arbitrate/perifw+perinv/
-  reset/TME ELF/activate），8 Mbaud 无 pacing 完成 rampatch/NVM，启动
+  `PeriFull=1`、`SegGapUs=0`（`configure_cleanroom.ps1` 自动写入）。
   `PhaseMs≈3.3–3.6 s`；修复 GENI RX 重启后 partial-word 与 `0xFD→0xFC`
   唤醒应答；保留空闲自适应轮询 10 ms/释放 timer resolution、失败 BT_EN 重试。
+  手写笔配对需要手工写 `PenShim=1` 与私有地址 `PenLo/PenHi`（见 `../wcn/README.md` §4.6）。
 - **按键**：`mojito_keys`（`ACPI\MJT4B59`）；v2 长按 5 秒 Win+X。
   `configure_cleanroom.ps1` 会写入 `Status\PowerEnable=1`、
   `Status\LongPressMs=5000`，解除隐藏并把电源按钮动作设为「关闭显示器」
   （`PowerButtonAction=4`，AC+DC），然后重启 `ACPI\MJT4B59\0` 让驱动重读；
   可用 `-SkipPowerKey` 跳过。驱动默认 `PowerEnable=0`，不执行此步骤则
   电源键无动作。
-- **电池/充电**：`mojito_batt` 0.9.0.9（`ACPI\MJTB0001`；电池类行为为
-  0.8.7.0 的 Placeholder ClassInit + PD 快充/充电阈值/电源通知修复，0.9.0.9 删除 0.8.6 遗留的 60 次伪拔插/通知脉冲；0.9.0.8
-  增加 ADSP GLINK IPCRTR + FastRPC 传感器传输）。**严禁在运行中的系统上对
+- **电池/充电**：`mojito_batt` **0.9.1.0**（`DriverBuild=0x0910`，`ACPI\MJTB0001`；
+  电池类 0.8.7.0 Placeholder ClassInit + 0.9.0.8 GLINK IPCRTR/FastRPC 传感器传输 +
+  0.9.0.9 去伪拔插 + 0.9.1.0 稳定 `ReportFullUah`/Design=prop16 容量遥测与阈值诊断，
+  63,512 B `fa9f2353…`，源 `7d3fa1df…`）。**严禁在运行中的系统上对
   `mojito_batt.inf` 执行 `pnputil /add-driver ... /install` 或重启
   `ACPI\MJTB0001\0`**（已知会触发秒卡徽标）；`install_all.ps1 -Phase Stage`
   只做 `pnputil /add-driver` 入 DriverStore，重启时由 PnP 绑定。现网升级
-  也可用暂存方式 `C:\Windows\System32\drivers\mojito_batt_099.sys`
-  （service ImagePath 指向该文件），详见
+  也可手工暂存 `C:\Windows\System32\drivers\mojito_batt_0910.sys`
+  （service ImagePath 指向该文件；当前 build_all/install_all 尚未自动完成这一步），详见
   [`../battery/README.md`](../battery/README.md) §3.3/§3.4/§3.5。默认
   80/75 阈值由 `configure_cleanroom.ps1` 配置；阈值与刷新率 UI 统一由
   `Mojito 控制中心` 提供（旧 `充电阈值.lnk` / `MojitoChargeLimitUI` 已
   淘汰并由 installer/configure 清理；可用参数改初始阈值或 `-SkipChargeLimit`）。
-- **USB-C/PD**：`mojito_ucsi` 0.1.3.0（`ACPI\MJTUC001`，依赖
+- **USB-C/PD**：`mojito_ucsi` 0.3.1.0（`ACPI\MJTUC001`，依赖
   `mojito_batt`）。
 - **音频（不测声）**：`mojito_audio` 1.1.0.6（`ROOT\MojitoAudio`，INF
   声明硬编码 id，需用 `devcon.exe install ...\mojito_audio.inf
-  ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0+（当前 0.9.0.9）。
+  ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0+（当前 0.9.1.0）。
 - **相机**：后摄 `mojito_cam` 1.0.0.3（`Root\MojitoCam`）、前摄
   `mojito_cam_front` 1.0.6.0（`Root\MojitoCamFront`）；重新签名
   `mojito_cam*_unsigned.sys` 并重签 catalog，再 `devcon.exe install
   ...\mojito_cam.inf Root\MojitoCam` / `...\mojito_cam_front.inf Root\MojitoCamFront`。
-- **传感器**：`mojito_sensors` 1.0.0.6（`Root\MojitoSensors`，VHF HID）+
+- **传感器**：`mojito_sensors` **1.0.0.8**（`Root\MojitoSensors`，VHF HID）+
   `C:\Windows\System32\mojito_sensors_live.exe`（计划任务
   `MojitoSensorsLive`，SYSTEM、开机延迟 15 s）+ `QcomSensors` 服务
   （`C:\Windows\System32\qcom_sensors.exe`，使用精简配置归档，依赖
-  `mojito_batt`）；需先部署 `mojito_batt` 0.9.0.9。安装/验证步骤见
+  `mojito_batt`）；需先部署 `mojito_batt` 0.9.1.0。安装/验证步骤见
   [`../sensors-win/README.md`](../sensors-win/README.md)。
 - **背光**：`mojito_bl` 为无 INF 内核服务：
   `copy mojito_bl.sys C:\Windows\System32\drivers\` +
@@ -518,9 +527,9 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   C:\Windows\System32\drivers\mojito_pwr.sys`。
 - **触摸/UFS**：已由 helper 离线注入（cleanroom WIM 内为 `mojito_touch`
   1.2.0.0；`mojito_ufs` 为启动必需）。`build_all.sh` 当前构建
-  `mojito_touch` **1.3.25.0**（1.3.15 ContactCount/ScanTime、1.3.24 笔尾橡皮/
-  电量遥测 + 1.3.25 `PenArm` 刷新率切换后重发笔使能；120Hz 笔可用，
-  30/60/90/144Hz 无笔帧，由 `MojitoRefreshApply` 自动笔优先切 120Hz），由
+  `mojito_touch` **1.3.29.0**（`oem69.inf`；1.3.15 ContactCount/ScanTime、1.3.24 笔尾橡皮/
+  电量遥测、`PenWant`/`PenArm`/`WorkerSeq` 120Hz 重使能 + 1.3.29 `ModeSwitchSeq` 切档
+  FD/FE WDT 抑制；120Hz 笔可用，30/60/90/144Hz 无笔帧，由 `MojitoRefreshApply` 自动笔优先切 120Hz），由
   `install_all.ps1 -Phase Devices` 升级绑定，见
   [`../touch-hid/README.md`](../touch-hid/README.md)。
 - 运行 `src/configure_cleanroom.ps1` 完成按键/电源按钮动作（`PowerEnable=1`、
@@ -589,12 +598,13 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
   144 模式与 DWM 稳定。
 - 旧独立 `Mojito Refresh.exe` 已淘汰；`Mojito 控制中心` 2026-12-31 起显示页
   直接调用 Windows 原生 `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`
-  提供 30/60/90/120/144 五档切换与 `CDS_UPDATEREGISTRY` 持久化，并在切换前
-  递增 `ModeSwitchSeq`；驱动 IOCTL 仅保留状态/诊断。`MojitoRefreshApply.exe`
-  （17,408 B `81bb0281…`）仍负责登录恢复、电池动态、笔优先与外部 OS 模式变化
-  同步；`set_os_rate` 带 `CDS_UPDATEREGISTRY` 持久化启动显示模式（修复陈旧
-  120Hz 配置导致的开机长黑屏）；每次原生切档递增 `ModeSwitchSeq`，配合
-  `mojito_touch 1.3.29.0` 抑制切档 FD/FE WDT 误判。UIA 实机逐档
+  提供 30/60/90/120/144 五档切换；**仅 144 Hz 以 `CDS_UPDATEREGISTRY` 持久化
+  为启动模式，其他档 flags=0**，并在切换前递增 `ModeSwitchSeq`；驱动 IOCTL 仅保留
+  状态/诊断。`MojitoRefreshApply.exe`（18,944 B `0bd2008c…`）仍负责登录恢复、
+  电池动态、笔优先与外部 OS 模式变化同步；启动发现 OS 非 144 时先持久化切
+  144 再以非持久方式切到 `BaseRefreshRate`，外部切非 144 也短暂经 144 重置
+  启动持久值（修复陈旧 120Hz 配置导致的开机长黑屏）；每次原生切档递增
+  `ModeSwitchSeq`，配合 `mojito_touch 1.3.29.0` 抑制切档 FD/FE WDT 误判。UIA 实机逐档
   120→90→60→30→144：OS/注册表/MDSS 时序一致，`HookCalls` 0→5，
   `ModeSwitchSeq` 每次 +2，`FwRecoveryCount` 不增长。
   `mojito_link.exe` 2026-12-31 增加启动有界 URS 自动恢复（最多 2 次）修复重启后
@@ -602,7 +612,7 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
 - **手写笔自动 120Hz（2026-12-30）**：`MojitoRefreshApply.exe` 以
   `PenPriority=1` 做笔优先切换：离开磁吸/触膜活动时只切硬件 MDSS 时序到
   120（不调用 `ChangeDisplaySettingsExW`、不改 Windows 系统模式，因此不闪屏），
-  随后写 `mojito_touch\Status\PenWant=1`/`PenArm` 由 1.3.28.0 重发
+  随后写 `mojito_touch\Status\PenWant=1`/`PenArm` 由 1.3.29.0 重发
   `0x7B`+`0x7F 0x10`；放回时先 `PenWant=0` 并保持 120 时序 250 ms 再切回
   `BaseRefreshRate`。Windows 原生模式切换仅用于用户/应用改档（系统设置或
   `RefreshRate` 变化时助手调用 `ChangeDisplaySettingsExW`）。`BaseRefreshRate`
@@ -641,7 +651,7 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
   `PrimaryErrors=0`、`SecondaryErrors=0`。
 - 电池：`Win32_Battery` 75%、充电中；root\wmi `BatteryStatus`
   `Charging=True`、`PowerOnline=True`、`Voltage≈4030mV`。
-- 蓝牙：`nxbt` 0.1.62 `Phase=transport`、`BaudActive=8000000`、
+- 蓝牙：`nxbt` 0.2.1（历史验证为 0.1.62）`Phase=transport`、`BaudActive=8000000`、
   `PhaseMs≈3.3–3.6 s`、`PatchSegs=0x413`、`NvmSegs=0x3b`、`ChildD0=1`、
   `Bluetooth Radio`/BTH 服务 OK（键鼠配对未测）。
 - 电源模式：`mojito_pwr` `PowerMode=1`、`Sets` 增长、`SetErrors=0`、
@@ -655,7 +665,7 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
   后续已连接 `ImmortalWrt` 并联网，但 `qcom_wlan` 存在间歇掉线
   （NCSI Bad L3 → WLAN AutoConfig → 重连失败 RSSI 255，已加抑制标志与
   `MojitoWiFiWatch` 取证，长期稳定性待验证）。
-- 传感器：2026-12-24 部署 `mojito_sensors` 1.0.0.6 后新增 HID Ambient Light /
+- 传感器：2026-12-24 部署 `mojito_sensors` 1.0.0.6（2026-12-30 更新到 **1.0.0.8** 增加 ToF Proximity）后新增 HID Ambient Light /
   3D Gyrometer / 3D Accelerometer 与 Simple Device Orientation，WinRT
   读数与自动旋转正常（详见 [`../sensors-win/README.md`](../sensors-win/README.md)）。
 

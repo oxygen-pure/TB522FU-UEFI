@@ -93,7 +93,7 @@
 | 文件 | 说明 |
 |---|---|
 | `mojitoProbePkg/` | 25 个作者文件：`DeviceBuild.py`（FD_BASE/FD_SIZE/SecureBoot=0）、`mojitoProbe.dsc/.dec/.fdf`、`mojito.toml`、`piano.toml`、`native-memory-map.json`、`native-modules.json`、`MemoryMapLib`、`ConfigurationMapLib`、`RamLogSerialPortLib`、`Stage0BootManagerLib`（含 `FoundationProbe.c`；`PianoKeys.c/.h` 与 Project-SunUEFI `uefi/core/input/` 逐字节相同，GPL-2.0-only，见 `THIRD_PARTY.md`）、`CapsuleArchNullDxe` |
-| `mojitoProductPkg/` | WOA 产品 overlay 源码快照（不是整包）：`AcpiTables/`（acpi216 DSDT：`UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0`/`BAT0` + `UUPC`/`URS0`/`USB0`/`UFN0`，不含 `GPU0`；FADT/GTDT/MADT/PPTT/AcpiTables.inf）、`Applications/AcpiProbe/`、`Applications/ProductCore/MojitoPcieInit.c/.h` + `MojitoPcie0PhySeq.h` + `MojitoPcieSsdt.asl/.h`、`MojitoGpuInit.c/.h` + `MojitoGpuSsdt.asl/.h`、`MojitoAdspInit.c/.h`（acpi216：ESP `\fw\adsp\` 原厂 ADSP 的 PAS/PIL 加载/认证）、`MojitoDisplayTiming.c/.h`（acpi217：3840×2560@144 DSI/DPU/PLL 时序）、`Drivers/EbsMarkerDxe/`。必须在 `mojito_product_prepare.py` 生成后复制到产品包 |
+| `mojitoProductPkg/` | WOA 产品 overlay 源码快照（不是整包）：`AcpiTables/`（当前 acpi221 沿用 acpi219 DSDT：acpi216 基底 `UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0`/`BAT0` + `UUPC`/`URS0`/`USB0`/`UFN0` + acpi219 `UCSI`/`CON0`，不含 `GPU0`；FADT/GTDT/MADT/PPTT/AcpiTables.inf）、`Applications/AcpiProbe/`、`Applications/ProductCore/MojitoPcieInit.c/.h` + `MojitoPcie0PhySeq.h` + `MojitoPcieSsdt.asl/.h`、`MojitoGpuInit.c/.h` + `MojitoGpuSsdt.asl/.h`、`MojitoAdspInit.c/.h`（acpi216：ESP `\fw\adsp\` 原厂 ADSP 的 PAS/PIL 加载/认证）、`MojitoDisplayTiming.c/.h`（acpi217：3840×2560@144 DSI/DPU/PLL 时序）、`Drivers/EbsMarkerDxe/`。必须在 `mojito_product_prepare.py` 生成后复制到产品包 |
 | `prepare_simpleinit-ui-hooks.patch` | SunUEFI `tools/prepare_simpleinit.py` 的 1 行修复：写 manifest 时 `ui_hooks` 改用最终状态重算，否则 seal 报 `SimpleInit product UI/reboot hooks changed` |
 | `woa-simpleinit-prepare-boot.patch` | SunUEFI 根目录应用（`git apply`）：运行时协议 rev5 `PrepareBoot`、`PianoBootPolicy.c`/pump lib 包装、`PianoUsbService.h` 诊断标记、`tools/prepare_product_ui.py` 在 SimpleInit `boot/efi.c` 的 `LoadImage` 前调用 `PianoProductPrepareBoot(dp)`、`simpleinit_build_identity.py` 纳入 `efi.c`（acpi187） |
 | `woa-usb-ufn-handoff.patch` | `Mu-Silicium` 根目录 `patch -p1`（在 `mojito_product_prepare.py` 之后）：产品 `PianoUsbController.c` 的 Windows/UEFN 交接（保留 DWC3 状态到 EBS、先 fence 再切 USB0 SMMU identity、诊断标记）与 `PianoUsbHost.c/.h` 的 `PianoUsbHostStartForWindows`（acpi187/190） |
@@ -263,6 +263,7 @@ MU=$SUN/upstream/Mu-Silicium
 KIT=$PWD/release/TB522FU-UEFI   # 或本仓库检出路径
 P=$MU/Platforms/Xiaomi/mojitoProductPkg
 export MOJITO_ROOT=$PWD SUNUEFI_ROOT=$SUN
+cd "$KIT"   # 后续工具使用相对 tools/ 与 repro/ 路径
 
 # 0) 干净树 + 子模块 + 官方固件补丁 + SimpleInit 侧钩子
 git -C $SUN submodule update --init upstream/Mu-Silicium upstream/simple-init

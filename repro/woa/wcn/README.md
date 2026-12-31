@@ -18,10 +18,11 @@ Policy 位误判 + action frame 8 字节 CCMP MIC 未剥离），手机 5 GHz 80
 的问题（同时按 Linux ath12k 修正 HE160 中心频率与 `LDPC_RX_ENABLED`），
 主路由 160 MHz 下 `BaActiveTid=3/Window=256`，清华镜像下载 ~30 MB/s
 （与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s。已随 dev 分支审计合并到 main，详见
-[`qcom-wlan/README.md`](qcom-wlan/README.md)）。2026-12-28 晚蓝牙高速打通：
-`nxbt` 0.1.62 完整移植 WCN7861 Peripheral 初始化与 8 Mbaud 运行（0ms pacing、
-500ms 启动延时），启动约 3.3–3.6 s，`Bluetooth Radio`/BTH 服务全部正常；
-键鼠/耳机配对仍未实测。**
+[`qcom-wlan/README.md`](qcom-wlan/README.md)）。2026-12-28 晚蓝牙高速打通（`nxbt` 0.1.62 完整移植 WCN7861 Peripheral 初始化与
+8 Mbaud 运行、0ms pacing、500ms 启动延时）；**2026-12-30 更新 `nxbt` 0.2.1**：
+增加手写笔 `PenShim`（注册表 `PenShim=1` + 私有地址 `PenLo/PenHi`），
+Lenovo Tab Pen Pro 2 已配对为 HID mouse+consumer+电量；`PhaseMs≈3.3–3.6 s`、
+`Bluetooth Radio`/BTH 服务正常，**其他键鼠/耳机配对仍未实测**。**
 本目录保存本仓库自有的
 Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys` /
 `qcom_wlan.sys` 及其测试证书）**不随仓库分发**，需从自己的设备提取固件
@@ -33,7 +34,7 @@ Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys
 
 | 文件 | 说明 |
 |---|---|
-| `src/nxbt.c` | 改编自 `devnotcc/nx789j-woa @88cff07` 的 MIT `ui/bt/nxbt/nxbt.c`：`BtPowerCycle()` 允许 PMIC BT_EN 初始值 `0x00` 并写 `0x00→0x80`；0.1.46.0 增加空闲自适应轮询/释放 timer resolution、rampatch/NVM 超时、失败后 BT_EN 整轮重试、统计写盘默认 30 s；0.1.62 完整移植 WCN7861 Peripheral 初始化、8 Mbaud 无 pacing rampatch/NVM、GENI RX 保持不重启、HCI IBS `0xFD→0xFC` 应答、默认 `Baud=0x15`/`StartDelayMs=500` |
+| `src/nxbt.c` | 改编自 `devnotcc/nx789j-woa @88cff07` 的 MIT `ui/bt/nxbt/nxbt.c`：`BtPowerCycle()` 允许 PMIC BT_EN 初始值 `0x00` 并写 `0x00→0x80`；0.1.46.0 增加空闲自适应轮询/释放 timer resolution、rampatch/NVM 超时、失败后 BT_EN 整轮重试、统计写盘默认 30 s；0.1.62 完整移植 WCN7861 Peripheral 初始化、8 Mbaud 无 pacing rampatch/NVM、GENI RX 保持不重启、HCI IBS `0xFD→0xFC` 应答、默认 `Baud=0x15`/`StartDelayMs=500`；**0.2.1 增加手写笔 BLE `PenShim`（见 §4.6）** |
 | `src/nxbt.inf` | KMDF 1.33 总线驱动，绑定 `ACPI\HMRB7861` / `ACPI\VEN_HMRB&DEV_7861`，子设备 `MS_BTHX_BTHMINI` |
 | `src/build.sh` | 用 clang-19 + lld-link + WDK/WDF 1.33 构建 `nxbt.sys`，osslsigncode 签名，调用 `../ufs-winpe/src/make_cat.py` 生成 catalog |
 | `src/sign_windows_cat.py` | 重签 Windows `New-FileCatalog` 生成的未签名 catalog（用于修改过的 `qcom_wlan.inf`） |
@@ -173,10 +174,10 @@ Mojito 的 `phy_ucode20.elf`（不是上游 WCN7850 或其他机型的同名文�
 
 ### 3.4 开源 qcom_wlan 源码驱动（2026-12-25，2026-12-28 合入 main）
 
-main/cleanroom 现有安装路径仍使用 Erhai 参考包的闭源 `qcom_wlan.sys`：
-在 5 GHz ch36 160 MHz 802.11ax AP（同 AP 主机 2161 Mbps）上只枚举
-802.11ac、`LinkSpeed` 173.3 Mbps、实测约 45.9 Mbps，且禁止换用其 WCN
-固件。[`qcom-wlan/`](qcom-wlan/README.md) 为新增开源驱动：从 AnyLaySys
+**当前标准 cleanroom 已默认使用本目录开源驱动（26.12.19.24，`oem25.inf`）**；
+以下 Erhai 闭源包仅作早期对照：在 5 GHz ch36 160 MHz 802.11ax AP（同 AP 主机
+2161 Mbps）上它只枚举 802.11ac、`LinkSpeed` 173.3 Mbps、实测约 45.9 Mbps，
+且禁止换用其 WCN 固件。[`qcom-wlan/`](qcom-wlan/README.md) 为开源驱动：从 AnyLaySys
 `woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的 26.12.19.24 驱动，已完成：
 
 - 修正 `WcnRadioCaps()` 选择双频 `Bands=3` 条目，实机链路
@@ -235,7 +236,8 @@ OSSLSIGNCODE=osslsigncode \
 ```
 
 产物在 `/tmp/nxbt_out/package/`：`nxbt.sys`、`nxbt.inf`、`nxbt.cat`
-（`build.sh` 会打印哈希）。作者机 0.1.62 实测：`nxbt.sys` 83,984 B，
+（`build.sh` 会打印哈希）。**当前源码为 0.2.1（`DriverVer 12/30/2026,0.2.1.0`）；
+下段 0.1.62 为历史验证记录，0.2.1 指纹见 §5。** 作者机 0.1.62 实测：`nxbt.sys` 83,984 B，
 sha256 `2d3b7edc503b4e2f0be43902522c94c5450d14e312a985055155933cff228dbf`、
 `nxbt.inf` sha256
 `9571b43793dca44de924a7f171d04f933ba37868dc1a4c200f7c0ae1570bb58d`；
@@ -256,7 +258,8 @@ sha256 `2d3b7edc503b4e2f0be43902522c94c5450d14e312a985055155933cff228dbf`、
    ```bat
    pnputil /add-driver C:\path\to\nxbt.inf /install
    ```
-   0.1.62 在作者机为 `oem40.inf`（旧测试包已删除）。
+   0.1.62 在作者机为 `oem40.inf`（旧测试包已删除）；当前源码是 0.2.1
+   （`DriverVer 12/30/2026,0.2.1.0`，本机 oem 编号以实际 PnP 为准）。
    `pnputil /add-driver ... /install` 可直接在线更新并重启
    `ACPI\HMRB7861\0`，不影响 MojitoLink；也可仅 Stage 后重启。
 3. 设置注册表 `HKLM\SYSTEM\CurrentControlSet\Services\nxbt\Parameters`：
@@ -267,6 +270,9 @@ sha256 `2d3b7edc503b4e2f0be43902522c94c5450d14e312a985055155933cff228dbf`、
    - `Baud` = `0x15`（8 Mbaud；源码默认也是 0x15）
    - `BaudPeri` = `1`、`PeriFull` = `1`（默认即开）
    - `SegGapUs` = `0`（完整 Peripheral 初始化后不需要 rampatch 段间 pacing）
+   - 手写笔可选：`PenShim=1`、`PenLo`/`PenHi`（或 `PenAddr` 6 字节；地址是
+     私有数据，不写进仓库）。未配对/不需要手写笔时留空或 `0`；`PenShim=1`
+     期间其他 BLE 外设不可被 Windows 发现（传统蓝牙不受影响）。
    - 不要设置 0.1.46 时代的失败测试参数（`BaudVerify`、`BaudPeri=0`、
      `NvmDelayMs`、`DnldWaitMs`、`PeriArb/PeriWake/PeriActivate` 等）。
 4. 确认 `bthserv` 为 Automatic 并启动（作者机还运行 `BTAGService`、
@@ -282,7 +288,8 @@ Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters |
   Select Mode,FwDir,Baud,BaudActive,BtEnCycle,StartDelayMs,Phase,PhaseMs,PatchSegs,NvmSegs,ChildD0,Writes,Reads,EvtDelivered,Dropped,Overruns,Stray
 ```
 
-作者机 2026-12-28 实测（cleanroom 26300 / acpi221，Plan B）：
+作者机 2026-12-28 实测（cleanroom 26300 / acpi221，Plan B；0.1.62 历史记录；
+2026-12-30 已升级 0.2.1 + 手写笔配对，见 §4.6）：
 - `ACPI\HMRB7861\0` = `Mojito WCN7861 Bluetooth UART bus`，状态 OK，`nxbt`
   Running，`Version=0x1003E`（0.1.62）、`oem40.inf`；
 - `Phase=transport`、`BaudActive=8000000`、`PatchSegs=1043`（0x413）、

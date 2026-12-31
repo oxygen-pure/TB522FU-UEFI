@@ -12,6 +12,10 @@
 #   - cleanroom-26300 status messages
 # Optional: CERT=/path/to/mjt.crt replaces the embedded helper test certificate
 # (g_cert[]) so a reproducer's own signing certificate also works in WinPE.
+# Optional: PLAN=b remaps the hardcoded cleanroom/maintenance diskpart partition
+# numbers from Plan A (win_install=19, Windows=21, ESP=18) to Plan B
+# (win_install=17, Windows=19, ESP=16). Build separate A and B helper binaries;
+# the default PLAN=a matches the historical A helper.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../../../.." && pwd)
@@ -25,6 +29,24 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$helper_dir/mjt_init.c" "$helper_dir/loadcfg.c" "$helper_dir/build_helper.sh" "$work/"
 patch -p1 -d "$work" < "$here/mjt_init_26300.patch"
+PLAN=${PLAN:-a}
+case "$PLAN" in
+  a) ;;
+  b)
+    python3 - "$work/mjt_init.c" <<'PLAN_B'
+import re, sys
+p = sys.argv[1]
+s = open(p).read()
+m = {"18": "16", "19": "17", "21": "19"}
+s2, n = re.subn(r"select partition (18|19|21)", lambda x: "select partition " + m[x.group(1)], s)
+if not n:
+    raise SystemExit("no cleanroom partition strings found in helper source")
+open(p, "w").write(s2)
+print(f"PLAN=b remapped {n} diskpart partition selections")
+PLAN_B
+    ;;
+  *) echo "unknown PLAN=$PLAN (use a or b)" >&2; exit 2 ;;
+esac
 if [ -n "${CERT:-}" ]; then
   [ -f "$CERT" ] || { echo "CERT not found: $CERT" >&2; exit 1; }
   python3 "$repo/repro/woa/touch-winpe/src/make_cert_header.py" "$CERT" "$work/mjt_cert.h"

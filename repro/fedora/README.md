@@ -1,10 +1,10 @@
 # Fedora root 构建与配置
 
-Fedora 45 Cloud aarch64，btrfs（`sunuefi_root`，subvol `root`）；128G 方案
-把 `sunuefi_extra` 96G 用 `btrfs device add` 并入 root（历史容量方案；
-2026-12-16 WOA 后 root 为 48 GiB，80 GiB 空区已建 19/20/21 号 Windows
-分区，见 `../uefi/stages/woa-windows-offline-install.md`）。启动链见
-`../REPRODUCE.md` §6、§7。
+Fedora 45 Cloud aarch64，btrfs（`sunuefi_root`，subvol `root`）；当前 A 方案
+root 为 **24 GiB**（16 `userdata` 128 GiB / 18 ESP / 19 `win_install` / 20 MSR /
+21 Windows 约 285 GiB，见 `repro/woa/cleanroom-26300/README.md`）；B 方案
+（当前主用）没有 Fedora root。128G 合并 `sunuefi_extra` 与 48G/71G 为历史方案。
+启动链见 `../REPRODUCE.md` §6、§7。
 
 > **⚠️ 128G 需要先缩 userdata**：该 f2fs partial-shrink 是 WIP。作者机
 > 复查（2026-12-08）**未发现**可归因的数据损坏，但工具没有安全证明；
@@ -453,7 +453,7 @@ RTC 真持久化，需要改 PMIC/UEFI 固件权限或提供可写 nvmem/EFI off
 - Wi-Fi：modem 分区 `image/peach/` 的 `amss20.bin`（整容器）、
   `phy_ucode20.elf`、`bdwlan.elf`、`regdb`、`tmel`、`aux`、`qdss`。
 - BT：bluetooth 分区 `image/` 的 `brhbtfw20.tlv`、`brhbtnv20.bin`。
-- ADSP：modem `image/` 的 `adsp.mdt`/`adsp.b00..b14`/`adsp_dtb`。
+- ADSP：共 68 个文件（`adsp.mdt`、`adsp.b00..b57` + `adsp.b59`、`adsp_dtb.mdt`+`adsp_dtb.b00..b02`、5 个 `.jsn`）；见 `repro/uefi/stages/woa-acpi216-adsp-battery.md`（旧 `b00..b14` 过时）。
 - GPU：`super` 的 `/firmware/gen80000_zap.mbn`（原厂签名）。
 - 全部从**自己的设备**提取；见 `../device/README.md`。
 
@@ -461,9 +461,9 @@ RTC 真持久化，需要改 PMIC/UEFI 固件权限或提供可写 nvmem/EFI off
 
 见 `../REPRODUCE.md` §7、§9。当时 `df /` = 128G；
 `btrfs filesystem show /` 两个设备；`/home/mojito` 在 root 上。
-2026-12-16 WOA 后 root 为单分区 48 GiB（80 GiB 空区已建 Windows 19/20/21
-分区），当前验证见 `../../docs/WOA-进展.md` 与
-`../uefi/stages/woa-windows-offline-install.md`。
+2026-12-16 后曾为 48 GiB/Windows 71 GiB；2026-12-24 第三轮 cleanroom 将 A
+方案调整为 24 GiB root + Windows 约 285 GiB，当前验证见 `../../docs/status.md`
+与 `woa/cleanroom-26300/README.md`。
 
 ## 2026-12-13 设备侧 clean-room 实测（非破坏式子卷）
 
@@ -500,8 +500,8 @@ usb0 10.42.0.1/24（NCM）；userspace 12.8 s。`systemd-modules-load`
 
 ### 触摸：TE 维持 + 风暴自愈（2026-12-13，实机定稿）
 
-记录依据：`docs/设计说明.md:115`——“固件只在屏幕刷新时扫描，所以每帧
-翻转右下角一个像素维持 TE”；`docs/UEFI-实验7` 另有 144 Hz 下降沿 IRQ。
+记录依据：`docs/设计说明.md`「触摸服务」节——“固件只在屏幕刷新时扫描，所以每帧
+翻转右下角一个像素维持 TE”；144 Hz 下降沿 IRQ 见本目录补丁与 `repro/kernel/README.md`。
 Linux 侧的坏状态特征：`nt36536` 中断 **~700–800 次/秒但没有触点事件**，
 面板仍在显示；一次 DSI mode cycle（unprepare/prepare + 固件重下）能清掉。
 好状态空闲时 IRQ 计数几乎不增长。`powerdevil-safe.conf` 关掉了空闲 DPMS，

@@ -1,10 +1,12 @@
 # TB522FU（mojito）标准复现流程 — Fedora 救援/构建基线（合体 BOOT + Fedora）
 
-_2026-12-24 更新。**默认起点（参考方案 A）**：主 LUN 4Kn GPT 已按第三轮
-cleanroom 分区（`userdata` **128 GiB** / `sunuefi_root` **24 GiB** /
-`sunuefi_esp` 1 GiB，19 `win_install` 9 GiB / 20 MSR 16 MiB / 21 `Windows`
-约 285 GiB；历史 318G/48G/71G 与 Fedora-only 128G 已取代），设备能进
-UEFI。本流程覆盖 Fedora 45 救援系统的构建/启动/外设与 9008 刷写细节；
+_2026-12-31 审计更新。**本流程是方案 A（Android+Fedora 救援+Windows）的
+Fedora 45 救援基线**：主 LUN 4Kn GPT 按第三轮 cleanroom 分区（`userdata`
+**128 GiB** / `sunuefi_root` **24 GiB** / `sunuefi_esp` 1 GiB，19 `win_install`
+9 GiB / 20 MSR 16 MiB / 21 `Windows` 约 285 GiB；历史 318G/48G/71G 与
+Fedora-only 128G 已取代）。**方案 B（纯 WOA，当前主用）没有 Fedora root，
+从纯 stock 076 QFIL 起按 `woa/cleanroom-26300/README.md` §3.1 执行。**
+本流程覆盖 Fedora 45 救援系统的构建/启动/外设与 9008 刷写细节；
 从纯 9008 到 Windows 驱动栈的完整 A 方案脚本路径见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)。
 **Windows 11（WOA）线的安装、驱动与状态见
@@ -51,7 +53,7 @@ cleanroom；`Mojito 控制中心` 与 Windows 原生“设置 → 高级显示�
 | ESP | 1 GiB，FAT32，4K 扇区 |
 | dual2 合体 BOOT | 100,663,296 B（boot_a 整分区） |
 | Fedora root | 官方 Cloud 基底原位 dnf 约 1240 包（总 1737；2026-12-15 实测 1761），当前 `/` **24 GiB**（2026-12-24 第三轮实测 8.1 GiB 已用、16 GiB 可用；48G/128G 为历史） |
-| `fedora-configs.tar.gz` | 本轮 `4d3069d3…` |
+| `fedora-configs.tar.gz` | `f0e928bfda694e5e4525515b729d11fc16158a9536424aa46fc6fbf20d16a9af` |
 | 第三方源码 | libssc `ca672ff0…`、hexagonrpc `9a0d218e…`、libcamera 0.7.2 `edc431e9…` |
 
 ## 1. 主机侧：下载与构建
@@ -85,7 +87,10 @@ git apply panel-retained-power.patch
 git apply dpu-video-stop-order.patch
 git apply dsi-disable-video.patch
 git apply touch-wdt-recovery.patch
-# repro/configs/build-kernel.sh：defconfig + 两个 fragment，产出 Image + dtb
+git apply hdr-color.patch                 # 必须在 hdr-wcg.patch 之后
+# repro/configs/build-kernel.sh：defconfig → repro/configs/linux-mojito.fragment
+# → tb522fu-debian/configs/ram-probe.fragment（最后合并，其 cmdline 优先），
+# 产出 Image + dtb。完整 12 步顺序见 repro/kernel/README.md。
 ```
 
 `touch-esd-idle-keep-irq.patch`：无中断自愈（≤3 次）、IRQ >300/s 风暴重下
@@ -125,7 +130,7 @@ INSTALL_MOD_PATH=/tmp/stage`；再把 `repro/iris` 构建的
 主机起 HTTP 服务（绑定 NCM 地址）供设备 curl：
 
 ```bash
-python3 -m http.server 8000 --bind 10.42.0.215 --directory .
+python3 -m http.server 8001 --bind 10.42.0.215 --directory .
 ```
 
 ## 2. 刷写（只动 boot_a 与 ESP，不碰 userdata/GPT）

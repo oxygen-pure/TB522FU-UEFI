@@ -170,14 +170,14 @@ ring 0，19.28/19.29 进一步解析 ring 0 的 LINK_DESC 条目，回收其中 
 | 26.12.19.26 | 诊断版：每 5 s 把 DP 环/缓冲/Stage8/worker 快照写 `Diag\DbgSnap`；`oem74.inf`；22:22 下载至 2.895 GB 复现，快照确认 `RxPosted=4095/pending=0/RxBlocked=0` 且 ring 0 满（127/128），锁定根因 |
 | 26.12.19.27 | 修复 ring 0：`WcnStage7DpPoll` 消费 `REO2SW0` 异常环并回收 type-0 缓冲（仍带 DbgSnap）；`oem75.inf`；22:54 安装，连续 30 MB/s 下载至 68.3 GB+ 无掉线（超过旧 2.9 GB/17.35 GB 失败点），`ex=452`、ring 0 保持 head=rdp 回绕；仅 drain 不回收 LINK_DESC 内 MSDU，长时会缓慢泄漏缓冲 |
 | 26.12.19.28 | 增加 LINK_DESC 异常条目解析：`DrxExcept` 读 LinkBank link descriptor、回收 6 个 `msdu_link` 中的 RX 缓冲并通过 WBM ring 121 以 `PUT_IN_IDLE` 归还 link descriptor；带 DbgSnap 诊断，待验证回收计数 |
-| 26.12.19.29 | 清理 DbgSnap/周期诊断后的最终版（保留 ring 0 消费+回收与 19.25 扫描恢复；无周期性 Diag 写）；`oem77.inf` 实机安装（2027-01-01 00:00），WLAN Up 2.4 Gbps、网关可达，恢复下载越过 12 GB+ 稳定，17+ 异常回收验证来自 19.28 同源逻辑 |
+| 26.12.19.29 | 清理 DbgSnap/周期诊断后的最终版（保留 ring 0 消费+回收与 19.25 扫描恢复；无周期性 Diag 写）；`oem77.inf` 实机安装（2027-01-01 00:00），WLAN Up 2.4 Gbps、网关可达，恢复下载并完成约 66.7 GB 下载无掉线，17+ 异常回收验证来自 19.28 同源逻辑 |
 
 ### 已明确的边界/下一步
 
 - **已验证**：19.27 在 160 MHz 主路由连续下载 30 MB/s 至 **68.3 GB+**
   （此前 2.9 GB / 17.3 GB 必掉）保持 `Up`、网关可达，ring 0 持续消费并回绕
   300+ 异常；19.24 的 160 MHz 吞吐（~30 MB/s）与低延迟保持。**19.28/19.29**
-  加入 LINK_DESC/MSDU 回收；19.28 诊断版实测异常 17/17 回收、`RxExceptUnknown=0`、WBM ring 121 归还；19.29 为清理诊断版本，`oem77.inf` 实机安装并恢复下载，越过 12 GB 稳定。
+  加入 LINK_DESC/MSDU 回收；19.28 诊断版实测异常 17/17 回收、`RxExceptUnknown=0`、WBM ring 121 归还；19.29 为清理诊断版本，`oem77.inf` 实机安装并恢复下载，完成约 66.7 GB 下载无掉线。
 - **未验证/未完成**：更高 AP/6 GHz 吞吐上限未测（手机 5 GHz 80 MHz 热点
   4 流 346.6 Mbps 已接近手机实测 30–50 MB/s）；WCN0 中断方案仍待做；
   `WcnDiag` 当前仅初始化/扫描/关联与扫描失败事件写，非周期。

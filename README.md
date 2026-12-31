@@ -102,7 +102,7 @@ flowchart LR
 | 传感器 | ⚠️ | ✅ | Linux accel/环境光/proximity 走 iio、gyro/计步走 D-Bus，未标定；Windows `mojito_sensors` 1.0.0.8 VHF HID + 开机 SSC 客户端：环境光/陀螺仪/加速度计 + ADS610X0 ToF Human Proximity（`ProximitySensor`）+ Simple Device Orientation 自动旋转 |
 | Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；开源源码驱动 `qcom_wlan` 26.12.19.24（已合入 `main`）：双频 RadioCap 修复后 5 GHz 160 MHz 802.11ax 链路 2402 Mbps（原 Erhai 二进制仅 802.11ac/173.3 Mbps）；修复 WPA3‑SAE/PMF 下 RX A‑MPDU/ADDBA 协商（Block Ack Policy 位误判 + 受保护 action frame 未剥 8 字节 CCMP MIC + HE AP 的 ADDBA Extension element EID 159 被误拒），并按 Linux ath12k 修正 HE160 中心频率与 LDPC RX；手机 5 GHz 80 MHz 热点实测 **100 MB 单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)**；主路由 ImmortalWrt 160 MHz 实测 **下载 ~30 MB/s（与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s**；19.11 固定 1 ms 轮询空闲 ping 2–4 ms（19.10 自适应因 ~52 ms/700 ms 尖峰废弃）；19.19 起保留固件 Wi‑Fi 省电（TWT 未启用）；间歇掉线缓解与长期稳定性继续验证；蓝牙 `nxbt` 0.2.1 transport + 手写笔 `PenShim`（完整 WCN7861 Peripheral 初始化 + 8 Mbaud 无 pacing + 500 ms 启动延时，`PhaseMs≈3.3–3.6 s`，Bluetooth Radio/BTH 服务正常，Lenovo Tab Pen Pro 2 已配对；其他键鼠/耳机配对未验证） |
 | 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.9.1.0（`DriverBuild=0x0910`，修复 GSP/WMI/内核容量百分比不一致，Design=prop16/Full=稳定 `ReportFullUah`，SOC≥98% 学习下一次满充；`ChargeLimitActive/EffStart/EffEnd` 诊断；0.9.0.9 起移除开机伪拔插脉冲），原生 UCSI/PD；PD 快充遥测修复，**Mojito 控制中心** 电池与充电页可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证；ADSP 回读 `ChargeCtrlEn=1/95/100` 为不限制常态） |
-| USB | ✅ 设备模式 / ❌ Host | 🟡 手动角色 | **Fedora**：USB-NCM/SSH 设备模式可用；**USB Host/OTG 实测不可用**（接鼠标/手机均无充电、无数据；`pmic_glink_altmode`/xHCI 在位于不代表可用），USB-C DP alt 未验证。**Windows**：`MojitoLink`（`1209:8752`，SYSTEM shell/文件读写）只做 PC link；**Mojito 控制中心 → USB 连接** 手动切换 function / 外设（Host）并重启生效，外设模式下鼠标/手机可用，不再自动切换、不在运行时调用 `pnputil`；已知重启后偶尔 link 不枚举，可在设备管理器重启 `Synopsys USB 3.0 Dual-Role Controller` 或用控制中心重启 |
+| USB | ✅ 设备模式 / ❌ Host | ✅ Host（扩展坞） | **Fedora**：USB-NCM/SSH 设备模式可用；**USB Host/OTG 实测不可用**（接鼠标/手机均无充电、无数据；`pmic_glink_altmode`/xHCI 在位于不代表可用），USB-C DP alt 未验证。**Windows**：`MojitoLink`（`1209:8752`，SYSTEM shell/文件读写）只做 PC link；**Mojito 控制中心 → USB 连接** 手动切换 function / 外设（Host）并重启生效，不再自动切换、不在运行时调用 `pnputil`。2026-12-31 扩展坞 Host 实测：xHCI + `USB2.1 Hub`/`USB3.2 Hub`、ASUS 鼠标、Kingston U 盘、vivo X300（MTP+ADB）与扩展坞 PD 充电均正常；**必须关闭 USB 选择性暂停 AC/DC**（否则空载 USB2.1 Hub 约 12 s 掉线），且 USB-C 接头方向决定是否出现 USB3.2 Hub（cleanroom `configure_cleanroom.ps1` 已禁用选择性暂停）。扩展坞 PD 充电时 `mojito_ucsi` 状态字段 `Connected=0` 是 ADSP PPM 上报限制，USB/充电不受影响。已知重启后偶尔 link 不枚举，可在设备管理器重启 `Synopsys USB 3.0 Dual-Role Controller` 或用控制中心重启 |
 | 电源模式 | ✅ | ✅ | Linux tuned-ppd；Windows `mojito_pwr` SCMI 三档 CPU 频率 + 原生设置卡片 |
 
 逐项验证记录、指纹与未验证项见 [项目状态](docs/status.md) 与
@@ -115,7 +115,8 @@ flowchart LR
   （面板无 Linux 可用复位）。Windows 11 已实测 **S0 Modern Standby** 进入/电源键唤醒（`506 Idle Timeout → 507 Power Button`，120Hz 下 DSI/INTF/SSPP 与背光正常、用户确认屏幕亮起）；Task Scheduler `WakeToRun` 自动唤醒未生效，`SetSuspendState` 在该平台走 Hibernate（未验证/会挂起），详见 [`docs/status.md`](docs/status.md)。
 - **NPU**：Linux CDSP 在 DTS 中 `disabled`，缺少 Linux QNN 运行时；Windows
   侧没有 CDSP/QNN/HTP 驱动栈与 ARM64 QNN 运行时，基本不可行，暂挂。
-- **Fedora USB Host/OTG**：用户实测接鼠标/手机均无充电、无数据，结论为不可用（不是未验证）；USB-C DP alt 未验证。Windows 外设角色（手动切换）可接鼠标/手机，见上表。
+- **Fedora USB Host/OTG**：用户实测接鼠标/手机均无充电、无数据，结论为不可用（不是未验证）；USB-C DP alt 未验证。Windows 外设角色（手动切换）已通过 USB-C 扩展坞验证鼠标/U 盘/手机与 PD 充电（需禁用 USB 选择性暂停并注意 USB-C 朝向），见上表与 [link README](repro/woa/link/README.md) §7。
+- **Windows UCSI 状态上报**：扩展坞 PD 充电器接入时 ADSP PPM 返回 `Connected=0/StatusRaw=0`（拔掉 PD 充电器立即恢复）；USB/充电/MojitoLink 手动角色均不受影响，详见 [usbc README](repro/woa/usbc/README.md)。
 - **microSD / 磁吸键盘**：无硬件/配件未验证。
 - **Windows Wi‑Fi 间歇掉线**：NCSI Bad L3 → WLAN AutoConfig 恢复 → `qcom_wlan`
   重连失败；已设 WlanSvc 断连抑制标志与 `MojitoWiFiWatch` 取证，长期稳定待验证。

@@ -71,7 +71,7 @@ B 为主路径，A 通过 `--plan a` / `LAYOUT_PLAN=a` 及对应 ESP/boot_a/Fedo
 | `src/prepare_cleanroom_media.sh` | 从官方 ISO 一键生成 WinPE WIM、9 GiB install 镜像并组装 helper ESP（`ESP_BACKUP` 克隆现有 A 方案 ESP，或 `ESP_FRESH=1` 新建纯 B ESP；`LAYOUT_PLAN=a|b` 决定 helper 分区号；自动修复 4Kn FAT 目录/长文件名） |
 | `src/stage_external.sh` | 把 Erhai 参考驱动、设备固件、补丁后的 `qcom_sensors.exe` 与 `devcon.exe` 放入 `build_all.sh` 的 deploy 树 |
 | `src/install_all.ps1` | 两阶段部署：Stage（证书/固件/catalog/DriverStore/kernel service）→ 重启 → Devices（root 设备/QcomSensors/MojitoSensorsLive） |
-| `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | post-install 配置（nxbt/WLAN/定位/Wi‑Fi 抑制/watch/充电阈值参数/`mojito_refresh` 服务并清理旧 UI，界面统一由 `Mojito 控制中心` 提供）与只读检查 |
+| `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | post-install 配置（nxbt/WLAN/定位/Wi‑Fi 抑制/watch/充电阈值参数/USB 选择性暂停 AC/DC 禁用（USB-C 扩展坞 Host 稳定性）/`mojito_refresh` 服务并清理旧 UI，界面统一由 `Mojito 控制中心` 提供）与只读检查 |
 | `src/edl_flash_cleanroom.sh` | EDL 刷写 GPT/ESP/win_install；**必须 `CONFIRM_FLASH=1`**，先完整 preflight（GPT 备份、ESP 1GiB、win_install 9GiB、可选的 boot_a/Fedora/persist）再写设备，旧 `boot_a_before.img` 自动轮转；可选 `FLASH_BOOT_A=1 BOOT_IMG=...` 备份并回读校验 `boot_a` |
 | `../../woa/build_all.sh` | 构建全部自写驱动/工具，产出 `deploy/`（设备部署树）与 `stage/`（WinPE helper 输入） |
 
@@ -504,7 +504,10 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `Mojito 控制中心` 提供（旧 `充电阈值.lnk` / `MojitoChargeLimitUI` 已
   淘汰并由 installer/configure 清理；可用参数改初始阈值或 `-SkipChargeLimit`）。
 - **USB-C/PD**：`mojito_ucsi` 0.3.1.0（`ACPI\MJTUC001`，依赖
-  `mojito_batt`）。
+  `mojito_batt`）。扩展坞 PD 充电时 UCSI `Connected/StatusRaw=0` 属 ADSP
+  PPM 上报限制（USB/充电正常，拔 PD 恢复），详见
+  [`../link/README.md`](../link/README.md) §7 与
+  [`../usbc/README.md`](../usbc/README.md) 已知限制。
 - **音频（不测声）**：`mojito_audio` 1.1.0.6（`ROOT\MojitoAudio`，INF
   声明硬编码 id，需用 `devcon.exe install ...\mojito_audio.inf
   ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0+（当前 0.9.1.0）。

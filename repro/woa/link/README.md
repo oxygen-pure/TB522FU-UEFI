@@ -236,6 +236,37 @@ schtasks /Run /TN MjtLinkUpd
   “已应用 … 硬件时序”；屏幕常亮关闭→开启后 `powercfg` AC/DC `VIDEOIDLE`
   恢复 0。USB 模式按钮沿用本服务 flag 流程，本次未实际点击切换。
 
+**2026-12-31 USB-C 扩展坞 Host 角色实机验证：**
+- 控制中心同路径（`force_host.flag`）切换并重启后 `RoleSwitchMode=1`、
+  `DesiredRole=1`、`MojitoLink` 为 `host mode idle`；xHCI
+  `URS\VEN_QCOM&DEV_0C8B&HOST\...` 与扩展坞两个 Hub
+  `USB\VID_35D6&PID_2510`（USB2.1 Hub）、`USB\VID_35D6&PID_3510`
+  （USB3.2 Hub）均正常枚举。
+- **必须关闭 USB 选择性暂停**：默认 AC/DC=1 时，空载的 USB2.1 Hub 在枚举
+  约 12 s 后被 Kernel-PnP 事件 1010 记为“在总线上报告为缺少”并删除，导致
+  USB2 鼠标无反应、后续 U 盘也不再枚举；把 `powercfg` USB 设置（子组
+  `2a737441-1930-4402-8d77-b2bebba308a3`、设置
+  `48e6b7a6-50f5-4782-a5d4-53bb8f07e226`）的 AC/DC 都设为 `0` 后冷启动，
+  两个 Hub、ASUS 鼠标与 Kingston U 盘稳定在线。
+- **USB-C 插头方向**：一面只能枚举 `USB2.1 Hub`（USB2 回退），翻 180°
+  后 `USB3.2 Hub` 才出现，U 盘改挂 USB3.2 Hub 走 SuperSpeed；重启时扩展坞
+  已插着也可能只出现 USB2.1 Hub，翻面/重插即可恢复。使用扩展坞时保持能出
+  USB3.2 的朝向。
+- 外设实测：ASUS 鼠标 `VID_0B05&PID_1C0C`（HID mouse+keyboard，挂 USB2.1
+  Hub）、Kingston DataTraveler 3.0 `VID_0951&PID_1666`（Ventoy，挂 USB3.2
+  Hub，SuperSpeed）、vivo X300 `VID_2D95&PID_6013`（MTP + ADB）；扩展坞
+  PD 口接 PD 充电器时电池 `AC=True Chg=True`。
+- **UCSI 状态限制**：扩展坞 PD 充电器接入时 `mojito_ucsi` 的
+  `Connected/StatusRaw=0`（ADSP PPM 仍发 connector-change 通知但
+  `GET_CONNECTOR_STATUS` 的 `MESSAGE_IN` 全 0）；仅拔掉 PD 充电器立即恢复
+  `Connected=1, StatusRaw=0x403d0000, PowerMode=5, PowerDirection=1,
+  PartnerType=2, Partner=1`。USB/充电不受影响，详见
+  [`../usbc/README.md`](../usbc/README.md) 已知限制。
+- 复现注意：Host 模式下 PC link 按设计不可用；远程诊断需在切换前安装独立
+  WiFi 通道，且该通道仅作实验诊断，不属于产品。`configure_cleanroom.ps1`
+  已自动把 USB 选择性暂停 AC/DC 设为 0；`check_cleanroom.ps1` 输出
+  `USB_SelectiveSuspend AC=0 DC=0`。
+
 ## 8. 排错
 
 > **2026-12-25 实机踩坑警告（host/function 切换；复现前必读）**
@@ -266,15 +297,26 @@ schtasks /Run /TN MjtLinkUpd
 - 服务不启动：确认 `ImagePath` 是 `C:\Windows\System32\mojito_link.exe`；
   检查 `sc query MojitoLink`、`setupapi.dev.log` 中 `ACPI\QCOM0C8B\0` 是否
   绑定 `urssynopsys.inf` + `qcursext.inf`。
-- 角色仍为 host：确认 `Services\mojito_ucsi\Parameters\Valid/Connected/
-  PowerDirection` 已由 `mojito_ucsi` 0.3.1.0+ 发布（`Valid=1, Connected=1,
-  PowerDirection=0` 应写 `RoleSwitchMode=2`；`mojito_ucsi` 必须运行），并确认
-  `MojitoLink` 服务已重启；用 `../usbc/scripts/usb_role_status.ps1` 查看
-  UCSI/URS/xHCI 状态。
+- 角色仍为 host：当前为**手动角色**，检查 `Services\MojitoLink\Parameters`
+  的 `DesiredRole/CurrentRole` 与 `ACPI\QCOM0C8B\0\Device Parameters` 的
+  `RoleSwitchMode`（1=host，2=function）；必要时在控制中心点“连接电脑”并重启。
+  用 `../usbc/scripts/usb_role_status.ps1` 查看 UCSI/URS/xHCI 状态；扩展坞接 PD
+  充电器时 UCSI `Connected=0` 是已知 PPM 上报限制，不代表角色切换失败（见 §7）。
 - USB host 外设不枚举：先确认 `RoleSwitchMode=1`、`ACPI\QCOM0C8B\0` 已重启
   且 xHCI 子设备/`USBXHCI` 出现；若仍无 VBUS/设备，检查 ADSP pmic_glink
   UCSI 的 `PowerDirection` 与 USB-C 线缆/供电（host 需端口供电）。外设插入
   后 UCSI 要 6–8 秒才从 consumer 过渡到 provider/source，属正常现象。
+- USB-C 扩展坞场景（2026-12-31）：
+  - 空载 USB2.1 Hub 枚举约 12 s 后消失 / USB2 鼠标失效：确认 USB 选择性
+    暂停 AC/DC 都为 0（`powercfg /q SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226`）；
+    清零并冷启动后恢复；`configure_cleanroom.ps1` 已自动配置。
+  - 只看到 `USB2.1 Hub`（`PID_2510`）看不到 `USB3.2 Hub`（`PID_3510`）：
+    翻转 USB-C 接头 180° 重插（或先拔插扩展坞）；这是朝向/线序差异，不是软件。
+  - 扩展坞接 PD 充电器时 `mojito_ucsi` 报 `Connected=0/StatusRaw=0`：已知
+    ADSP PPM 上报限制，USB Hub/外设/PD 充电均正常，拔掉 PD 充电器立即恢复；
+    不要据此判断角色或供电失败。
+  - 扩展坞不供电、Hub 全消失：检查扩展坞 PD 输入是否接 PD 充电器；扩展坞
+    供电断开时 Hub 不会枚举，电池显示 `AC=False`。
 - 设备枚举 `1209:8752` 但主机报 `Configuration not set`：先在主机查是否
   有残留 `mojitolink.py` 进程占用接口；服务日志若反复
   `activated -> rx err=170 -> link loop exit`，是旧版 5 秒重枚举循环，

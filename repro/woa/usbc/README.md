@@ -167,6 +167,34 @@ READ/WRITE 的 `op/status/Control/CCI` 环）以及 `CmdLogN`/`CmdLog`
 64 项环）。`mojito_batt\Parameters` 包含 `UcsiBridge`、`UcsiOps`、
 `UcsiFails`。`MOJITO_UCSI_CALLBACK_NAME` 为 `\Callback\MojitoUcsi`。
 
+## 已知限制：扩展坞 PD 供电时 PPM 返回未连接（2026-12-31）
+
+`mojito_ucsi` 0.3.1.0 的 `Connected/StatusRaw/PowerMode/PowerDirection/PartnerType/Partner`
+字段在 **扩展坞 PD 输入接 PD 充电器给平板充电** 时恒为 0（`StatusRaw=0`），即使：
+
+- `Polls/Sends` 正常递增、`Fails=0`，`GET_CONNECTOR_STATUS` 命令成功返回
+  9 字节且 `MESSAGE_IN` 全 0；
+- ADSP PPM 在拔插扩展坞/PD 时仍触发连接器变化通知（`Notifies/Kicks` 增加）；
+- 两个 USB Hub、鼠标、U 盘、手机 MTP/ADB 与 PD 充电全部正常。
+
+对照结果：
+
+- 仅拔掉扩展坞 PD 充电器（扩展坞仍连接）：立即恢复
+  `Connected=1, StatusRaw=0x403d0000, PowerMode=5, PowerDirection=1,
+  PartnerType=2, Partner=1`；
+- Function 模式连接 PC：`Connected=1, StatusRaw=0x202b0040, PowerMode=3,
+  PowerDirection=0, PartnerType=1, Partner=2`；
+- 排除驱动侧原因：在 `PPM_RESET` 后补发 `GET_CAPABILITY (0x06)` /
+  `GET_CONNECTOR_CAPABILITY (0x07)`、跳过 `PPM_RESET` 运行、
+  `pnputil /restart-device ACPI\MJTUC001\0` 均不改变 0。实验驱动
+  0.3.2.0/0.3.3.0 已卸载，设备保持原版 0.3.1.0（`oem8.inf`）。
+
+结论：这是 ADSP pmic_glink UCSI PPM 在扩展坞 PD 透传充电状态下的上报行为，
+不是 `mojito_ucsi` 解析/初始化 bug。该字段仅作诊断；`MojitoLink` 当前为手动
+角色（`RoleSwitchMode`/`DesiredRole`），充电走 ADSP 电池通道，均不依赖 UCSI
+状态。实机验证步骤与复现说明见
+[`../link/README.md`](../link/README.md) §7。
+
 ## 指纹
 
 | 产物 | 大小 | sha256 |

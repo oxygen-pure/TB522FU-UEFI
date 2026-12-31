@@ -83,7 +83,7 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
 | [refresh/](refresh/README.md) | 刷新率内核驱动 `mojito_refresh`（旧 `Mojito Refresh.exe` 已淘汰，UI 在 `control-center/`）、`MojitoRefreshApply.exe` 动态刷新/笔优先自动 120Hz 与 26300 已知问题 |
 | [control-center/](control-center/README.md) | WinUI 3 `Mojito 控制中心`（充电阈值、原生显示 API 刷新率切换/常亮、USB 手动角色；`WindowsAppSDKSelfContained=true` 自包含发布；仅 144Hz 持久化启动模式，助手 `MojitoRefreshApply` 18,944 B `0bd2008c…`） |
 | [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.9.1.0（`DriverBuild=0x0910`：电池类 0.8.7.0 修复 + UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充 + GLINK IPCRTR/FastRPC 传感器传输 + 稳定容量遥测/阈值诊断）；旧 `charge-limit/` 仅历史归档，UI 已并入控制中心 |
-| [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（0.3.1.0 UcmCx 轮询，导出 Type-C 状态供动态 USB 角色） |
+| [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（0.3.1.0 UcmCx 轮询，导出 Type-C 状态；扩展坞 PD 充电时 `Connected/StatusRaw=0` 为 ADSP PPM 上报限制，见 usbc README 已知限制） |
 | [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |
 | [audio/](audio/README.md) | `mojito_audio` 扬声器 + WCD9390 麦克风（WaveRT）与 ACF/拓扑生成 |
 | [camera-win/](camera-win/README.md) | 后摄 OV02B10 `mojito_cam` + 前摄 SC820ACS `mojito_cam_front` AVStream 相机驱动 |

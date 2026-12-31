@@ -58,6 +58,22 @@ Set-ItemProperty -Path $lfs -Name Status -Value 1 -Type DWord
 try { Start-Service -Name lfsvc -ErrorAction SilentlyContinue } catch {}
 Log 'configured WlanSvc/location'
 
+# USB selective suspend must be off for the USB-C dock: with it enabled, the
+# dock's idle USB2.1 Hub (VID_35D6&PID_2510) was dropped by Kernel-PnP about
+# 12 s after enumeration ("reported missing on bus"), breaking USB2 mice and
+# later U-disk enumeration. Verified 2026-12-31 with AC/DC = 0.
+$usbSub = '2a737441-1930-4402-8d77-b2bebba308a3'
+$usbSet = '48e6b7a6-50f5-4782-a5d4-53bb8f07e226'
+foreach ($cmd in @(
+    "setacvalueindex SCHEME_CURRENT $usbSub $usbSet 0",
+    "setdcvalueindex SCHEME_CURRENT $usbSub $usbSet 0",
+    'setactive SCHEME_CURRENT')) {
+  $pcArgs = $cmd.Split(' ')
+  $out = & powercfg.exe @pcArgs 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { Log ("WARN powercfg $cmd rc=$LASTEXITCODE $($out.Trim())") }
+}
+Log 'disabled USB selective suspend (AC/DC) for USB-C dock hub stability'
+
 # Wi-Fi intermittent-drop mitigations (NCSI Bad L3 -> WLAN AutoConfig recovery
 # -> qcom_wlan reassoc failure RSSI 255). See repro/woa/wcn/README.md.
 if (-not $SkipWifiMitigations) {

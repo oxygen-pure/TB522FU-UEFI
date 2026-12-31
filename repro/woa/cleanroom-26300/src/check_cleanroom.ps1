@@ -88,6 +88,15 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\nxbt\Parameters') {
     Select-Object Phase,PhaseMs,Baud,BaudActive,PatchSegs,NvmSegs,ChildD0,Writes,Reads,EvtDelivered,Dropped,Overruns,Stray |
     Format-List | Out-String | Write-Output
 }
+Write-Output '---USB-SELECTIVE-SUSPEND---'
+$act = (& powercfg.exe /getactivescheme 2>&1 | Out-String)
+$scheme = '381b4222-f694-41f0-9685-ff5bb260df2e'
+if ($act -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') { $scheme = $matches[1] }
+$usp = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\' + $scheme + '\2a737441-1930-4402-8d77-b2bebba308a3\48e6b7a6-50f5-4782-a5d4-53bb8f07e226'
+if (Test-Path -LiteralPath $usp) {
+  $usv = Get-ItemProperty -LiteralPath $usp
+  'USB_SelectiveSuspend AC=' + $usv.ACSettingIndex + ' DC=' + $usv.DCSettingIndex + ' (expected 0/0 with USB-C dock; see repro/woa/link/README.md)'
+} else { 'USB_SelectiveSuspend registry key missing: ' + $usp }
 Write-Output '---APP-HASH---'
 foreach ($f in 'C:\Program Files\MojitoControlCenter\MojitoControlCenter.dll',
                'C:\Program Files\MojitoControlCenter\MojitoRefreshApply.exe') {

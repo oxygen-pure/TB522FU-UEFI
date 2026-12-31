@@ -13,9 +13,57 @@
 > UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
 > 2026-12-31、2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
 
-## 2026-12-31（下午，最新）：电池 0.9.1.0、Modern Standby 复测与可复现性审计
+## 2026-12-31（晚，最新）：USB-C 扩展坞 Host 里程碑与 UCSI 状态字段排查
 
-> 本节是当前最新状态；下方“2026-12-31（凌晨）”中的 `MojitoRefreshApply` 17,408 B
+> 本节晚于下方“2026-12-31（下午）”审计快照；源码无变更，驱动基线仍为
+> `mojito_ucsi` 0.3.1.0、`mojito_link` 6404275e，新增 cleanroom 的 USB 电源
+> 配置与文档/排错同步。完整细节见
+> [`repro/woa/link/README.md`](../repro/woa/link/README.md) §7/§8 与
+> [`repro/woa/usbc/README.md`](../repro/woa/usbc/README.md) 已知限制。
+
+- **USB Host + USB-C 扩展坞实机验证（acpi221 / 26300）**：
+  - 控制中心同路径 `force_host.flag` 切换并重启后 `RoleSwitchMode=1`、
+    `DesiredRole=1`、`MojitoLink` host mode idle；xHCI
+    `URS\VEN_QCOM&DEV_0C8B&HOST\...` 正常；扩展坞由 PD 充电器供电，平板经扩展坞充电（`AC=True Chg=True`）。
+  - 扩展坞 `USB2.1 Hub`（`VID_35D6&PID_2510`）与 `USB3.2 Hub`
+    （`VID_35D6&PID_3510`）均枚举；ASUS 鼠标（`VID_0B05&PID_1C0C`，HID
+    mouse+keyboard）、Kingston DataTraveler 3.0 U 盘（`VID_0951&PID_1666`，
+    Ventoy，挂 USB3.2 Hub 走 SuperSpeed）、vivo X300（`VID_2D95&PID_6013`，
+    MTP+ADB）同时可用；扩展坞 PD 口接 PD 充电器时电池 `AC=True Chg=True`。
+  - **USB 选择性暂停必须禁用**：Windows 默认 AC/DC=1 时，空载 USB2.1 Hub 在
+    枚举约 12 s 后被 Kernel-PnP 事件 1010 记为“总线上报告缺少，意外删除”，
+    USB2 鼠标失效且后续 U 盘不再枚举；把 `powercfg` 子组
+    `2a737441-1930-4402-8d77-b2bebba308a3`、设置
+    `48e6b7a6-50f5-4782-a5d4-53bb8f07e226` 的 AC/DC 设为 0 并冷启动后，
+    两个 Hub、鼠标、U 盘稳定在线。`configure_cleanroom.ps1` 已自动写入；
+    `check_cleanroom.ps1` 增加 `USB_SelectiveSuspend AC/DC` 输出。
+  - **USB-C 插头方向**：一面只枚举 `USB2.1 Hub`（USB2 回退），翻 180° 后
+    `USB3.2 Hub` 出现，U 盘改挂 USB3.2 Hub（SuperSpeed）；开机时坞已插着
+    也可能只出 USB2.1 Hub，翻面/重插即可恢复。
+  - 复现时 Host 模式 PC link 按设计不可用；本次远程取证用临时 WiFi 诊断桥
+    （自定义 SYSTEM 计划任务），已清理，不属于公开产品/构建。
+- **UCSI 状态字段排查（ADSP PPM 限制，不改驱动）**：扩展坞 PD 充电器接入时
+  `mojito_ucsi` 的 `Connected=0/StatusRaw=0`（`PowerMode/PowerDirection/
+  PartnerType=0`），但 `Polls/Sends` 递增、`Fails=0`，且扩展坞/PD 拔插仍触发
+  PPM 连接器变化通知（`Notifies/Kicks` 增加）。仅拔掉扩展坞 PD 充电器（坞仍
+  连接）立即恢复 `Connected=1/StatusRaw=0x403d0000/PowerMode=5/
+  PowerDirection=1/PartnerType=2/Partner=1`；PC function 模式正常
+  `Connected=1/StatusRaw=0x202b0040/PowerMode=3/PowerDirection=0/
+  PartnerType=1`。排除驱动侧：补发 `GET_CAPABILITY`/
+  `GET_CONNECTOR_CAPABILITY`、跳过 `PPM_RESET`、`pnputil /restart-device
+  ACPI\MJTUC001\0` 均不改变 0；实验驱动 0.3.2.0/0.3.3.0 已卸载、原版
+  0.3.1.0（`oem8.inf`）恢复。USB/充电/MojitoLink 手动角色不受影响；该字段
+  在该场景不可用于判断连接状态。
+- **重启转圈/link 失败日志核查（未定位卡点）**：14:02 重启异常期间 Event 41
+  全部 `BugcheckCode=0`，`C:\Windows\Minidump` 为空、无 `MEMORY.DMP`，
+  6008 对应强制断电；启动后 WER 队列中的 dwm/powershell/ControlCenter 崩溃
+  是 12-28～12-30 旧报告延迟上报，当前 `dwmredir.dll` e1c06362 正确、DWM 无
+  新崩溃。现象更像重启后固件/引导交接卡住再被强制断电，与 EBS 卡徽标同属
+  启动链路问题；具体卡点待后续用画面/串口/启动日志复现。
+
+## 2026-12-31（下午）：电池 0.9.1.0、Modern Standby 复测与可复现性审计
+
+> 本节是 2026-12-31 下午审计时的状态；更晚的扩展坞里程碑见上方“2026-12-31（晚）”条目。下方“2026-12-31（凌晨）”中的 `MojitoRefreshApply` 17,408 B
 > `81bb0281…`、Control Center DLL 238,080 B `F9829A4D…` 是当日上午中间态，已被
 > 本节的 18,944 B `0bd2008c…` / 238,592 B `5655CF89…` 取代。完整审计见
 > [`审计-2026-12-31-可复现性.md`](审计-2026-12-31-可复现性.md)。

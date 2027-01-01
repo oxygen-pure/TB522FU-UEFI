@@ -10,12 +10,45 @@
 > [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) 为准；
 > 标准固件快照为 **acpi221**（2026-12-22 夜间；UBR 10253 沿用 10248 布局），
 > Windows 为官方 26300 ISO cleanroom（Windows Update 已升到 26100.10253 /
-> UBR 10253）；**作者机当前运行 acpi228**（EBS 诊断，target=1 seq=228，
-> 2027-01-01 刷入；跨启动持久化因只读存储未实现）。最新状态与审计记录见下方
-> 2027-01-01（晚：Iris 视频硬解修复与 MojitoBootWatch；凌晨：qcom_wlan 有界
-> 停止/MojitoLink 健壮性/EBS 诊断）、2026-12-31（深夜 v3 GPU 栈、下午审计/
-> 扩展坞）、
+> UBR 10253）；**作者机当前运行 acpi229**（WCN0 `GIC_SPI 141`→GSIV 173 中断
+> 资源 + `Pptt.aslc`，target=1 seq=229，2027-01-01 深夜实机验证；acpi228
+> EBS 诊断保留；跨启动持久化因只读存储未实现）。最新状态与审计记录见下方
+> 2027-01-01（深夜：WCN0 ACPI 中断 + qcom_wlan 19.37 事件驱动；晚：Iris 视频
+> 硬解修复与 MojitoBootWatch；凌晨：qcom_wlan 有界停止/MojitoLink 健壮性/
+> EBS 诊断）、2026-12-31（深夜 v3 GPU 栈、下午审计/扩展坞）、
 > 2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
+
+## 2027-01-01（深夜）：WLAN ACPI 中断补全（GIC_SPI 141→GSIV 173）+ qcom_wlan 19.37 事件驱动
+
+> 阶段文档：[`repro/uefi/stages/woa-acpi229-wlan-irq.md`](../repro/uefi/stages/woa-acpi229-wlan-irq.md)；
+> 驱动：[`repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)。
+
+- **目标**：给 WCN0 动态 SSDT 补 `GIC_SPI 141`（PCIe0 `msi0` → ACPI
+  `GSIV 173`）中断资源，去掉 `qcom_wlan` 的 1 ms 连续轮询。
+- **实现**：
+  - `MojitoPcieSsdt.asl` 的 `WCN0._CRS` 增加
+    `Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 173 }`，
+    重新生成 `MojitoPcieSsdt.h`（AML 166→175 B）；同时按审计修正把
+    `Pptt.aslc` 加入 `AcpiTables.inf`。
+  - 候选 FD `fd_acpi229_wlanirq.bin` `1b4214e1…`，合体 BOOT target=1 seq=229
+    `83cdda43…`；写前备份 `before_acpi229_boot_a.img` `3d0500e0…`；EDL 写入
+    回读 `BOOT_A_VERIFY_MATCH` 后启动成功。
+  - `qcom_wlan` 升到 **26.12.19.37**（`oem89.inf`，421,392 B
+    `34f697a2…`）：`WcnEvtD0EntryPostInterruptsEnabled` 读取 WDF 中断信息，
+    `IntVector != 0` 时 `UseInterrupt=1`；`WcnEvtIsr` 清 DBI `0x830` →
+    `WcnEvtDpc` 置 `WorkEvent` 唤醒 worker；未关联阶段 10 ms 控制路径
+    watchdog，`JoinAuthorized=1` 后改 1000 ms 仅作兜底，**已去掉 1 ms 连续
+    轮询**（无中断资源的旧 SSDT 仍保留 1 ms 兼容回退）。`Diag` 新增
+    `UseInterrupt`、`JoinStarted/Associated/Authorized` 与
+    `IrqCount/DpcCount/WakeCount/TimeoutCount/IsrSpurious`（约 1 s 刷新）。
+  - 过渡记录：19.35 用 1000 ms 全局等待时关联超时；19.36 固定 10 ms 可连接
+    但仍是 100 Hz 轮询；19.37 改为自适应最终版。
+- **实机验证（acpi229 + 19.37/oem89）**：`IntVector=2048`、`UseInterrupt=1`、
+  `JoinAuthorized=1`、`IrqCount≈3340`/`DpcCount≈3284`、`IsrSpurious=0`、
+  `TimeoutCount` 约每秒一次级别；WLAN `Up 2.4 Gbps`，网关 10 次 ping
+  `1,1,2,2,1,2,3,2,3,1 ms`。
+- **边界**：仅验证冷/热启动各一次；长时下载 soak、WPA3 重连压测与
+  S0/Hibernate 恢复回归待做；acpi229 可回退到 `before_acpi229_boot_a.img`。
 
 ## 2027-01-01（晚）：Windows 视频播放全绿屏修复（Iris STD_CALL + 本机原厂 VPU 固件）
 
@@ -2591,7 +2624,7 @@ Windows 原生 UCSI/PD 栈，`mojito_pwr` 接通 Windows 电源模式。下一�
 - `tools/mojito_boot_combined.py`：合体镜像装配（原厂 BOOT + 选择器 +
   BootShim + FD + APP），母本在 `private/`，不进仓库。
 
-产品侧改动（cleanroom 基线 acpi221；当前 acpi228 仅 EbsMarkerDxe EBS 诊断增量：支持三套 winload/ntoskrnl 布局；
+产品侧改动（cleanroom 基线 acpi221；acpi228 为 EbsMarkerDxe EBS 诊断增量；当前 acpi229 另有 WCN0 中断 + Pptt：支持三套 winload/ntoskrnl 布局；
 ACPI/产品补丁沿用 acpi219，acpi218/217/216/208 为基底；均由
 `mojito_product_prepare.py` 生成后叠加）：
 
@@ -2599,7 +2632,7 @@ ACPI/产品补丁沿用 acpi219，acpi218/217/216/208 为基底；均由
 |---|---|
 | `mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c` | `UFS_HCI`、`PCIE_0_WRAPPER 0x01C00000/0x100000`、`PCIE_0_ECAM_MEM 0x40000000/0x04000000`、`MDSS 0xAE00000/0xA0000`（acpi217）；`LLCC_LPI 0xFF800000/0x800000`；完整 DRAM 行 |
 | `mojitoProductPkg/Library/ConfigurationMapLib/ConfigurationMapLib.c` | `EnableACPIFallback=1`、`SmcInvokeConfig=0x20040100` |
-| `mojitoProductPkg/AcpiTables/` | acpi221 基线/当前 acpi228 沿用 acpi219（acpi216 DSDT 基底 + acpi219 `UCSI`/`CON0`）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、`UCSI`=`MJTUC001`+`CON0`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
+| `mojitoProductPkg/AcpiTables/` | acpi221 基线 / acpi228–229 沿用 acpi219（acpi216 DSDT 基底 + acpi219 `UCSI`/`CON0`）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、`UCSI`=`MJTUC001`+`CON0`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
 | `mojitoProductPkg/Applications/AcpiProbe/` | ACPI 探测应用（DSC/FDF 引用） |
 | `mojitoProductPkg/Applications/ProductCore/` | `MojitoPcie*`、`MojitoGpu*`、`MojitoAdsp*`、`MojitoDisplayTiming*` + `ProductCore.inf`（`gEfiAcpiTableProtocolGuid`/`gQcomScmProtocolGuid`）+ `PianoProductCore.c`/`PianoUsbController.c` 调用（acpi218：GPU/ADSP 移至 PrepareBoot 的 Windows 路径）；`NativeProbe.c`/`PianoNativeImages.h` 原生模块结果追踪；`woa-ufs-smmu-identity`、`woa-touch-ebs-release`、`woa-usb-ufn-handoff`、`woa-gpu-zap`、`woa-adsp-battery`、`woa-display-144`、`woa-win-firmware-prepareboot`、`product-bringup` |
 | `mojitoProductPkg/mojitoProduct.dsc` + `.fdf` | `PianoProductExitLibNull`、`AcpiTables/AcpiProbe/EbsMarkerDxe` 与 `AcpiTableDxe`/`AcpiPlatformDxe`/`ACPITABLE` |

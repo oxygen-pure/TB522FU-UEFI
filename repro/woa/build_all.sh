@@ -296,7 +296,7 @@ External inputs NOT produced by build_all.sh (see cleanroom-26300/README.md):
   control-center/MojitoPen/  MojitoPen helper publish dir (Windows/Linux dotnet publish; optional)
   control-center/  prebuilt WinUI 3 publish dir (Windows dotnet publish; optional, set CONTROL_CENTER_OUT)
 Built by build_all.sh (not external):
-  pkg_wlan/   qcom_wlan.{inf,sys,cat}                     open-source 26.12.19.34
+  pkg_wlan/   qcom_wlan.{inf,sys,cat}                     open-source 26.12.19.37
   gpu_v3/mojito_refresh_v3_diag.sys                       v3 status/pen refresh variant
   control-center/MojitoRefreshApply.exe                   native helper (refresh component)
 TXT

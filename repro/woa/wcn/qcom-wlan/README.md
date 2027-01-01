@@ -4,7 +4,7 @@
 [`AnyLaySys/woa_oneplus_ace5_pro`](https://github.com/AnyLaySys/woa_oneplus_ace5_pro)
 的 `src/qcom-wlan`（pinned 提交 `edf722772aba19589a64fef9eeff7a3cd40d2cad`，
 上游版本 `26.12.19.3`）替换只枚举 802.11ac、链路 173.3 Mbps 的 Erhai 闭源
-`qcom_wlan.sys`。本快照版本 `26.12.19.34`，在 stock 076 固件 / Windows 11
+`qcom_wlan.sys`。本快照版本 `26.12.19.37`，在 stock 076 固件 / Windows 11
 26300 ARM64 / acpi221 上验证：2026-12-28 在全新 Plan B 纯 WOA cleanroom
 中复测，先确认 19.10 自适应轮询会带来 ~52 ms 空闲 RTT/偶发 700 ms 尖峰
 （19.11 固定 1 ms 后空闲 2–4 ms），再定位下载长期卡在 ~25–40 Mbps 的真正
@@ -49,11 +49,24 @@ D0EntStage=3`（无 `StopAbandoned`/`ReleaseSkipped`）。19.30→19.31 曾出�
 `pnputil` 仍挂（旧版仅见 `D0ExitStage=5`），带全标记后的多次在线更新和
 restart-device 回归未复现，保留标记继续跟踪。
 
+2027-01-01 深夜 19.35–19.37 完成 **ACPI 中断 + 事件驱动唤醒**（配合 acpi229
+WCN0 SSDT `Interrupt { 173 }` = `GIC_SPI 141`）：驱动读取 WDF
+`WDF_INTERRUPT_INFO`，`IntVector != 0` 时置 `UseInterrupt=1`，由
+`WcnEvtIsr` 清 DBI `0x830` → `WcnEvtDpc` 置 `WorkEvent` 唤醒 worker；
+未关联阶段保留 10 ms 控制路径 watchdog，`JoinAuthorized=1` 后改 1000 ms
+仅作兜底，不再 1 ms 连续轮询。`Diag` 增加 `UseInterrupt`、
+`JoinStarted/Associated/Authorized`、`IrqCount/DpcCount/WakeCount/
+TimeoutCount/IsrSpurious`（约每秒刷新）。19.35 用 1000 ms 全局等待时关联
+超时；19.36 固定 10 ms 可连接但仍有 100 Hz 轮询；19.37 为自适应最终版。
+实机 acpi229 + `oem89.inf`：`IntVector=2048`、`UseInterrupt=1`、
+`JoinAuthorized=1`、`IrqCount/DpcCount` 增长、`IsrSpurious=0`，
+WLAN `Up 2.4 Gbps`，网关 ping 1–3 ms。
+
 ## 目录
 
 | 路径 | 说明 |
 |---|---|
-| `src/` | 上游 `src/qcom-wlan/` 源码快照 + 本项目改动 + `compat.S`（ARM64 MSVC `/GS`/interlocked/byteswap 辅助）；`src/kmdf/qcom_wlan.inx` 的 `DriverVer` 已升到 `12/31/2026,26.12.19.34` |
+| `src/` | 上游 `src/qcom-wlan/` 源码快照 + 本项目改动 + `compat.S`（ARM64 MSVC `/GS`/interlocked/byteswap 辅助）；`src/kmdf/qcom_wlan.inx` 的 `DriverVer` 已升到 `01/01/2027,26.12.19.37` |
 | `qcom-smmu/client.h`、`abi.h` | 上游 `src/qcom-smmu/` 的 SMMU 客户端头文件（`pcie.c` 通过 `../qcom-smmu/client.h` 引用） |
 | `build.sh` | 用 clang‑19/lld‑link + WDK/WDF 1.33 构建、签名 `qcom_wlan.sys` 并生成签名 catalog；构建时在 `$OUT/overlay` 生成 WDF 头副本（仅 `wdfrequest.h` 补 `: int` 枚举底层类型）与 `TLVGeneratorParser.hpp` 大小写兼容符号链接 |
 | `LICENSE-UPSTREAM-AGPL-3.0.txt` | 上游仓库 `LICENSE` 原文（见“许可”） |
@@ -210,7 +223,8 @@ restart-device 回归未复现，保留标记继续跟踪。
 | 26.12.19.29 | 清理 DbgSnap/周期诊断后的最终版（保留 ring 0 消费+回收与 19.25 扫描恢复；无周期性 Diag 写）；`oem77.inf` 实机安装（2027-01-01 00:00），WLAN Up 2.4 Gbps、网关可达，恢复下载并完成约 66.7 GB 下载无掉线，17+ 异常回收验证来自 19.28 同源逻辑 |
 | 26.12.19.30 | 有界 D0Exit/worker 停止路径（`WcnStopWorker` 3 s 超时、`StopAbandoned`、worker 设备引用、Stop 早退）；`oem78.inf` 在线安装后旧停止路径仍挂，重启后 WLAN 恢复、`26.12.19.30` 加载；后续 19.32+ 全链路验证 |
 | 26.12.19.31–33 | 19.31 版本号验证包；19.32 增加 `ReleaseHardware/WcnStage7Cleanup/WcnDpCleanup/S8Cleanup/PrepareHardware/D0Entry` 阶段标记；19.33 用于在线 `/install` 回归（19.32→19.33/19.33→19.34 均成功，WLAN 自动重连） |
-| 26.12.19.34 | 当前版本：19.30 有界停止 + 19.32 阶段标记；`oem82.inf` 实机运行；连续在线安装与 `restart-device` 回归 `RC=0`，WLAN Up 2.4 Gbps；Diag 终态标记全部完成 |
+| 26.12.19.34 | 19.30 有界停止 + 19.32 阶段标记；`oem82.inf` 实机运行；连续在线安装与 `restart-device` 回归 `RC=0`，WLAN Up 2.4 Gbps；Diag 终态标记全部完成 |
+| 26.12.19.35–37 | **当前版本 19.37**：ACPI WCN0 GSIV 173 中断（`acpi229`）事件驱动；19.35 1000 ms 全局等待关联超时；19.36 固定 10 ms 可连接；19.37 未关联 10 ms / `JoinAuthorized` 后 1000 ms 兜底（无 1 ms 连续轮询）；`oem89.inf` 实机运行，WLAN Up 2.4 Gbps、网关 ping 1–3 ms |
 
 ### 已明确的边界/下一步
 
@@ -218,14 +232,17 @@ restart-device 回归未复现，保留标记继续跟踪。
   （此前 2.9 GB / 17.3 GB 必掉）保持 `Up`、网关可达，ring 0 持续消费并回绕
   300+ 异常；19.24 的 160 MHz 吞吐（~30 MB/s）与低延迟保持。**19.28/19.29**
   加入 LINK_DESC/MSDU 回收；19.28 诊断版实测异常 17/17 回收、`RxExceptUnknown=0`、WBM ring 121 归还；19.29 为清理诊断版本，`oem77.inf` 实机安装并恢复下载，完成约 66.7 GB 下载无掉线。
+- **ACPI 中断 + 事件驱动（19.35–19.37，acpi229）**：WCN0 SSDT 已补
+  PCIe0 MSI 中断资源（`GIC_SPI 141` → `GSIV 173`），WDF 中断
+  `IntVector=2048`、`UseInterrupt=1`；worker 由 ISR/DPC 唤醒，未关联阶段
+  10 ms watchdog / 已授权 1000 ms 兜底，不再连续 1 ms 轮询。实测
+  `IrqCount/DpcCount≈3340/3284`、`IsrSpurious=0`、WLAN Up 2.4 Gbps、
+  网关 10 次 ping `1,1,2,2,1,2,3,2,3,1 ms`。详见
+  [`../../../uefi/stages/woa-acpi229-wlan-irq.md`](../../../uefi/stages/woa-acpi229-wlan-irq.md)。
 - **未验证/未完成**：更高 AP/6 GHz 吞吐上限未测（手机 5 GHz 80 MHz 热点
-  4 流 346.6 Mbps 已接近手机实测 30–50 MB/s）；WCN0 中断方案仍待做；
-  `WcnDiag` 当前仅初始化/扫描/关联与扫描失败事件写，非周期。
-- **更彻底的中断方案（待做）**：给 WCN0 动态 SSDT 的 `_CRS` 添加
-  PCIe0 MSI 中断资源（SM8750 DTS `pcie0` 的 `msi0 = GIC_SPI 141`），让
-  WDF 连上中断后移除 1 ms 轮询；这需要改
-  `repro/uefi/mojitoProductPkg/Applications/ProductCore/MojitoPcieSsdt.asl`
-  并重刷 UEFI，尚未实施。
+  4 流 346.6 Mbps 已接近手机实测 30–50 MB/s）；19.37 的长时下载 soak、
+  WPA3 重连压测与 S0/Hibernate 恢复回归待做；`WcnDiag` 仅初始化/扫描/
+  关联与扫描失败事件写（新增计数器约 1 s 刷新）。
 - **固件**：只能使用本机 stock 076 七件套（§3.1）；不要换 Erhai/Ace5 的
   WCN 固件。
 - **驱动更新注意**：19.34 的有界 Stop/D0Exit/ReleaseHardware 修复已把
@@ -258,14 +275,14 @@ legacy fallback 并告警）。cleanroom 标准流程无需单独手动构建。
 
 产物在 `/tmp/qcom_wlan_out/package/`：`qcom_wlan.sys`（已用 osslsigncode
 签名）、`qcom_wlan.inf`（由 `src/kmdf/qcom_wlan.inx` 展开 `$ARCH$`/
-`$KMDFVERSION$`，`DriverVer=12/31/2026,26.12.19.34`）、`qcom_wlan.cat`
+`$KMDFVERSION$`，`DriverVer=01/01/2027,26.12.19.37`）、`qcom_wlan.cat`
 （`make_cat.py` 生成并签名）。构建时间戳/签名时间变化会使 `.sys`/`.cat`
-哈希变化，不要求逐字节一致；作者机 19.34 版 `.sys` 420,368 B、sha256
-`b3eafcd524a98121a61bcade4daeb4912848f453c03ce2b41ccabe734149bef3`，`.inf`
-`789cc211a0ce96bf3a789f7a792aa7e15fb5cfa2f1eca24feecb69df958e81c9`，
-构建 `.cat` `ce5f230e1d831ebbb1a380c918317001d2379c5386f45c470d1c6d0cb701b5fa`，
-设备端重签 `.cat` `c7effe967c252e811b3c47905685f8b20a919fa23852a3aab417192d273c2379`
-（19.29 清理版 418,320 B `c3b12fb2…`；19.27 诊断版 419,344 B；19.24 416,784 B）。**注意**：2026-12-28 设备端 `pnputil /add-driver`
+哈希变化，不要求逐字节一致；作者机 19.37 版 `.sys` 421,392 B、sha256
+`34f697a2398167a92e2cd17eb63dfe64c7996dad65f1fc2c324b3b04ee216d0e`，`.inf`
+`bdf659a582c0ddf972656cb681e4d82ae21575f5baf29113428886ef536de366`，
+构建 `.cat` `e5a012b1649df49b0acc6d2b9bd8222a1c913bc73f24558ebd83a2fbb5eebabf`
+（设备端 catalog 重签）；19.34 历史 `.sys` 420,368 B `b3eafcd5…`、`.inf`
+`789cc211…`；19.29 418,320 B `c3b12fb2…`。**注意**：2026-12-28 设备端 `pnputil /add-driver`
 拒绝过 Linux 侧生成的 `.cat`（`文件的哈希值不在指定的目录文件中`）；干净
 部署仍由 cleanroom `install_all.ps1` 的 `Ensure-Catalog` 在 Windows 上用
 `New-FileCatalog` + `Set-AuthenticodeSignature` 重签，或手动按同法重签。
@@ -281,11 +298,11 @@ fwpkclnt netio bufferoverflowfastfailk ntoskrnl hal`。
 2. **更新统一走 cleanroom 首启/Stage 流程**：`build_all.sh` 构建最新源码 →
    `stage_external.sh` 保留 `deploy/pkg_wlan` → `install_all.ps1 -Phase Stage`
    （仅 `pnputil /add-driver`，**不带 `/install`**）→ 重启由 PnP 绑定新驱动。
-   当前基线：`DEVPKEY_Device_DriverVersion=26.12.19.34`、`oem82.inf`
+   当前基线：`DEVPKEY_Device_DriverVersion=26.12.19.37`、`oem89.inf`（历史 19.34/oem82）
    （历史验证版 `oem77.inf` 19.29、`oem75.inf` 19.27 保留在 DriverStore）。
    19.34 起在线 `/install` 与 `restart-device` 已经多轮实测 `RC=0`，但常规
    更新仍建议先走 cleanroom/Stage 或独立 SYSTEM 计划任务并观察 `Diag` 标记；
    更新流程、应急恢复与验收清单见
    [`docs/WOA-qcom_wlan-更新说明.md`](../../../../docs/WOA-qcom_wlan-更新说明.md)。
-3. 验证：`Get-NetAdapter -Name WLAN` 应为 `Up 2.4 Gbps`；`ping 192.168.1.1`
+3. 验证：`Get-NetAdapter -Name WLAN` 应为 `Up 2.4 Gbps`；`ping <网关>`
    应低延迟；主路由外网镜像下载约 30 MB/s（160 MHz）；`Diag` 仅用于 dev 诊断。

@@ -27,6 +27,10 @@ DefinitionBlock ("MojitoPcieSsdt.aml", "SSDT", 2, "SUNUEF", "MOJPCI", 1)
                 Memory32Fixed (ReadWrite, 0x40100000, 0x00001000)
                 // Peach v2 BAR0 MMIO window (2 MiB, assigned by MojitoPcieInit)
                 Memory32Fixed (ReadWrite, 0x40400000, 0x00200000)
+                // PCIe0 root complex iMSI receiver: bank 0 output msi0
+                // = DT GIC_SPI 141 -> ACPI GSIV 173 (SPI + 32).
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)
+                    { 173 }
             })
         }
     }

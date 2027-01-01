@@ -4,7 +4,7 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
 **当前标准流程是官方 26300 ISO cleanroom**：见
 [cleanroom-26300/README.md](cleanroom-26300/README.md)。方案 B（纯 WOA）为主用
 路径，方案 A（三系统）保留同一自动化流程可复现；2026-12-28 自动化已覆盖
-开源 `qcom_wlan 26.12.19.34` 构建、`nxbt 0.2.1`、DWM `dwmredir.dll` 补丁
+开源 `qcom_wlan 26.12.19.37` 构建、`nxbt 0.2.1`、DWM `dwmredir.dll` 补丁
 （`configure_cleanroom.ps1` 自动应用，重启生效）与控制中心 staging。
 **2026-12-31 晚新增 v3 GPU 栈 overlay**：[gpu/v3/README.md](gpu/v3/README.md)
 （Erhai 源码 KMD **`26.12.31.6`** + 官方 v3 UMD，原生五档刷新/触控/笔/D3D11-12/
@@ -16,7 +16,7 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；视频修复需要本机原
 
 - [`build_all.sh`](build_all.sh)：构建全部自写驱动/工具（`mojito_ufs`/`touch`/
   `keys`/`batt`/`ucsi`/`audio`/前后摄/传感器/`bl`/`pwr`/`refresh`/`nxbt`/
-  **`qcom_wlan 26.12.19.34`**/`mojito_link`/`mjt_init`），产出设备部署树
+  **`qcom_wlan 26.12.19.37`**/`mojito_link`/`mjt_init`），产出设备部署树
   `deploy/` 与 WinPE helper stage `stage/`；`refresh` 同时构建旧 137 hook
   `deploy/services/mojito_refresh.sys` 和 v3 用状态/笔时序变体
   `deploy/gpu_v3/mojito_refresh_v3_diag.sys`；可选
@@ -48,9 +48,9 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；视频修复需要本机原
 详见 [docs/status.md](../../docs/status.md#windows-11-arm64woa-线)。
 
 - 标准固件快照 **acpi221**（EbsMarkerDxe 三套 winload 布局，支持 Windows
-  更新 26100.10248/10251/10253）；作者机当前运行 **acpi228** EBS 诊断版
+  更新 26100.10248/10251/10253）；作者机当前运行 **acpi229**（WCN0 `GIC_SPI 141`→GSIV 173 中断 + `Pptt.aslc`；acpi228 EBS 诊断保留）
   （2027-01-01 刷入；跨启动持久化受只读存储限制未实现）。cleanroom 26300
-  已部署 `qcom_smmu`/`qcom_wlan` 26.12.19.34（`oem82.inf`）、**2027-01-01 晚起作者机 GPU 为 v3 栈 `qcom_gpu` 26.12.31.6（Erhai 源码 KMD + 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn`；视频硬解修复，旧 137 144v14+idle-timer 保留回滚）**、`nxbt` 0.2.1、
+  已部署 `qcom_smmu`/`qcom_wlan` 26.12.19.37（`oem89.inf`；ACPI 中断事件驱动）、**2027-01-01 晚起作者机 GPU 为 v3 栈 `qcom_gpu` 26.12.31.6（Erhai 源码 KMD + 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn`；视频硬解修复，旧 137 144v14+idle-timer 保留回滚）**、`nxbt` 0.2.1、
   `mojito_keys`、`mojito_batt` 0.9.1.0、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
   `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_touch` 1.3.29.0、
   `mojito_sensors` 1.0.0.8、`mojito_bl`（共享 i2c11 信号量+懒创建）、

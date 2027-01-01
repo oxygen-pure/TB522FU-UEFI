@@ -4,8 +4,9 @@
 > 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
 
 > **历史阶段说明（2026-12-17 审计；2027-01-01 同步）**：本文件是当时阶段的记录与作者机指纹；
-> cleanroom 基线为 **acpi221**；当前仓库额外包含 **acpi228** `EbsMarkerDxe`（见
-> [`woa-acpi228-ebs-diag.md`](woa-acpi228-ebs-diag.md)）。复现当前固件请用
+> cleanroom 基线为 **acpi221**；当前仓库额外包含 acpi228 `EbsMarkerDxe` 与 acpi229
+> WCN0 中断/Pptt（见 [`woa-acpi228-ebs-diag.md`](woa-acpi228-ebs-diag.md)、
+> [`woa-acpi229-wlan-irq.md`](woa-acpi229-wlan-irq.md)）。复现当前固件请用
 > [`../README.md`](../README.md) 的完整顺序；如需逐字节复现本阶段，请从本仓库
 > git 历史取出当时的 `Dsdt.asl`/源码快照与补丁（例如
 > `git log -- repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`）。

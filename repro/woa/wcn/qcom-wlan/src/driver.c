@@ -57,6 +57,7 @@ WcnDiagMsi (
     WcnDiag (L"DbMsiLo", Dev->MsiDbLo);
     WcnDiag (L"DbMsiHi", Dev->MsiDbHi);
     WcnDiag (L"MultiMsi", Dev->MultiMsi ? 1 : 0);
+    WcnDiag (L"UseInterrupt", Dev->UseInterrupt ? 1 : 0);
     WcnDiag (L"IntVector", Dev->IntVector);
     WcnDiag (L"IntMessage", Dev->IntMessage);
     WcnDiag (L"IntMsgSig", Dev->IntMsgSig);
@@ -74,6 +75,9 @@ WcnDiagCounters (
     WcnDiag (L"WakeCount", Dev->WakeCount);
     WcnDiag (L"TimeoutCount", Dev->TimeoutCount);
     WcnDiag (L"IsrSpurious", Dev->IsrSpurious);
+    WcnDiag (L"JoinStarted", Dev->Join.Started ? 1 : 0);
+    WcnDiag (L"JoinAssociated", Dev->Join.Associated ? 1 : 0);
+    WcnDiag (L"JoinAuthorized", Dev->Join.Authorized ? 1 : 0);
 }
 
 VOID
@@ -266,12 +270,21 @@ WcnThread (
 
     while (NT_SUCCESS (Status) && !Dev->Stop) {
         BOOLEAN Woken;
+        ULONG WaitMs;
 
-        /* WCN0 currently has no usable MSI/IRQ resource, so the worker owns
-           RX/TX completion polling. Keep the poll interval at 1 ms; the
-           attempted 1 ms/50 ms adaptive scheme added ~50 ms idle RTT and
-           collapsed single-stream RX throughput in cleanroom testing. */
-        Woken = WcnWait (Dev, 1);
+        /* ACPI WCN0 carries the PCIe0 iMSI bank-0 line (GIC_SPI 141 -> GSIV
+           173); WcnEvtIsr clears DBI+0x830 and queues WcnEvtDpc, which sets
+           WorkEvent. While scanning/associating (not yet Authorized) the
+           firmware control path still needs a short 10 ms watchdog; once a
+           station is Authorized the interrupt drives data/service wakes and
+           1000 ms is only a safety net. Older SSDTs without an interrupt
+           resource keep the legacy 1 ms poll fallback (UseInterrupt=0). */
+        WaitMs = Dev->UseInterrupt ? 10 : 1;
+        if (Dev->UseInterrupt &&
+            (Dev->Join.Authorized || Dev->Secondary.Authorized || Dev->P2pJoin.Authorized)) {
+            WaitMs = 1000;
+        }
+        Woken = WcnWait (Dev, WaitMs);
         if (Woken) {
             InterlockedIncrement ((LONG *)&Dev->WakeCount);
         } else {
@@ -279,6 +292,10 @@ WcnThread (
         }
         if (Dev->Stop) {
             break;
+        }
+        if (WcnNowMs () - Dev->LastDiagMs >= 1000) {
+            WcnDiagCounters (Dev);
+            Dev->LastDiagMs = WcnNowMs ();
         }
         WcnMhiService (Dev);
         WcnCeService (Dev);
@@ -310,6 +327,10 @@ WcnEvtIsr (
     UNREFERENCED_PARAMETER (MessageID);
 
     InterlockedIncrement ((LONG *)&Dev->IrqCount);
+    if (Dev->Dbi == NULL) {
+        InterlockedIncrement ((LONG *)&Dev->IsrSpurious);
+        return FALSE;
+    }
     Pending = WcnDbiRead (Dev, DBI_MSI_INTR0_STATUS);
     if (Pending == 0 || Pending == MAXULONG) {
         InterlockedIncrement ((LONG *)&Dev->IsrSpurious);
@@ -456,6 +477,8 @@ WcnEvtD0EntryPostInterruptsEnabled (
         Dev->IntMessage = Info.MessageNumber;
         Dev->IntMsgSig = Info.MessageSignaled ? 1 : 0;
         Dev->IntMode = (ULONG)Info.Mode;
+        Dev->UseInterrupt = (Info.Vector != 0) ? TRUE : FALSE;
+        WcnDiag (L"UseInterrupt", Dev->UseInterrupt ? 1 : 0);
     }
 
     if (Dev->Thread != NULL || Dev->StopAbandoned) {

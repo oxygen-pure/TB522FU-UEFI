@@ -17,7 +17,7 @@ Policy 位误判 + action frame 8 字节 CCMP MIC 未剥离），手机 5 GHz 80
 的 **ADDBA Extension element（EID 159）** 被 `N!=9` 丢弃导致 `BaActive=0`
 的问题（同时按 Linux ath12k 修正 HE160 中心频率与 `LDPC_RX_ENABLED`），
 主路由 160 MHz 下 `BaActiveTid=3/Window=256`，清华镜像下载 ~30 MB/s
-（与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s。**2026-12-31 定位并修复长时间下载间歇掉线根因（26.12.19.29）**：`REO2SW0`（ring 0）异常目的环从未被消费，127/128 项填满后固件 RX 数据面停摆；现由 `DrxExcept` 消费 ring 0、回收异常 LINK_DESC 的 MSDU 缓冲并通过 WBM ring 121 归还 link descriptor；19.27 连续 30 MB/s 下载已验证到 **68.3 GB** 不再掉线。**2027-01-01 19.30–19.34 修复在线更新/停止旧驱动卡死**：`WcnStopWorker(3 s)` 超时进入 `StopAbandoned` 跳过 Stage8/MHI/TDLS 与 ReleaseHardware 清理，worker 持 WDF 设备引用，CE/MHI/DP/Stage 服务循环 `Stop` 早退；19.32 增加 `RelStage/St7Stage/DpStage/S8Cln/PrepStage/D0EntStage` Diag 标记；19.32→19.33→19.34 在线 `/install` 与多轮 `restart-device` 均 `RC=0`、WLAN 自动重连 `Up 2.4 Gbps`（当前 `oem82.inf`）。详见
+（与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s。**2026-12-31 定位并修复长时间下载间歇掉线根因（26.12.19.29）**：`REO2SW0`（ring 0）异常目的环从未被消费，127/128 项填满后固件 RX 数据面停摆；现由 `DrxExcept` 消费 ring 0、回收异常 LINK_DESC 的 MSDU 缓冲并通过 WBM ring 121 归还 link descriptor；19.27 连续 30 MB/s 下载已验证到 **68.3 GB** 不再掉线。**2027-01-01 19.30–19.34 修复在线更新/停止旧驱动卡死**：`WcnStopWorker(3 s)` 超时进入 `StopAbandoned` 跳过 Stage8/MHI/TDLS 与 ReleaseHardware 清理，worker 持 WDF 设备引用，CE/MHI/DP/Stage 服务循环 `Stop` 早退；19.32 增加 `RelStage/St7Stage/DpStage/S8Cln/PrepStage/D0EntStage` Diag 标记；19.32→19.33→19.34 在线 `/install` 与多轮 `restart-device` 均 `RC=0`、WLAN 自动重连 `Up 2.4 Gbps`。**2027-01-01 深夜 19.35–19.37 配合 acpi229 接入 WCN0 ACPI 中断（GSIV 173）**：WDF `IntVector=2048`、`UseInterrupt=1`，ISR/DPC 唤醒 worker（未关联 10 ms watchdog / 已授权 1000 ms 兜底，不再 1 ms 轮询）；当前 `oem89.inf`，WLAN Up 2.4 Gbps、网关 ping 1–3 ms。详见
 [`qcom-wlan/README.md`](qcom-wlan/README.md) 与 [`docs/WOA-qcom_wlan-更新说明.md`](../../../docs/WOA-qcom_wlan-更新说明.md)。2026-12-28 晚蓝牙高速打通（`nxbt` 0.1.62 完整移植 WCN7861 Peripheral 初始化与
 8 Mbaud 运行、0ms pacing、500ms 启动延时）；**2026-12-30 更新 `nxbt` 0.2.1**：
 增加手写笔 `PenShim`（注册表 `PenShim=1` + 私有地址 `PenLo/PenHi`），
@@ -59,7 +59,7 @@ WlanSvc/定位、WlanSvc 掉线抑制标志（`NoDisconnectForLimitDetection`、
 `NoWdiRoamForGatewayUnreachable`）、PCIe ASPM 关闭、无线节能最高性能，以及
 `MojitoWiFiWatch` 任务安装/启动。Wi‑Fi 间歇掉线根因已定位为
 `qcom_wlan` 未消费 `REO2SW0` 异常环（见 [`qcom-wlan/README.md`](qcom-wlan/README.md)
-与 2026-12-31 版本记录），19.29 已修复；19.34 另有界停止修复并作为当前基线；
+与 2026-12-31 版本记录），19.29 已修复；19.34 另有界停止修复；19.37 为当前基线（含 ACPI 中断事件驱动）；
 这些 WlanSvc 标志与 `MojitoWiFiWatch`
 仍作为旧版驱动/NCSI 路径的独立缓解与取证措施保留。
 
@@ -177,11 +177,11 @@ Mojito 的 `phy_ucode20.elf`（不是上游 WCN7850 或其他机型的同名文�
 
 ### 3.4 开源 qcom_wlan 源码驱动（2026-12-25，2026-12-28 合入 main）
 
-**当前标准 cleanroom 已默认使用本目录开源驱动（26.12.19.34，设备当前 `oem82.inf`；`oemNN` 随安装顺序变化）**；
+**当前标准 cleanroom 已默认使用本目录开源驱动（26.12.19.37，设备当前 `oem89.inf`；`oemNN` 随安装顺序变化）**；
 以下 Erhai 闭源包仅作早期对照：在 5 GHz ch36 160 MHz 802.11ax AP（同 AP 主机
 2161 Mbps）上它只枚举 802.11ac、`LinkSpeed` 173.3 Mbps、实测约 45.9 Mbps，
 且禁止换用其 WCN 固件。[`qcom-wlan/`](qcom-wlan/README.md) 为开源驱动：从 AnyLaySys
-`woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的开源驱动（当前 26.12.19.34），已完成：
+`woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的开源驱动（当前 26.12.19.37），已完成：
 
 - 修正 `WcnRadioCaps()` 选择双频 `Bands=3` 条目，实机链路
   `Up 2.4 Gbps / 802.11ax / 5 GHz ch36 / 160 MHz / WPA3 H2E`；
@@ -204,8 +204,11 @@ Mojito 的 `phy_ucode20.elf`（不是上游 WCN7850 或其他机型的同名文�
   `band_center_freq1/2` 与 `WMI_VDEV_START_LDPC_RX_ENABLED`；
   主路由 160 MHz 实测下载 ~30 MB/s、上传 23.6 MB/s，`oem25.inf`；
 - 该驱动保留 setup/join 期 `HKLM\SYSTEM\CurrentControlSet\Services\qcom_wlan\Diag`
-  诊断写值（非周期性，不影响空闲）；后续可按需精简；更彻底方案是给 UEFI
-  动态 WCN0 SSDT 添加 `GIC_SPI 141`（pcie0 msi0）中断资源并去掉轮询，需要重刷 UEFI。
+  诊断写值（非周期性，不影响空闲）；后续可按需精简。**2027-01-01 深夜
+  `acpi229` 已给动态 WCN0 SSDT 添加 `GIC_SPI 141`（pcie0 msi0 → GSIV 173）
+  中断资源，`qcom_wlan 26.12.19.37` 已切到 ISR/DPC 唤醒（未关联 10 ms /
+  已授权 1000 ms 兜底，不再连续 1 ms 轮询）；19.35/19.36 的过渡测试见
+  `qcom-wlan/README.md` 与 `../../uefi/stages/woa-acpi229-wlan-irq.md`。**
 
 ## 4. 蓝牙：nxbt
 

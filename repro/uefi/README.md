@@ -5,16 +5,19 @@
 没有它 `tools/mojito_product_prepare.py` 无法从 probe 生成 product，FD 也
 无法重建。2026-12-07 clean-room 时发现并打包。
 
-> **工作树包含 acpi222→acpi228 的 EBS 诊断演进（2027-01-01 实机验证）**：
-> 设备已刷入并运行 `acpi228`（target=1 seq=228 `3d0500e0…`），`EbsMarkerDxe`
-> 增加当前启动诊断变量 `MojitoEbsBoot/MojitoEbsDiag/MojitoEbsRaw`（`read_ebsdiag.ps1`）
-> 并保留屏幕诊断。跨启动持久化在本机未实现（persist 只读、product volume
-> GPT entry95 缺失、BlockIo 全部只读；`sfs=9/0 bio=125/0 wb=0`），
-> `MojitoEbsPrev/PREV` 不产生。详见
+> **工作树包含 acpi222→acpi229 演进（2027-01-01）：acpi222–228 为 EBS 诊断，acpi229 为 WCN0 中断资源 + Pptt**：
+> 设备当前运行 `acpi229`（target=1 seq=229 `83cdda43…`；WCN0 `_CRS` 增加
+> `GIC_SPI 141` → GSIV 173 中断资源并加入 `Pptt.aslc`），详见
+> [`stages/woa-acpi229-wlan-irq.md`](stages/woa-acpi229-wlan-irq.md)。此前
+> acpi222–acpi228 为 EBS 诊断演进：`EbsMarkerDxe` 增加当前启动诊断变量
+> `MojitoEbsBoot/MojitoEbsDiag/MojitoEbsRaw`（`read_ebsdiag.ps1`）并保留
+> 屏幕诊断；跨启动持久化在本机未实现（persist 只读、product volume GPT
+> entry95 缺失、BlockIo 全部只读；`sfs=9/0 bio=125/0 wb=0`），
+> `MojitoEbsPrev/PREV` 不产生，详见
 > [`stages/woa-acpi228-ebs-diag.md`](stages/woa-acpi228-ebs-diag.md)。原
 > acpi221 快照说明保留作基线。
 >
-> **cleanroom 基线快照：acpi221（2026-12-22 夜间；2026-12-24 复核；当前源码/设备运行 acpi228 见上）**：`EbsMarkerDxe`
+> **cleanroom 基线快照：acpi221（2026-12-22 夜间；2026-12-24 复核；当前源码/设备运行 acpi229 见上）**：`EbsMarkerDxe`
 > 三套 `WL_LAYOUT`（旧 winload 26100.6584、官方 26300 winload 26100.9444 /
 > ntoskrnl 26300、Windows 更新 26100.10248/UBR 10251 及 10253）。指纹：
 > FD `c16a7b9b…`、合体 target=1 `1c3441f6…`（seq=221）、零请求页
@@ -186,7 +189,14 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   零请求页 `455f6bb0841235927fc03ce5bd67b6e879d6274f97a32f19c6ba9c13c1294095`；
   `EbsMarkerDxe.c` `11d422ff8364538ad0a9c6e2141362dc4ecf17ee314df3a36f83b05a6b59f386`。
   详见 [`stages/woa-acpi221-winload-10248.md`](stages/woa-acpi221-winload-10248.md)。
-  当前 acpi228（EBS 诊断版）指纹：FD（3,145,728 B）
+  当前 acpi229（WCN0 中断 + Pptt）指纹：FD（3,145,728 B）
+  `1b4214e189b28bf0a643723fbabed6c0e7170d884550910938e17ab2ef05de12`；
+  合体 BOOT target=1（seq=229）
+  `83cdda43b08aa8beb1ae9eada6315eecdd4c128f066de55247ec57f0eff3cfb9`；
+  零请求页/zero 合体
+  `25a5cefa0f4f61529d88f7f0a2abac7c942ec7342cdfbd1db9dcac754a697a80`；
+  详见 [`stages/woa-acpi229-wlan-irq.md`](stages/woa-acpi229-wlan-irq.md)。
+  历史 acpi228（EBS 诊断版）指纹：FD（3,145,728 B）
   `e374004cfd98587222494c5d4eadff38b55e8cf5f0bd2b8666ae76b7fe009f9f`；
   合体 BOOT target=1（seq=228）
   `3d0500e0a6ef6647f34c18396734b573953447b5a15458ce5bec426c9b38e885`；
@@ -418,7 +428,7 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
      与最终树一致的 `UFS_HCI`/`PCIE_0_WRAPPER`/`PCIE_0_ECAM_MEM` 行（旧版
      输出 `PianoProductExitLib` 与重复 USB PHY 行，和 acpi201 作者树不一致）。
 - **已验证**：在干净生成的产品树上复制本目录 overlay 并依序应用补丁
-  （acpi201 当时为上表前 10 个；cleanroom 基线 acpi221 为 13 个补丁（当前 acpi228 仅 EbsMarkerDxe 诊断增量）（ACPI/产品补丁沿用 acpi219，EbsMarker 为三布局）：acpi217 新增
+  （acpi201 当时为上表前 10 个；cleanroom 基线 acpi221 为 13 个补丁（acpi228 EbsMarkerDxe 诊断增量、acpi229 WCN0 中断 + Pptt）（ACPI/产品补丁沿用 acpi219，EbsMarker 为三布局）：acpi217 新增
   `woa-display-144.patch`，acpi218 新增 `woa-win-firmware-prepareboot.patch`，
   acpi219 仅更新 Dsdt overlay 的 UCSI 节点；另加 SunUEFI 与 SimpleInit 侧
   补丁）后，

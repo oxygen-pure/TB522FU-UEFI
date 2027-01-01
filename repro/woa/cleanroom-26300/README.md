@@ -8,7 +8,7 @@ B 为主路径，A 通过 `--plan a` / `LAYOUT_PLAN=a` 及对应 ESP/boot_a/Fedo
 > **2027-01-01 里程碑同步说明**：cleanroom 默认脚本仍以 137 GPU 栈为基线；
 > 作者机当前状态为 **v3 GPU overlay**（`qcom_gpu 26.12.31.6`/`oem86.inf` +
 > 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn` + `mojito_refresh_diag`）+
-> `qcom_wlan 26.12.19.34`/`oem82.inf` + `HiberbootEnabled=0` + `MojitoBootWatch`。
+> `qcom_wlan 26.12.19.37`/`oem89.inf`（acpi229 WCN0 GSIV 173 中断）+ `HiberbootEnabled=0` + `MojitoBootWatch`。
 > `stage_external.sh --gpu-v3-zip` 已可把 `build_v3_kmd.sh` 产物直接接入
 > cleanroom，写 `deploy/GPU-STACK.txt=stack=v3`，由 `install_all.ps1` /
 > `configure_cleanroom.ps1` 自动安装 `mojito_refresh_v3_diag.sys`；**但该 v3
@@ -114,7 +114,7 @@ YARP_ROOT=/path/to/YARP
 OUT=/path/to/woa-out
 WORK=/path/to/cleanroom-work
 
-# 1) 构建自写驱动/工具（含开源 qcom_wlan 26.12.19.34、nxbt 0.2.1），产出 deploy/ 与 stage/
+# 1) 构建自写驱动/工具（含开源 qcom_wlan 26.12.19.37、nxbt 0.2.1），产出 deploy/ 与 stage/
 #    控制中心是 Windows-only WinUI 构建：先按 ../control-center/README.md 在 Windows
 #    dotnet publish；把输出目录给 CONTROL_CENTER_OUT（或放 $OUT/control-center）。
 #    方案 A 用默认 HELPER_PLAN=a；方案 B 用 HELPER_PLAN=b 并传 SDK_PKG 构建 B helper。
@@ -160,8 +160,8 @@ STAGE="$OUT/stage" ESP_FRESH=1 LAYOUT_PLAN=b \
 
 # 4) EDL 刷写（设备在 9008；破坏性操作需 CONFIRM_FLASH=1；先刷 acpi221 cleanroom
 #    基线合体 BOOT，再写新 GPT/ESP/win_install；方案 A 另加 FEDORA_IMG 与 24G root）
-#    当前作者机运行 acpi228 EBS 诊断版；其指纹/限制见
-#    repro/uefi/stages/woa-acpi228-ebs-diag.md（本次 cleanroom 重跑仍从 acpi221 基线开始）。
+#    当前作者机运行 acpi229（WCN0 中断 + Pptt；acpi228 EBS 诊断保留）；指纹见
+#    repro/uefi/stages/woa-acpi229-wlan-irq.md（本次 cleanroom 重跑仍从 acpi221 基线开始）。
 CONFIRM_FLASH=1 BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img FLASH_BOOT_A=1 \
 FEDORA_IMG=/path/to/fedora45-lxroot.img \
   YARP_ROOT="$YARP_ROOT" WORK="$WORK" LAYOUT_PLAN=a \
@@ -453,7 +453,7 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 > `bin/obj` 后按标准 `dotnet publish` 得到完整 PRI（1.36 MB，内嵌 XBF）
 > 并安装 500 文件，UIA 四页/充电/144 Hz/USB 验证通过；`qcom_wlan` dev
 > 2026-12-28 为 26.12.19.24（固定 1 ms 轮询 + WPA3‑SAE/PMF 下 ADDBA/A‑MPDU
-> 修复 + HE AP ADDBA Extension EID 159/HE160/LDPC）；2026-12-31 升至 19.29（REO2SW0 ring 0 掉线修复），2027-01-01 升至 19.34（有界 Stop/D0Exit，当前 `oem82.inf`）；主路由 160 MHz 下载
+> 修复 + HE AP ADDBA Extension EID 159/HE160/LDPC）；2026-12-31 升至 19.29（REO2SW0 ring 0 掉线修复），2027-01-01 升至 19.34（有界 Stop/D0Exit），深夜 19.35–19.37 接入 ACPI WCN0 中断（当前 `oem89.inf`）；主路由 160 MHz 下载
 > ~30 MB/s、手机 80 MHz 热点单流 135 Mbps / 4 流 346.6 Mbps，见
 > [`../wcn/qcom-wlan/README.md`](../wcn/qcom-wlan/README.md)）。
 >
@@ -604,7 +604,7 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 ### 6.2.1 自动化补充（2026-12-28 晚）
 
 - **最新 Wi-Fi 驱动**：`build_all.sh` 默认包含 `qcom_wlan` 组件（
-  `repro/woa/wcn/qcom-wlan/build.sh`，26.12.19.34），输出
+  `repro/woa/wcn/qcom-wlan/build.sh`，26.12.19.37），输出
   `deploy/pkg_wlan/{qcom_wlan.sys,qcom_wlan.inf,qcom_wlan.cat}`；
   `stage_external.sh --erhai-pack` 会保留该包而不被 Erhai 闭源 `pkg_wlan`
   覆盖（只有未构建时才 fallback 并告警）。**更新纪律：cleanroom Stage/离线
@@ -729,7 +729,7 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
   当次未打开 Camera 应用，2026-12-23 复测前后摄预览/拍照/切换正常（`mojito_cam_front` 1.0.6.0）。
 - Wi-Fi：`qcom_wlan` Running；2026-12-22 当次 cleanroom 未配置无线连接。后续
   连接主路由联网；2026-12-31 已修复 `REO2SW0` ring 0 掉线根因（19.27–19.29），
-  2027-01-01 19.34 增加有界 Stop/D0Exit（当前 `oem82.inf`，在线更新/重启
+  2027-01-01 19.34 增加有界 Stop/D0Exit、19.37 增加 WCN0 中断事件驱动（当前 `oem89.inf`，在线更新/重启
   `RC=0`），WLAN Up 2.4 Gbps；TWT 未启用、完整拔电续航待测。
 - 传感器：2026-12-24 部署 `mojito_sensors` 1.0.0.6（2026-12-30 更新到 **1.0.0.8** 增加 ToF Proximity）后新增 HID Ambient Light /
   3D Gyrometer / 3D Accelerometer 与 Simple Device Orientation，WinRT
@@ -748,9 +748,12 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
 | `win_install_9g.img` | 9,663,676,416 | `ab2f963f34b1c9a2c440907a0fd87e2edf9e780ac3319c30e8a944df8ab2ed93` |
 | acpi221 FD（cleanroom 基线） | 3,145,728 | `c16a7b9b183b0ca0d9bfc6f23e70f14407fd6b530407850b06743679fb9c49e6` |
 | acpi221 合体 target1 (seq=221，基线) | 100,663,296 | `1c3441f6c5bd5be1d513407665a459878ebe6ee1733e770d1e1f740eff3e241c` |
-| acpi228 FD（当前 EBS 诊断版） | 3,145,728 | `e374004cfd98587222494c5d4eadff38b55e8cf5f0bd2b8666ae76b7fe009f9f` |
-| acpi228 合体 target1 (seq=228，当前) | 100,663,296 | `3d0500e0a6ef6647f34c18396734b573953447b5a15458ce5bec426c9b38e885` |
-| acpi228 zero 合体（当前） | 100,663,296 | `bba1735de93610ed56ae9a77ec561ce8ddb4e20a0cd7ed295bbfa79b0cc36301` |
+| acpi229 FD（当前 WCN0 中断 + Pptt） | 3,145,728 | `1b4214e189b28bf0a643723fbabed6c0e7170d884550910938e17ab2ef05de12` |
+| acpi229 合体 target1 (seq=229，当前) | 100,663,296 | `83cdda43b08aa8beb1ae9eada6315eecdd4c128f066de55247ec57f0eff3cfb9` |
+| acpi229 zero 合体（当前） | 100,663,296 | `25a5cefa0f4f61529d88f7f0a2abac7c942ec7342cdfbd1db9dcac754a697a80` |
+| acpi228 FD（历史 EBS 诊断） | 3,145,728 | `e374004cfd98587222494c5d4eadff38b55e8cf5f0bd2b8666ae76b7fe009f9f` |
+| acpi228 合体 target1 (seq=228，历史) | 100,663,296 | `3d0500e0a6ef6647f34c18396734b573953447b5a15458ce5bec426c9b38e885` |
+| acpi228 zero 合体（历史） | 100,663,296 | `bba1735de93610ed56ae9a77ec561ce8ddb4e20a0cd7ed295bbfa79b0cc36301` |
 | acpi220 FD（历史） | 3,145,728 | `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e` |
 | acpi220 合体 target1（历史） | 100,663,296 | `151fea1c211a27a0ed24b78da6861a458d31293df65863460698fa303121a834` |
 

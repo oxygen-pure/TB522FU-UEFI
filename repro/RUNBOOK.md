@@ -11,7 +11,7 @@ Fedora-only 128G 已取代）。**方案 B（纯 WOA，当前主用）没有 Fed
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)。
 **Windows 11（WOA）线的安装、驱动与状态见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md) 与
-[`../docs/status.md`](../docs/status.md)（cleanroom 基线 acpi221 / 作者机当前 acpi228 EBS 诊断版，官方 26300 ISO
+[`../docs/status.md`](../docs/status.md)（cleanroom 基线 acpi221 / 作者机当前 acpi229 WCN0 中断 + Pptt 版，官方 26300 ISO
 cleanroom；`Mojito 控制中心` 与 Windows 原生“设置 → 高级显示”/
 `ChangeDisplaySettingsEx` 的 30/60/90/120/144 刷新率切换均已可用
 （2026-12-30 修复）。）**_
@@ -33,8 +33,8 @@ cleanroom；`Mojito 控制中心` 与 Windows 原生“设置 → 高级显示�
   BIT1，并在产品固件中应用
   `repro/uefi/patches/woa-partitiond-bit1-expose.patch`（acpi181），详见
   `repro/uefi/stages/woa-android-spss-gpt-bit1.md`。WOA 标准固件为 **acpi221**
-  （EbsMarkerDxe 三套 winload/ntoskrnl 布局；ACPI/产品补丁沿用 acpi219）；作者机当前运行 **acpi228**
-  EBS 诊断版（仅 EbsMarkerDxe 增量，跨启动持久化未实现），
+  （EbsMarkerDxe 三套 winload/ntoskrnl 布局；ACPI/产品补丁沿用 acpi219）；作者机当前运行 **acpi229**
+  （WCN0 中断 + Pptt；acpi228 EBS 诊断保留，跨启动持久化未实现），
   Windows 11 Pro 26300 官方 ISO cleanroom（现网 UBR 10253）见
   `repro/woa/cleanroom-26300/README.md`；历史阶段索引见
   `repro/uefi/stages/README.md`。

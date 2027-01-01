@@ -13,9 +13,10 @@
   GPT BIT1 在 19/21。
 - 方案 B（当前主用，纯 WOA）：1–15 平台分区；16 `sunuefi_esp` 1 GiB /
   17 `win_install` 9 GiB / 18 MSR / 19 `Windows` 436.984 GiB；GPT BIT1 在 17/19。
-- 固件：cleanroom 基线 **acpi221**；作者机当前运行 **acpi228 EBS 诊断版**
-  （`MojitoEbsBoot/Diag/Raw` 仅当前启动可读，跨启动持久化受只读存储限制未实现；
-  `repro/uefi/tools/read_ebsdiag.ps1`）。
+- 固件：cleanroom 基线 **acpi221**；作者机当前运行 **acpi229**（WCN0 `GIC_SPI 141`→GSIV 173 中断 + `Pptt.aslc`；acpi228 EBS 诊断保留；
+  `MojitoEbsBoot/Diag/Raw` 仅当前启动可读，跨启动持久化受只读存储限制未实现；
+  `repro/uefi/tools/read_ebsdiag.ps1`；acpi229 指纹见
+  `repro/uefi/stages/woa-acpi229-wlan-irq.md`）。
 - 当前 WOA 栈（2027-01-01 晚）：`mojito_batt` 0.9.1.0（`DriverBuild=0x0910`，
   `C:\Windows\System32\drivers\mojito_batt_0910.sys`）、
   `mojito_touch` 1.3.29.0（`oem69.inf`，`3f680faf…`）、
@@ -29,7 +30,7 @@
   `MojitoControlCenter.dll` 238,592 B `5655CF89…`、
   `mojito_bl` 12,304 B `82d9bffd…`、`mojito_pen` 21,016 B `8d94060d…`、
   `mojito_link` **25,600 B `1b845590…`**（2027-01-01 健壮性版）、`nxbt` 0.2.1、
-  `qcom_wlan` **26.12.19.34**（`oem82.inf`）、
+  `qcom_wlan` **26.12.19.37**（`oem89.inf`；421,392 B `34f697a2…`，ACPI WCN0 中断事件驱动：`IntVector=2048`、`UseInterrupt=1`、`JoinAuthorized=1`、`IsrSpurious=0`，未关联 10 ms / 已授权 1000 ms 兜底）、
   `mojito_sensors` 1.0.0.8（`oem68.inf`）、`HiberbootEnabled=0`（禁用快速
   启动，避免假关机/整夜耗电；`configure_cleanroom.ps1` 写入）；`bootlog Yes`
   已启用（BCD 备份 `C:\ProgramData\MojitoDiag\boot\bcd_backup_20270101-205142.bcd`）。

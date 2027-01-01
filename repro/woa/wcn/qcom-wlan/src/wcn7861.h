@@ -465,6 +465,7 @@ typedef struct _WCN_DEVICE {
     KSPIN_LOCK      WindowLock;
     ULONG           Window;
     BOOLEAN         MultiMsi;
+    BOOLEAN         UseInterrupt;
 
     KEVENT          WorkEvent;
     PKTHREAD        Thread;
@@ -473,6 +474,7 @@ typedef struct _WCN_DEVICE {
     ULONG           MsiCap, MsiConfigCtrl, MsiConfigLo, MsiConfigHi, MsiConfigData, MsiDbLo, MsiDbHi;
     volatile ULONG  IrqCount, DpcCount, WakeCount, TimeoutCount, IsrSpurious;
     ULONG           IntVector, IntMessage, IntMsgSig, IntMode, DiagLoops;
+    LONGLONG        LastDiagMs;
 
     PUCHAR          Firmware;
     SIZE_T          FirmwareSize;

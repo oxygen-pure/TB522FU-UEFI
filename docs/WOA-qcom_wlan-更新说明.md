@@ -1,8 +1,8 @@
 # WOA `qcom_wlan` 更新流程与在线更新说明（2027-01-01 更新）
 
-> 适用于本机 TB522FU WOA（Windows 11 ARM64 26300，Plan B 纯 WOA；作者机当前 acpi228，cleanroom 基线 acpi221）
-> 的开源 Wi‑Fi 驱动 `qcom_wlan`（WCN7861）。当前基线 **26.12.19.34**
-> （`oem82.inf`），已包含有界 Stop/D0Exit/ReleaseHardware 修复。
+> 适用于本机 TB522FU WOA（Windows 11 ARM64 26300，Plan B 纯 WOA；作者机当前 acpi229，cleanroom 基线 acpi221）
+> 的开源 Wi‑Fi 驱动 `qcom_wlan`（WCN7861）。当前基线 **26.12.19.37**
+> （`oem89.inf`），已包含有界 Stop/D0Exit/ReleaseHardware 修复与 acpi229 WCN0 ACPI 中断事件驱动。
 
 ## 1. 当前规则
 
@@ -14,15 +14,17 @@
    `pnputil /add-driver <inf> /install` 或 `pnputil /restart-device
    ACPI\HMRW7861\0` 不再出现无限停住；19.32→19.33→19.34 连续在线更新与
    多轮设备重启均 `RC=0`（约 4–15 s），WLAN 自动重连 `Up 2.4 Gbps`。
+   19.37 当前版本（`oem89.inf`）沿用同一有界停止逻辑。
 3. **在线操作方式**：必须通过独立 SYSTEM 计划任务运行 `pnputil`（或直接
    `schtasks /run`），不要让 MojitoLink 同步 `exec` 等它；更新后检查
    `Diag` 终态标记与 `Get-NetAdapter -Name WLAN`。正常情况下无需重启、
    不需要长按电源。
 4. **不要**对 URS `ACPI\QCOM0C8B\0` 执行 `pnputil /disable-device`
    （见 `repro/woa/link/README.md` 的 USB 规则）；该规则与 `qcom_wlan` 无关。
-5. 当前设备活动绑定：`26.12.19.34` / `oem82.inf`（PNP OK，WLAN Up
-   2.4 Gbps，主路由）。早期测试包 `oem25`、`oem73`–`oem81` 仍保留在
-   DriverStore 作回滚/历史；当前活跃 `oem82.inf`。
+5. 当前设备活动绑定：`26.12.19.37` / `oem89.inf`（PNP OK，WLAN Up
+   2.4 Gbps，主路由）。历史 `oem25`、`oem73`–`oem88` 保留在 DriverStore
+   作回滚/历史；当前活跃 `oem89.inf`。acpi229 起使用 WCN0 `GSIV 173`
+   中断事件驱动（旧 acpi221 无中断资源时自动回退 1 ms 轮询）。
 
 ## 2. 19.34 修复内容与历史根因
 
@@ -71,7 +73,26 @@
 | `PrepStage` | `2` | PrepareHardware（1 进入→2 映射完成；`0x100` 映射失败） |
 | `D0EntStage` | `3` | D0Entry（1 进入→2 线程已建→3 Stage8Ready 成功；`0x83` 失败） |
 
-### 2.3 实机验证（2027-01-01）
+### 2.3 19.35–19.37 ACPI 中断事件驱动（acpi229，2027-01-01 深夜）
+
+- acpi229 的 `MojitoPcieSsdt.asl` 在 `WCN0._CRS` 增加
+  `Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 173 }`
+  （`GIC_SPI 141` → GSIV 173）。
+- 19.35：`UseInterrupt=1` + 1000 ms 全局等待时 `IntVector=2048`、
+  `IrqCount/DpcCount` 增长且 `IsrSpurious=0`，但扫描/关联阶段需要更短的
+  控制路径 watchdog，导致 WLAN 一直 Disconnected。
+- 19.36：固定 10 ms 等待后 WLAN 自动连接 `Up 2.4 Gbps`、网关 ping 1–4 ms，
+  但仍有 100 Hz 轮询。
+- 19.37（当前）：未关联阶段 10 ms watchdog，`JoinAuthorized=1` 后改
+  1000 ms 仅作兜底（无中断资源旧 SSDT 仍保留 1 ms 回退）；`Diag` 增加
+  `UseInterrupt`、`JoinStarted/Associated/Authorized`、`IrqCount/DpcCount/
+  WakeCount/TimeoutCount/IsrSpurious`。
+- 实机验收：`UseInterrupt=1`、`IntVector=2048`、`JoinAuthorized=1`、
+  `IrqCount≈3340`/`DpcCount≈3284`、`IsrSpurious=0`、`WLAN Up 2.4 Gbps`，
+  网关 10 次 ping 1–3 ms。详见
+  [`../repro/uefi/stages/woa-acpi229-wlan-irq.md`](../repro/uefi/stages/woa-acpi229-wlan-irq.md)。
+
+### 2.4 实机验证（2027-01-01）
 
 - `19.32 → 19.33`：在线任务 `RC=0`，耗时约 4.8 s；`ACTIVE=26.12.19.33`、
   `oem81.inf`、`PNP OK`、WLAN 自动恢复 `Up 2.4 Gbps`。
@@ -127,7 +148,7 @@ powershell -NoProfile -ExecutionPolicy Bypass \
 ### 场景 C：Windows Update / 系统升级之后
 
 - 普通 Windows Update 不会主动替换自签名 `qcom_wlan`；若更新后 Wi‑Fi 异常，
-  先查活动版本/绑定是否仍为 `oem82.inf`，必要时按场景 A 重新 cleanroom 带入。
+  先查活动版本/绑定是否仍为 `oem89.inf`，必要时按场景 A 重新 cleanroom 带入。
 - 发生异常先读 `Diag` 标记：`StopAbandoned`/`ReleaseSkipped` 存在表示走了
   有界放弃路径；`RelStage/St7Stage/DpStage/S8Cln/PrepStage/D0EntStage` 可定位
   停在清理还是新实例启动。
@@ -145,20 +166,22 @@ powershell -NoProfile -ExecutionPolicy Bypass \
 ## 4. 更新后的验收清单
 
 - `DEVPKEY_Device_DriverVersion` / `DEVPKEY_Device_DriverInfPath` 指向预期版本
-  （当前基线 `26.12.19.34` / `oem82.inf`），PNP `OK`、无异常设备；
+  （当前基线 `26.12.19.37` / `oem89.inf`），PNP `OK`、无异常设备；
 - `Get-NetAdapter -Name WLAN`：`Status=Up`、`AdminStatus=Up`、约 `2.4 Gbps`
   （或对应链路速率），SSID 自动重连；
 - 无残留挂起 `pnputil` 进程；
 - `HKLM\SYSTEM\CurrentControlSet\Services\qcom_wlan\Diag` 中确认
   `D0ExitStage=5`、`StopWait=0`、`RelStage=5`、`St7Stage=7`、`DpStage=7`、
   `S8Cln=4`、`PrepStage=2`、`D0EntStage=3`，且无 `StopAbandoned`/`ReleaseSkipped`
-  （出现时记录有用定位信息）；
+  （出现时记录有用定位信息）；acpi229 下另确认 `UseInterrupt=1`、
+  `IntVector=2048`、`JoinAuthorized=1`、`IrqCount/DpcCount` 随流量增长、
+  `IsrSpurious=0`；
 - 网关 ping 正常；需要时用主路由外网镜像测下载（160 MHz 参考 ~30 MB/s）。
 
 ## 5. 变更纪律
 
 - `qcom_wlan` 改动仍通过 `repro/woa/wcn/qcom-wlan/` 源码提交；当前基线
-  `26.12.19.34`（`src/version.h`、`src/kmdf/qcom_wlan.inx` 同步）；
+  `26.12.19.37`（`src/version.h`、`src/kmdf/qcom_wlan.inx` 同步）；
 - 之后每次改动重新构建并保留旧 `deploy/pkg_wlan` 与设备端旧 DriverStore 包
   作为回滚；在线更新按场景 B 执行独立任务并核对 `Diag` 标记；
 - 本文与 `repro/woa/wcn/qcom-wlan/README.md`、`repro/woa/wcn/README.md`、

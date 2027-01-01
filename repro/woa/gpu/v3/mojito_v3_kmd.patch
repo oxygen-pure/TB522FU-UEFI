@@ -236,3 +236,14 @@
          }
          a->Hardware.DisplayInactive=FALSE;
          a->Hardware.PanelEnginesStopped=FALSE;
+--- a/kernel_km_erhai_gpu/iris.c
++++ b/kernel_km_erhai_gpu/iris.c
+@@ -50,7 +50,7 @@
+ static const ULONG ExtraRegisters[]={0x8040,0x8074,0x9f24,0x8090},ExtraMasks[]={0x3e00000,0x3e00000,1,8};
+ static const ULONG PllRegisters[]={0,4,0x10,0x14,0x18,0x1c,0x20,0x24,0x28};
+ static NTSTATUS Smc(IRIS *v,ULONG function,ULONG count,ULONGLONG a,ULONGLONG b,ULONGLONG c,ULONGLONG e,PULONGLONG result) {
+-    ULONGLONG registers[8]={function,count,a,b,c,e,0,0};
++    ULONGLONG registers[8]={function&0x7FFFFFFFu,count,a,b,c,e,0,0}; /* mojito: ARM SMCCC STD_CALL; TZ PIL rejects FAST_CALL */
+     IrisSmc(registers);
+     if(registers[0]==2){v->ScmPending=TRUE;return STATUS_DEVICE_BUSY;}
+     if(result)*result=registers[1];

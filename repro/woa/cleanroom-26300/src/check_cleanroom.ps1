@@ -15,8 +15,16 @@ Write-Output '---SERVICES---'
 Get-Service qcom_smmu,qcom_wlan,qcom_gpu,mojito_bl,mojito_pen,mojito_pwr,mojito_refresh,mojito_batt,mojito_ucsi,mojito_audio,mojito_cam,mojito_cam_front,nxbt,mojito_keys,mojito_touch,mojito_sensors,QcomSensors,WlanSvc,MojitoLink -ErrorAction SilentlyContinue |
   ForEach-Object { $_.Name + ' ' + $_.Status + ' ' + $_.StartType }
 Write-Output '---TASKS---'
-Get-ScheduledTask -TaskName MojitoSensorsLive,MojitoWiFiWatch,MojitoRefreshRestore,MojitoPen -ErrorAction SilentlyContinue |
+Get-ScheduledTask -TaskName MojitoSensorsLive,MojitoWiFiWatch,MojitoBootWatch,MojitoRefreshRestore,MojitoPen -ErrorAction SilentlyContinue |
   ForEach-Object { $_.TaskName + ' ' + $_.State }
+Write-Output '---BOOT-DIAG---'
+$bootDiagRoot = 'C:\ProgramData\MojitoDiag\boot'
+if (Test-Path -LiteralPath (Join-Path $bootDiagRoot 'history.log')) {
+  Get-Content -LiteralPath (Join-Path $bootDiagRoot 'history.log') -Tail 3 -ErrorAction SilentlyContinue
+} else { 'no boot_watch history yet' }
+$latestBoot = Get-ChildItem -LiteralPath (Join-Path $bootDiagRoot 'boots') -Directory -ErrorAction SilentlyContinue |
+  Sort-Object Name -Descending | Select-Object -First 1
+if ($latestBoot) { 'latest=' + $latestBoot.Name + ' files=' + @(Get-ChildItem -LiteralPath $latestBoot.FullName -File -ErrorAction SilentlyContinue).Count }
 Write-Output '---SENSORS---'
 Get-PnpDevice -PresentOnly -Class Sensor -ErrorAction SilentlyContinue | ForEach-Object {
   $_.Status + ' | ' + $_.FriendlyName + ' | ' + $_.InstanceId

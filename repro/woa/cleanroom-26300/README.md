@@ -71,7 +71,7 @@ B 为主路径，A 通过 `--plan a` / `LAYOUT_PLAN=a` 及对应 ESP/boot_a/Fedo
 | `src/prepare_cleanroom_media.sh` | 从官方 ISO 一键生成 WinPE WIM、9 GiB install 镜像并组装 helper ESP（`ESP_BACKUP` 克隆现有 A 方案 ESP，或 `ESP_FRESH=1` 新建纯 B ESP；`LAYOUT_PLAN=a|b` 决定 helper 分区号；自动修复 4Kn FAT 目录/长文件名） |
 | `src/stage_external.sh` | 把 Erhai 参考驱动、设备固件、补丁后的 `qcom_sensors.exe` 与 `devcon.exe` 放入 `build_all.sh` 的 deploy 树 |
 | `src/install_all.ps1` | 两阶段部署：Stage（证书/固件/catalog/DriverStore/kernel service）→ 重启 → Devices（root 设备/QcomSensors/MojitoSensorsLive） |
-| `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | post-install 配置（nxbt/WLAN/定位/Wi‑Fi 抑制/watch/充电阈值参数/USB 选择性暂停 AC/DC 禁用（USB-C 扩展坞 Host 稳定性）/**禁用快速启动 `HiberbootEnabled=0`（避免本机假关机/整夜耗电；2027-01-01 实测）**/`mojito_refresh` 服务并清理旧 UI，界面统一由 `Mojito 控制中心` 提供）与只读检查（输出 `FastStartup HiberbootEnabled=...`） |
+| `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | post-install 配置（nxbt/WLAN/定位/Wi‑Fi 抑制/watch/充电阈值参数/USB 选择性暂停 AC/DC 禁用（USB-C 扩展坞 Host 稳定性）/**禁用快速启动 `HiberbootEnabled=0`（避免本机假关机/整夜耗电；2027-01-01 实测）**/`MojitoBootWatch` 启动/重启/link 取证任务（`-SkipBootWatch` 可关闭，见 `../diagnostics/README.md`）/`mojito_refresh` 服务并清理旧 UI，界面统一由 `Mojito 控制中心` 提供）与只读检查（输出 `FastStartup HiberbootEnabled=...`、`MojitoBootWatch` 任务与最新取证目录） |
 | `src/edl_flash_cleanroom.sh` | EDL 刷写 GPT/ESP/win_install；**必须 `CONFIRM_FLASH=1`**，先完整 preflight（GPT 备份、ESP 1GiB、win_install 9GiB、可选的 boot_a/Fedora/persist）再写设备，旧 `boot_a_before.img` 自动轮转；可选 `FLASH_BOOT_A=1 BOOT_IMG=...` 备份并回读校验 `boot_a` |
 | `../../woa/build_all.sh` | 构建全部自写驱动/工具，产出 `deploy/`（设备部署树）与 `stage/`（WinPE helper 输入） |
 
@@ -175,8 +175,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   `patch_qcom_gpu_idle_timer.py`（跳过 StartDevice 的 0.5 ms timer 请求）和
   `patch_a830_umd_memory.py` 处理 Erhai `pkg_gpu`；`--no-gpu-patch` 可关闭。
   **注意：这是 137 旧栈 cleanroom 默认流程。** 2026-12-31 作者机已迁移到
-  **v3 GPU 栈 overlay**（Erhai 源码 KMD 26.12.31.2 + 官方 v3 211 UMD +
-  `mojito_refresh_diag`），**本 cleanroom 默认脚本未改成 v3**，v3 需按
+  **v3 GPU 栈 overlay**（Erhai 源码 KMD 26.12.31.6 + 官方 v3 211 UMD +
+  本机原厂 `vpu35_4v.mbn` + `mojito_refresh_diag`），**本 cleanroom 默认脚本未改成 v3**，v3 需按
   [`../gpu/v3/README.md`](../gpu/v3/README.md) 在 cleanroom 基础上单独部署
   （且该 overlay 尚未在全新 cleanroom 重跑一遍；作者机实机状态见 v3 README）。
 - 仍需自备/不可分发的输入不变：官方 ISO、Erhai 参考包中的 `pkg_smmu`/`pkg_gpu`
@@ -546,7 +546,8 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `LongPressMs=5000`、`PowerButtonAction=4`）、nxbt/WLAN/定位、Wi-Fi 抑制标志
   （`NoDisconnectForLimitDetection`/`NoDisableEnableForLimitDetection`/
   `NoWdiRoamForLimitDetection`/`NoWdiRoamForGatewayUnreachable`、PCIe ASPM
-  关闭、无线节能最高性能）、`MojitoWiFiWatch` 取证任务、充电阈值 80/75 与
+  关闭、无线节能最高性能）、`MojitoWiFiWatch` 取证任务、`MojitoBootWatch`
+  启动/link 取证任务（见 `../diagnostics/README.md`）、充电阈值 80/75 与
   阈值数据；`QcomSensors`/`MojitoSensorsLive` 由 `install_all.ps1 -Phase Devices`
   配置。`configure_cleanroom.ps1` 总是启用 `mojito_refresh`（native
   hook-only 修复版）自动启动并清理旧 `Mojito Refresh.exe`/`MojitoRefreshDriver`；
@@ -583,7 +584,7 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 ### 6.3 Windows 26300 刷新率切换：控制中心 + 原生设置均可用（2026-12-30 修复）
 
 > **2026-12-31 晚 v3 栈说明：** 本节 hook-only `mojito_refresh` 18,456 B
-> `4e92988d…` 仍用于 137 默认 cleanroom/回滚；v3 KMD `26.12.31.2` 下改用
+> `4e92988d…` 仍用于 137 默认 cleanroom/回滚；v3 KMD `26.12.31.6` 下改用
 > `mojito_refresh_diag.c`（17,944 B，实机签名体 `cd2c1021…`，报告
 > `HookInstalled=1/HookMode=2` 兼容位让 helper 走原生 `ChangeDisplaySettingsExW`），
 > 部署脚本/验证见 [`../gpu/v3/README.md`](../gpu/v3/README.md)。

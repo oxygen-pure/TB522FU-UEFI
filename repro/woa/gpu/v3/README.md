@@ -1,7 +1,8 @@
 # Windows Adreno 830 v3 GPU 栈（Erhai 源码 KMD + v3 UMD）
 
-**状态：2026-12-31 实机部署在 `oem72.inf`（`26.12.31.2`），3840×2560@30/60/90/120/144
-原生切换、触控/手写笔、DWM 0 崩溃、D3D11/D3D12/Vulkan 均验证通过。**
+**状态：2027-01-01 修复 Iris 视频硬解后在 `oem86.inf`（`26.12.31.6`）实机部署，
+3840×2560@30/60/90/120/144 原生切换、触控/手写笔、DWM 0 崩溃、
+D3D11/D3D12/Vulkan、H.264/HEVC 硬件解码/播放均验证通过。**
 上一代 137 闭源栈（`repro/woa/gpu/README.md`）保留为历史/回滚路径；旧的
 `mojito_refresh` hook 驱动与 v3 KMD 不兼容，v3 必须改用
 `repro/woa/refresh/src/mojito_refresh_diag.c` 构建的状态/笔时序变体。
@@ -15,7 +16,7 @@
 
 | 项目 | 结果 |
 | --- | --- |
-| PnP / 驱动 | `ACPI\HMRG0830\0` OK / `CM_PROB_NONE`；`oem72.inf`；`qcom_gpu` `26.12.31.2`；`qcom_gpu` Running |
+| PnP / 驱动 | `ACPI\HMRG0830\0` OK / `CM_PROB_NONE`；`oem86.inf`；`qcom_gpu` `26.12.31.6`；`qcom_gpu` Running |
 | 显示 | `Win32_VideoController` `3840×2560@144 OK`（原生五档 30/60/90/120/144 实测 `ChangeDisplaySettingsExW` 全部 `rc=0`，硬件 DSI/INTF/PLL 逐档一致） |
 | DWM | 稳定运行，启动后 Application Error 1000 中 `dwm.exe` 计数 0；内存平稳（空载 commit ≈5.3 GB；重负载退出后回落） |
 | 触控/手写笔 | `mojito_touch 1.3.29.0`；`Phase=touch-parsed`、`FrameBad=0`、手写笔 `PenFrames=50`、`PenArm=68/68`、`PenScan=256`（磁吸唤醒需多放回几次，已知特性） |
@@ -23,6 +24,7 @@
 | D3D11 | `gpubench` 1920×1080 256-loop 同步基准：27.41 ms/帧（≈36.47 fps），与旧 137 栈 27.55 ms（≈36.29 fps）持平 |
 | D3D12 | `D3D12CreateDevice(12_0) hr=0`；CreateCommandQueue/Allocator/List 成功，设备可 Release |
 | Vulkan | `vulkan-1.dll` 加载、`vkCreateInstance rc=0`、`vkEnumeratePhysicalDevices` 枚举到 1 个设备（Adreno 830） |
+| 视频硬解/播放 | **2027-01-01 修复并实机验证**：本地 H.264/AAC 与 HEVC/AAC MP4 在 Windows 媒体播放器画面正常；Edge 新配置（硬件加速默认开）播放本地 H.264 正常；UMD diag `Iris HW Frame #… OK`（1280×720 约 3.0 ms/帧，60 帧）；根因与修复见 §1.2 |
 | FurMark 2.11.0.4 | 1920×1080：OpenGL 4.6（Zink/Mesa 26.2.4）31 fps（avg 30，36.4 ms）；**Vulkan 原生 34 fps（avg 35，min 34，max 38，27.55 ms）**；满载 1.1 GHz→热降频 900–1050 MHz，温度 106–121°C |
 | 毒蘑菇（WebGL/ANGLE） | 轻松 640×360 → 62 fps；中等 1280×720 → 9 fps；变态 3206×1800 → 0 fps（约 0.44 fps，平均 1）；GPU 99–100% 满载，温度峰值 ~93°C（中等档） |
 | 已知限制 | 见 §6；真实游戏/3DMark 尚未测 |
@@ -31,11 +33,12 @@
 
 | 输入/产物 | 说明 |
 | --- | --- |
-| Erhai 源码 | [zlj857857-alt/onepluspad-2pro-woa](https://github.com/zlj857857-alt/onepluspad-2pro-woa)，pinned `df4d7bdc4a3339d51d9ea1c2545072a237a6e282`（2026-12-30）；本仓库补丁 `mojito_v3_kmd.patch`（6 个 `kernel_km_erhai_gpu` 源文件：`adapter.h`/`adapter-info.c`/`display.c`/`display-power.c`/`dpu.c`/`miniport.c`） |
-| 官方 v3 驱动包 | release `v3-drivers-20261226` 的 `Erhai-WoA-Drivers-Standard-1226-1942.zip`（33,773,107 B，sha256 `fc85b90c9026b5240cfd953a800f5dec606b0e31e0d0790a349d9447da41fcb4`）；提供 v3 211 UMD/GL/Vulkan/D3D12/编解码 DLL 与固件；**不含**源码 |
-| 旧 v3.1.0 说明 | v3 包内 UMD 为 `26.12.26.211`；本仓库重建的 KMD 为 `26.12.31.2`（基于上游源码 214 版本行号 + mojito 补丁）。两者混用实测稳定；见 §6 |
+| Erhai 源码 | [zlj857857-alt/onepluspad-2pro-woa](https://github.com/zlj857857-alt/onepluspad-2pro-woa)，pinned `df4d7bdc4a3339d51d9ea1c2545072a237a6e282`（2026-12-30）；本仓库补丁 `mojito_v3_kmd.patch`（7 个 `kernel_km_erhai_gpu` 源文件：`adapter.h`/`adapter-info.c`/`display.c`/`display-power.c`/`dpu.c`/`miniport.c`/`iris.c`） |
+| 官方 v3 驱动包 | release `v3-drivers-20261226` 的 `Erhai-WoA-Drivers-Standard-1226-1942.zip`（33,773,107 B，sha256 `fc85b90c9026b5240cfd953a800f5dec606b0e31e0d0790a349d9447da41fcb4`）；提供 v3 211 UMD/GL/Vulkan/D3D12/编解码 DLL 与固件；**不含**源码。注意其 `vpu35_4v.mbn` 是 Erhai 设备签名版，不能用于 mojito |
+| 视频固件 | 必须用**本机原厂** `vpu35_4v.mbn`（076 `super_7.img` `/firmware/vpu35_4v.mbn`，2,409,160 B，sha256 `582022268e8e65498c2ebefef49a63fed76b88f55556c52769dd0609d1ed95d7`；本地提取路径 `private/linux/iris-overlay/vpu35_p4.mbn`）；Erhai 包内签名版 `29e07ac6…` 会被 mojito TZ 拒绝（`PAS_INIT_IMAGE` 返回 `0xFFCFFFBB`） |
+| 旧 v3.1.0 说明 | v3 包内 UMD 为 `26.12.26.211`；本仓库重建的 KMD 为 `26.12.31.6`（上游源码 214 行号 + mojito 补丁）。两者混用实测稳定；见 §6 |
 | 工具链 | WDK/SDK（`SDK_PKG`，`repro/woa/touch-winpe/src/setup_sdk.sh`），`clang-19`/`lld-link`/`llvm-rc`（默认 `YARP_ROOT/twrp/prebuilts/clang/host/linux-x86/clang-r530567/bin`），`osslsigncode`，测试证书 `CERT`/`KEY`，`python3` |
-| 设备 | ARM64 Windows 测试签名模式，`ACPI\HMRG0830\0`；固件 `gen80000_{aqe.fw,gmu.bin,sqe.fw}`（来自设备 stock/官方包） |
+| 设备 | ARM64 Windows 测试签名模式，`ACPI\HMRG0830\0`；固件 `gen80000_{aqe.fw,gmu.bin,sqe.fw}`（来自设备 stock/官方包）+ 本机原厂 `vpu35_4v.mbn` |
 | 不随仓库分发 | Erhai 源码、官方 v3 包、固件、证书私钥、`private/` 下的构建产物 |
 
 ### 1.1 mojito KMD 补丁要点
@@ -50,8 +53,39 @@
 - `dpu.c` 增加 DSI0/DSI1 合并映射、Mojito 五档时序表 `MojitoTimings`、
   `MojitoApplyTiming()`（PLL 重调 + INTF 关断/重编程/恢复）及
   `A830DpuSetRefresh()` 的 mojito 原生分支（`A830DpuCanRefresh` 对 mojito 放行）；
+- `iris.c`：`Smc()` 将 Iris SMC function ID 的第 31 位清掉，改用 ARM SMCCC
+  **STD_CALL**（例如 `0xc2000201` → `0x42000201`）。mojito 的 TZ 对 Iris PIL
+  `FAST_CALL` 返回 `x0=-1`（表现为 `STATUS_NOT_SUPPORTED`）；改用与 UEFI
+  `MojitoGpuInit`/Linux `qcom_scm` 一致的 STD_CALL 后才会进入真正的
+  `PAS_INIT_IMAGE` 认证；
 - 构建脚本同时对 `qcom_gpu.rc` 注入 INF 的 `DriverVer`；`/Brepro` 使 unsigned
   可复现（不同机器/临时目录两次构建一致）。
+
+### 1.2 视频硬解绿屏根因与修复（2027-01-01）
+
+现象：本地 H.264/AAC 与 HEVC/AAC MP4 在 Windows 媒体播放器中画面整块纯绿，
+Edge 开硬件加速播放同样绿屏；关闭 Edge 硬件加速（软件路径）则正常。
+
+定位链（诊断 KMD `IrisTrace` + UMD `A830_UMD_DIAG_FILE`）：
+
+1. `mfvp` 探针显示：`ID3D11VideoDevice`/`VideoProcessorBlt` 正常，Media
+   Foundation 软件解码正常；但带 D3D manager 的 DXVA 路径输出 Y=U=V=0
+   （NV12 全零，转 RGB 即纯绿）。
+2. 播放器加载 `msmpeg2vdec.dll` + `a830_umd_arm64.dll`；UMD diag 显示
+   `Iris DECODE_OPEN … hr=0xD00000BB`（`STATUS_NOT_SUPPORTED`），逐帧
+   `End frame fail` / `soft_error`。
+3. KMD `IrisTrace`：`Smc(0xc2000201, 0x82, 9, meta)` 返回 `R0=-1`
+   （FAST_CALL 被拒绝/无法执行）；把 Iris SMC 改成 STD_CALL 后，
+   `PAS_INIT_IMAGE` 返回 `0xFFCFFFBB`（与 GPU ZAP 用错签名相同的 TZ 认证失败）。
+4. 原因是驱动包里带了 Erhai 签名的 `vpu35_4v.mbn`（`29e07ac6…`）；mojito 的
+   TZ 只认证本机 vendor 签名版 `vpu35_4v.mbn`（`58202226…`，与 Linux Iris
+   从 stock `super_7.img` 提取的文件一致）。
+5. 两项同时修正（STD_CALL + stock `vpu35_4v.mbn`）后：`PAS_INIT_IMAGE` /
+   `PAS_MEM_SETUP` / `PAS_AUTH_AND_RESET` / `0xc2000c08` 全部成功，
+   `FirmwareReady=1`；UMD 连续 60 帧 `Iris HW Frame … OK`（1280×720 约
+   3.0 ms/帧）；媒体播放器 H.264/HEVC 与 Edge 硬件加速播放画面均正常。
+   `build_v3_kmd.sh` 现要求 `--vpu-fw`/默认 stock 固件并在误用 Erhai 签名
+   文件时直接拒绝构建。
 
 ## 2. 构建（主机 Linux）
 
@@ -66,27 +100,31 @@ export KEY=$YARP_ROOT/private/woa/cert/mjt.key
 #    git -C /path/erhai-woa checkout df4d7bdc4a3339d51d9ea1c2545072a237a6e282
 #    sha256sum Erhai-WoA-Drivers-Standard-1226-1942.zip  # 期望 fc85b90c...
 
-# 3) 构建 KMD 与暂存包（默认 version=26.12.31.2，不带 --fw-copy 与作者机
-#    当年部署的 oem72 包一致；干净系统请加 --fw-copy）
+# 3) 准备本机原厂 vpu35_4v.mbn（从自己设备 stock 076 super_7.img 提取：
+#    /firmware/vpu35_4v.mbn，可放到默认 private/linux/iris-overlay/vpu35_p4.mbn
+#    或通过 --vpu-fw 指定）；Erhai 签名的副本会被脚本拒绝。
+# 4) 构建 KMD 与暂存包（默认 version=26.12.31.6；干净系统请加 --fw-copy）
 bash repro/woa/gpu/v3/build_v3_kmd.sh "$YARP_ROOT" /tmp/gpu_v3_out \
   --erhai-src /path/erhai-woa \
-  --erhai-pkg /path/Erhai-WoA-Drivers-Standard-1226-1942.zip
-# 产物：/tmp/gpu_v3_out/pkg_gpu（内含 qcom_gpu.sys/inf + 31 个官方文件）、
-#       /tmp/gpu_v3_out/gpu_v3_pkg.zip、build_manifest.txt、package.sha256
+  --erhai-pkg /path/Erhai-WoA-Drivers-Standard-1226-1942.zip \
+  --vpu-fw "$YARP_ROOT/private/linux/iris-overlay/vpu35_p4.mbn"
+# 产物：/tmp/gpu_v3_out/pkg_gpu（内含 qcom_gpu.sys/inf + 31 个官方文件，其中
+#       vpu35_4v.mbn 已替换为本机原厂版）、gpu_v3_pkg.zip、build_manifest.txt、
+#       package.sha256
 ```
 
-- 默认 `--fw-copy` **关闭**：复刻作者机 31.2 已安装包（INF 8,769 B `96a0f375…`），
-  它依赖系统中已有的 `System32\drivers\qcom-gpu\gen80000_{aqe,gmu,sqe}`（旧
-  137 驱动安装遗留）；**干净 cleanroom 或首次安装必须加 `--fw-copy`**，脚本
+- 默认 `--fw-copy` **关闭**：复刻作者机当前 `oem86` 包（INF 8,769 B），它依赖
+  系统中已有的 `System32\drivers\qcom-gpu\gen80000_{aqe,gmu,sqe}`（旧 137
+  驱动安装遗留）；**干净 cleanroom 或首次安装必须加 `--fw-copy`**，脚本
   会加入 `Firmware.Files=12,qcom-gpu` 把 3 个固件复制到 `drivers\qcom-gpu`
-  （INF 哈希随之变化 `5285cd09…` 等；KMD 代码不变）。
-- 作者机实测（`/Brepro`，默认无 `--fw-copy`）：unsigned sys 330,752 B
-  `729fb19841a7102e5bf084a89ff4c686a09956ad9b612920bfb7f3ed61dad4e7`；
-  两次构建一致；签名后哈希随签名时间变化（实机签名体 332,320 B
-  `42bbf24f189310dd6f09780a0e85615f88d92da13810c3278c17c4f29faa9258` 为
-  `/Brepro` 之前的同代码构建）。INF `96a0f375…`（未加固件复制）/
-  `5285cd09…`（`--fw-copy`）。
-- 构建会把 `qcom_gpu.rc` 版本资源设为 INF 的 `DriverVer`，但本机 `oem72`
+  （INF 哈希随之变化；KMD 代码不变）。
+- 最终 31.6 实测（`/Brepro`，默认无 `--fw-copy`，使用 stock VPU 固件）：
+  unsigned sys `a2d120e4ebafca08d29dd17b95c2badaf3b3e62a6b0374e8b61e61c0aeca6094`，
+  signed sys 332,320 B `1ca9cb8b10e40d178ab003cf88af3db68562191102f739f2aa1451a0c3b2d9fa`，
+  INF `8f6cf76a6f55e66d1758c8d4a2782aaab2b6071ee0b6193005c10ebe7837a0e9`，
+  vpu35_4v.mbn 2,409,160 B `582022268e8e65498c2ebefef49a63fed76b88f55556c52769dd0609d1ed95d7`。
+  两次重建 unsigned 可复现；签名后哈希随签名时刻变化。
+- 构建会把 `qcom_gpu.rc` 版本资源设为 INF 的 `DriverVer`，但本机 `oem86`
   与官方包对比验证以 `Win32_VideoController.DriverVersion` 与系统 PnP
   DriverVersion 为准。
 
@@ -145,7 +183,7 @@ bash repro/woa/gpu/v3/deploy_v3.sh "$YARP_ROOT" /tmp/gpu_v3_out/gpu_v3_pkg.zip -
 3. `install_v3_gpu.ps1 -PkgDir C:\Windows\Temp\gpu_v3\pkg_gpu`：校验
    Authenticode，`pnputil /add-driver qcom_gpu.inf /install`，打印 `PNPUTIL_RC`、
    `ACTIVE_INF`、`PNP`；**脚本不会重启**。
-4. 重启后运行 `verify_v3_gpu.ps1` 确认 `oemNN.inf` 版本 `26.12.31.2`、PnP OK、
+4. 重启后运行 `verify_v3_gpu.ps1` 确认 `oemNN.inf` 版本 `26.12.31.6`、PnP OK、
    `qcom_gpu` Running、DWM 0、MjtRefresh 状态。
 5. **v3 启动并验证后**再装 refresh diag：
    ```bash
@@ -158,13 +196,13 @@ bash repro/woa/gpu/v3/deploy_v3.sh "$YARP_ROOT" /tmp/gpu_v3_out/gpu_v3_pkg.zip -
    注意：这只替换系统盘 `drivers\mojito_refresh.sys`，不改变旧的
    `mojito_refresh` 服务注册（ImagePath 指向该路径）。
 
-### 3.2 实机当前状态（2026-12-31 21:11 验证）
+### 3.2 实机当前状态（2027-01-01 视频修复后验证）
 
-- `ACTIVE_INF=oem72.inf`；`qcom_gpu` `26.12.31.2`，DriverStore
-  `qcom_gpu.inf_arm64_81b892396342ecfe`；
-  - `qcom_gpu.sys` 332,320 B `42bbf24f189310dd6f09780a0e85615f88d92da13810c3278c17c4f29faa9258`
-  - `qcom_gpu.inf` 8,769 B `96a0f37522004c93676477d5d4c9db48433d3fe72585de869d75c42489b15cd3`
-  - `qcom_gpu.cat` 13,248 B `0bed26c47e90aa0d3722557c7328f26476f5004c6d4ef67c1dccceeab64fa75d`
+- `ACTIVE_INF=oem86.inf`；`qcom_gpu` `26.12.31.6`；
+  - `qcom_gpu.sys` 332,320 B `1ca9cb8b10e40d178ab003cf88af3db68562191102f739f2aa1451a0c3b2d9fa`
+  - `qcom_gpu.inf` 8,769 B `8f6cf76a6f55e66d1758c8d4a2782aaab2b6071ee0b6193005c10ebe7837a0e9`
+  - `qcom_gpu.cat` 12,221 B（测试签名；按本机 catalog 现生成后签名）
+  - `vpu35_4v.mbn` 2,409,160 B `582022268e8e65498c2ebefef49a63fed76b88f55556c52769dd0609d1ed95d7`（本机原厂 076）
   - `a830_umd_arm64.dll` 1,440,264 B `96f7748c29e106bb3fe8ab75c9ba8b7bd703910ba41f898396f35f1b36c561fe`（官方 v3 211）
   - `a830_d3d12umd_arm64.dll` 3,663,368 B `82fd86cf7b56f7bc306d9898ea329a25383f35dfdcf5559d07a140f43d17f9ec`
   - `a830_gl_arm64.dll` 17,062,920 B `03461a06ac2dc0e34b35e86ecafe454d77e203cca68483338c2b58cf0880bd23`
@@ -176,10 +214,19 @@ bash repro/woa/gpu/v3/deploy_v3.sh "$YARP_ROOT" /tmp/gpu_v3_out/gpu_v3_pkg.zip -
   `3f680faf…`；`mojito_pen.sys` 21,016 B `8d94060d…`；`mojito_bl.sys` 12,304 B
   `82d9bffd…`；`dwmredir.dll` 218,112 B `e1c06362…`；`MojitoRefreshApply.exe`
   18,944 B `0bd2008c…`；`MojitoControlCenter.dll` 238,592 B `5655CF89…`。
-- 当前 `oem72` 包使用来源 INF（`AnyLaySys`）且**未带 `Firmware.Files`**；
+- 视频实测：31.5 诊断版（2027-01-01 20:09）本地 H.264/AAC 8 s、HEVC/AAC 5 s
+  MP4 在 Windows 媒体播放器画面正常，Edge 新配置默认硬件加速播放本地 H.264
+  正常；31.6 最终版（20:22）`mfvp` DXVA 探针 UMD diag 连续 60 帧
+  `Iris HW Frame … OK`（约 3.0 ms/帧；与 31.5 同代码，仅移除 IrisTrace）。
+- 当前 `oem86` 包使用来源 INF（`AnyLaySys`）且**未带 `Firmware.Files`**；
   `System32\drivers\qcom-gpu\gen80000_{aqe.fw,gmu.bin,sqe.fw}` 由更早的
-  137 安装保留（哈希 `f04cb97e…`/`1ad8175e…`/`9c8f009b…`）。干净安装请用
-  `--fw-copy`（见 §2/§6）。
+  137 安装保留（哈希 `f04cb97e…`/`1ad8175e…`/`9c8f009b…`）；`vpu35_4v.mbn`
+  已由构建脚本替换为本机原厂文件并随驱动包复制。干净安装请用 `--fw-copy`
+  + 本机原厂 `--vpu-fw`（见 §2/§6）。
+- 注意：新驱动包安装后 Windows 首次启动可能以 60 Hz 默认模式启动，
+  `MojitoRefreshApply` 会把这次 OS 变化记成外部改变从而把
+  `BaseRefreshRate` 写成 60；安装/升级后需用 `test_native_refresh.ps1
+  -Rate 144` 或控制中心重新持久化 144，之后再重启会保持 144。
 
 ## 4. 验证脚本与探针
 
@@ -230,17 +277,19 @@ bash repro/woa/gpu/v3/deploy_v3.sh "$YARP_ROOT" /tmp/gpu_v3_out/gpu_v3_pkg.zip -
 ## 6. 已知限制/未闭合项（审计 §9 同步）
 
 1. **KMD/UMD 版本混用**：当前 KMD 由 Erhai 源码（214 语义）+ mojito 补丁重建为
-   `26.12.31.2`，UMD/GL/Vulkan/D3D12 来自官方 v3 包（`26.12.26.211`）。上游
-   README 提醒 KMD/UMD 需配套，可能无法启动；本机 DWM/D3D11/D3D12/Vulkan/重启
-   多次稳定，但并非官方配套组合。若出现渲染异常优先怀疑混版并考虑整体回到
-   official 211 或等待上游新包。
+   `26.12.31.6`，UMD/GL/Vulkan/D3D12 来自官方 v3 包（`26.12.26.211`）。上游
+   README 提醒 KMD/UMD 需配套，可能无法启动；本机 DWM/D3D11/D3D12/Vulkan/
+   Iris H.264/HEVC 硬解/重启多次稳定，但并非官方配套组合。若出现渲染异常
+   优先怀疑混版并考虑整体回到 official 211 或等待上游新包。
 2. **源码 UMD 构建未完成**：主机侧已尝试用 `umd_build/`（MSVC 14.44 头/库、
    vkd3d-1.14、mesa-26.2.4、bison/flex）编译 `user_umd_erhai`；`core.cpp` 等
    可编译，但上游未公开 `hevc-stream.h`/`h264-stream.h`（D3D11 视频解码
    H.264/HEVC 路径），无法完整构建/替换 UMD；当前采用官方 UMD 211。
-3. **干净安装固件复制**：见 §2/§3.2；当前设备 31.2 INF 无 `Firmware.Files`，
+3. **干净安装固件复制**：见 §2/§3.2；当前设备 31.6 INF 无 `Firmware.Files`，
    依赖旧固件目录；`build_v3_kmd.sh --fw-copy` 已提供干净安装修正，但尚未在
-   真机重新走完整 cleanroom 验证（不改变 KMD 代码）。
+   真机重新走完整 cleanroom 验证（不改变 KMD 代码）。`vpu35_4v.mbn` 必须使用
+   本机原厂 stock 固件（§1.2），不能用 Erhai 包内签名版；`--vpu-fw` 默认路径
+   `private/linux/iris-overlay/vpu35_p4.mbn`。
 4. **FurMark/毒蘑菇性能/温度**：FurMark 与同 SoC NX789J 参考（31–35 fps）
    相当；WebGL/ANGLE 重负载（毒蘑菇）明显偏慢（中等 9 fps vs FurMark 31 fps），
    说明 ANGLE/D3D11→Vulkan 路径仍有优化空间；FurMark 温度读数 106–121°C、
@@ -249,9 +298,13 @@ bash repro/woa/gpu/v3/deploy_v3.sh "$YARP_ROOT" /tmp/gpu_v3_out/gpu_v3_pkg.zip -
 5. **触控/笔重启后表现**：重启后偶发需实触唤醒；笔需要磁吸多放几次（已知
    磁吸唤醒特性）；非驱动崩溃。`FwRecoveryCount` 在首次 60→120 切档可能 +1
    后自愈。
-6. **旧 DriverStore 残留**：作者机仍保留 3 个旧 `qcom_gpu.inf_arm64_*`
-   （214 内容）目录；不影响 PnP 选择（最高版本 31.2 生效），清理前保留作回退。
-7. **旧 137 文档/脚本**：`repro/woa/gpu/README.md` 与旧 patch 保留为历史/回滚；
+6. **旧 DriverStore 残留**：作者机保留多个旧 `qcom_gpu.inf_arm64_*`
+   （含 31.1–31.5 诊断/回退包）目录；不影响 PnP 选择（最高版本 31.6 生效），
+   清理前保留作回退。
+7. **视频测试边界**：已实测本地 1280×720 H.264/HEVC（Media Player、Edge
+   硬件加速）和 DXVA 60 帧；4K/8K、AV1/VP9、DRM/受保护视频和屏摄/相机
+   录制链路尚未专项验证。
+8. **旧 137 文档/脚本**：`repro/woa/gpu/README.md` 与旧 patch 保留为历史/回滚；
    本目录脚本优先。
 
 ## 7. 许可与来源

@@ -1,8 +1,9 @@
 # Windows Adreno 830 GPU（历史 137/144v14 栈；当前为 v3 栈）
 
-> **2026-12-31 晚更新：当前部署的是 Erhai 源码 v3 KMD `26.12.31.2`**
->（`oem72.inf`，`qcom_gpu` 31.2 + 官方 v3 211 UMD/GL/Vulkan/D3D12；原生
-> 30/60/90/120/144 切档、触控/手写笔、D3D11/D3D12/Vulkan 均已在实机验证）。
+> **2027-01-01 晚更新：当前部署的是 Erhai 源码 v3 KMD `26.12.31.6`**
+>（`oem86.inf`，`qcom_gpu` 31.6 + 官方 v3 211 UMD/GL/Vulkan/D3D12 + 本机原厂
+> `vpu35_4v.mbn`；原生 30/60/90/120/144 切档、触控/手写笔、D3D11/D3D12/Vulkan
+> 与 H.264/HEVC 硬解播放均已在实机验证）。
 > **新流程、脚本、哈希与已知限制一律以 [v3/README.md](v3/README.md) 为准；**
 > 本文 §0–§5 保留为 137 闭源栈（144v14/idle-timer + `mojito_refresh` hook
 > 驱动）的历史记录与回滚参考。v3 KMD 下不要使用旧 hook 驱动，改用

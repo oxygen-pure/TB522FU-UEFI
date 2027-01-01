@@ -1,7 +1,7 @@
 # Windows 硬件刷新率切换（mojito_refresh 内核驱动）
 
 
-> **2026-12-31 晚 — v3 GPU 栈（KMD 26.12.31.2）使用状态/笔时序变体
+> **2026-12-31 晚（KMD 2027-01-01 更新至 26.12.31.6）— v3 GPU 栈使用状态/笔时序变体
 > `mojito_refresh_diag.sys`：** 源码
 > [`src/mojito_refresh_diag.c`](src/mojito_refresh_diag.c)，构建
 > [`src/build_diag.sh`](src/build_diag.sh)（`build_all.sh --only refresh` 同时

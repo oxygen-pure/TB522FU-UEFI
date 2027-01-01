@@ -296,13 +296,13 @@ schtasks /Run /TN MjtLinkUpd
 >   `pnputil /enable-device "ACPI\QCOM0C8B\0"`，必要时再重启）恢复。
 > - **不要**用 `devcon restart "@ACPI\QCOM0C8B\0"` 做替代：它返回 `rc=1` 并
 >   提示 `Requires reboot`，并不会现场重启设备。
-> - 历史动态版（已删除）在 host/function 切换或长时间运行后调用
->   `pnputil /restart-device` 偶发卡死 60 秒并持续超时；当前手动角色版已删除
->   动态切换与看门狗，仅在 function 启动未配置/接口缺失时做**最多 2 次有界**
->   `pnputil /restart-device` 自动恢复（6 s 超时）。复现机上仍不要用无限自动重启
->   看门狗或反复 disable/remove 测试 URS；
->   如果重启后 link 不枚举，操作设备管理器“重启设备”或在控制中心点
->   “重启设备（重新初始化 USB）”。
+> - 历史动态版与旧自动恢复版（均已删除）在 host/function 切换或长时间运行后调用
+>   `pnputil /restart-device` 偶发卡死 60 秒并持续超时；当前 1b845590 版已删除
+>   动态切换、看门狗和启动后自动 `pnputil /restart-device`，接口缺失或主机未
+>   配置时只轮询等待。复现机上仍不要用无限自动重启看门狗或反复 disable/remove
+>   测试 URS；如果重启后 link 不枚举，操作设备管理器“重启设备”或在控制中心点
+>   “重启设备（重新初始化 USB）”。排查时可查看 `C:\ProgramData\MojitoDiag\boot`
+>   的 `MojitoBootWatch` 取证（见 `../diagnostics/README.md`）。
 
 - 主机看不到 `1209:8752`：打开 **Mojito 控制中心 → USB 连接**，确认当前
   `RoleSwitchMode=2`；若已是 function，点“连接电脑”会提示重启设备以重新

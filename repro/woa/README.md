@@ -7,8 +7,9 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
 开源 `qcom_wlan 26.12.19.24` 构建、`nxbt 0.2.1`、DWM `dwmredir.dll` 补丁
 （`configure_cleanroom.ps1` 自动应用，重启生效）与控制中心 staging。
 **2026-12-31 晚新增 v3 GPU 栈 overlay**：[gpu/v3/README.md](gpu/v3/README.md)
-（Erhai 源码 KMD `26.12.31.2` + 官方 v3 UMD，原生五档刷新/触控/笔/D3D11-12/
-Vulkan 已实机验证；不属于默认 cleanroom 137 流程，按 overlay 步骤部署）。
+（Erhai 源码 KMD **`26.12.31.6`** + 官方 v3 UMD，原生五档刷新/触控/笔/D3D11-12/
+Vulkan/Iris H.264+HEVC 硬解播放已实机验证；视频修复需要本机原厂
+`vpu35_4v.mbn`，见 v3 README §1.2；不属于默认 cleanroom 137 流程，按 overlay 步骤部署）。
 
 ## 标准化构建/部署入口（2026-12-25）
 
@@ -43,9 +44,10 @@ Vulkan 已实机验证；不属于默认 cleanroom 137 流程，按 overlay 步�
 
 详见 [docs/status.md](../../docs/status.md#windows-11-arm64woa-线)。
 
-- 当前固件 **acpi221**（EbsMarkerDxe 三套 winload 布局，支持 Windows
-  更新 26100.10248/10251/10253）；cleanroom 26300
-  已部署 `qcom_smmu`/`qcom_wlan` 26.12.19.24、**2026-12-31 晚起作者机 GPU 为 v3 栈 `qcom_gpu` 26.12.31.2（Erhai 源码 KMD + 官方 v3 211 UMD；旧 137 144v14+idle-timer 保留回滚）**、`nxbt` 0.2.1、
+- 标准固件快照 **acpi221**（EbsMarkerDxe 三套 winload 布局，支持 Windows
+  更新 26100.10248/10251/10253）；作者机当前运行 **acpi228** EBS 诊断版
+  （2027-01-01 刷入；跨启动持久化受只读存储限制未实现）。cleanroom 26300
+  已部署 `qcom_smmu`/`qcom_wlan` 26.12.19.24、**2027-01-01 晚起作者机 GPU 为 v3 栈 `qcom_gpu` 26.12.31.6（Erhai 源码 KMD + 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn`；视频硬解修复，旧 137 144v14+idle-timer 保留回滚）**、`nxbt` 0.2.1、
   `mojito_keys`、`mojito_batt` 0.9.1.0、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
   `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_touch` 1.3.29.0、
   `mojito_sensors` 1.0.0.8、`mojito_bl`（共享 i2c11 信号量+懒创建）、
@@ -66,7 +68,7 @@ Vulkan 已实机验证；不属于默认 cleanroom 137 流程，按 overlay 步�
   重新实测**（以各 README 为准，不重复宣称）。
 - **刷新率切换（2026-12-30 旧 137 钩子修复；2026-12-31 v3 原生重验）**：
   137 栈用 `mojito_refresh` native hook-only 同步 `qcom_gpu` `ctx+0x924` 与 MDSS；
-  **v3 栈（`qcom_gpu` 26.12.31.2）KMD 原生实现 30/60/90/120/144 时序**，配
+  **v3 栈（`qcom_gpu` 26.12.31.6）KMD 原生实现 30/60/90/120/144 时序**，配
   `mojito_refresh_diag`（状态/笔时序，报告 `HookInstalled=1/HookMode=2` 兼容位）
   让 `MojitoRefreshApply` 走原生 `ChangeDisplaySettingsExW`；实测五档全通过、
   重启后对齐保存档、触控/笔与 `ModeSwitchSeq` 逻辑保留。根因/细节见
@@ -83,7 +85,7 @@ Vulkan 已实机验证；不属于默认 cleanroom 137 流程，按 overlay 步�
 | [keys-hid/](keys-hid/README.md) | 实体音量/电源键 KMDF+VHF 驱动 `mojito_keys` |
 | [link/](link/README.md) | USB 设备模式 PC 直连 `MojitoLink`（SYSTEM shell + 文件读写） |
 | [wcn/](wcn/README.md) | WCN7861 Wi‑Fi（`qcom_smmu`/`qcom_wlan` 安装与 catalog；含开源 `qcom-wlan/` 驱动源码/构建（已合入 `main`））与蓝牙 `nxbt` |
-| [gpu/](gpu/README.md) | **当前 v3 栈见 [gpu/v3/](gpu/v3/README.md)**（Erhai 源码 KMD 26.12.31.2 补丁/构建/打包/安装/验证脚本 + probes）；[gpu/README.md](gpu/README.md) 保留旧 `qcom_gpu` 26.12.4.137 144v8/v14 补丁与回滚历史 |
+| [gpu/](gpu/README.md) | **当前 v3 栈见 [gpu/v3/](gpu/v3/README.md)**（Erhai 源码 KMD 26.12.31.6 补丁/构建/打包/安装/验证脚本 + probes；Iris 视频硬解修复与 stock VPU 固件要求见 v3 README §1.2）；[gpu/README.md](gpu/README.md) 保留旧 `qcom_gpu` 26.12.4.137 144v8/v14 补丁与回滚历史 |
 | [dwm-stack-patch/](dwm-stack-patch/README.md) | DWM `0xc00000fd` 根因修复：`dwmredir.dll` LPC Port Thread 栈 128 KiB→1 MiB 补丁、安装/回滚脚本与 minidump 分析 |
 | [backlight/](backlight/README.md) | KTZ8869A/B 背光驱动 `mojito_bl` |
 | [stylus/](stylus/README.md) | Lenovo Tab Pen Pro 2：BLE 配对、`MojitoPen` 触膜手势/`HidActivity` 助手（FE41 触膜使能/手势映射）与 `mojito_pen` CPS8601+OCH1909 磁吸充电遥测驱动；配合 refresh 助手自动笔优先 120Hz |
@@ -92,6 +94,7 @@ Vulkan 已实机验证；不属于默认 cleanroom 137 流程，按 overlay 步�
 | [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.9.1.0（`DriverBuild=0x0910`：电池类 0.8.7.0 修复 + UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充 + GLINK IPCRTR/FastRPC 传感器传输 + 稳定容量遥测/阈值诊断）；旧 `charge-limit/` 仅历史归档，UI 已并入控制中心 |
 | [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（0.3.1.0 UcmCx 轮询，导出 Type-C 状态；扩展坞 PD 充电时 `Connected/StatusRaw=0` 为 ADSP PPM 上报限制，见 usbc README 已知限制） |
 | [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |
+| [diagnostics/](diagnostics/README.md) | 启动/重启卡转圈与 PC link 不枚举取证采集器 `MojitoBootWatch`（AtStartup SYSTEM 任务；只读取事件日志/PnP/MojitoLink/qcom_wlan/EBS 到 `C:\ProgramData\MojitoDiag\boot`；2027-01-01 已真机部署，AST/`-CollectOnly`/任务运行验证通过） |
 | [audio/](audio/README.md) | `mojito_audio` 扬声器 + WCD9390 麦克风（WaveRT）与 ACF/拓扑生成 |
 | [camera-win/](camera-win/README.md) | 后摄 OV02B10 `mojito_cam` + 前摄 SC820ACS `mojito_cam_front` AVStream 相机驱动 |
 | [sensors-win/](sensors-win/README.md) | SSC 传感器链路（QRTR `RESUME_TX` 流控）+ VHF HID 传感器驱动 `mojito_sensors` 1.0.0.8：环境光/陀螺仪/加速度计/Human Proximity（ADS610X0 ToF）+ Simple Device Orientation |

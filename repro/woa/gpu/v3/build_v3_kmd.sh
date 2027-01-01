@@ -6,16 +6,21 @@
 #   build_v3_kmd.sh <YARP_ROOT> <OUT_DIR> [options]
 #
 # Options:
-#   --version X.Y.Z.W      DriverVer version (default 26.12.31.2)
+#   --version X.Y.Z.W      DriverVer version (default 26.12.31.6)
 #   --erhai-src DIR        Erhai git checkout at pinned commit
 #                          df4d7bdc4a3339d51d9ea1c2545072a237a6e282
 #                          (default $YARP_ROOT/private/woa/upstream_refs/erhai-woa)
 #   --erhai-pkg ZIP        Official Erhai-WoA-Drivers-Standard-1226-1942.zip
 #                          (default $YARP_ROOT/private/woa/upstream_refs/packages/...)
+#   --vpu-fw FILE          Stock mojito /firmware/vpu35_4v.mbn extracted from the
+#                          device's own vendor image (default
+#                          $YARP_ROOT/private/linux/iris-overlay/vpu35_p4.mbn,
+#                          e.g. super_7.img from the 076 package).  The Erhai
+#                          signed copy is rejected by mojito TZ (0xFFCFFFBB).
 #   --fw-copy              Add Firmware.Files so a clean system receives
 #                          gen80000_{aqe.fw,gmu.bin,sqe.fw} under
-#                          System32\drivers\qcom-gpu. The author's live 31.2
-#                          machine already had these from the previous driver,
+#                          System32\drivers\qcom-gpu. The author's live
+#                          package already had these from the previous driver,
 #                          so its exact INF was built without this flag.
 #   --unsigned             Also leave qcom_gpu.unsigned.sys; skip signing.
 #   --allow-pkg-sha        Accept an official package zip with a different hash
@@ -40,9 +45,10 @@ KIT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../.." && pwd)
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ERHAI_COMMIT=df4d7bdc4a3339d51d9ea1c2545072a237a6e282
 PKG_SHA=fc85b90c9026b5240cfd953a800f5dec606b0e31e0d0790a349d9447da41fcb4
-VERSION=26.12.31.2
+VERSION=26.12.31.6
 ERHAI_SRC=${ERHAI_SRC:-$YARP_ROOT/private/woa/upstream_refs/erhai-woa}
 ERHAI_PKG=${ERHAI_PKG:-$YARP_ROOT/private/woa/upstream_refs/packages/Erhai-WoA-Drivers-Standard-1226-1942.zip}
+VPU_FW=${MOJITO_VPU_FW:-$YARP_ROOT/private/linux/iris-overlay/vpu35_p4.mbn}
 FW_COPY=0
 DO_SIGN=1
 ALLOW_SHA=0
@@ -51,6 +57,7 @@ while [ $# -gt 0 ]; do
     --version) VERSION=${2:?}; shift 2 ;;
     --erhai-src) ERHAI_SRC=${2:?}; shift 2 ;;
     --erhai-pkg) ERHAI_PKG=${2:?}; shift 2 ;;
+    --vpu-fw) VPU_FW=${2:?}; shift 2 ;;
     --fw-copy) FW_COPY=1; shift ;;
     --unsigned) DO_SIGN=0; shift ;;
     --allow-pkg-sha) ALLOW_SHA=1; shift ;;
@@ -80,6 +87,11 @@ LIB_WDK=$(ls -d "$WDK"/Lib/10.0.*/km/ARM64 | tail -1)
 [ -d "$INC_WDK" ] && [ -d "$INC_SDK" ] && [ -d "$LIB_WDK" ] || { echo "missing WDK/SDK at $SDK_PKG" >&2; exit 1; }
 [ -d "$ERHAI_SRC" ] || { echo "missing Erhai source checkout: $ERHAI_SRC" >&2; exit 1; }
 [ -f "$ERHAI_PKG" ] || { echo "missing official Erhai v3 package: $ERHAI_PKG" >&2; exit 1; }
+[ -f "$VPU_FW" ] || { echo "missing stock mojito vpu35_4v.mbn: $VPU_FW (extract /firmware/vpu35_4v.mbn from your own stock vendor super_7.img or pass --vpu-fw FILE)" >&2; exit 1; }
+VPU_SHA=$(sha256sum "$VPU_FW" | awk '{print $1}')
+if [ "$VPU_SHA" = "29e07ac676c657fd3fcda7b04eeda0e5275ad1ebdbd41a6b2293fc44c1108317" ]; then
+  echo "refusing Erhai-signed vpu35_4v.mbn ($VPU_SHA): mojito TZ rejects it with 0xFFCFFFBB; pass --vpu-fw <stock mojito file>" >&2; exit 1
+fi
 if [ "$DO_SIGN" = 1 ]; then
   [ -f "$CERT" ] && [ -f "$KEY" ] || { echo "missing $CERT / $KEY (or pass --unsigned)" >&2; exit 1; }
   [ -x "$OSSLSIGNCODE" ] || { echo "missing osslsigncode (install or set OSSLSIGNCODE)" >&2; exit 1; }
@@ -122,6 +134,10 @@ for info in z.infolist():
 print(f'extracted {n} package files')
 PY
 cp -a "$TMPP/." "$PKG/"
+# Video firmware is device-signed: replace the Erhai copy with the stock mojito
+# /firmware/vpu35_4v.mbn or TZ PAS_INIT_IMAGE fails with 0xFFCFFFBB.
+cp -f "$VPU_FW" "$PKG/vpu35_4v.mbn"
+echo "using stock mojito VPU firmware $VPU_FW sha256=$VPU_SHA"
 
 # Build mojito INF from pinned upstream INF (version + optional firmware copy)
 python3 - "$GEN/qcom_gpu.inf" "$PKG/qcom_gpu.inf" "$VERSION" "$FW_COPY" <<'PY'
@@ -252,6 +268,7 @@ MAN="$OUT/build_manifest.txt"
   echo "fw_copy=$FW_COPY"
   echo "upstream_commit=$SRC_COMMIT"
   echo "official_pkg_sha256=$ACTUAL_SHA"
+  echo "vpu_fw_sha256=$VPU_SHA"
   echo "signed=$DO_SIGN"
   echo "unsigned_sys_sha256=$U_SHA"
   echo "signed_sys_sha256=$S_SHA"

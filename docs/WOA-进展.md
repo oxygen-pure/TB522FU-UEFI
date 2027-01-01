@@ -16,6 +16,53 @@
 > 栈、下午审计/扩展坞）、
 > 2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
 
+## 2027-01-01（晚）：Windows 视频播放全绿屏修复（Iris STD_CALL + 本机原厂 VPU 固件）
+
+> 源码/复现：[`repro/woa/gpu/v3/README.md`](../repro/woa/gpu/v3/README.md) §1.2；
+> 最终驱动 `oem86.inf` / `qcom_gpu 26.12.31.6`。
+
+- **现象**：Bilibili 在 Edge 播放时视频区域整块纯绿；进一步测试发现**不只
+  Edge**——本地 H.264/AAC（1280×720）与 HEVC/AAC 测试 MP4 在 Windows 媒体
+  播放器中同样纯绿，页面/UI/缩略图正常；Edge 关闭硬件加速走软件路径正常。
+- **定位**：
+  - 自写 Media Foundation 探针 `mfvp`（D3D11 + DXVA/D3D manager）：软件
+    解码和 `ID3D11VideoProcessor` NV12→BGRA 均正常；带 D3D manager 的
+    DXVA 路径输出 NV12 全零（Y=U=V=0，转 RGB 即纯绿）。
+  - UMD diag（`A830_UMD_DIAG_FILE`）：播放器加载 `msmpeg2vdec.dll` +
+    `a830_umd_arm64.dll`，`Iris DECODE_OPEN … hr=0xD00000BB`
+    （`STATUS_NOT_SUPPORTED`），逐帧 `End frame fail`/`soft_error`。
+  - 临时诊断 KMD（26.12.31.3–31.5，`IrisTrace` 注册表）：Iris 初始化在
+    `Smc(0xc2000201, 0x82, 9, meta)` 返回 `R0=-1`；把 `iris.c` 的 SMC
+    function ID 第 31 位清掉改用 ARM SMCCC **STD_CALL**（与 UEFI
+    `MojitoGpuInit`/Linux `qcom_scm` 一致）后，错误变为
+    `0xFFCFFFBB`（TZ 固件认证失败，与 GPU ZAP 用错 Erhai 签名相同）；
+    原因是驱动包里的 `vpu35_4v.mbn` 为 Erhai/一加平板 2 Pro 签名版
+    （`29e07ac6…`），mojito TZ 只认本机 vendor 签名版
+    `58202226…`（076 `super_7.img` `/firmware/vpu35_4v.mbn`）。
+- **修复**：
+  - `mojito_v3_kmd.patch` 新增 `kernel_km_erhai_gpu/iris.c` hunk：
+    `Smc()` 使用 `function & 0x7FFFFFFF`（STD_CALL）；
+  - `build_v3_kmd.sh` 默认使用本机原厂
+    `private/linux/iris-overlay/vpu35_p4.mbn`（`--vpu-fw`/`MOJITO_VPU_FW`
+    可覆盖），拒绝 Erhai 签名哈希 `29e07ac6…`，并把该文件打进包/记录
+    manifest；默认版本升至 `26.12.31.6`；
+  - 最终包 `oem86.inf`：sys 332,320 B
+    `1ca9cb8b10e40d178ab003cf88af3db68562191102f739f2aa1451a0c3b2d9fa`，
+    inf `8f6cf76a…`，`vpu35_4v.mbn` `58202226…`；`build_v3_kmd.sh`
+    unsigned sys 可复现 `a2d120e4…`。
+- **验证**：
+  - 31.5 诊断版：`IrisTrace` 全阶段 0，`FirmwareReady=1`；UMD diag 连续
+    60 帧 `Iris HW Frame #… OK`（1280×720 约 3.0 ms/帧）；媒体播放器
+    H.264/HEVC 测试图正常；Edge 新配置默认硬件加速播放本地 H.264 正常。
+  - 31.6 最终版（20:22）：`VC=26.12.31.6` PnP OK，`mfvp` DXVA 60 帧
+    `Iris HW Frame … OK`（与 31.5 同代码，仅移除诊断 trace）；后续可重新
+    开启 Edge 硬件加速（此前关闭只是临时规避）。
+  - **注意**：新 GPU 驱动包安装后 Windows 首次启动可能以 60 Hz 默认模式
+    启动，`MojitoRefreshApply` 会把这次模式变化当作外部改变而把
+    `BaseRefreshRate` 写成 60；本次已用 `test_native_refresh.ps1 -Rate 144`
+    恢复并持久化 144（CC 参数 144/144），升级 GPU 驱动包后需重新确认。
+    摄像头视频录制共享 Iris/编码 MFT 路径，尚未在修复后复测。
+
 ## 2027-01-01（凌晨二，qcom_wlan 有界停止验证 + MojitoLink 健壮性 + EBS 持久诊断候选）
 
 > 三段并行：qcom_wlan 19.30–19.34 有界 Stop/D0Exit；MojitoLink 服务/主机
@@ -100,6 +147,63 @@
     Shutdown Off` → `16:56:49 Kernel-General 13`；随后
     `16:56:50 Kernel-General 12` / `16:57:00 EventLog 6005` 启动；用户确认可
     正常关机并用电源键开机。过夜电量对比待充电后验证（测试时电量 18%）。
+
+- **启动/重启转圈 & PC link 不枚举取证准备（2027-01-01 晚，设备离线期间）**：
+  - 复核 2026-12-30/31 旧日志（`private/woa/diag_reboot/`）：正常重启路径为
+    `User32 1074 → EventLog 6006 → Kernel-Power 109 → Kernel-General 13 →
+    下一次启动`；异常重启在 `1074 → 6006` 后缺少 `109`，下一次启动出现
+    `Kernel-Power 41 (BugcheckCode=0, 无 minidump)` + `EventLog 6008`，个别
+    时刻（14:02）还有连续 `41 (Checkpoint=8)` / `41 (Checkpoint=0)` 与多次
+    启动尝试。卡点更像**服务/事件日志停止后、内核电源转换前**的驱动关停/
+    I/O 挂起（重启不受 Fast Startup 影响；qcom_wlan 旧版无界 Stop 是一个
+    已修复的候选因素，19.34 起有界停止），而不是早段引导失败。
+  - Link 不枚举旧日志（`C:\Windows\Temp\mojito_link.log` 尾部）显示旧服务在
+    启动后 10 s 主动 `restart URS try=1/2`，并出现 `restart URS timeout;
+    terminating pnputil` 与 `interface missing; waiting`；1b845590 已删除该
+    竞态恢复，改为接口缺失时持续轮询、主机侧 `open_dev(wait)` 重试。两部分
+    都待设备恢复后进行普通重启/重启后 ping 实测确认。
+  - 新增 [`repro/woa/diagnostics/`](../repro/woa/diagnostics/README.md)
+    （`boot_watch.ps1` + README，只读取证）：SYSTEM AtStartup 任务 `MojitoBootWatch` 每次启动保存
+    `C:\ProgramData\MojitoDiag\boot\boots\<boot-time>\`（system/events/
+    history-events/diagperf/pnp/link/wlan/ebs + 240 s timeline），已接入
+    `configure_cleanroom.ps1`（`-SkipBootWatch` 可关闭）与 `build_all.sh`；
+    `check_cleanroom.ps1` 输出任务状态与最新取证目录。
+- **MojitoBootWatch 真机部署与 17:38 重启验证（2027-01-01 17:40–17:50）**：
+  - 设备上线后部署 `boot_watch.ps1` / `read_ebsdiag.ps1` /
+    `usb_role_status.ps1` 到 `C:\ProgramData\MojitoDiag\boot\`；PowerShell
+    AST 校验 `SyntaxErrors=0`；`-CollectOnly` 约 8.5 s 完成，
+    `boots\manual-20270101-174048` 生成 12 个文件。快照确认 `HiberbootEnabled=0`、
+    `battery status=2 pct=25`、EBS `stage=6 lay=new10248 ebst=0x0`、
+    `pnp-bad=(none)`、qcom_wlan Diag 终态
+    `D0ExitStage=5 StopWait=0 RelStage=5 St7Stage=7 DpStage=7 S8Cln=4
+    PrepStage=2 D0EntStage=3`、WLAN `Up 2.4 Gbps`。
+  - 已注册 `MojitoBootWatch`（SYSTEM AtStartup，10 min 上限），并手动
+    `Start-ScheduledTask` 验证任务可运行：当前启动生成
+    `boots\20270101-173914\` 与 `timeline.txt`（5 s 采样；首行
+    `role=2 svc=Running urs=OK ... fn=[USBFN\GENERICUSBFN...] dwm=1 explorer=1`）。
+  - **17:38 用户从开始菜单重启的实机路径干净**：
+    `17:38:29 User32 1074 → 17:38:31 EventLog 6006 → 17:38:36 Kernel-Power
+    109 Power Action Reboot → 17:38:49 EventLog 6009/6005`，无 41/6008。
+    本次启动 `MojitoLink` 日志为 `startup raw role=2 / startup desired
+    role=2 / usbfn configured; function mode / interface found / activated /
+    rx err=170`，在主机约 1–2 分钟后连接前一直保持接口（无旧版
+    `restart URS`/`pnputil`），主机随后 `ping`/`exec`/`read`/`write` 正常。
+    这是 Fast Startup 禁用 + qcom_wlan 19.34 + MojitoLink 1b845590 后的首个
+    普通重启干净样本；若再次卡转圈需查看下一次启动的采集目录。
+  - **17:54:46 受控重启（MojitoLink `shutdown /r /t 0`）+ 自动取证验证通过**：
+    关机路径 `17:54:46.225 User32 1074 (shutdown.exe) → 17:54:49.497 EventLog
+    6006 → 17:54:54.455 Kernel-Power 109 Power Action Reboot → 17:55:05.398
+    EventLog 6009/6005`，无 41/6008。`MojitoBootWatch` 在启动后约 16 s 自动
+    执行（`history.log`：`17:55:11.547 BOOT_WATCH_START ... dir=20270101-175455
+    collectOnly=False`），自动生成 `boots\20270101-175455\` 的 boot 快照与
+    `timeline.txt`（`dwm=1@sl explorer=1@s1`, `role=2 svc=Running urs=OK`,
+    `fn=[USBFN\GENERICUSBFN...]`；EBS `stage=6 lay=new10248 ebst=0x0`；
+    `HiberbootEnabled=0`）；主机 17:55:43 `ping` 通过。重启过程中 17:55:25
+    曾短暂枚举 `1209:8750 Generic piano fastboot debug`，随后离线并在
+    17:55:43 出现 `1209:8752` 且 link 正常（属引导期瞬态，无卡转圈）。
+  - 历史 16:30:33 / 16:37:14 / 16:45:47 各有一次 `Kernel-Power 41
+    (Bugcheck=0)` + `6008`，没有 1074/109，且此前最后 System 事件是
+    7023/时间同步，属于运行中非正常复位；后续由 `MojitoBootWatch` 跟查。
 
 ## 2026-12-31（晚，Wi‑Fi qcom_wlan 间歇掉线根因修复：REO2SW0 ring 0）
 

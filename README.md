@@ -44,7 +44,7 @@ Recovery 路径不被替换，Fedora 与 Windows 各自使用独立分区。
   （Windows 11 专业版，2026-12-24 第三轮 A 三系统实测；2026-12-24/28 B 纯 WOA
   主用：UFS 19 号 Windows、默认直启，现网 UBR 10253；A 方案 Windows 在 21 号
   分区、128G/24G/285G 布局）；同一条合体 BOOT 启动链进入 Windows 桌面；
-  触摸/音量键/手写笔、Adreno 830 原生 30/60/90/120/144 Hz（v3 KMD 26.12.31.2 + v3 UMD；当前保存/活动 144）、亮度、Wi‑Fi/蓝牙、
+  触摸/音量键/手写笔、Adreno 830 原生 30/60/90/120/144 Hz（v3 KMD 26.12.31.6 + v3 UMD；当前保存/活动 144）、本地 H.264/HEVC 硬件解码播放（Windows 媒体播放器与 Edge 硬件加速，2027-01-01 修复）、亮度、Wi‑Fi/蓝牙、
   真实电池、原生 USB-C/PD、电源模式、扬声器/麦克风、前后摄预览/拍照、环境光/
   陀螺仪/加速度计与 ToF 近接、自动旋转均有实机验证；S0 Modern Standby
   进入/电源键唤醒已复测（自动唤醒定时器未生效）。详见
@@ -56,9 +56,10 @@ Recovery 路径不被替换，Fedora 与 Windows 各自使用独立分区。
   `Mojito Refresh` 独立 UI，cleanroom 部署时优先安装。源码、构建与安装见
   [`repro/woa/control-center/`](repro/woa/control-center/README.md)。
 - **统一 UEFI 核心**：同一份产品 FD 同时用于合体 BOOT、SimpleInit 菜单
-  与 Windows/WinPE 交接，当前快照为 acpi221（EbsMarkerDxe 支持旧
+  与 Windows/WinPE 交接，标准快照为 acpi221（EbsMarkerDxe 支持旧
   winload 26100.6584、官方 26300 的 26100.9444 与 Windows 更新
-  26100.10248/10253（UBR 10253）三套布局）。
+  26100.10248/10253（UBR 10253）三套布局）；作者机当前运行 acpi228
+  EBS 诊断版（跨启动持久化受只读存储限制未实现）。
 
 ## 开机时发生什么
 
@@ -94,11 +95,11 @@ flowchart LR
 | 功能 | Fedora 45 | Windows 11（WOA） | 说明 |
 | --- | --- | --- | --- |
 | 启动 | ✅ | ✅ | 合体 BOOT 选择页；Android 保留；Fedora 最近验证于 acpi218，Windows 于 acpi221 cleanroom |
-| 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：**v3 KMD 26.12.31.2** 原生实现 30/60/90/120/144 时序 + `mojito_refresh` 状态/笔时序变体（`HookInstalled=1/HookMode=2` 兼容位）+ **Mojito 控制中心** 与 Windows 原生设置/`ChangeDisplaySettingsEx` 均支持五档切换（2026-12-31 实测 30→120→90→30→144 全通过；旧 137 栈的 hook-only `mojito_refresh` 仅用于回滚，见 [`repro/woa/gpu/v3/README.md`](repro/woa/gpu/v3/README.md)）；DWM `0xc00000fd` 老毛病已通过 `dwmredir` LPC 线程栈补丁修复（128 KiB→1 MiB，2026-12-28 实机验证，见 [`repro/woa/dwm-stack-patch/README.md`](repro/woa/dwm-stack-patch/README.md)） |
-| GPU | ✅ | ✅ | Adreno 830；Windows **v3 栈** `qcom_gpu` 26.12.31.2（`oem72.inf`，Erhai 源码 + mojito 补丁 KMD + 官方 v3 211 UMD/GL/Vulkan/D3D12，D3D11 FL 11_0、D3D12 12_0、Vulkan 1.4 已验证）；旧 137 栈（26.12.4.137 144v14+idle-timer）保留为回滚；FurMark 1080p Vulkan 34 fps（GL/Zink 31 fps），毒蘑菇轻/中/变态 62/9/0.44 fps，真实游戏/3DMark 未测；详见 [`repro/woa/gpu/v3/README.md`](repro/woa/gpu/v3/README.md) |
+| 显示 | ✅ | ✅ | Linux：3840×2560，30/60/90/120/144 Hz，HDR/WCG；Windows：**v3 KMD 26.12.31.6** 原生实现 30/60/90/120/144 时序 + `mojito_refresh` 状态/笔时序变体（`HookInstalled=1/HookMode=2` 兼容位）+ **Mojito 控制中心** 与 Windows 原生设置/`ChangeDisplaySettingsEx` 均支持五档切换（2026-12-31 实测 30→120→90→30→144 全通过；旧 137 栈的 hook-only `mojito_refresh` 仅用于回滚，见 [`repro/woa/gpu/v3/README.md`](repro/woa/gpu/v3/README.md)）；DWM `0xc00000fd` 老毛病已通过 `dwmredir` LPC 线程栈补丁修复（128 KiB→1 MiB，2026-12-28 实机验证，见 [`repro/woa/dwm-stack-patch/README.md`](repro/woa/dwm-stack-patch/README.md)） |
+| GPU | ✅ | ✅ | Adreno 830；Windows **v3 栈** `qcom_gpu` 26.12.31.6（`oem86.inf`，Erhai 源码 + mojito 补丁 KMD + 官方 v3 211 UMD/GL/Vulkan/D3D12，D3D11 FL 11_0、D3D12 12_0、Vulkan 1.4 已验证；2027-01-01 修复 Iris 视频硬解：STD_CALL SMC + 本机原厂 `vpu35_4v.mbn`，本地 H.264/HEVC 在媒体播放器与 Edge 硬件加速播放正常）；旧 137 栈（26.12.4.137 144v14+idle-timer）保留为回滚；FurMark 1080p Vulkan 34 fps（GL/Zink 31 fps），毒蘑菇轻/中/变态 62/9/0.44 fps，真实游戏/3DMark 未测；详见 [`repro/woa/gpu/v3/README.md`](repro/woa/gpu/v3/README.md) |
 | 触摸 / 按键 | ✅ | ✅ | NT36536E；Linux 触控笔已配置 `pen_scan` 持久化；Windows `mojito_touch` 1.3.29.0（`oem69.inf`，触摸 HID ContactCount/ScanTime 修复，Report ID 4 手写笔；`PenWant`/`PenArm`/`WorkerSeq` 120Hz 重使能 + `ModeSwitchSeq` 切档 WDT 抑制；**手写笔仅 120Hz 原生时序可用**，`MojitoRefreshApply` 自动笔优先切 120Hz；144Hz/90/60/30Hz 无笔帧）、音量键、电源键（短按熄屏/亮屏，长按 5 秒 Win+X 电源菜单） |
 | 音频 | ✅ | ✅ | Linux 六扬声器 + 麦克风；Windows `mojito_audio` 1.1.0.6 + `mojito_batt` 0.9.1.0（音频桥不变；cleanroom 已加载端点，未复测出声） |
-| 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows 后摄 `mojito_cam` 1.0.0.3 + 前摄 `mojito_cam_front` 1.0.6.0 预览/拍照，视频录制受 MF 管线限制 |
+| 相机 | ⚠️ | ✅ | Linux libcamera/PipeWire 未标定；Windows 后摄 `mojito_cam` 1.0.0.3 + 前摄 `mojito_cam_front` 1.0.6.0 预览/拍照，视频录制待 Iris 修复后复测（原 MF 编码/D3D 管线失败） |
 | 传感器 | ⚠️ | ✅ | Linux accel/环境光/proximity 走 iio、gyro/计步走 D-Bus，未标定；Windows `mojito_sensors` 1.0.0.8 VHF HID + 开机 SSC 客户端：环境光/陀螺仪/加速度计 + ADS610X0 ToF Human Proximity（`ProximitySensor`）+ Simple Device Orientation 自动旋转 |
 | Wi‑Fi / 蓝牙 | ✅ | ⚠️ / ✅ | WCN7861；开源源码驱动 `qcom_wlan` **26.12.19.34**（已合入 `main`；2027-01-01 增加有界 Stop/D0Exit/ReleaseHardware 修复，在线更新/设备重启实测 `RC=0`，当前设备 `oem82.inf`）：双频 RadioCap 修复后 5 GHz 160 MHz 802.11ax 链路 2402 Mbps（原 Erhai 二进制仅 802.11ac/173.3 Mbps）；修复 WPA3‑SAE/PMF 下 RX A‑MPDU/ADDBA 协商（Block Ack Policy 位误判 + 受保护 action frame 未剥 8 字节 CCMP MIC + HE AP 的 ADDBA Extension element EID 159 被误拒），并按 Linux ath12k 修正 HE160 中心频率与 LDPC RX；手机 5 GHz 80 MHz 热点实测 **100 MB 单流 135 Mbps (16.9 MB/s)、4 流 346.6 Mbps (43.3 MB/s)**；主路由 ImmortalWrt 160 MHz 实测 **下载 ~30 MB/s（与主机同位置 29.8 MB/s 一致）、上传 23.6 MB/s**；19.11 固定 1 ms 轮询空闲 ping 2–4 ms（19.10 自适应因 ~52 ms/700 ms 尖峰废弃）；19.19 起保留固件 Wi‑Fi 省电（TWT 未启用）；2026-12-31 修复 REO2SW0（ring 0）异常环未消费导致的长时间下载掉线（19.27 连续 30 MB/s 下载验证 >68 GB 无掉线；19.28/19.29 补齐异常 LINK_DESC 的 MSDU/link descriptor 回收；19.29 最终版 oem77 完成约 66.7 GB 下载无掉线；19.34 修复在线更新卡停旧驱动：worker 3 s 有界等待、超时 `StopAbandoned` 跳过清理、CE/MHI/DP/Stage6/7/8/TDLS Stop 早退，`Diag` 终态标记全通过）；蓝牙 `nxbt` 0.2.1 transport + 手写笔 `PenShim`（完整 WCN7861 Peripheral 初始化 + 8 Mbaud 无 pacing + 500 ms 启动延时，`PhaseMs≈3.3–3.6 s`，Bluetooth Radio/BTH 服务正常，Lenovo Tab Pen Pro 2 已配对；其他键鼠/耳机配对未验证） |
 | 电池 / 充电 | ✅ | ✅ | Linux `qcom-battmgr`；Windows 真实电池 via UEFI ADSP 加载 + `mojito_batt` 0.9.1.0（`DriverBuild=0x0910`，修复 GSP/WMI/内核容量百分比不一致，Design=prop16/Full=稳定 `ReportFullUah`，SOC≥98% 学习下一次满充；`ChargeLimitActive/EffStart/EffEnd` 诊断；0.9.0.9 起移除开机伪拔插脉冲），原生 UCSI/PD；PD 快充遥测修复，**Mojito 控制中心** 电池与充电页可调停止/恢复电量（ADSP `0x48` 阈值 + `BATT_CHG_CTRL_LIM` 物理停充，80/75 实机验证；ADSP 回读 `ChargeCtrlEn=1/95/100` 为不限制常态） |

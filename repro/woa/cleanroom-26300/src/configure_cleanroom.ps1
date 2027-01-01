@@ -5,6 +5,7 @@ param(
   [switch]$SkipChargeLimit,
   [switch]$SkipWifiMitigations,
   [switch]$SkipWiFiWatch,
+  [switch]$SkipBootWatch,
   [switch]$SkipChargeUI,
   [switch]$EnableLegacyChargeUI,
   [switch]$SkipPowerKey,
@@ -146,6 +147,36 @@ if (-not $SkipWiFiWatch) {
     Log 'registered MojitoWiFiWatch task'
   } else {
     Log "WARN: $watchSrc absent; skipping MojitoWiFiWatch"
+  }
+}
+
+# Boot/restart/link evidence capture task (writes to C:\ProgramData\MojitoDiag\boot).
+# Captures one full snapshot at startup, samples link/USB/desktop state for
+# 240 s, then saves a final snapshot. Read-only. See repro/woa/diagnostics/README.md.
+if (-not $SkipBootWatch) {
+  $bootSrc = 'C:\Windows\Temp\deploy\scripts\boot_watch.ps1'
+  $bootDir = 'C:\ProgramData\MojitoDiag\boot'
+  if (Test-Path -LiteralPath $bootSrc) {
+    New-Item -ItemType Directory -Force -Path $bootDir | Out-Null
+    $bootDst = Join-Path $bootDir 'boot_watch.ps1'
+    Copy-Item -LiteralPath $bootSrc -Destination $bootDst -Force
+    foreach ($extra in 'read_ebsdiag.ps1','usb_role_status.ps1') {
+      $extraSrc = Join-Path 'C:\Windows\Temp\deploy\scripts' $extra
+      if (Test-Path -LiteralPath $extraSrc) {
+        Copy-Item -LiteralPath $extraSrc -Destination (Join-Path $bootDir $extra) -Force
+      }
+    }
+    $act = New-ScheduledTaskAction -Execute 'powershell.exe' `
+      -Argument ('-WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File "' + $bootDst + '"')
+    $trg = New-ScheduledTaskTrigger -AtStartup
+    $prn = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+      -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName 'MojitoBootWatch' -Action $act -Trigger $trg `
+      -Principal $prn -Settings $set -Description 'TB522FU boot/restart/link evidence capture' -Force | Out-Null
+    Log 'registered MojitoBootWatch task'
+  } else {
+    Log "WARN: $bootSrc absent; skipping MojitoBootWatch"
   }
 }
 

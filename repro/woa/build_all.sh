@@ -254,6 +254,8 @@ if selected static; then
         "$KIT/repro/woa/sensors-win/scripts/verify_sensors.ps1" \
         "$KIT/repro/woa/sensors-win/scripts/check_sensors.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
   cp -f "$KIT/repro/woa/usbc/scripts/usb_role_status.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
+  cp -f "$KIT/repro/woa/diagnostics/boot_watch.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
+  cp -f "$KIT/repro/uefi/tools/read_ebsdiag.ps1" "$OUT/deploy/scripts/" 2>/dev/null || true
   # WinUI 3 control center cannot be built on Linux (XAML compiler is Windows-only).
   # Stage a prebuilt Windows publish directory via CONTROL_CENTER_OUT=... or $OUT/control-center.
   CC_SRC=${CONTROL_CENTER_OUT:-$OUT/control-center}

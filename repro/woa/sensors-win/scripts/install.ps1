@@ -2,10 +2,12 @@ $ErrorActionPreference='Continue'
 $log='C:\Windows\Temp\mjtsensors\install.log'
 $out=@()
 $out += ("== " + (Get-Date -Format o))
-if (-not (Test-Path 'C:\Windows\Temp\devcon.exe')) {
+$devcon='C:\Windows\Temp\devcon.exe'
+if (-not (Test-Path -LiteralPath $devcon)) { $devcon='C:\Windows\Temp\deploy\tools\devcon.exe' }
+if (-not (Test-Path -LiteralPath $devcon)) {
   $out += 'devcon missing'
 } else {
-  $out += (cmd /c "C:\Windows\Temp\devcon.exe install C:\Windows\Temp\mjtsensors\mojito_sensors.inf Root\MojitoSensors" 2>&1 | Out-String)
+  $out += (cmd /c ("" + $devcon + " install C:\Windows\Temp\mjtsensors\mojito_sensors.inf Root\MojitoSensors") 2>&1 | Out-String)
 }
 Start-Sleep -Seconds 2
 $out += '--- pnp ---'

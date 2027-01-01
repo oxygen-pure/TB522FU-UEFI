@@ -31,8 +31,9 @@ Windows 原生显示 API，保留笔优先自动 120Hz 与触摸 1.3.29.0 WDT �
   阈值目标 100% / 95%”，不再让用户误以为阈值仍生效。
 - **显示**：2026-12-31 起显示页改档直接调用 Windows 原生显示 API
   `EnumDisplaySettingsW` + `ChangeDisplaySettingsExW`（3840×2560、
-  30/60/90/120/144 Hz），由 `mojito_refresh` native hook-only 驱动同步 MDSS
-  时序与 qcom 上下文；真正切换前先在 UI 侧递增
+  30/60/90/120/144 Hz）；137 栈由 `mojito_refresh` hook-only 驱动同步 MDSS
+  时序与 qcom 上下文，v3 栈由 KMD 原生实现时序、`mojito_refresh_diag` 仅保留
+  状态/笔时序兼容接口；真正切换前先在 UI 侧递增
   `Services\mojito_touch\Status\ModeSwitchSeq`（配合触摸 1.3.29.0 的 WDT 抑制，
   不必等助手检测），成功后写 `RefreshRate` 与 `BaseRefreshRate`。**只有
   144 Hz 用 `CDS_UPDATEREGISTRY` 持久化为 Windows 启动模式**；30/60/90/120
@@ -273,7 +274,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -SourceDir .\out
 
 ## 边界
 
-- 刷新率写入依赖 `mojito_refresh`（native hook-only 修复版，AUTO_START）；
+- 刷新率写入依赖 `mojito_refresh` 服务（137 用 hook-only 修复版；v3 用 status/笔时序 `mojito_refresh_diag`；均 AUTO_START）；
   Windows 原生设置页和标准 `ChangeDisplaySettingsEx` 均可切换 30/60/90/120/144。
   手写笔只在 **120Hz 原生时序**有笔帧，30/60/90/144Hz 本身不支持（TDDI/固件限制）；日常使用由
   笔优先自动切换处理（拿起笔→120Hz，放回磁吸→恢复 `BaseRefreshRate` 144Hz），

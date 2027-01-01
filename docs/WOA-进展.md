@@ -8,12 +8,13 @@
 > **阅读提示**：本文按时间倒序记录（最新在上），保留各阶段当时的结论与
 > 指纹。当前状态以 [项目状态](status.md) 和
 > [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) 为准；
-> 设备固件当前仍为 **acpi221**（2026-12-22 夜间；UBR 10253 沿用 10248 布局），
+> 标准固件快照为 **acpi221**（2026-12-22 夜间；UBR 10253 沿用 10248 布局），
 > Windows 为官方 26300 ISO cleanroom（Windows Update 已升到 26100.10253 /
-> UBR 10253），传感器/手写笔/前后摄已接入；**acpi228（EBS 诊断迭代）已刷入
-> 运行，跨启动持久化因只读存储未实现**。最新状态与审计记录见下方 2027-01-01
-> （qcom_wlan 有界停止/MojitoLink 健壮性/EBS 诊断）、2026-12-31（深夜 v3 GPU
-> 栈、下午审计/扩展坞）、
+> UBR 10253）；**作者机当前运行 acpi228**（EBS 诊断，target=1 seq=228，
+> 2027-01-01 刷入；跨启动持久化因只读存储未实现）。最新状态与审计记录见下方
+> 2027-01-01（晚：Iris 视频硬解修复与 MojitoBootWatch；凌晨：qcom_wlan 有界
+> 停止/MojitoLink 健壮性/EBS 诊断）、2026-12-31（深夜 v3 GPU 栈、下午审计/
+> 扩展坞）、
 > 2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
 
 ## 2027-01-01（晚）：Windows 视频播放全绿屏修复（Iris STD_CALL + 本机原厂 VPU 固件）
@@ -62,6 +63,11 @@
     `BaseRefreshRate` 写成 60；本次已用 `test_native_refresh.ps1 -Rate 144`
     恢复并持久化 144（CC 参数 144/144），升级 GPU 驱动包后需重新确认。
     摄像头视频录制共享 Iris/编码 MFT 路径，尚未在修复后复测。
+- **启动取证跟进（2027-01-01 20:51）**：按用户指示开启 Windows 启动日志
+  `bcdedit /set {current} bootlog Yes`（原 BCD 备份
+  `C:\ProgramData\MojitoDiag\boot\bcd_backup_20270101-205142.bcd`，32,768 B；
+  确认值 `bootlog Yes`，下次重启生效）。`MojitoBootWatch` 已包含
+  `C:\Windows\Ntbtlog.txt` 采集逻辑；启动卡徽标/转圈族仍未解决。
 
 ## 2027-01-01（凌晨二，qcom_wlan 有界停止验证 + MojitoLink 健壮性 + EBS 持久诊断候选）
 
@@ -838,7 +844,7 @@
 
 - **9008 前/QFIL 076 标准化说明**：新增 [`WOA-预9008与QFIL-076标准流程.md`](WOA-预9008与QFIL-076标准流程.md)，把此前零散的“长按电源关机→音量上+下→插 USB”、QFIL `rawprogram_save_persist_unsparse0.xml,rawprogram1..5.xml` + `patch0..5.xml` 完整列表、programmer 哈希、纯 B 方案 stock GPT 四件读取方法（stock 几何 `total_blocks=123871232`、`n=32/e=128`、backup hdr LBA 123871231/entries 123871227）及常见错误固化成文档；不新增脚本（用户决定标准化说明即可）。
 
-- **Wi‑Fi 主路由 160 MHz RX 修复（2026-12-28 晚，qcom_wlan 26.12.19.24，`oem25.inf`）**：用户反馈主路由稍远下载 <1 MB/s、同位置主机 22 MB/s。诊断发现主路由 ImmortalWrt 的 ADDBA Request 尾部带 3 字节 **ADDBA Extension element（EID 159, len 1, data 1）**，旧代码 `if (N != 9) return` 把全部请求丢弃（`BaActive=0`、主路由下载仅 ~3 MB/s；手机热点不带扩展所以正常）。`aggregation.c` 解析并接受该 element、HE 链路响应中也回带 EID 159；同时按 Linux ath12k 修正 HE160 `band_center_freq1/2`（5210/5250）与 `WMI_VDEV_START_LDPC_RX_ENABLED`，HE peer 80/160 flags 不再依赖 VHT IE。验证：160 MHz `WLAN Up 2.4 Gbps`、`LiveBaMask=9`/`BaActiveTid=3/Window=256`，清华镜像下载稳定 **~30 MB/s**（29.8/30.0/30.2 MB/s，同位置主机 29.8 MB/s）、上传 23.6 MB/s；80 MHz 对照 8.5 MB/s。清理了测试诊断/开关并删除旧 qcom_wlan DriverStore 包（仅保留 `oem25.inf`）；详见 [`../repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)。**更新流程固化**：禁止对运行中的 WLAN 在线 `/install qcom_wlan.inf`，新版本统一走 cleanroom Stage/离线首启绑定；日后更新场景、应急流程和验收清单见 [`WOA-qcom_wlan-更新说明.md`](WOA-qcom_wlan-更新说明.md)。
+- **Wi‑Fi 主路由 160 MHz RX 修复（2026-12-28 晚，qcom_wlan 26.12.19.24，`oem25.inf`）**：用户反馈主路由稍远下载 <1 MB/s、同位置主机 22 MB/s。诊断发现主路由的 ADDBA Request 尾部带 3 字节 **ADDBA Extension element（EID 159, len 1, data 1）**，旧代码 `if (N != 9) return` 把全部请求丢弃（`BaActive=0`、主路由下载仅 ~3 MB/s；手机热点不带扩展所以正常）。`aggregation.c` 解析并接受该 element、HE 链路响应中也回带 EID 159；同时按 Linux ath12k 修正 HE160 `band_center_freq1/2`（5210/5250）与 `WMI_VDEV_START_LDPC_RX_ENABLED`，HE peer 80/160 flags 不再依赖 VHT IE。验证：160 MHz `WLAN Up 2.4 Gbps`、`LiveBaMask=9`/`BaActiveTid=3/Window=256`，清华镜像下载稳定 **~30 MB/s**（29.8/30.0/30.2 MB/s，同位置主机 29.8 MB/s）、上传 23.6 MB/s；80 MHz 对照 8.5 MB/s。清理了测试诊断/开关并删除旧 qcom_wlan DriverStore 包（仅保留 `oem25.inf`）；详见 [`../repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)。**更新流程固化**：当时禁止对运行中的 WLAN 在线 `/install qcom_wlan.inf`；2027-01-01 19.34 起在线更新已恢复并实测 `RC=0`，规则/应急见 [`WOA-qcom_wlan-更新说明.md`](WOA-qcom_wlan-更新说明.md)。
 
 - **蓝牙高速修复完成（2026-12-28 19:10）**：`nxbt` 0.1.62（`oem40.inf`，Version `0x1003E`）按 Linux `hci_qca` 完整实现 WCN7861 Peripheral 初始化（wake/version/8M 切速/arbitrate → `brhperifw20.tlv` 86 段 + `brhperinv20.bin` 4 段 + reset → TME `tmel_peach_20.elf` 263 段 → activate），随后在 8 Mbaud 下无 pacing 完成 rampatch 1043 段 + NVM 59 段；修复 GENI RX `UartStopRx/StartRx` 后 partial-word 卡住（切速时保持 RX 命令存活，用 manual RFR 暂停芯片）以及 Peripheral/HCI 传输态 `0xFD→0xFC` wake 应答（否则 TME 超时、`BthMini` Code 43）。`StartDelayMs=500`、`Baud=0x15`、`SegGapUs=0`；`Phase=transport`、`BaudActive=8000000`、`ChildD0=1`、`PhaseMs≈3.3–3.6 s`（冷启动 3610 ms）；`Bluetooth Radio` + Enumerator/LE/BTHBRB/RFCOMM/PAN 全部 OK，`bthserv`/`BTAGService`/`BthAvctpSvc` Running，HCI Writes/Reads/EvtDelivered 增长。需 5 个 BT 固件（新增 `brhperifw20.tlv`/`brhperinv20.bin`/`tmel_peach_20.elf`）；旧 nxbt DriverStore 包已删除，仅剩 `oem40.inf`；键鼠/耳机配对仍未实测。
 - **Cleanroom 自动化补全（2026-12-28 晚，承接用户“自动化好了”）**：`repro/woa/build_all.sh` 默认新增 `qcom_wlan` 组件，直接构建开源 26.12.19.24 到 `deploy/pkg_wlan/`；`cleanroom-26300/src/stage_external.sh --erhai-pack` 检测到已构建 `pkg_wlan` 就保留，不再用 Erhai 闭源 Wi-Fi 覆盖（缺失才 fallback 告警）。`dwm-stack-patch/install_dwm_patch.ps1` 增加 `-Auto` 设备端自补丁（校验 stock `dwmredir.dll` SHA-256、设备上改 4 字节、备份/ACL/两段式 pending rename，幂等且未知版本拒绝），由 `configure_cleanroom.ps1` 默认调用（`-SkipDwmPatch` 可关闭）；`check_cleanroom.ps1` 输出 dwmredir SHA/状态；`build_all.sh` 另支持 `CONTROL_CENTER_OUT` staging 预构建 WinUI 控制中心（XAML 仍为 Windows-only）。方案 A/B 共享这些自动化脚本，B 为主用路径、A 可用 `--plan a` 按同一流程复现；已用 Linux 实际构建 qcom_wlan（`63224932…` sys）并在设备验证脚本语法与 DWM 补丁算法/幂等路径。
@@ -913,7 +919,7 @@
   模拟输入验证 60→120→60、AC 恢复 144；控制中心显示页新增“电池动态刷新”
   开关（UIA 验证 1→0→1 写回）；DC 电源计划改为 ASPM moderate / Wi‑Fi medium
   省电 / CPU 能效 overlay（AC 保持全性能）；`qcom_wlan` 19.19 移除强制关闭
-  Wi‑Fi 省电（TWT 仍未启用），ImmortalWrt 上 ping 30/30 2–29 ms 平均 8.3 ms；
+  Wi‑Fi 省电（TWT 仍未启用），主路由 上 ping 30/30 2–29 ms 平均 8.3 ms；
 - **蓝牙/电池驱动省电修复（2026-12-28 晚）**：
   - `nxbt` 0.1.46.0（`oem29.inf`）：rampatch 在 `Baud=0`（115200）下约 22 s，
     偶发中后段 TX 超时/末段 CC 超时导致 `bt-rampatch-failed`；`Download()`
@@ -2585,7 +2591,7 @@ Windows 原生 UCSI/PD 栈，`mojito_pwr` 接通 Windows 电源模式。下一�
 - `tools/mojito_boot_combined.py`：合体镜像装配（原厂 BOOT + 选择器 +
   BootShim + FD + APP），母本在 `private/`，不进仓库。
 
-产品侧改动（当前 acpi221：EbsMarkerDxe 支持三套 winload/ntoskrnl 布局；
+产品侧改动（cleanroom 基线 acpi221；当前 acpi228 仅 EbsMarkerDxe EBS 诊断增量：支持三套 winload/ntoskrnl 布局；
 ACPI/产品补丁沿用 acpi219，acpi218/217/216/208 为基底；均由
 `mojito_product_prepare.py` 生成后叠加）：
 
@@ -2593,7 +2599,7 @@ ACPI/产品补丁沿用 acpi219，acpi218/217/216/208 为基底；均由
 |---|---|
 | `mojitoProductPkg/Library/MemoryMapLib/MemoryMapLib.c` | `UFS_HCI`、`PCIE_0_WRAPPER 0x01C00000/0x100000`、`PCIE_0_ECAM_MEM 0x40000000/0x04000000`、`MDSS 0xAE00000/0xA0000`（acpi217）；`LLCC_LPI 0xFF800000/0x800000`；完整 DRAM 行 |
 | `mojitoProductPkg/Library/ConfigurationMapLib/ConfigurationMapLib.c` | `EnableACPIFallback=1`、`SmcInvokeConfig=0x20040100` |
-| `mojitoProductPkg/AcpiTables/` | 当前 acpi221 沿用 acpi219（acpi216 DSDT 基底 + acpi219 `UCSI`/`CON0`）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、`UCSI`=`MJTUC001`+`CON0`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
+| `mojitoProductPkg/AcpiTables/` | acpi221 基线/当前 acpi228 沿用 acpi219（acpi216 DSDT 基底 + acpi219 `UCSI`/`CON0`）DSDT/FADT/GTDT/MADT/PPTT/Inf 整套（DSDT 含 `BAT0`=`MJTB0001`、`UCSI`=`MJTUC001`+`CON0`、无 `GPU0`，`GPU0` 由 `MojitoGpuSsdt` 动态安装）；GTDT GSIV Secure 29 / NS PL1 30 / Virtual 27 / NS PL2 26 |
 | `mojitoProductPkg/Applications/AcpiProbe/` | ACPI 探测应用（DSC/FDF 引用） |
 | `mojitoProductPkg/Applications/ProductCore/` | `MojitoPcie*`、`MojitoGpu*`、`MojitoAdsp*`、`MojitoDisplayTiming*` + `ProductCore.inf`（`gEfiAcpiTableProtocolGuid`/`gQcomScmProtocolGuid`）+ `PianoProductCore.c`/`PianoUsbController.c` 调用（acpi218：GPU/ADSP 移至 PrepareBoot 的 Windows 路径）；`NativeProbe.c`/`PianoNativeImages.h` 原生模块结果追踪；`woa-ufs-smmu-identity`、`woa-touch-ebs-release`、`woa-usb-ufn-handoff`、`woa-gpu-zap`、`woa-adsp-battery`、`woa-display-144`、`woa-win-firmware-prepareboot`、`product-bringup` |
 | `mojitoProductPkg/mojitoProduct.dsc` + `.fdf` | `PianoProductExitLibNull`、`AcpiTables/AcpiProbe/EbsMarkerDxe` 与 `AcpiTableDxe`/`AcpiPlatformDxe`/`ACPITABLE` |

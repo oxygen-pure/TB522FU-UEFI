@@ -4,6 +4,7 @@
 # Usage:
 #   stage_external.sh <deploy-dir> \
 #     [--erhai-pack <ErhaiPack-dir>] \
+#     [--gpu-v3-zip <gpu_v3_pkg.zip>] \
 #     [--gpu-fw <dir>] [--wcn-fw <dir>] [--bt-fw <dir>] \
 #     [--sensors-exe <patched qcom_sensors.exe>] \
 #     [--devcon <devcon.exe>] [--no-gpu-patch]
@@ -13,7 +14,13 @@
 #                  drivers/01_core/pkg_smmu, drivers/02_suite/pkg_gpu and
 #                  certs/erhai_*.cer (pkg_wlan from the pack is legacy fallback
 #                  only; build_all.sh builds the open-source qcom_wlan package)
-#   --gpu-fw     : your device's gen80000_{gmu.bin,sqe.fw,aqe.fw}
+#   --gpu-v3-zip : output of repro/woa/gpu/v3/build_v3_kmd.sh (gpu_v3_pkg.zip);
+#                  selects the v3 GPU stack (qcom_gpu 26.12.31.x + v3 UMD +
+#                  stock vpu35_4v.mbn) and skips the legacy 137 GPU patch.
+#                  Writes deploy/GPU-STACK.txt (stack=v3); install_all.ps1 and
+#                  configure_cleanroom.ps1 use it to select mojito_refresh_diag.
+#   --gpu-fw     : your device's gen80000_{gmu.bin,sqe.fw,aqe.fw}; optional for
+#                  v3 if the package's gen80000_* files are acceptable
 #   --wcn-fw     : your device's stock WCN7861 firmware (canonical names or
 #                  amss20.bin / bdwlan.elf / phy_ucode20.elf / tmel_peach_20.elf /
 #                  aux_ucode20.elf / regdb / qdss_trace_config_v2.cfg)
@@ -28,26 +35,29 @@
 # a830_umd_arm64.dll is patched with patch_a830_umd_memory.py. Set CERT/KEY or
 # have $YARP_ROOT/private/woa/cert/mjt.{crt,key}; pass --no-gpu-patch to skip.
 set -euo pipefail
-if [ $# -lt 1 ]; then sed -n '2,28p' "$0" >&2; exit 2; fi
+if [ $# -lt 1 ]; then sed -n '2,46p' "$0" >&2; exit 2; fi
 DEPLOY=$1; shift
 KIT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../.." && pwd)
-ERHAI=""; GPU_FW=""; WCN_FW=""; BT_FW=""; SENS_EXE=""; DEVCON=""; GPU_PATCH=1
+ERHAI=""; GPU_V3_ZIP=""; GPU_FW=""; WCN_FW=""; BT_FW=""; SENS_EXE=""; DEVCON=""; GPU_PATCH=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --erhai-pack) ERHAI=${2:?}; shift 2 ;;
+    --gpu-v3-zip) GPU_V3_ZIP=${2:?}; shift 2 ;;
     --gpu-fw) GPU_FW=${2:?}; shift 2 ;;
     --wcn-fw) WCN_FW=${2:?}; shift 2 ;;
     --bt-fw) BT_FW=${2:?}; shift 2 ;;
     --sensors-exe) SENS_EXE=${2:?}; shift 2 ;;
     --devcon) DEVCON=${2:?}; shift 2 ;;
     --no-gpu-patch) GPU_PATCH=0; shift ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 [ -d "$DEPLOY" ] || { echo "missing deploy dir: $DEPLOY" >&2; exit 1; }
 log(){ echo "[stage] $*"; }
 die(){ echo "ERROR: $*" >&2; exit 1; }
+WLAN_VER=$(sed -n 's/^#define WCN_DRIVER_VERSION "\(.*\)"/\1/p' "$KIT/repro/woa/wcn/qcom-wlan/src/version.h" | head -n1)
+WLAN_VER=${WLAN_VER:-unknown}
 find_in(){ local dir=$1; shift; for n in "$@"; do
   local f; f=$(find "$dir" -type f -iname "$n" | head -n1 || true)
   [ -n "$f" ] && { echo "$f"; return 0; }
@@ -61,16 +71,22 @@ if [ -n "$ERHAI" ]; then
   SRC_WLAN=$(find "$ERHAI" -type d -name pkg_wlan | head -n1 || true)
   SRC_GPU=$(find "$ERHAI" -type d -name pkg_gpu | head -n1 || true)
   [ -n "$SRC_SMMU" ] || die "pkg_smmu not found under $ERHAI"
-  [ -n "$SRC_GPU" ] || die "pkg_gpu not found under $ERHAI"
-  for pair in "pkg_smmu:$SRC_SMMU" "pkg_gpu:$SRC_GPU"; do
+  for pair in "pkg_smmu:$SRC_SMMU"; do
     d=${pair%%:*}; s=${pair#*:}; mkdir -p "$DEPLOY/$d"; cp -a "$s"/. "$DEPLOY/$d"/
     log "copied $d ($(find "$DEPLOY/$d" -maxdepth 1 -type f | wc -l) files)"
   done
+  if [ -z "$GPU_V3_ZIP" ]; then
+    [ -n "$SRC_GPU" ] || die "pkg_gpu not found under $ERHAI"
+    mkdir -p "$DEPLOY/pkg_gpu"; cp -a "$SRC_GPU"/. "$DEPLOY/pkg_gpu"/
+    log "copied pkg_gpu ($(find "$DEPLOY/pkg_gpu" -maxdepth 1 -type f | wc -l) files)"
+  else
+    log "using --gpu-v3-zip; skipping Erhai legacy pkg_gpu/137 patch"
+  fi
   if [ -f "$DEPLOY/pkg_wlan/qcom_wlan.sys" ]; then
-    log "keeping build_all qcom_wlan package (open-source 26.12.19.24); not overwriting with Erhai pkg_wlan"
+    log "keeping build_all qcom_wlan package (open-source $WLAN_VER); not overwriting with Erhai pkg_wlan"
   elif [ -n "$SRC_WLAN" ]; then
     mkdir -p "$DEPLOY/pkg_wlan"; cp -a "$SRC_WLAN"/. "$DEPLOY/pkg_wlan"/
-    log "WARN: copied legacy Erhai pkg_wlan (run build_all.sh incomplete? this is NOT the latest 26.12.19.24 driver)"
+    log "WARN: copied legacy Erhai pkg_wlan (run build_all.sh incomplete? this is NOT the latest $WLAN_VER driver)"
   else
     die "pkg_wlan missing: run build_all.sh with qcom_wlan or supply Erhai pkg_wlan (legacy fallback)"
   fi
@@ -78,7 +94,7 @@ if [ -n "$ERHAI" ]; then
     f=$(find "$ERHAI" -type f -name "$c" | head -n1 || true)
     [ -n "$f" ] && { mkdir -p "$DEPLOY/certs"; cp -f "$f" "$DEPLOY/certs/"; log "cert $c"; }
   done
-  if [ "$GPU_PATCH" = 1 ] && [ -f "$DEPLOY/pkg_gpu/qcom_gpu.sys" ]; then
+  if [ -z "$GPU_V3_ZIP" ] && [ "$GPU_PATCH" = 1 ] && [ -f "$DEPLOY/pkg_gpu/qcom_gpu.sys" ]; then
     STOCK_SHA=$(sha256sum "$DEPLOY/pkg_gpu/qcom_gpu.sys" | awk '{print $1}')
     if [ "$STOCK_SHA" = "72112edd644c54b598708288a9593ac6775c8dbe1e71bf83c292569aa20f4892" ]; then
       YARP_ROOT=${YARP_ROOT:-$(cd "$KIT/../.." && pwd)}
@@ -108,6 +124,44 @@ if [ -n "$ERHAI" ]; then
       log "pkg_gpu/qcom_gpu.sys is not the pinned stock hash ($STOCK_SHA); leaving as supplied"
     fi
   fi
+fi
+
+# --- GPU v3 package override ---
+if [ -n "$GPU_V3_ZIP" ]; then
+  [ -f "$GPU_V3_ZIP" ] || die "missing --gpu-v3-zip file: $GPU_V3_ZIP"
+  TMPG=$(mktemp -d)
+  python3 - "$GPU_V3_ZIP" "$TMPG" <<'PYG'
+import sys, zipfile, pathlib, shutil
+z = zipfile.ZipFile(sys.argv[1]); out = pathlib.Path(sys.argv[2])
+n = 0
+for info in z.infolist():
+    if info.is_dir(): continue
+    parts = pathlib.PurePosixPath(info.filename).parts
+    if '..' in parts or info.filename.startswith('/'):
+        raise SystemExit('bad zip path: ' + info.filename)
+    if parts and parts[0] == 'pkg_gpu': parts = parts[1:]
+    if not parts: continue
+    dst = out.joinpath(*parts); dst.parent.mkdir(parents=True, exist_ok=True)
+    with z.open(info) as src, open(dst, 'wb') as f: shutil.copyfileobj(src, f)
+    n += 1
+print('extracted', n, 'files')
+PYG
+  for need in qcom_gpu.inf qcom_gpu.sys vpu35_4v.mbn; do
+    [ -f "$TMPG/$need" ] || die "GPU v3 zip missing $need"
+  done
+  rm -rf "$DEPLOY/pkg_gpu"; mkdir -p "$DEPLOY/pkg_gpu"; cp -a "$TMPG"/. "$DEPLOY/pkg_gpu"/
+  if [ -z "$GPU_FW" ]; then
+    mkdir -p "$DEPLOY/firmware/qcom-gpu"
+    for n in gen80000_gmu.bin gen80000_sqe.fw gen80000_aqe.fw; do
+      [ -f "$TMPG/$n" ] && cp -f "$TMPG/$n" "$DEPLOY/firmware/qcom-gpu/$n" && log "v3 package fallback firmware $n (pass --gpu-fw for your stock files)"
+    done
+  fi
+  rm -rf "$TMPG"
+  printf 'stack=v3\nsource=%s\n' "$(basename "$GPU_V3_ZIP")" > "$DEPLOY/GPU-STACK.txt"
+  log "GPU v3 package staged: sys=$(sha256sum "$DEPLOY/pkg_gpu/qcom_gpu.sys" | awk '{print $1}') inf=$(sha256sum "$DEPLOY/pkg_gpu/qcom_gpu.inf" | awk '{print $1}') vpu=$(sha256sum "$DEPLOY/pkg_gpu/vpu35_4v.mbn" | awk '{print $1}')"
+elif [ -f "$DEPLOY/pkg_gpu/qcom_gpu.sys" ]; then
+  printf 'stack=137\n' > "$DEPLOY/GPU-STACK.txt"
+  log "GPU stack=137 recorded in GPU-STACK.txt"
 fi
 
 # --- GPU firmware ---

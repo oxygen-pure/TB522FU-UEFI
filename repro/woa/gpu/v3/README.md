@@ -103,11 +103,14 @@ export KEY=$YARP_ROOT/private/woa/cert/mjt.key
 # 3) 准备本机原厂 vpu35_4v.mbn（从自己设备 stock 076 super_7.img 提取：
 #    /firmware/vpu35_4v.mbn，可放到默认 private/linux/iris-overlay/vpu35_p4.mbn
 #    或通过 --vpu-fw 指定）；Erhai 签名的副本会被脚本拒绝。
-# 4) 构建 KMD 与暂存包（默认 version=26.12.31.6；干净系统请加 --fw-copy）
+# 4a) 复刻作者机当前 oem86 包（不加 --fw-copy；默认 version=26.12.31.6）
 bash repro/woa/gpu/v3/build_v3_kmd.sh "$YARP_ROOT" /tmp/gpu_v3_out \
   --erhai-src /path/erhai-woa \
   --erhai-pkg /path/Erhai-WoA-Drivers-Standard-1226-1942.zip \
   --vpu-fw "$YARP_ROOT/private/linux/iris-overlay/vpu35_p4.mbn"
+# 4b) 全新 cleanroom/干净系统：加 --fw-copy 让 INF 自带 gen80000 三固件
+#     （包内容相同但 INF 哈希不同，下面 31.6 指纹对应 4a）
+#     bash ...同上... --fw-copy
 # 产物：/tmp/gpu_v3_out/pkg_gpu（内含 qcom_gpu.sys/inf + 31 个官方文件，其中
 #       vpu35_4v.mbn 已替换为本机原厂版）、gpu_v3_pkg.zip、build_manifest.txt、
 #       package.sha256
@@ -127,6 +130,15 @@ bash repro/woa/gpu/v3/build_v3_kmd.sh "$YARP_ROOT" /tmp/gpu_v3_out \
 - 构建会把 `qcom_gpu.rc` 版本资源设为 INF 的 `DriverVer`，但本机 `oem86`
   与官方包对比验证以 `Win32_VideoController.DriverVersion` 与系统 PnP
   DriverVersion 为准。
+- `build_v3_kmd.sh` 默认要求 Erhai 源码 HEAD 等于 pinned `df4d7bd…`（否则
+  失败；仅显式 `--allow-other-commit` 可继续并在 manifest 记录实际 commit）。
+  `--fw-copy` 构建已回归通过（2027-01-01：INF 8,949 B
+  `6edba2c2283fd24d985a5c0ca64655cd3d072ed3aec400b288e04aab24a6e221`，
+  unsigned sys 仍 `a2d120e4…`；与当前 `oem86` 无 `--fw-copy` INF 不同）。
+  cleanroom 集成：`stage_external.sh --gpu-v3-zip "$OUT/gpu_v3_pkg.zip"` 写
+  `deploy/GPU-STACK.txt=stack=v3`，`install_all.ps1`/`configure_cleanroom.ps1`
+  据此安装 `mojito_refresh_v3_diag.sys`；**全新 9008 cleanroom 的 v3 全流程
+  重跑仍未执行**（见 `cleanroom-26300/README.md` 顶部说明）。
 
 ### 2.1 刷新率状态驱动（v3 专用变体）
 
@@ -209,7 +221,7 @@ bash repro/woa/gpu/v3/deploy_v3.sh "$YARP_ROOT" /tmp/gpu_v3_out/gpu_v3_pkg.zip -
   - `vulkan_freedreno.dll` 13,582,856 B `d0f3bbfcbee1c39e2caf14021f381f1f99c844f52ebfe043e3faebbb5b62b479`
   - `a830_encoder_arm64.dll` 70,152 B `b039e928fa1faa42b647bcb516c3508e689d520180e2d9b902ff4360a273f923`
   - `a830_decoder_arm64.dll` 69,640 B `f2dd426d3c667a437175c42b3c9c537a8a400b1c4ea1a1854920237b6ae9b97b`
-- `mojito_refresh.sys` 17,944 B `cd2c1021…`（diag v3 变体，`MjtRefresh` 状态
+- `mojito_refresh.sys` 为 diag v3 变体（unsigned 17,944 B `223ad2da…`，实机签名体 `cd2c1021…`；`MjtRefresh` 状态
   `Status=0 HookInstalled=1 HookMode=2`）；`mojito_touch.sys` 302,616 B
   `3f680faf…`；`mojito_pen.sys` 21,016 B `8d94060d…`；`mojito_bl.sys` 12,304 B
   `82d9bffd…`；`dwmredir.dll` 218,112 B `e1c06362…`；`MojitoRefreshApply.exe`

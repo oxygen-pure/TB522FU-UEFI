@@ -58,4 +58,41 @@ foreach ($p in $paths) {
 # Keep the service alive across transient failures and start it at boot.
 & sc.exe config MojitoLink start= auto | Out-Null
 & sc.exe failure MojitoLink reset= 86400 actions= restart/3000/restart/5000/restart/10000 | Out-Null
+& sc.exe config mojito_refresh start= auto | Out-Null
+try { Start-Service -Name mojito_refresh -ErrorAction SilentlyContinue } catch {}
+
+# Legacy UI fallback must still install the refresh-rate helper and its logon
+# task; otherwise configure_cleanroom enables mojito_refresh without a helper.
+$ccDst = 'C:\Program Files\MojitoControlCenter'
+$helperSrc = 'C:\Windows\Temp\deploy\control-center\MojitoRefreshApply.exe'
+$helper = Join-Path $ccDst 'MojitoRefreshApply.exe'
+if (Test-Path -LiteralPath $helperSrc) {
+  New-Item -ItemType Directory -Force -Path $ccDst | Out-Null
+  Copy-Item -LiteralPath $helperSrc -Destination $helper -Force
+  $ccKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\MojitoControlCenter\Parameters'
+  if (-not (Test-Path -LiteralPath $ccKey)) { New-Item -Path $ccKey -Force | Out-Null }
+  if (-not (Get-ItemProperty -Path $ccKey -Name 'RefreshRate' -ErrorAction SilentlyContinue)) {
+    New-ItemProperty -Path $ccKey -Name 'RefreshRate' -Value 144 -PropertyType DWord -Force | Out-Null
+  }
+  foreach ($kv in @(@('DynamicRefresh',1), @('BatteryIdleRate',60), @('BatteryActiveRate',120), @('BatteryIdleMs',8000), @('PenPriority',1))) {
+    if (-not (Get-ItemProperty -Path $ccKey -Name $kv[0] -ErrorAction SilentlyContinue)) {
+      New-ItemProperty -Path $ccKey -Name $kv[0] -Value $kv[1] -PropertyType DWord -Force | Out-Null
+    }
+  }
+  if (-not (Get-ItemProperty -Path $ccKey -Name 'BaseRefreshRate' -ErrorAction SilentlyContinue)) {
+    $rr = (Get-ItemProperty -Path $ccKey -Name 'RefreshRate' -ErrorAction SilentlyContinue).RefreshRate
+    if ($rr -notin @(30,60,90,120,144)) { $rr = 144 }
+    New-ItemProperty -Path $ccKey -Name 'BaseRefreshRate' -Value $rr -PropertyType DWord -Force | Out-Null
+  }
+  $act = New-ScheduledTaskAction -Execute $helper -WorkingDirectory $ccDst
+  $trg = New-ScheduledTaskTrigger -AtLogOn
+  $trg.Delay = 'PT20S'
+  $prn = New-ScheduledTaskPrincipal -UserId 'MOJITO\mojito' -LogonType Interactive -RunLevel Highest
+  $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1)
+  Register-ScheduledTask -TaskName 'MojitoRefreshRestore' -Action $act -Trigger $trg -Principal $prn -Settings $set -Force | Out-Null
+  try { Start-ScheduledTask -TaskName 'MojitoRefreshRestore' -ErrorAction Stop } catch { Write-Output ('WARN start MojitoRefreshRestore: ' + $_.Exception.Message) }
+  Write-Output 'installed MojitoRefreshApply + MojitoRefreshRestore (legacy UI fallback)'
+} else {
+  Write-Output ('WARN: missing ' + $helperSrc + '; skipping MojitoRefreshRestore task')
+}
 Write-Output 'MANUAL_SWITCH_OK'

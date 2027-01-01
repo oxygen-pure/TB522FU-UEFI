@@ -6,8 +6,8 @@ interface to this host.  Rather than configuring NAT (needs root and changes
 the host's routing), this proxy is bound to the host's USB-NCM address and
 forwards CONNECT tunnels out through the host's normal (Wi-Fi) network.
 
-Usage: python3 tools/mojito_usb_proxy.py --bind 10.42.0.215 --port 8899
-Then on the device: export https_proxy=http://10.42.0.215:8899
+Usage: python3 tools/mojito_usb_proxy.py --bind <HOST_NCM_IP> --port 8899
+Then on the device: export https_proxy=http://<HOST_NCM_IP>:8899
 """
 import argparse
 import select

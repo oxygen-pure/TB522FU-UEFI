@@ -6,20 +6,24 @@
 > 最新状态见：[项目状态](../../docs/status.md)、[WOA cleanroom 26300](../woa/cleanroom-26300/README.md)、
 > [Fedora RUNBOOK](../RUNBOOK.md) 与 [可复现性审计](../../docs/审计-2026-12-31-可复现性.md)。
 
-## 当前布局与快速验证（2026-12-31）
+## 当前布局与快速验证（2027-01-01 里程碑）
 
 - 方案 A（三系统参考）：16 `userdata` 128 GiB / 17 `sunuefi_root` 24 GiB /
   18 `sunuefi_esp` 1 GiB / 19 `win_install` 9 GiB / 20 MSR / 21 `Windows` ~285 GiB；
   GPT BIT1 在 19/21。
 - 方案 B（当前主用，纯 WOA）：1–15 平台分区；16 `sunuefi_esp` 1 GiB /
   17 `win_install` 9 GiB / 18 MSR / 19 `Windows` 436.984 GiB；GPT BIT1 在 17/19。
-- 当前 WOA 栈（2026-12-31 晚）：`mojito_batt` 0.9.1.0（`DriverBuild=0x0910`，
+- 固件：cleanroom 基线 **acpi221**；作者机当前运行 **acpi228 EBS 诊断版**
+  （`MojitoEbsBoot/Diag/Raw` 仅当前启动可读，跨启动持久化受只读存储限制未实现；
+  `repro/uefi/tools/read_ebsdiag.ps1`）。
+- 当前 WOA 栈（2027-01-01 晚）：`mojito_batt` 0.9.1.0（`DriverBuild=0x0910`，
   `C:\Windows\System32\drivers\mojito_batt_0910.sys`）、
   `mojito_touch` 1.3.29.0（`oem69.inf`，`3f680faf…`）、
-  **`qcom_gpu` v3 26.12.31.2（`oem72.inf`，DriverStore `…81b892396342ecfe`，sys
-  332,320 B `42bbf24f…`，INF `96a0f375…`，cat `0bed26c4…`；官方 v3 211 UMD
-  `96f7748c…`/GL `03461a06…`/Vulkan `d0f3bbfc…`/D3D12 `82fd86cf…`）**、
-  **`mojito_refresh` v3 状态/笔时序变体 17,944 B `cd2c1021…`**
+  **`qcom_gpu` v3 26.12.31.6（`oem86.inf`，sys 332,320 B `1ca9cb8b…`，INF 8,769 B
+  `8f6cf76a…`，重新构建 unsigned `a2d120e4…`；官方 v3 211 UMD
+  `96f7748c…`/GL `03461a06…`/Vulkan `d0f3bbfc…`/D3D12 `82fd86cf…`；本机原厂
+  `vpu35_4v.mbn` 2,409,160 B `58202226…`）**、
+  **`mojito_refresh` v3 状态/笔时序变体（unsigned 17,944 B `223ad2da…`、实机签名体 `cd2c1021…`）**
   （`mojito_refresh_diag.c`；旧 137 hook-only 18,456 B `4e92988d…` 仅用于 137 回滚）、
   `MojitoRefreshApply` 18,944 B `0bd2008c…`、
   `MojitoControlCenter.dll` 238,592 B `5655CF89…`、
@@ -27,17 +31,20 @@
   `mojito_link` **25,600 B `1b845590…`**（2027-01-01 健壮性版）、`nxbt` 0.2.1、
   `qcom_wlan` **26.12.19.34**（`oem82.inf`）、
   `mojito_sensors` 1.0.0.8（`oem68.inf`）、`HiberbootEnabled=0`（禁用快速
-  启动，避免假关机/整夜耗电；`configure_cleanroom.ps1` 写入）。
-- 当前设备活动显示 3840×2560@144 Hz（审计时 `RefreshRate/BaseRefreshRate=144/144`；
+  启动，避免假关机/整夜耗电；`configure_cleanroom.ps1` 写入）；`bootlog Yes`
+  已启用（BCD 备份 `C:\ProgramData\MojitoDiag\boot\bcd_backup_20270101-205142.bcd`）。
+- 当前设备活动显示 3840×2560@144 Hz（`RefreshRate/BaseRefreshRate=144/144`；
   v3 原生五档 30/60/90/120/144 已实测），亮度 40、`mojito_bl Raw=509`、
-  `PrimaryErrors=SecondaryErrors=0`、`SemValid=1`；常驻任务仅 `MojitoPen` /
-  `MojitoRefreshRestore` / `MojitoSensorsLive` / `MojitoWiFiWatch`。
-- WOA 验证命令：`check_cleanroom.ps1`（只读）、
-  `repro/woa/gpu/v3/verify_v3_gpu.ps1`（只读；PnP/驱动/MjtRefresh 硬件档位/
-  DWM/触控/笔/背光/内存/GPU PerfStats）、`repro/woa/gpu/v3/probes/`（D3D11
-  `gpubench`、D3D12 `d3d12mini`、Vulkan `vkmini`）与
-  `repro/woa/sensors-win/scripts/verify_sensors.ps1`；
-  详见 [cleanroom README](../woa/cleanroom-26300/README.md) §1.1/§7/§8 与
+  `PrimaryErrors=SecondaryErrors=0`、`SemValid=1`；常驻任务 **`MojitoBootWatch`** /
+  `MojitoPen` / `MojitoRefreshRestore` / `MojitoSensorsLive` / `MojitoWiFiWatch`。
+  （旧 31.2/`oem72` 的 `42bbf24f…`/`96a0f375…` 为历史记录。）
+- WOA 验证命令：`check_cleanroom.ps1`（只读，含 GPU-STACK/bootlog/BootWatch）、
+  `repro/woa/gpu/v3/verify_v3_gpu.ps1`（只读；默认断言 `26.12.31.6`；PnP/驱动/
+  MjtRefresh 硬件档位/DWM/触控/笔/背光/内存/GPU PerfStats）、
+  `repro/woa/gpu/v3/probes/`（D3D11 `gpubench`、D3D12 `d3d12mini`、Vulkan
+  `vkmini`）、`repro/woa/sensors-win/scripts/verify_sensors.ps1` 与
+  `repro/uefi/tools/read_ebsdiag.ps1`；详见
+  [cleanroom README](../woa/cleanroom-26300/README.md) §1.1/§7/§8 与
   [v3 README](../woa/gpu/v3/README.md)。
 - Windows S0 Modern Standby（2026-12-31）：Idle Timeout 进入 506、电源键退出 507，
   120Hz 下 DSI/INTF/SSPP/背光正常，用户确认屏幕亮起；Task Scheduler
@@ -46,10 +53,11 @@
 - 构建可复现性（作者机 2026-12-31 复核）：`build_all.sh --only battery,refresh,bl,pen`
   在 `/tmp/woa-audit-out` 干净构建通过；`MojitoRefreshApply.exe` 两次构建
   同为 `0bd2008c…`；`mojito_batt` 加 `/Brepro` 后 unsigned 两次同为
-  `34d3a82f…`（签名产物随签名时刻变化）；**v3**：`build_v3_kmd.sh` `/Brepro`
-  unsigned 两次同为 `729fb198…`（330,752 B；签名体 `42bbf24f…` 为作者机
-  `/Brepro` 前构建）、`build_diag.sh` unsigned 两次同为 `223ad2da…`
-  （17,944 B；作者机签名体 `cd2c1021…`）；`gpu/v3/verify_v3_gpu.ps1` 与
+  `34d3a82f…`（签名产物随签名时刻变化）；**v3 31.6**：`build_v3_kmd.sh`
+  `/Brepro` 默认（无 `--fw-copy`）unsigned 重建 `a2d120e4…`，INF
+  `8f6cf76a…`；`--fw-copy` 可构建但 INF 哈希不同（干净安装用）；旧 31.2
+  `729fb198…`/`42bbf24f…` 为历史。`build_diag.sh` unsigned 两次同为
+  `223ad2da…`（17,944 B；实机签名体 `cd2c1021…`）；`gpu/v3/verify_v3_gpu.ps1` 与
   `make_catalog.ps1` 已实机只读/临时目录验证；其余驱动源码/构建脚本请按各 README。
 
 ---

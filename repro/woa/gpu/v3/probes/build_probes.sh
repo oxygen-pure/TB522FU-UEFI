@@ -7,7 +7,7 @@ if [ $# -lt 2 ]; then echo "usage: build_probes.sh <YARP_ROOT> <OUT_DIR>" >&2; e
 YARP_ROOT=$(cd -- "$1" && pwd); mkdir -p "$2"; OUT=$(cd -- "$2" && pwd)
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SDK_PKG=${SDK_PKG:-$YARP_ROOT/private/woa/sdk/pkg}
-CLANG_BIN=${CLANG_BIN:-$YARP_ROOT/twrp/prebuilts/clang/host/linux-x86/clang-r547379/bin}
+CLANG_BIN=${CLANG_BIN:-$YARP_ROOT/twrp/prebuilts/clang/host/linux-x86/clang-r530567/bin}
 CXX=$CLANG_BIN/clang++; LD=$CLANG_BIN/lld-link
 INC=$SDK_PKG/sdkbase/c/Include/10.0.26100.0
 LIB=$SDK_PKG/sdk/c/um/arm64

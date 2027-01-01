@@ -9,9 +9,9 @@ Fedora 45 与 Windows 11（WOA）当前可用范围与未完成项。
 | --- | --- |
 | [项目状态](status.md) | 当前固件、启动/安装、Fedora 与 Windows 功能状态、待完善项 |
 | [硬件能力矩阵](硬件能力矩阵.md) | 逐项硬件证据与 Fedora 45 实测（含未标定/未验证项） |
-| [WOA 进展](WOA-进展.md) | Windows/WinPE 线按时间倒序的调试日志、根因与指纹 |
+| [WOA 进展](WOA-进展.md) | Windows/WinPE 线按时间倒序的调试日志、根因与指纹（最新 2027-01-01） |
 | [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) | 官方 26300 ISO cleanroom 的标准流程、脚本与实测结果 |
-| [交接 2026-12-28 WOA](交接-2026-12-28-woa.md) | WOA 线阶段收尾：当前设备状态、DWM 修复、蓝牙/功耗遗留、宿主机迁移交接 |
+| [交接 2026-12-28 WOA](交接-2026-12-28-woa.md) | WOA 线 2026-12-28 历史快照（当前状态见 status.md）；DWM 修复、蓝牙/功耗遗留、宿主机迁移交接 |
 | [可复现性审计 2026-12-31](审计-2026-12-31-可复现性.md) | 全仓文档/脚本审计：已修阻断项、未脚本化/手工流程计数、过时项同步、历史泄露与外部依赖风险 |
 
 ## 我想安装、刷入或恢复
@@ -33,7 +33,7 @@ Fedora 45 与 Windows 11（WOA）当前可用范围与未完成项。
 | [UEFI 复现说明](../repro/uefi/README.md) | 产品 FD/SimpleInit 构建顺序、补丁列表与指纹 |
 | [WOA 复现索引](../repro/woa/README.md) | Windows 驱动、cleanroom、固件与编译说明的总入口 |
 | [验证清单](../repro/verify/README.md) | 逐项打勾的验证命令与作者机期望哈希 |
-| [阶段存档索引](../repro/uefi/stages/README.md) | acpi160–acpi221 各阶段记录与状态 |
+| [阶段存档索引](../repro/uefi/stages/README.md) | acpi160–acpi228 各阶段记录与状态 |
 | [工具说明](../tools/README.md) | 合体镜像、UKI、GPT、内存图等脚本及环境变量 |
 | [第三方来源](../THIRD_PARTY.md) | 上游仓库、提交与许可 |
 

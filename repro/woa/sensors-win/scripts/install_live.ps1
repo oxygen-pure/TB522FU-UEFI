@@ -1,5 +1,7 @@
 $ErrorActionPreference='Continue'
 $src='C:\Windows\Temp\mojito_sensors_live.exe'
+if (-not (Test-Path -LiteralPath $src)) { $src='C:\Windows\Temp\deploy\sensors\mojito_sensors_live.exe' }
+if (-not (Test-Path -LiteralPath $src)) { Write-Output ('ERROR: missing ' + $src); exit 1 }
 $dst='C:\Windows\System32\mojito_sensors_live.exe'
 cmd /c "taskkill /f /im mojito_sensors_live.exe >nul 2>&1"
 Copy-Item $src $dst -Force

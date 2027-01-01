@@ -106,7 +106,7 @@ tools/edl.sh reset
 2. **更新重启后卡 Windows 徽标/转圈不走**：
    - 不要反复刷 ESP 或重装系统；先确认 `boot_a` 请求页仍为 `target=1`、
      固件哈希未变；
-   - 进 9008 EDL，把已支持当前 winload 布局的合体 BOOT（当前为 acpi221
+   - 进 9008 EDL，把已支持当前 winload 布局的合体 BOOT（cleanroom 基线为 acpi221；作者机当前 acpi228
      target1）写入 `boot_a`（LUN4），**回读哈希校验一致**后 `reset`；
    - 在 SimpleInit 菜单选择“启动 Windows”；若更新尚未完成，系统会继续
      转圈完成剩余更新后进入桌面。

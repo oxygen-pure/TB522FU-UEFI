@@ -1,13 +1,12 @@
 # Windows 原生 USB-C / PD（UcmCx 轮询客户端 over ADSP pmic_glink）
 
-**状态：2026-12-24 实机验证（`mojito_ucsi` 0.3.1.0 + `mojito_batt` 0.9.0.8
-UCSI bridge，acpi221 + 26300）。0.3.1.0 起本驱动是 UcmCx 客户端，自己作为
-UCSI OPM 每秒 `GET_CONNECTOR_STATUS` 并把连接器状态写入注册表，供
-`MojitoLink` 动态切换 `RoleSwitchMode`（1=host / 2=function）。2026-12-24
-实机验证：host 模式下手机、鼠标均可用且可连续换外设；插回 PC 后约 12 秒
-自动切回 function，`1209:8752` link 自动恢复；详见
-[`../link/README.md`](../link/README.md) 与
-`scripts/usb_role_status.ps1`。**
+**状态：`mojito_ucsi` 0.3.1.0 + `mojito_batt` 0.9.1.0 UCSI bridge（acpi221 基线 +
+26300；2026-12-31 复测 UCSI 状态字段）。0.3.1.0 为 UcmCx 客户端，自己作为
+UCSI OPM 每秒 `GET_CONNECTOR_STATUS` 并写注册表，**仅用于状态导出/诊断**。
+USB 数据角色自 2026-12-25 起为手动切换（Mojito 控制中心 → USB 连接写
+`RoleSwitchMode`/`DesiredRole` 并重启）；不再由 UCSI 驱动 `MojitoLink`
+自动切换（2026-12-24 的动态角色实验已删除）。详见
+[`../link/README.md`](../link/README.md) 与 `scripts/usb_role_status.ps1`。**
 本目录提供 `mojito_ucsi.sys`：通过 `mojito_batt` 的 ADSP pmic_glink GLINK
 bridge 驱动 UCSI 1.1 PPM，解析 Type-C 连接/PD 状态。0.1.x–0.2.x 曾使用
 Windows 自带 `UcmUcsiCx` 类扩展；0.3.0.0 改为 UcmCx client + 1 秒主动轮询
@@ -88,15 +87,15 @@ Set-AuthenticodeSignature -FilePath C:\Windows\Temp\ucsi013\mojito_ucsi.cat -Cer
 
 1. 刷入 acpi219 或更高版本的 UEFI（含 `\_SB.UCSI`/`CON0`），确认设备管理器
    出现 `ACPI\MJTUC001\0`（未装驱动时可能带感叹号）。
-2. 将 `mojito_batt 0.4.0.0` 和 `mojito_ucsi 0.1.3.0` 放入两个临时目录，
-   分别在 Windows 上生成 catalog 并签名；证书需在 `LocalMachine\Root` 与
-   `TrustedPublisher` 信任（测试签名已开启时）。`mojito_batt 0.4.0.0`
-   本次未改动。
+2. 当前基线为 `mojito_batt 0.9.1.0` + `mojito_ucsi 0.3.1.0`（`oem8.inf` 视
+   安装顺序而定）；推荐直接用 cleanroom 的 `install_all.ps1 -Phase Stage` /
+   `-Phase Devices`。手工安装时把两个包放入临时目录，在 Windows 上生成 catalog
+   并签名；证书需在 `LocalMachine\Root` 与 `TrustedPublisher` 信任（测试签名已开启时）。
 3. 安装并重启（新 `mojito_batt` 需要在重启后加载 UCSI bridge）：
 
 ```powershell
-pnputil /add-driver C:\Windows\Temp\batt040\mojito_batt.inf /install
-pnputil /add-driver C:\Windows\Temp\ucsi013\mojito_ucsi.inf /install
+pnputil /add-driver C:\Windows\Temp\batt0910\mojito_batt.inf /install
+pnputil /add-driver C:\Windows\Temp\ucsi031\mojito_ucsi.inf /install
 # 重启 Windows
 ```
 
@@ -152,9 +151,9 @@ Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters
     记录 `Batt=Charging`，电量在 PD 阶段上升（如 63% → 64%）；
   - 拔掉 PD 并插回 PC 后 UCM 再次正确识别 DefaultUsb/DFP/Consumer。
 - **边界**：DP alt-mode、PPS 电压请求（`SetPowerLevel`）未测；Windows
-  UCM UI 视觉控件未逐项测试。USB-C host/function 数据角色自 0.3.1.0 起由
-  `MojitoLink` 动态控制，已于 2026-12-24 实机验证鼠标/手机/键盘与 PC 自动
-  回切（见 link README §7）。
+  UCM UI 视觉控件未逐项测试。USB-C host/function 数据角色为手动切换（控制中心
+  → USB 连接写 `RoleSwitchMode`/`DesiredRole` 并重启），UCSI 驱动不控制数据角色；
+  2026-12-31 扩展坞 Host 实机验证见 link README §7。
 
 ## 诊断
 

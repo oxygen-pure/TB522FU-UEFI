@@ -18,6 +18,7 @@
   Fadt.aslc
   Gtdt.aslc
   Madt.aslc
+  Pptt.aslc
   PianoAcpi.h
 
 [Packages]

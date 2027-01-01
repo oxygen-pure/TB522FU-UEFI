@@ -1,5 +1,6 @@
 # Read-only verification for the mojito Erhai v3 GPU stack.
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File verify_v3_gpu.ps1
+param([string]$ExpectedVersion = '26.12.31.6')
 $ErrorActionPreference = 'SilentlyContinue'
 $fail = 0; $warn = 0
 function Out-Line([string]$s) { Write-Output $s }
@@ -20,6 +21,8 @@ foreach ($key in 'DEVPKEY_Device_DriverInfPath','DEVPKEY_Device_DriverVersion','
   $v = (Get-PnpDeviceProperty -InstanceId 'ACPI\HMRG0830\0' -KeyName $key).Data
   Out-Line ($key + '=' + $v)
 }
+$drvVer = (Get-PnpDeviceProperty -InstanceId 'ACPI\HMRG0830\0' -KeyName 'DEVPKEY_Device_DriverVersion').Data
+if ($ExpectedVersion -and ($drvVer -ne $ExpectedVersion)) { Bad ('qcom_gpu version ' + $drvVer + ' != expected ' + $ExpectedVersion) }
 $svc = Get-Service qcom_gpu
 if (-not $svc) { Bad 'qcom_gpu service missing' } else {
   Out-Line ('SVC qcom_gpu=' + $svc.Status + ' ' + $svc.StartType)

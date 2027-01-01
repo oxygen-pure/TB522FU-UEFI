@@ -164,6 +164,8 @@ if (-not $SkipBootWatch) {
       $extraSrc = Join-Path 'C:\Windows\Temp\deploy\scripts' $extra
       if (Test-Path -LiteralPath $extraSrc) {
         Copy-Item -LiteralPath $extraSrc -Destination (Join-Path $bootDir $extra) -Force
+      } else {
+        Log "WARN: $extraSrc absent; MojitoBootWatch will miss $extra"
       }
     }
     $act = New-ScheduledTaskAction -Execute 'powershell.exe' `
@@ -208,10 +210,11 @@ if ($EnableLegacyChargeUI -and -not $SkipChargeUI) {
   Log 'skipping legacy charge-limit UI (use Mojito 控制中心)'
 }
 
-# The native hook-only mojito_refresh service is required by Mojito 控制中心,
-# Windows native refresh switching, and the MojitoRefreshRestore task. Enable
-# the service automatically and remove the retired standalone Mojito
-# Refresh.exe/task/startup remnants.
+# The mojito_refresh service is required by Mojito 控制中心, Windows native
+# refresh switching, and the MojitoRefreshRestore task. Cleanroom 137 uses the
+# hook-only driver; the v3 GPU overlay replaces it with the status/pen diag
+# variant. Enable the service automatically and remove the retired standalone
+# Mojito Refresh.exe/task/startup remnants.
 foreach ($f in @(
     'C:\Users\Public\Desktop\Mojito Refresh.exe',
     'C:\Users\mojito\Desktop\Mojito Refresh.exe',
@@ -222,11 +225,46 @@ foreach ($f in @(
   if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
 }
 try { Unregister-ScheduledTask -TaskName 'MojitoRefreshDriver' -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+# Select the refresh driver variant for the deployed GPU stack (137 hook-only vs v3 diag).
+$deployRoot = 'C:\Windows\Temp\deploy'
+$gpuStack = '137'
+$stackFile = Join-Path $deployRoot 'GPU-STACK.txt'
+if (Test-Path -LiteralPath $stackFile) {
+  if ((Get-Content -LiteralPath $stackFile -Raw) -match 'stack=v3') { $gpuStack = 'v3' }
+}
+if ($gpuStack -ne 'v3') {
+  $gpuInf = Join-Path (Join-Path $deployRoot 'pkg_gpu') 'qcom_gpu.inf'
+  if (Test-Path -LiteralPath $gpuInf) {
+    if ((Get-Content -LiteralPath $gpuInf -Raw) -match '26\.12\.31\.') { $gpuStack = 'v3' }
+  }
+}
+Log ('GPU stack: ' + $gpuStack)
+if ($gpuStack -eq 'v3') {
+  $diag = Join-Path (Join-Path $deployRoot 'gpu_v3') 'mojito_refresh_v3_diag.sys'
+  $svcDst = Join-Path $env:WINDIR 'System32\drivers\mojito_refresh.sys'
+  if (Test-Path -LiteralPath $diag) {
+    $curHash = ''
+    if (Test-Path -LiteralPath $svcDst) { $curHash = (Get-FileHash -LiteralPath $svcDst -Algorithm SHA256).Hash.ToLower() }
+    $wantHash = (Get-FileHash -LiteralPath $diag -Algorithm SHA256).Hash.ToLower()
+    if ($curHash -ne $wantHash) {
+      try { Stop-ScheduledTask -TaskName 'MojitoRefreshRestore' -ErrorAction SilentlyContinue } catch {}
+      try { Stop-Process -Name 'MojitoRefreshApply' -Force -ErrorAction SilentlyContinue } catch {}
+      try { Stop-Service -Name mojito_refresh -Force -ErrorAction SilentlyContinue } catch {}
+      if (Test-Path -LiteralPath $svcDst) { Copy-Item -LiteralPath $svcDst -Destination ($svcDst + '.prev.sys') -Force -ErrorAction SilentlyContinue }
+      Copy-Item -LiteralPath $diag -Destination $svcDst -Force
+      Log 'v3 GPU: installed mojito_refresh_v3_diag.sys as mojito_refresh.sys (previous saved .prev.sys)'
+    } else {
+      Log 'v3 GPU: mojito_refresh_v3_diag.sys already installed'
+    }
+  } else {
+    Log "WARN: $diag absent; keeping existing mojito_refresh.sys (install deploy/gpu_v3 or run install_refresh_diag.ps1)"
+  }
+}
 if (Get-Service -Name mojito_refresh -ErrorAction SilentlyContinue) {
   try { Set-Service -Name mojito_refresh -StartupType Automatic -ErrorAction SilentlyContinue } catch {}
   try { Start-Service -Name mojito_refresh -ErrorAction SilentlyContinue } catch {}
   & sc.exe failure mojito_refresh reset= 86400 actions= restart/3000/restart/5000/restart/10000 | Out-Null
-  Log 'enabled mojito_refresh service; legacy refresh UI/task removed'
+  Log ('enabled mojito_refresh service (' + $gpuStack + ' driver); legacy refresh UI/task removed')
 } else {
   Log 'WARN: mojito_refresh service not present; skipping refresh service setup'
 }

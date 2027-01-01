@@ -8,8 +8,9 @@
 Windows Camera 应用可以实时预览 OV02B10（1600×1200）并拍照（保存到
 `C:\Users\<user>\Pictures\Camera Roll\WIN_*.jpg`）。预览方向已修正，用户
 确认方向正确。麦克风（WCD9390）已由 `mojito_audio` 1.1.0.6 打通（WASAPI /
-WinRT AAC 录音与扬声器同时采集实测正常）；Camera 应用视频录制仍失败，
-根因为 Media Foundation 视频编码/D3D 类型管线，不是麦克风问题（见第 7 节）。
+WinRT AAC 录音与扬声器同时采集实测正常）；Camera 应用视频录制在 2026-12-23
+测试时失败（pre-v3 GPU/video fix，Media Foundation 视频编码/D3D 类型管线）；
+2027-01-01 修复 Iris 硬解/编码共用初始化路径后尚未复测（见第 7 节）。
 
 本目录只覆盖 Windows 线；Fedora/libcamera 的相机复现见
 `repro/camera/`（Linux 侧），两者相互独立。
@@ -119,7 +120,8 @@ SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
    - `Import-PfxCertificate` 导入 `Cert:\LocalMachine\My`；
    - `Set-AuthenticodeSignature -HashAlgorithm SHA256` 给
      `mojito_cam.sys` 签名；
-   - `New-FileCatalog -CatalogVersion 2.0` 生成未签名 `mojito_cam.cat`。
+   - `New-FileCatalog -CatalogVersion 2.0` 生成未签名 `mojito_cam.cat` 后重命名为
+     `mojito_cam.cat.unsigned`（或直接以该文件名输出），再在下一步签名。
 2. 在 Linux 主机用同一证书的 PEM 私钥/证书重新签 catalog
    （脚本 `repro/woa/wcn/src/sign_windows_cat.py`）：
    ```bash
@@ -192,7 +194,7 @@ $LD /subsystem:console /machine:arm64 /entry:mainCRTStartup /nodefaultlib \
 
 ## 7. 已知限制
 
-- **视频录制仍失败（非麦克风问题）**：麦克风 WCD9390 已由 `mojito_audio`
+- **视频录制（2026-12-23 历史失败；v3 Iris 修复后尚未复测）**：麦克风 WCD9390 已由 `mojito_audio`
   1.1.0.6 提供采集端点，WinRT `MediaCapture` 纯音频 AAC 录音（3.05 s、
   48 kHz stereo、非静音）与扬声器+采集同时工作均已实测正常。但 Camera
   应用视频模式与直接 WinRT `MediaCapture` 音视频/纯视频录制仍失败：
@@ -207,6 +209,8 @@ $LD /subsystem:console /machine:arm64 /entry:mainCRTStartup /nodefaultlib \
   Adreno D3D/硬件编码器类型协商，而非相机输出或麦克风；后续需检查
   FrameServer 视频 D3D 类型/编码器 MFT 输入属性（如 NV12 stride/
   nominal range/color space 或 RGB32 输出）。
+  **2027-01-01 状态**：v3 GPU 26.12.31.6 修复 Iris 视频硬解/编码共用初始化
+  路径后，相机视频录制尚未复测；上面的失败记录是 2026-12-23 pre-v3 结果。
 - **图像调校**：仅使用固定 LUT（R 1.60 / B 1.35）和简单平均亮度 AE，未做
   CCM/AWB/降噪/伽马标定；画面偏软、高光处可能过曝。
 - **单输出针脚**：目前只有 capture pin，没有单独 preview/image pin，也未

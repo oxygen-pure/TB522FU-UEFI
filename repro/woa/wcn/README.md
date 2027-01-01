@@ -3,7 +3,7 @@
 **状态：2026-12-17 凌晨实机验证（acpi201，Windows 11 Pro 26200）；
 2026-12-22 官方 26300 cleanroom（acpi220，现网 acpi221）重装
 `qcom_smmu`/`qcom_wlan`/`nxbt` 后驱动均 Running、`nxbt` `Phase=transport`；
-后续 cleanroom 已配置 Wi‑Fi 连接 `ImmortalWrt`，但 `qcom_wlan` 存在间歇
+后续 cleanroom 已配置 Wi‑Fi 连接 主路由，但 `qcom_wlan` 存在间歇
 掉线（2026-12-23 trace：NCSI Bad L3 → WLAN AutoConfig 恢复 → 重连失败
 RSSI 255，已加 WlanSvc 抑制标志与 `MojitoWiFiWatch` 取证，长期稳定性待
 验证）；蓝牙键鼠配对未验证。2026-12-25 新增开源 `qcom_wlan`
@@ -22,7 +22,7 @@ Policy 位误判 + action frame 8 字节 CCMP MIC 未剥离），手机 5 GHz 80
 8 Mbaud 运行、0ms pacing、500ms 启动延时）；**2026-12-30 更新 `nxbt` 0.2.1**：
 增加手写笔 `PenShim`（注册表 `PenShim=1` + 私有地址 `PenLo/PenHi`），
 Lenovo Tab Pen Pro 2 已配对为 HID mouse+consumer+电量；`PhaseMs≈3.3–3.6 s`、
-`Bluetooth Radio`/BTH 服务正常，**其他键鼠/耳机配对仍未实测**。**
+`Bluetooth Radio`/BTH 服务正常，**其他键鼠/耳机配对仍未实测**。
 本目录保存本仓库自有的
 Windows 侧源码/构建脚本；厂商固件、参考驱动包（`qcom_smmu.sys` /
 `qcom_wlan.sys` 及其测试证书）**不随仓库分发**，需从自己的设备提取固件
@@ -136,9 +136,9 @@ Mojito 的 `phy_ucode20.elf`（不是上游 WCN7850 或其他机型的同名文�
      签名后 `qcom_wlan.cat`
      `f075e4911902a75a54c3de4b4f1776a89788bdf9b0aa5650f4c0817122eac110`
      （catalog 含签名时间，重建不逐字节相同）。
-4. 安装 WLAN 驱动（**仅限全新干净系统 / `qcom_wlan` 尚未加载时；已有 WLAN
-   正在运行的设备禁止在线执行 `/install qcom_wlan.inf`**，否则会卡停旧驱动，
-   重启后 WLAN Disabled，只能长按电源冷重启；见
+4. 安装 WLAN 驱动：cleanroom Stage/离线首启绑定仍是首选；19.34 起已支持
+   运行中在线 `/install`（有界 Stop 修复，独立 SYSTEM 任务，实测 `RC=0`）；
+   旧版（<19.34）在线执行会卡停旧驱动，禁止使用。见
    [`docs/WOA-qcom_wlan-更新说明.md`](../../../docs/WOA-qcom_wlan-更新说明.md)）：
    ```bat
    pnputil /add-driver C:\path\to\pkg_wlan\qcom_wlan.inf /install
@@ -177,11 +177,11 @@ Mojito 的 `phy_ucode20.elf`（不是上游 WCN7850 或其他机型的同名文�
 
 ### 3.4 开源 qcom_wlan 源码驱动（2026-12-25，2026-12-28 合入 main）
 
-**当前标准 cleanroom 已默认使用本目录开源驱动（26.12.19.24，`oem25.inf`）**；
+**当前标准 cleanroom 已默认使用本目录开源驱动（26.12.19.34，设备当前 `oem82.inf`；`oemNN` 随安装顺序变化）**；
 以下 Erhai 闭源包仅作早期对照：在 5 GHz ch36 160 MHz 802.11ax AP（同 AP 主机
 2161 Mbps）上它只枚举 802.11ac、`LinkSpeed` 173.3 Mbps、实测约 45.9 Mbps，
 且禁止换用其 WCN 固件。[`qcom-wlan/`](qcom-wlan/README.md) 为开源驱动：从 AnyLaySys
-`woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的 26.12.19.24 驱动，已完成：
+`woa_oneplus_ace5_pro` `src/qcom-wlan` 交叉构建的开源驱动（当前 26.12.19.34），已完成：
 
 - 修正 `WcnRadioCaps()` 选择双频 `Bands=3` 条目，实机链路
   `Up 2.4 Gbps / 802.11ax / 5 GHz ch36 / 160 MHz / WPA3 H2E`；

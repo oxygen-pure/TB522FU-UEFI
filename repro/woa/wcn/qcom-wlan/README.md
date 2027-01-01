@@ -15,8 +15,7 @@ A-MPDU 正常建立（`BaActive=1/TID3/Window=256`）：手机 5 GHz 80 MHz 热�
 （WPA3‑SAE，RSSI -34 dBm，RxMcs 11）下 100 MB 单流 **135 Mbps
 (16.9 MB/s)**，4 流合计 **346.6 Mbps (43.3 MB/s)**，加载 ping 8–11 ms。
 19.12 的 busy-poll 实验确认轮询休眠不是下载瓶颈（吞吐仍 ~24 Mbps 而
-System CPU 占满一核），已撤销。19.23/19.24 进一步定位并修复主路由
-ImmortalWrt（5 GHz 160 MHz 802.11ax）专属问题：该 AP 在 ADDBA
+System CPU 占满一核），已撤销。19.23/19.24 进一步定位并修复主路由（5 GHz 160 MHz 802.11ax）专属问题：该 AP 在 ADDBA
 Request/Response 后附加 3 字节 **ADDBA Extension element（EID 159, len 1,
 data 1）**，旧代码 `if (N != 9) return` 把请求全部丢弃，导致
 `BaActive=0`、主路由下载仅 ~3 MB/s；解析并回带 extension 后 160 MHz
@@ -73,7 +72,7 @@ restart-device 回归未复现，保留标记继续跟踪。
    join `State>=9 && Authorized` 后发送一次 `WcnStationPower(Dev,J,FALSE)`
    （WMI `0x9001`，tag `0x6c` `{tlv, vdev, 0}`）强制关闭固件省电（旧
    调试阶段用于排查延迟）。**19.19 已移除这条强制关闭命令**，保留固件
-   默认 Wi‑Fi 省电；TWT 仍未启用（不宣告）。19.19 在 ImmortalWrt 上
+   默认 Wi‑Fi 省电；TWT 仍未启用（不宣告）。19.19 在 主路由 上
    ping 30/30 收到 2–29 ms（平均 8.3 ms；19.18 为 2–4 ms），链路仍
    `Up 2.4 Gbps`；长期掉线与实际续航改善待继续验证。
 3. **RX 轮询延迟修复（`src/driver.c`，19.9/19.11 实机验证）**
@@ -106,7 +105,7 @@ restart-device 回归未复现，保留标记继续跟踪。
    修复后 `BaReqLen=9`、`BaRespStatus=0`、`BaActive=1`（TID 3/Window 256），
    下载吞吐从 ~25 Mbps 跳升到单流 135 Mbps、4 流 346.6 Mbps。
    - 19.24 补充：HE AP 可在固定 9 字节请求后追加 ADDBA Extension
-     element（EID 159）；主路由 ImmortalWrt 实测 `BaReqLen=12`（`... 9f 01 01`）。
+     element（EID 159）；主路由 实测 `BaReqLen=12`（`... 9f 01 01`）。
      `aggregation.c` 现在校验并解析尾部 element、保存 NO_FRAG/buffer-size，
      并在 HE 链路响应中也回带 EID 159（12 字节响应，与 Linux mac80211
      `ieee80211_add_addbaext` 一致）。修复后主路由 160 MHz `LiveBaMask=9`、
@@ -135,7 +134,7 @@ restart-device 回归未复现，保留标记继续跟踪。
      `O[0]=B[0], O[1]=B[1], O[2]=0x44`（`REL_SRC_MODULE_SW=4 |
      PUT_IN_IDLE<<3 | DESC_TYPE_MSDU_LINK<<6`）归还 WBM，避免 link
      descriptor 泄漏。
-   - 验证：19.27 在 ImmortalWrt 160 MHz 连续下载 30 MB/s 达 68.3 GB+，ring 0
+   - 验证：19.27 在 主路由 160 MHz 连续下载 30 MB/s 达 68.3 GB+，ring 0
      持续 head=rdp（`r0` 回绕 300+ 次，`ex=317`），未再掉线；19.29 清理诊断
      后的最终版。
 6. **运行期扫描失败自恢复（`src/stage6.c`、`src/stage7.c`，19.25 实机验证）**
@@ -200,8 +199,8 @@ restart-device 回归未复现，保留标记继续跟踪。
 | 26.12.19.11 | 改回固定 `WcnWait(Dev,1)`、移除 LastActivity 跟踪；2026-12-28 cleanroom 安装为 `oem15.inf`，空闲 ping 2–4 ms，30 次 100 ms 间隔全部 2–7 ms；主机链路退化（-62 dBm）下 100 MB 单流 39.6 Mbps / 4 流 29.4 Mbps / 上传 TCP 70 Mbps（当时仍未发现 ADDBA 问题） |
 | 26.12.19.12 | 临时 busy-poll：吞吐仍 ~24 Mbps，System CPU 100%，排除轮询休眠瓶颈；已撤销 |
 | 26.12.19.13–17 | 诊断确认 `RxMcs=11/RSSI=-34 dBm/2200 fps`；19.14 修正 ADDBA Policy 位判断，19.17 剥离受保护 action frame 的 CCMP MIC 后 BA 建立；单流 130 Mbps、4 流 341 Mbps（临时诊断版） |
-| 26.12.19.18 | 移除临时诊断、保留两处 ADDBA/PMF 修复；2026-12-28 cleanroom 重启后 `oem22.inf` 实测手机 5 GHz 80 MHz WPA3‑SAE 热点：100 MB 单流 6.20 s = 135 Mbps (16.9 MB/s)，4 流合计 346.6 Mbps (43.3 MB/s)，加载 ping 8–11 ms，profile `vivo x300` 自动连接 |
-| 26.12.19.19 | 移除强制 `WcnStationPower(FALSE)`，保留固件 Wi‑Fi 省电；ImmortalWrt 上 `oem26.inf` 链路 2.4 Gbps，30 次快速 ping 2–29 ms 平均 8.3 ms（较长尾），已与动态刷新/电池电源策略一起部署；TWT 与长时间稳定性待验证 |
+| 26.12.19.18 | 移除临时诊断、保留两处 ADDBA/PMF 修复；2026-12-28 cleanroom 重启后 `oem22.inf` 实测手机 5 GHz 80 MHz WPA3‑SAE 热点：100 MB 单流 6.20 s = 135 Mbps (16.9 MB/s)，4 流合计 346.6 Mbps (43.3 MB/s)，加载 ping 8–11 ms，手机热点 profile 自动连接 |
+| 26.12.19.19 | 移除强制 `WcnStationPower(FALSE)`，保留固件 Wi‑Fi 省电；主路由 上 `oem26.inf` 链路 2.4 Gbps，30 次快速 ping 2–29 ms 平均 8.3 ms（较长尾），已与动态刷新/电池电源策略一起部署；TWT 与长时间稳定性待验证 |
 | 26.12.19.23 | 诊断版（带 Live* Diag）：修复主路由 ADDBA Extension EID 159、HE160 中心频率、LDPC RX；80 MHz 下 `LiveBaMask=9`，下载 8.5 MB/s |
 | 26.12.19.24 | 清理诊断/测试开关后的最终版：主路由 160 MHz `WLAN Up 2.4 Gbps`、`BaActiveTid=3/Window=256`，清华镜像下载稳定 ~30 MB/s（29.8/30.0/30.2，主机同位置 29.8 MB/s）、上传 23.6 MB/s；`oem25.inf`，保留固件 Wi‑Fi 省电；TWT 仍未启用；长时间稳定性待继续观察 |
 | 26.12.19.25 | 运行期扫描失败自恢复（`S6Fail` 200 ms 恢复、Jservice 不再因 Scan.Failed 断连、Diag `ScanFail*/ScanRecover*`）；`oem73.inf`；**未解决间歇掉线**（随后 21:56 仍出现 RX 冻结，Diag 扫描计数为空；证明掉线根因不是扫描锁死） |

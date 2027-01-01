@@ -14,7 +14,7 @@
 > [`stages/woa-acpi228-ebs-diag.md`](stages/woa-acpi228-ebs-diag.md)。原
 > acpi221 快照说明保留作基线。
 >
-> **当前快照：acpi221（2026-12-22 夜间；2026-12-24 复核）**：`EbsMarkerDxe`
+> **cleanroom 基线快照：acpi221（2026-12-22 夜间；2026-12-24 复核；当前源码/设备运行 acpi228 见上）**：`EbsMarkerDxe`
 > 三套 `WL_LAYOUT`（旧 winload 26100.6584、官方 26300 winload 26100.9444 /
 > ntoskrnl 26300、Windows 更新 26100.10248/UBR 10251 及 10253）。指纹：
 > FD `c16a7b9b…`、合体 target=1 `1c3441f6…`（seq=221）、零请求页
@@ -101,8 +101,8 @@
 
 | 文件 | 说明 |
 |---|---|
-| `mojitoProbePkg/` | 25 个作者文件：`DeviceBuild.py`（FD_BASE/FD_SIZE/SecureBoot=0）、`mojitoProbe.dsc/.dec/.fdf`、`mojito.toml`、`piano.toml`、`native-memory-map.json`、`native-modules.json`、`MemoryMapLib`、`ConfigurationMapLib`、`RamLogSerialPortLib`、`Stage0BootManagerLib`（含 `FoundationProbe.c`；`PianoKeys.c/.h` 与 Project-SunUEFI `uefi/core/input/` 逐字节相同，GPL-2.0-only，见 `THIRD_PARTY.md`）、`CapsuleArchNullDxe` |
-| `mojitoProductPkg/` | WOA 产品 overlay 源码快照（不是整包）：`AcpiTables/`（当前 acpi221 沿用 acpi219 DSDT：acpi216 基底 `UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0`/`BAT0` + `UUPC`/`URS0`/`USB0`/`UFN0` + acpi219 `UCSI`/`CON0`，不含 `GPU0`；FADT/GTDT/MADT/PPTT/AcpiTables.inf）、`Applications/AcpiProbe/`、`Applications/ProductCore/MojitoPcieInit.c/.h` + `MojitoPcie0PhySeq.h` + `MojitoPcieSsdt.asl/.h`、`MojitoGpuInit.c/.h` + `MojitoGpuSsdt.asl/.h`、`MojitoAdspInit.c/.h`（acpi216：ESP `\fw\adsp\` 原厂 ADSP 的 PAS/PIL 加载/认证）、`MojitoDisplayTiming.c/.h`（acpi217：3840×2560@144 DSI/DPU/PLL 时序）、`Drivers/EbsMarkerDxe/`。必须在 `mojito_product_prepare.py` 生成后复制到产品包 |
+| `mojitoProbePkg/` | 25 个作者文件：`DeviceBuild.py`（FD_BASE/FD_SIZE/SecureBoot=0）、`mojitoProbe.dsc/.dec/.fdf`、`mojito.toml`、`piano.toml`、`native-memory-map.json`、`native-modules.json`、`MemoryMapLib`、`ConfigurationMapLib`、`RamLogSerialPortLib`、`Stage0BootManagerLib`（含 `FoundationProbe.c`；`PianoKeys.c` + `PianoKeysLifecycle.h` 与 Project-SunUEFI `uefi/core/input/` 逐字节相同，GPL-2.0-only，见 `THIRD_PARTY.md`）、`CapsuleArchNullDxe` |
+| `mojitoProductPkg/` | WOA 产品 overlay 源码快照（不是整包）：`AcpiTables/`（acpi221 基线 / acpi228 沿用 acpi219 DSDT：acpi216 基底 `UFS0`/`TCH0`/`KEY0`/`BTHU`/`MMU0`/`BAT0` + `UUPC`/`URS0`/`USB0`/`UFN0` + acpi219 `UCSI`/`CON0`，不含 `GPU0`；FADT/GTDT/MADT/PPTT/AcpiTables.inf）、`Applications/AcpiProbe/`、`Applications/ProductCore/MojitoPcieInit.c/.h` + `MojitoPcie0PhySeq.h` + `MojitoPcieSsdt.asl/.h`、`MojitoGpuInit.c/.h` + `MojitoGpuSsdt.asl/.h`、`MojitoAdspInit.c/.h`（acpi216：ESP `\fw\adsp\` 原厂 ADSP 的 PAS/PIL 加载/认证）、`MojitoDisplayTiming.c/.h`（acpi217：3840×2560@144 DSI/DPU/PLL 时序）、`Drivers/EbsMarkerDxe/`。必须在 `mojito_product_prepare.py` 生成后复制到产品包 |
 | `prepare_simpleinit-ui-hooks.patch` | SunUEFI `tools/prepare_simpleinit.py` 的 1 行修复：写 manifest 时 `ui_hooks` 改用最终状态重算，否则 seal 报 `SimpleInit product UI/reboot hooks changed` |
 | `woa-simpleinit-prepare-boot.patch` | SunUEFI 根目录应用（`git apply`）：运行时协议 rev5 `PrepareBoot`、`PianoBootPolicy.c`/pump lib 包装、`PianoUsbService.h` 诊断标记、`tools/prepare_product_ui.py` 在 SimpleInit `boot/efi.c` 的 `LoadImage` 前调用 `PianoProductPrepareBoot(dp)`、`simpleinit_build_identity.py` 纳入 `efi.c`（acpi187） |
 | `woa-usb-ufn-handoff.patch` | `Mu-Silicium` 根目录 `patch -p1`（在 `mojito_product_prepare.py` 之后）：产品 `PianoUsbController.c` 的 Windows/UEFN 交接（保留 DWC3 状态到 EBS、先 fence 再切 USB0 SMMU identity、诊断标记）与 `PianoUsbHost.c/.h` 的 `PianoUsbHostStartForWindows`（acpi187/190） |
@@ -117,7 +117,7 @@
 早期从 pianoProbePkg 改名来的快照（`DeviceBuild.py` 里还是 `pianoProbePkg`），
 **不是**构建源；以本目录为准。
 
-## WOA 阶段固件与源码快照（acpi221）
+## WOA 阶段固件与源码快照（acpi221 基线 + acpi228 EbsMarkerDxe 诊断）
 
 Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上，**不会**
 改 `mojitoProbePkg` 骨架。当前 `repro/uefi/mojitoProductPkg/` 是产品 overlay
@@ -179,13 +179,22 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   取代，当前不要应用。
 - 历史阶段文档中出现的旧 `Dsdt.asl` 覆盖步骤仅适用于当时快照；当前统一复制
   整个 `repro/uefi/mojitoProductPkg/.` overlay。各阶段指纹保留为当时作者机记录。
-- 当前 acpi221 指纹：FD（3,145,728 B）
+- cleanroom 基线 acpi221 指纹：FD（3,145,728 B）
   `c16a7b9b183b0ca0d9bfc6f23e70f14407fd6b530407850b06743679fb9c49e6`；
   合体 BOOT target=1（seq=221）
   `1c3441f6c5bd5be1d513407665a459878ebe6ee1733e770d1e1f740eff3e241c`；
   零请求页 `455f6bb0841235927fc03ce5bd67b6e879d6274f97a32f19c6ba9c13c1294095`；
   `EbsMarkerDxe.c` `11d422ff8364538ad0a9c6e2141362dc4ecf17ee314df3a36f83b05a6b59f386`。
   详见 [`stages/woa-acpi221-winload-10248.md`](stages/woa-acpi221-winload-10248.md)。
+  当前 acpi228（EBS 诊断版）指纹：FD（3,145,728 B）
+  `e374004cfd98587222494c5d4eadff38b55e8cf5f0bd2b8666ae76b7fe009f9f`；
+  合体 BOOT target=1（seq=228）
+  `3d0500e0a6ef6647f34c18396734b573953447b5a15458ce5bec426c9b38e885`；
+  零请求页/zero 合体
+  `bba1735de93610ed56ae9a77ec561ce8ddb4e20a0cd7ed295bbfa79b0cc36301`；
+  `EbsMarkerDxe.c`（122,890 B）
+  `91ad42eedcdf2868fe6c65ee07019e560230805adb9869352a006773cb584ddb`；
+  详见 [`stages/woa-acpi228-ebs-diag.md`](stages/woa-acpi228-ebs-diag.md)。
   历史 acpi220 指纹：FD（3,145,728 B）
   `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e`；
   合体 BOOT target=1（seq=220）
@@ -247,7 +256,7 @@ Windows/WinPE 线叠加在 `mojito_product_prepare.py` 生成的产品包之上�
   acpi202 Adreno 830 GPU/显示/背光、acpi208 UEFI PAS/PIL ZAP 标准收口、
   acpi216 UEFI PAS/PIL 启动 ADSP + Windows 真实电池、acpi220 官方 26300
   WinPE/cleanroom（winload 新布局）、acpi221 Windows 更新 26100.10248/10253
-  布局。
+  布局、acpi222–228 当前启动 EBS 诊断变量（跨启动持久化受只读存储限制未实现）。
   完整逐阶段文档见 [`stages/`](stages/)、
   [`stages/woa-acpi191-201-wcn-pcie.md`](stages/woa-acpi191-201-wcn-pcie.md)、
   [`stages/woa-acpi202-gpu-display.md`](stages/woa-acpi202-gpu-display.md)、
@@ -271,7 +280,7 @@ SUN=$PWD/sources/uefi_ref/Project-SunUEFI
 MU=$SUN/upstream/Mu-Silicium
 KIT=$PWD/release/TB522FU-UEFI   # 或本仓库检出路径
 P=$MU/Platforms/Xiaomi/mojitoProductPkg
-export MOJITO_ROOT=$PWD SUNUEFI_ROOT=$SUN
+export MOJITO_ROOT=$PWD SUNUEFI_ROOT=$SUN MOJITO_TOOLCHAIN=$SUN/build/host-tools/usr/bin
 cd "$KIT"   # 后续工具使用相对 tools/ 与 repro/ 路径
 
 # 0) 干净树 + 子模块 + 官方固件补丁 + SimpleInit 侧钩子
@@ -409,7 +418,7 @@ cd "$P" && $SUN/.venv/bin/python DeviceBuild.py build
      与最终树一致的 `UFS_HCI`/`PCIE_0_WRAPPER`/`PCIE_0_ECAM_MEM` 行（旧版
      输出 `PianoProductExitLib` 与重复 USB PHY 行，和 acpi201 作者树不一致）。
 - **已验证**：在干净生成的产品树上复制本目录 overlay 并依序应用补丁
-  （acpi201 当时为上表前 10 个；当前 acpi221 仍为 13 个补丁（ACPI/产品补丁沿用 acpi219，EbsMarker 为三布局）：acpi217 新增
+  （acpi201 当时为上表前 10 个；cleanroom 基线 acpi221 为 13 个补丁（当前 acpi228 仅 EbsMarkerDxe 诊断增量）（ACPI/产品补丁沿用 acpi219，EbsMarker 为三布局）：acpi217 新增
   `woa-display-144.patch`，acpi218 新增 `woa-win-firmware-prepareboot.patch`，
   acpi219 仅更新 Dsdt overlay 的 UCSI 节点；另加 SunUEFI 与 SimpleInit 侧
   补丁）后，

@@ -3,8 +3,9 @@
 > **后续状态（2026-12-31）**：`configure_cleanroom.ps1` 默认设置 `PowerEnable=1`、`LongPressMs=5000`、`PBUTTONACTION=4`；S0 Modern Standby 已实机验证可进入/电源键唤醒（120Hz 显示正常，自动唤醒定时器未生效），见 `docs/status.md`。
 > 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
 
-> **历史阶段说明（2026-12-17 审计）**：本文件是当时阶段的记录与作者机指纹；
-> 仓库当前 `repro/uefi/` 快照与补丁已更新到 **acpi221**。复现当前固件请用
+> **历史阶段说明（2026-12-17 审计；2027-01-01 同步）**：本文件是当时阶段的记录与作者机指纹；
+> cleanroom 基线为 **acpi221**；当前仓库额外包含 **acpi228** `EbsMarkerDxe`（见
+> [`woa-acpi228-ebs-diag.md`](woa-acpi228-ebs-diag.md)）。复现当前固件请用
 > [`../README.md`](../README.md) 的完整顺序；如需逐字节复现本阶段，请从本仓库
 > git 历史取出当时的 `Dsdt.asl`/源码快照与补丁（例如
 > `git log -- repro/uefi/mojitoProductPkg/AcpiTables/Dsdt.asl`）。

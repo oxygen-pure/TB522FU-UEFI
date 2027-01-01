@@ -37,7 +37,7 @@ MojitoEbsRaw: stage=4 sfs=9/0 bio=125/0 wb=0 m=? load=E store=E size=0
 ```
 
 `stage=6 ebst=0` 证明当前启动完整走过 EBS 钩子/布局识别/probe/返回；
-`wf=0/sfs=9/read-only` 表明本机没有可写文件系统或可写 BlockIo 卷。
+`wb=0/sfs=9/read-only` 表明本机没有可写文件系统或可写 BlockIo 卷。
 
 ## 2. 跨启动持久化为何未实现（已实机定位）
 
@@ -67,7 +67,7 @@ volume GPT entry 95，本轮未做（避免破坏启动/UFS 写安全边界）�
 |---|---:|---|
 | `EbsMarkerDxe.c` | 122,890 B | `91ad42eedcdf2868fe6c65ee07019e560230805adb9869352a006773cb584ddb` |
 | `EbsMarkerDxe.inf` | 940 B | `f35b3bd2bc4f3e24b341994cc92cdc3f06024e8763b972886f6692c3f249baee` |
-| `read_ebsdiag.ps1` | 3,860 B | `19b7e97337290e28cbb0ccb2c9497c92f783b18b0e1ca6c39242113e03916d84` |
+| `read_ebsdiag.ps1` | 3,833 B | `3ed649eb3e7d8abd165ca81a3360da387fc3ee08be74397d2dac198131e35b8d` |
 | 候选 FD `fd_acpi228_ebsdiag_bio2.bin` | 3,145,728 B | `e374004cfd98587222494c5d4eadff38b55e8cf5f0bd2b8666ae76b7fe009f9f` |
 | 合体 BOOT zero `wrapped_boot_dual2_acpi228_zero.img` | 100,663,296 B | `bba1735de93610ed56ae9a77ec561ce8ddb4e20a0cd7ed295bbfa79b0cc36301` |
 | 合体 BOOT target=1 seq=228 | 100,663,296 B | `3d0500e0a6ef6647f34c18396734b573953447b5a15458ce5bec426c9b38e885` |

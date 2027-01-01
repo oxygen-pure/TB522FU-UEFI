@@ -2,13 +2,13 @@
 # Phase 3a: build the Fedora 45 root on the device from packages.txt,
 # over the USB-NCM link.  Run as root on the device.
 #
-#   PROXY=http://10.42.0.215:8899 NEW=/mnt/top/root-new PKGS=/root/packages.txt \
+#   PROXY=http://<HOST_NCM_IP>:8899 NEW=/mnt/top/root-new PKGS=/root/packages.txt \
 #     ./build-root-on-device.sh
 #
 # The target must be a top-level btrfs subvolume: the initramfs mounts
 # subvol=root by name after the rename in phase 3c.
 set -e
-PROXY=${PROXY:-http://10.42.0.215:8899}
+PROXY=${PROXY:?set PROXY=http://HOST_NCM_IP:8899 (/mnt/top/root-new flow needs the host proxy)}
 NEW=${NEW:-/mnt/top/root-new}
 PKGS=${PKGS:-/root/packages.txt}
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }

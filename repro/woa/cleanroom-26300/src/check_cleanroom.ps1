@@ -25,6 +25,20 @@ if (Test-Path -LiteralPath (Join-Path $bootDiagRoot 'history.log')) {
 $latestBoot = Get-ChildItem -LiteralPath (Join-Path $bootDiagRoot 'boots') -Directory -ErrorAction SilentlyContinue |
   Sort-Object Name -Descending | Select-Object -First 1
 if ($latestBoot) { 'latest=' + $latestBoot.Name + ' files=' + @(Get-ChildItem -LiteralPath $latestBoot.FullName -File -ErrorAction SilentlyContinue).Count }
+Write-Output '---GPU-STACK---'
+if (Test-Path -LiteralPath 'C:\Windows\Temp\deploy\GPU-STACK.txt') {
+  Get-Content -LiteralPath 'C:\Windows\Temp\deploy\GPU-STACK.txt' -ErrorAction SilentlyContinue
+} else { 'GPU-STACK.txt absent (legacy cleanroom/overlay)' }
+$gpuVer = (Get-PnpDeviceProperty -InstanceId 'ACPI\HMRG0830\0' -KeyName 'DEVPKEY_Device_DriverVersion' -ErrorAction SilentlyContinue).Data
+$gpuInf = (Get-PnpDeviceProperty -InstanceId 'ACPI\HMRG0830\0' -KeyName 'DEVPKEY_Device_DriverInfPath' -ErrorAction SilentlyContinue).Data
+'qcom_gpu version=' + $gpuVer + ' inf=' + $gpuInf
+$refDll = Join-Path $env:WINDIR 'System32\drivers\mojito_refresh.sys'
+if (Test-Path -LiteralPath $refDll) {
+  'mojito_refresh.sys sha256=' + (Get-FileHash -LiteralPath $refDll -Algorithm SHA256).Hash.ToLower()
+}
+Write-Output '---BOOTLOG---'
+$bcdOut = (& 'C:\Windows\System32\bcdedit.exe' /enum '{current}' 2>&1) -join "`n"
+@(($bcdOut -split "`n") | Where-Object { $_ -match 'bootlog' } | Select-Object -First 1) | ForEach-Object { $_.Trim() }
 Write-Output '---SENSORS---'
 Get-PnpDevice -PresentOnly -Class Sensor -ErrorAction SilentlyContinue | ForEach-Object {
   $_.Status + ' | ' + $_.FriendlyName + ' | ' + $_.InstanceId
@@ -83,7 +97,7 @@ if ($wdrv) { 'qcom_wlan driver=' + $wdrv.DriverVersion + ' inf=' + $wdrv.InfName
 Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'WCN|Qualcomm|WLAN' -or $_.Name -match '^WLAN' } |
   ForEach-Object { $_.Name + ' | ' + $_.InterfaceDescription + ' | ' + $_.Status + ' | admin=' + $_.AdminStatus + ' | ' + $_.LinkSpeed }
 Get-Process pnputil -ErrorAction SilentlyContinue | ForEach-Object { 'WARN pnputil still running pid=' + $_.Id }
-'update-rule: never live-install qcom_wlan while WLAN is running; see docs/WOA-qcom_wlan-更新说明.md'
+'update-rule: cleanroom Stage preferred; 19.34+ supports bounded online update; older versions never live-install; see docs/WOA-qcom_wlan-更新说明.md'
 Write-Output '---FIRMWARE---'
 foreach ($d in 'qcom-gpu','wcn7861','wcn7861-bt') {
   $p = Join-Path $env:WINDIR ('System32\drivers\' + $d)

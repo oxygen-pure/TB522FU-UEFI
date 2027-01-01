@@ -4,18 +4,19 @@ Windows 11 ARM64 线（WOA）与 Fedora 线并行，共用同一份合体 BOOT �
 **当前标准流程是官方 26300 ISO cleanroom**：见
 [cleanroom-26300/README.md](cleanroom-26300/README.md)。方案 B（纯 WOA）为主用
 路径，方案 A（三系统）保留同一自动化流程可复现；2026-12-28 自动化已覆盖
-开源 `qcom_wlan 26.12.19.24` 构建、`nxbt 0.2.1`、DWM `dwmredir.dll` 补丁
+开源 `qcom_wlan 26.12.19.34` 构建、`nxbt 0.2.1`、DWM `dwmredir.dll` 补丁
 （`configure_cleanroom.ps1` 自动应用，重启生效）与控制中心 staging。
 **2026-12-31 晚新增 v3 GPU 栈 overlay**：[gpu/v3/README.md](gpu/v3/README.md)
 （Erhai 源码 KMD **`26.12.31.6`** + 官方 v3 UMD，原生五档刷新/触控/笔/D3D11-12/
 Vulkan/Iris H.264+HEVC 硬解播放已实机验证；视频修复需要本机原厂
-`vpu35_4v.mbn`，见 v3 README §1.2；不属于默认 cleanroom 137 流程，按 overlay 步骤部署）。
+`vpu35_4v.mbn`，见 v3 README §1.2；cleanroom 默认仍是 137，可用
+`stage_external.sh --gpu-v3-zip` 接入 v3（全新 9008 cleanroom 的 v3 重跑待执行））。
 
 ## 标准化构建/部署入口（2026-12-25）
 
 - [`build_all.sh`](build_all.sh)：构建全部自写驱动/工具（`mojito_ufs`/`touch`/
   `keys`/`batt`/`ucsi`/`audio`/前后摄/传感器/`bl`/`pwr`/`refresh`/`nxbt`/
-  **`qcom_wlan 26.12.19.24`**/`mojito_link`/`mjt_init`），产出设备部署树
+  **`qcom_wlan 26.12.19.34`**/`mojito_link`/`mjt_init`），产出设备部署树
   `deploy/` 与 WinPE helper stage `stage/`；`refresh` 同时构建旧 137 hook
   `deploy/services/mojito_refresh.sys` 和 v3 用状态/笔时序变体
   `deploy/gpu_v3/mojito_refresh_v3_diag.sys`；可选
@@ -26,8 +27,10 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；视频修复需要本机原
   放入 Erhai 参考包中的 `pkg_smmu`/`pkg_gpu` 与证书、设备固件、`devcon.exe`、
   `qcom_sensors.exe`，默认生成并签名 144v14 `qcom_gpu.sys` + UMD 内存补丁；
   保留 `build_all.sh` 构建的开源 `pkg_wlan`，不再用 Erhai 旧闭源 Wi-Fi 覆盖。
-  **`qcom_wlan` 更新纪律**：禁止对运行中的 WLAN 在线 `/install`；新版本只经
-  cleanroom Stage/离线首启绑定，日后更新/应急恢复见
+  **`qcom_wlan` 更新纪律**：cleanroom Stage/离线首启绑定仍是首选；19.34 起
+  在线 `/install` 与 `restart-device` 已在有界 Stop 修复下实测 `RC=0`
+  （4–15 s，独立 SYSTEM 任务执行）；旧版（<19.34）禁止在线 `/install`。
+  详细规则/应急恢复见
   [`docs/WOA-qcom_wlan-更新说明.md`](../../docs/WOA-qcom_wlan-更新说明.md)。
 - [`cleanroom-26300/src/prepare_cleanroom_media.sh`](cleanroom-26300/src/prepare_cleanroom_media.sh)：
   官方 ISO → WinPE WIM / 9 GiB install 镜像 / helper ESP。
@@ -47,11 +50,11 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；视频修复需要本机原
 - 标准固件快照 **acpi221**（EbsMarkerDxe 三套 winload 布局，支持 Windows
   更新 26100.10248/10251/10253）；作者机当前运行 **acpi228** EBS 诊断版
   （2027-01-01 刷入；跨启动持久化受只读存储限制未实现）。cleanroom 26300
-  已部署 `qcom_smmu`/`qcom_wlan` 26.12.19.24、**2027-01-01 晚起作者机 GPU 为 v3 栈 `qcom_gpu` 26.12.31.6（Erhai 源码 KMD + 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn`；视频硬解修复，旧 137 144v14+idle-timer 保留回滚）**、`nxbt` 0.2.1、
+  已部署 `qcom_smmu`/`qcom_wlan` 26.12.19.34（`oem82.inf`）、**2027-01-01 晚起作者机 GPU 为 v3 栈 `qcom_gpu` 26.12.31.6（Erhai 源码 KMD + 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn`；视频硬解修复，旧 137 144v14+idle-timer 保留回滚）**、`nxbt` 0.2.1、
   `mojito_keys`、`mojito_batt` 0.9.1.0、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
   `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_touch` 1.3.29.0、
   `mojito_sensors` 1.0.0.8、`mojito_bl`（共享 i2c11 信号量+懒创建）、
-  `mojito_pwr`、`mojito_refresh`（v3 栈为 status/diag 变体 17,944 B `cd2c1021…`；cleanroom 137 默认仍为 native hook-only `4e92988d…`）、`MojitoRefreshApply` 18,944 B
+  `mojito_pwr`、`mojito_refresh`（v3 栈为 status/diag 变体，unsigned 17,944 B `223ad2da…`/实机签名体 `cd2c1021…`；cleanroom 137 默认仍为 native hook-only `4e92988d…`）、`MojitoRefreshApply` 18,944 B
   `0bd2008c…` 与 `MojitoControlCenter.dll` 238,592 B `5655CF89…`；Wi‑Fi 连接、PD 快充遥测与
   `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过；桌面 `充电阈值`/
   `Mojito Refresh` 旧 UI、启动项和任务已淘汰，统一由 WinUI 3 `Mojito 控制中心`

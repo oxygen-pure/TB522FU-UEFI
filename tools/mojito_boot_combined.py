@@ -48,7 +48,10 @@ APP = YARP / "private/analysis/mojito_product_app_payload.bin"
 SHIM_SRC = YARP / "tools/mojito_bootshim_embed.S"
 SHIM_ELF = YARP / "private/analysis/BootShim_embed.elf"
 SHIM_BIN = YARP / "private/analysis/BootShim_embed.bin"
-CLANG_BIN = Path(os.environ.get("MOJITO_TOOLCHAIN", YARP / "build/host-tools/usr/bin"))
+_default_toolchain = YARP / "build/host-tools/usr/bin"
+if not _default_toolchain.is_dir():
+    _default_toolchain = SUN / "build/host-tools/usr/bin"
+CLANG_BIN = Path(os.environ.get("MOJITO_TOOLCHAIN", _default_toolchain))
 CLANG = CLANG_BIN / "clang"
 OBJCOPY = CLANG_BIN / "llvm-objcopy"
 OUT = YARP / "private/analysis/wrapped_boot_combined.img"

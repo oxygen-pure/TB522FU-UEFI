@@ -1,4 +1,4 @@
-# Read persistent EBS diagnostics written by EbsMarkerDxe (acpi222+ (current-boot diagnostics; cross-boot Prev only where writable storage exists)).
+# Read persistent EBS diagnostics written by EbsMarkerDxe (acpi228+; current-boot only; cross-boot Prev only where writable storage exists).
 # Must run as Administrator or SYSTEM (SeSystemEnvironmentPrivilege).
 param(
   [string]$Name = '',

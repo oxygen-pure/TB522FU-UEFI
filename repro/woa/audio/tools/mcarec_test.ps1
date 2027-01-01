@@ -1,3 +1,4 @@
+New-Item -ItemType Directory -Force -Path 'C:\Windows\Temp\cam' | Out-Null
 $log='C:\Windows\Temp\cam\mcarec.log'
 $lines=@()
 function AddLine($s){ $script:lines += $s }

@@ -4,7 +4,8 @@
 
 - Python 3（仅标准库）
 - 交叉工具链（clang/lld/llvm-objcopy/llvm-nm）：默认从 `MOJITO_TOOLCHAIN`
-  目录查找（默认 `<repo>/build/host-tools/usr/bin`）。
+  目录查找；未设置时先查 `<MOJITO_ROOT>/build/host-tools/usr/bin`，再回退
+  `$SUNUEFI_ROOT/build/host-tools/usr/bin`。
 - **Project SunUEFI 树**（外部依赖，不随本仓库分发）：
   - `SUNUEFI_ROOT` 指向其根目录；默认 `<repo>/sources/uefi_ref/Project-SunUEFI`。
   - `mojitoProductPkg` 的构建、SimpleInit 产物与 mkbootimg 均在该树内。
@@ -29,10 +30,10 @@
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `MOJITO_ROOT` | 仓库根 | 项目根目录 |
+| `MOJITO_ROOT` | 当前检出根（自包含布局：`private/`、`sources/` 在其下） | 项目/工作区根目录；在 `YARP/release/TB522FU-UEFI` 嵌套布局下设为 `$YARP_ROOT` |
 | `SUNUEFI_ROOT` | `<root>/sources/uefi_ref/Project-SunUEFI` | SunUEFI 参考树 |
 | `MOJITO_STOCK_BOOT` | `<root>/private/backup/yarp_backup/boot_a.img` | 原厂 boot_a 基座（未设置时先找该路径，再自动匹配 `<root>/private/backup_*/yarp_backup/boot_a.img`；也可按自己的备份路径设置） |
-| `MOJITO_TOOLCHAIN` | `<root>/build/host-tools/usr/bin` | clang/lld/objcopy/nm |
+| `MOJITO_TOOLCHAIN` | `<root>/build/host-tools/usr/bin`（不存在时回退 `$SUNUEFI_ROOT/build/host-tools/usr/bin`） | clang/lld/objcopy/nm |
 | `MOJITO_SERIAL` | 空 | `adb -s` 目标序列号（可选） |
 
 ## 顺序
@@ -79,7 +80,7 @@
 
 ## USB-NCM 代理
 
-`mojito_usb_proxy.py --bind 10.42.0.215 --port 8899` 是 `repro/RUNBOOK.md` /
+`mojito_usb_proxy.py --bind <HOST_NCM_IP> --port 8899` 是 `repro/RUNBOOK.md` /
 `repro/fedora/setup-base.sh` 使用的用户态 HTTP CONNECT + 明文 HTTP 代理
 （仅标准库），让设备经 USB-NCM 用主机的网络执行 dnf。绑定 IPv6 可用
 `--bind ::`（双栈）；不要把主机私网 IP 写死到脚本里，按实际 NCM 接口改。

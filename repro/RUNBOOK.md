@@ -11,7 +11,7 @@ Fedora-only 128G 已取代）。**方案 B（纯 WOA，当前主用）没有 Fed
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)。
 **Windows 11（WOA）线的安装、驱动与状态见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md) 与
-[`../docs/status.md`](../docs/status.md)（当前固件 acpi221，官方 26300 ISO
+[`../docs/status.md`](../docs/status.md)（cleanroom 基线 acpi221 / 作者机当前 acpi228 EBS 诊断版，官方 26300 ISO
 cleanroom；`Mojito 控制中心` 与 Windows 原生“设置 → 高级显示”/
 `ChangeDisplaySettingsEx` 的 30/60/90/120/144 刷新率切换均已可用
 （2026-12-30 修复）。）**_
@@ -32,8 +32,9 @@ cleanroom；`Mojito 控制中心` 与 Windows 原生“设置 → 高级显示�
   启动在 `qcom_spss auth_and_reset` panic。必须给 19/21 号分区设置 GPT 属性
   BIT1，并在产品固件中应用
   `repro/uefi/patches/woa-partitiond-bit1-expose.patch`（acpi181），详见
-  `repro/uefi/stages/woa-android-spss-gpt-bit1.md`。WOA 当前固件为 **acpi221**
-  （EbsMarkerDxe 三套 winload/ntoskrnl 布局；ACPI/产品补丁沿用 acpi219），
+  `repro/uefi/stages/woa-android-spss-gpt-bit1.md`。WOA 标准固件为 **acpi221**
+  （EbsMarkerDxe 三套 winload/ntoskrnl 布局；ACPI/产品补丁沿用 acpi219）；作者机当前运行 **acpi228**
+  EBS 诊断版（仅 EbsMarkerDxe 增量，跨启动持久化未实现），
   Windows 11 Pro 26300 官方 ISO cleanroom（现网 UBR 10253）见
   `repro/woa/cleanroom-26300/README.md`；历史阶段索引见
   `repro/uefi/stages/README.md`。
@@ -75,7 +76,10 @@ curl -L -o libssc.tar.gz \
 ### 1.2 内核（补丁顺序固定）
 
 ```bash
-# 基底 y900/m184-ctty：759ead12e 或 tip eccf7f8cd
+# 基底 y900/m184-ctty：759ead12e 或 tip eccf7f8cd（以 repro/kernel/README.md 为准）
+# 若从旧基底 759ead12e 起，先应用上游 0001..0003 提交补丁（repro/kernel/commits/*.patch），
+# 再应用本仓库补丁；从 tip 起则直接应用下面补丁。
+# for p in repro/kernel/commits/*.patch; do git apply "$p"; done
 git apply y900-linux-working.patch
 git apply seamless-refresh.patch
 cp -a repro/kernel/untracked/. .
@@ -123,14 +127,17 @@ INSTALL_MOD_PATH=/tmp/stage`；再把 `repro/iris` 构建的
 不会随系统启动——`finish-root-on-device.sh` 只写 modules-load 配置）、
 `gpu-fw.tar.gz`
 （解压后的 `qcom/gen80000_{gmu.bin,sqe.fw,aqe.fw}`）、`packages.txt`、
-`fedora/*.sh`（入口 `setup-base.sh`）、`sensors/extract-sensor-files.sh`、
+`fedora/*.sh`（入口 `setup-base.sh`）、`repro/fedora/kscreenlockerrc`、
+`repro/fedora/powerdevil-safe.conf`（`finish-root-on-device.sh` 需要）、
+`sensors/extract-sensor-files.sh`、
 `camera/*.patch`、`libssc.tar.gz`、`hexagonrpc.tar.gz`、
 `libcamera-0.7.2.tar.gz`、`TB522FU-tplg.bin`。
 
 主机起 HTTP 服务（绑定 NCM 地址）供设备 curl：
 
 ```bash
-python3 -m http.server 8001 --bind 10.42.0.215 --directory .
+HOST_NCM=<HOST_NCM_IP>   # 你的主机 USB-NCM 地址
+python3 -m http.server 8001 --bind "$HOST_NCM" --directory .
 ```
 
 ## 2. 刷写（只动 boot_a 与 ESP，不碰 userdata/GPT）
@@ -151,7 +158,7 @@ python3 -m http.server 8001 --bind 10.42.0.215 --directory .
 ```bash
 nmcli device set enx021122334466 managed yes
 nmcli connection add type ethernet ifname enx021122334466 con-name mojito-ncm \
-  ipv4.method manual ipv4.addresses 10.42.0.215/24 ipv6.method link-local
+  ipv4.method manual ipv4.addresses <HOST_NCM_IP>/24 ipv6.method link-local
 nmcli connection up mojito-ncm
 python3 tools/mojito_usb_proxy.py --bind :: --port 8899
 python3 -m http.server 8001 --bind 0.0.0.0 --directory <含 serve.tar.gz 的目录>
@@ -191,7 +198,7 @@ ttyGS0 上启动，等目标 PID 1 出现后 `chroot /proc/1/root` 进入目标 
 
 ```bash
 mkdir -p /var/tmp/serve
-curl -o /var/tmp/serve.tar.gz http://10.42.0.215:8001/serve.tar.gz
+curl -o /var/tmp/serve.tar.gz http://<HOST_NCM_IP>:8001/serve.tar.gz
 tar xzf /var/tmp/serve.tar.gz -C /var/tmp/serve
 # 首启 systemd 可能停在 initializing（基底无本内核 zram.ko，
 # dev-zram0.device 卡队列）。先装模块并加载 zram，队列即恢复：
@@ -207,7 +214,7 @@ BT_ADDR=<你的蓝牙地址> bash /var/tmp/serve/setup-base.sh
 - `btrfs filesystem resize max /`（4.9G → 当前分区上限：2026-12-24 起为
   24 GiB；旧 48G/128G 为历史）；
 - `dnf install` 1240 包。**必须**带
-  `--setopt=proxy=http://10.42.0.215:8899`：dnf5 对 plain-http 源不读
+  `--setopt=proxy=http://<HOST_NCM_IP>:8899`：dnf5 对 plain-http 源不读
   `http_proxy`，而设备此时没有 DNS；fedora-cisco-openh264 是 http 源，
   失败会让整笔事务中止（本轮实测）。失败即退出，不继续后面的步骤；
 - `finish-root-on-device.sh`：mojito 用户、配置包、内核模块、GPU fw、
@@ -251,7 +258,7 @@ WiFi 凭据是用户私有数据，新 root 里没有：由用户在桌面里连
 
 ```bash
 install -m600 /var/tmp/serve/packages.txt /root/packages.txt
-PROXY=http://10.42.0.215:8899 NEW=/mnt/top/root-new PKGS=/root/packages.txt \
+PROXY=http://<HOST_NCM_IP>:8899 NEW=/mnt/top/root-new PKGS=/root/packages.txt \
   bash build-root-on-device.sh
 SRC=/var/tmp/serve bash finish-root-on-device.sh
 ```
@@ -314,7 +321,7 @@ bash hwcheck.sh     # 设备上 root
 | 充电阈值读回与写入不一致 | 固件按 5% 步进量化：写 `end=51,start=46` 读回 `end=55,start=50`。设置后以读回值为准 |
 | 到阈值瞬间电流为负 | 到 `Full` 的切换瞬间电池电流会短暂出现 -4~-6 A（电源路径切换），随后归 0；不是放电故障 |
 | 任何 sleep 尝试都会卡死 | 2026-12-15 分层：`freezer`/`devices` 通过，`platform`（noirq 之后）卡死，RTC 闹钟和电源键都唤不醒；Wi-Fi/ADSP/cpuidle 已排除。无持久内核日志（ramoops 写不进、pstore_blk 在 panic 上下文不可用），继续排查需先修日志通道。deep 还会掉电面板、无 reset 可恢复。finish 已 mask `sleep/suspend/hibernate/hybrid-sleep`；电源键熄屏走 DPMS，不受影响 |
-| Cloud 基底 dnf 整笔失败（openh264） | dnf5 对 plain-http 源不读 `http_proxy`，设备此时无 DNS；加 `--setopt=proxy=http://10.42.0.215:8899` |
+| Cloud 基底 dnf 整笔失败（openh264） | dnf5 对 plain-http 源不读 `http_proxy`，设备此时无 DNS；加 `--setopt=proxy=http://<HOST_NCM_IP>:8899` |
 | dnf 全部包 `signature is not live` | Cloud 基底无 RTC，时钟停在镜像构建日；Fedora 45 的签名 key 2026-10-16 才生效。`setup-base.sh` 现在先从主机 HTTP `Date` 头对时再跑事务（2026-12-15 实测） |
 | dnf 卡在 openh264 镜像中止 | 仓库 metalink 指向 `codecs`→`ciscobinary`，TLS 经 NCM 中继走不通；`setup-base.sh` 自动回退到 `fedora,updates`，`gstreamer1-plugin-openh264`/`openh264` 被 `--skip-unavailable` 跳过，需要时在主机下好 rpm 后本地安装 |
 | `uresourced` SIGABRT | 本内核上崩溃，core 又让 `drkonqi-coredump-processor@*` 失败；`finish-root-on-device.sh` 已 disable（commit aa031ee） |

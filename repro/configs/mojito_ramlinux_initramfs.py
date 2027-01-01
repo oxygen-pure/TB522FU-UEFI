@@ -8,7 +8,7 @@ The aarch64 userspace pieces (toybox, sgdisk, f2fs/e2fs tools) are taken from
 the already-built YARP recovery ramdisk; only their bionic dependency closure
 is copied so the archive stays well under the product's 16 MiB initrd limit.
 
-Usage: python3 tools/mojito_ramlinux_initramfs.py
+Usage: python3 repro/configs/mojito_ramlinux_initramfs.py
 """
 import gzip
 import os
@@ -20,6 +20,8 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("MOJITO_ROOT", Path(__file__).resolve().parents[2]))
 KIT = Path(__file__).resolve().parents[2]
+# ROOT defaults to this checkout; set MOJITO_ROOT to your YARP workspace root
+# when private/ and builds/ live outside the repo (e.g. release/TB522FU-UEFI).
 YARP_IMG = Path(os.environ.get(
     "YARP_IMG",
     ROOT / "builds/YARP-4.0.0-16-TB522FU-yarp-local-landscape-v7-20261206.img"))
@@ -200,8 +202,9 @@ say "scanning block devices"
   for p in /dev/sda17 /dev/sda* /dev/sdb* /dev/mmcblk*p*; do
     [ -b "$p" ] || continue
     say "try $p"
-    # Prefer the explicit multi-device form: the 128G root is btrfs over
-    # sda17+sda19, and the kernel needs device= to scan the second device.
+    # Current A-plan root is single-partition sda17 (btrfs subvol=root);
+    # the explicit sda19 form is kept only as a historical fallback for the
+    # old 128G two-device layout.
     for opt in "-t btrfs -o rw,subvol=root,device=/dev/sda19" \
                "-t btrfs -o rw,subvol=root" \
                "-t ext4 -o rw" "-t btrfs -o rw"; do

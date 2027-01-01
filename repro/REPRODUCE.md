@@ -1,6 +1,6 @@
 # TB522FU（mojito）完整复现指南
 
-_最后同步：2026-12-31（可复现性审计；从下面布局/旧版本/128G 记录中分离当前状态）。这是本项目 Fedora/Linux 线的构建/刷写/验证总清单；
+_最后同步：2027-01-01 里程碑（Windows 视频/Iris 修复 + acpi228 + v3 GPU 31.6 + BootWatch/bootlog 审计同步；从下面布局/旧版本/128G 记录中分离当前状态）。这是本项目 Fedora/Linux 线的构建/刷写/验证总清单；
 **从缩分区之后（合体 BOOT + Fedora）的线性标准流程见
 [`RUNBOOK.md`](RUNBOOK.md)**（9008/缩分区路径见其附录 A）。**Windows 11
 ARM64（WOA）的当前标准流程已改为官方 26300 ISO cleanroom，见
@@ -34,19 +34,20 @@ root（A 方案单分区 `sda17` **24 GiB**；2026-12-16 的 48 GiB、原 128G �
 旧 sda17+sda19 两设备方案为历史见 §7）、Wi-Fi/蓝牙/六扬声器/触控笔/GPU、
 10.6 s 启动；**Windows 11 专业版 26300** 于 2026-12-22 用**官方 Windows 11
 ARM64 26300.9457 ISO** 完成 cleanroom 安装（A 方案落 UFS 21 号分区；2026-12-24
-起的 B 方案纯 WOA 落 19 号分区、默认直启 Windows；acpi221 合体 BOOT，
+起的 B 方案纯 WOA 落 19 号分区、默认直启 Windows；cleanroom 基线合体 BOOT
+acpi221，作者机当前运行 acpi228 EBS 诊断版；
 官方启动文件 + 官方 `boot.wim` 注入 UFS/触摸/安装助手），OOBE 完成、触控
 正常、MojitoLink 正常；驱动栈
-（2027-01-01 当前：`qcom_smmu`/`qcom_wlan 26.12.19.34`/`qcom_gpu` v3 26.12.31.2（Erhai 源码 KMD + 官方 v3 211 UMD；旧 137 144v14+idle-timer 保留回滚）、`nxbt` 0.2.1、
+（2027-01-01 当前：`qcom_smmu`/`qcom_wlan 26.12.19.34`/`qcom_gpu` v3 26.12.31.6（`oem86.inf`，Erhai 源码 KMD + 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn`；旧 137 144v14+idle-timer 保留回滚）、`nxbt` 0.2.1、
 `mojito_keys`、`mojito_batt` 0.9.1.0、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
 `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_sensors` 1.0.0.8、
 `mojito_touch` 1.3.29.0、`mojito_bl`、`mojito_pen`、`mojito_pwr`、`mojito_refresh`
-（v3 栈为 status/笔时序 `mojito_refresh_diag` 17,944 B `cd2c1021…`；cleanroom 137 默认仍为 native hook-only `4e92988d…`；2026-12-22 初次 cleanroom 安装时的历史版本为 0.9.0.8/0.1.3.0/1.0.0.6/1.3.15.0）重装后
-所有目标 PnP 设备 OK，显示支持 3840×2560@30–144（设备当前活动 120）、Wi‑Fi/PD 快充、电池充电与充电
+（v3 栈为 status/笔时序 `mojito_refresh_diag`，unsigned 17,944 B `223ad2da…` / 实机签名体 `cd2c1021…`；cleanroom 137 默认仍为 native hook-only `4e92988d…`；2026-12-22 初次 cleanroom 安装时的历史版本为 0.9.0.8/0.1.3.0/1.0.0.6/1.3.15.0）重装后
+所有目标 PnP 设备 OK，显示支持 3840×2560@30–144（设备当前活动 144，CC 144/144；升级 GPU 包后需重新持久化 144）、Wi‑Fi/PD 快充、电池充电与充电
 阈值（80/75 物理停充/恢复；旧 `充电阈值` 桌面 UI 已淘汰，功能并入
 `Mojito 控制中心`）、蓝牙 transport、音频端点加载（cleanroom 未复测出声）、
 前后摄预览/拍照、环境光/陀螺仪/加速度计 + Simple Device Orientation
-自动旋转已实测。Wi‑Fi 仍偶发掉线，详见 `docs/status.md`。`mojito_refresh` 2026-12-30 在 137 栈升级为 native hook-only 版，解决 26300 登录 DWM 崩溃并修复 Windows 原生刷新率切换；2026-12-31 v3 GPU 栈（`oem72.inf` `qcom_gpu` 26.12.31.2 + v3 211 UMD）已实机验证原生 30/60/90/120/144、触控/笔、D3D11/D3D12/Vulkan 与 FurMark（GL 31fps / Vulkan 34fps @1080p），详见 [`repro/woa/gpu/v3/README.md`](woa/gpu/v3/README.md)；`Mojito 控制中心`（旧 `Mojito Refresh.exe` 已淘汰）与 Windows 原生“设置 → 高级显示”/`ChangeDisplaySettingsEx` 均支持 30/60/90/120/144 切换。
+自动旋转已实测；Wi‑Fi 掉线根因已修复（19.27–19.34，当前 `oem82.inf`），详见 `docs/status.md`。`mojito_refresh` 137 默认仍为 hook-only 版；v3 栈使用 `mojito_refresh_diag`（KMD 原生 30/60/90/120/144 + 状态/笔时序兼容位），2026-12-31 迁移 v3、2027-01-01 升至 26.12.31.6/`oem86` 并修复 Iris H.264/HEVC 硬解播放（媒体播放器/Edge 硬件加速已实测），详见 [`repro/woa/gpu/v3/README.md`](woa/gpu/v3/README.md)；`Mojito 控制中心` 与 Windows 原生“设置 → 高级显示”/`ChangeDisplaySettingsEx` 均支持 30/60/90/120/144 切换。作者机已部署 `MojitoBootWatch` + `bootlog Yes`，启动卡徽标/转圈族仍未解决；`HiberbootEnabled=0`、过夜耗电未复测。
 详见
 [`woa/cleanroom-26300/README.md`](woa/cleanroom-26300/README.md)、
 [`../docs/status.md`](../docs/status.md) 与 [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
@@ -144,7 +145,10 @@ ARM64 26300.9457 ISO** 完成 cleanroom 安装（A 方案落 UFS 21 号分区；
   `adb/fastboot`、`mtools`、`dosfstools`、`btrfs-progs`、`f2fs-tools`、
   `aarch64-linux-gnu-gcc`（静态交叉编译 f2fs WIP 工具）、`screen`。
 - 本项目用到的 AOSP clang `clang-r522817` 与 build-tools 来自
-  YARP/TWRP 树（`twrp/prebuilts/...`）；不是公开仓内容。
+  YARP/TWRP 树（`twrp/prebuilts/...`）；不是公开仓内容。WOA 自写驱动构建
+  默认使用 `twrp/prebuilts/clang/host/linux-x86/clang-r530567/bin`（可用
+  `CLANG_BIN` 覆盖），另需 WDK/SDK、`osslsigncode`、`openssl`（见
+  `repro/woa/cleanroom-26300/README.md` §1）。
 - 网络：GitHub 走系统代理；AOSP/镜像走直连（作者环境）。复现者按
   自己的网络改。
 - 至少 100 GB 空闲（root 备份 8.28G、原厂镜像、ESP 1G、中间产物）。
@@ -666,11 +670,13 @@ EDID 取模式。
   通过，2026-12-28 B 方案复测；Windows 11 Pro 26300 UBR 10253，OOBE/触控/
   MojitoLink 与所有目标 PnP 设备 OK）。
 - 当前状态与待完善项：[`../docs/status.md`](../docs/status.md)
-  （`mojito_refresh` native hook-only + `Mojito 控制中心` 与 Windows 原生
-  “设置 → 高级显示”/`ChangeDisplaySettingsEx` 均可切换 30/60/90/120/144、
-  26300 登录 DWM 稳定；cleanroom 未复测音频出声；Camera 前后摄预览/
-  拍照/切换已于 2026-12-23 复测，传感器于 2026-12-24 实测；Wi‑Fi 仍偶发
-  掉线，PD 快充与充电阈值已在 cleanroom 实测）。
+  （v3 `mojito_refresh_diag`/Mojito 控制中心与 Windows 原生“设置 → 高级
+  显示”/`ChangeDisplaySettingsEx` 均可切换 30/60/90/120/144、26300 登录 DWM
+  稳定；cleanroom 未复测音频出声；Camera 前后摄预览/拍照/切换已于 2026-12-23
+  复测，视频录制在 2027-01-01 Iris 修复后尚未复测；传感器于 2026-12-24 实测；
+  Wi‑Fi 19.34 已修复掉线并有界停止，当前 `oem82.inf`；PD 快充与充电阈值已
+  在 cleanroom 实测；启动卡徽标/转圈与 link 半枚举仍未解决，`MojitoBootWatch`
+  + `bootlog Yes` 待取证；过夜耗电未复测）。
 - 完整调试时间线与各阶段根因/指纹：[`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
 - 固件快照与补丁：[`uefi/README.md`](uefi/README.md)（最近实机运行
   **acpi228**：EbsMarkerDxe 支持三套 winload/ntoskrnl 布局（旧 26100.6584、
@@ -681,18 +687,22 @@ EDID 取模式。
   [`uefi/stages/README.md`](uefi/stages/README.md)。注意本机必须
   `HiberbootEnabled=0`（禁用快速启动；`configure_cleanroom.ps1` 已写入），
   否则“关机”会落入失败快速启动/Modern Standby 路径导致假关机与整夜耗电。
-- 驱动源码/构建说明索引：[`woa/README.md`](woa/README.md)。2026-12-31 当前
+- 驱动源码/构建说明索引：[`woa/README.md`](woa/README.md)。2027-01-01 当前
   栈：`mojito_batt` **0.9.1.0**（`DriverBuild=0x0910`，`fa9f2353…`，源
   `7d3fa1df…`）、`mojito_touch` **1.3.29.0**（`oem69.inf`，`3f680faf…`，源
   `7344e2db…`）、`mojito_sensors` **1.0.0.8**（`oem68.inf`）、`mojito_ucsi`
   **0.3.1.0**、`mojito_audio` 1.1.0.6、`mojito_cam` 1.0.0.3、`mojito_cam_front`
   1.0.6.0、`mojito_bl` `82d9bffd…`、`mojito_pen` `8d94060d…`、`mojito_refresh`
-  native hook-only 18,456 B `4e92988d…`、`MojitoRefreshApply` 18,944 B
-  `0bd2008c…`、Control Center DLL 238,592 B `5655CF89…`、`nxbt` **0.2.1**、
-  `qcom_wlan` **26.12.19.34**（`oem82.inf`，含 REO2SW0 ring0 掉线修复与有界
-  Stop/D0Exit/ReleaseHardware）、`qcom_gpu` v3 26.12.31.2（`oem72.inf`）、
-  `mojito_link` **`1b845590…`**（25,600 B，5s 有界 exec 与启动不重启 URS）、
-  `mojito_keys`、`dwmredir.dll` 补丁 `e1c06362…`。
+  v3 diag（unsigned 17,944 B `223ad2da…` / 实机签名体 `cd2c1021…`；137 hook-only
+  18,456 B `4e92988d…` 保留回滚）、`MojitoRefreshApply` 18,944 B `0bd2008c…`、
+  Control Center DLL 238,592 B `5655CF89…`、`nxbt` **0.2.1**、`qcom_wlan`
+  **26.12.19.34**（`oem82.inf`，含 REO2SW0 ring0 掉线修复与有界 Stop/D0Exit/
+  ReleaseHardware）、`qcom_gpu` v3 **26.12.31.6**（`oem86.inf`，官方 v3 211
+  UMD + 原厂 `vpu35_4v.mbn` `58202226…`）、`mojito_link` **`1b845590…`**
+  （25,600 B，5s 有界 exec 与启动不重启 URS）、`mojito_keys`、`dwmredir.dll`
+  补丁 `e1c06362…`；`MojitoBootWatch` + `bootlog Yes`；`HiberbootEnabled=0`。
+  cleanroom 全新 v3 组合重跑尚未执行（下一攻坚目标）；当前脚本已支持
+  `stage_external.sh --gpu-v3-zip`。
   历史版本（0.9.0.8/0.1.3.0/1.0.0.6/1.3.15.0/nxbt 0.1.62）保留在各 README 与
   [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
 - 阶段存档：[`uefi/stages/`](uefi/stages/)（acpi160–acpi228）。

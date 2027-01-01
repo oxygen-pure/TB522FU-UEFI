@@ -1,8 +1,9 @@
 # 设备侧 dump 清单（不随仓库分发）
 
 所有厂商二进制/身份数据都由复现者从**自己的 TB522FU**提取。作者机的
-哈希仅用于一致性核对；你的设备固件版本相同（ZUX OS 2.5.10.093）时
-应一致。
+哈希仅用于一致性核对；你的设备出厂系统为 ZUX OS 2.5.10.093，而 9008
+恢复包/提取素材为 **2.5.10.076**（`docs/WOA-预9008与QFIL-076标准流程.md`）；
+同一固件版本时哈希应一致。
 
 ## 1. 原厂 boot_a
 
@@ -58,6 +59,12 @@ adb pull /sdcard/uefi_a.img
 
 - `gen80000_zap.mbn`：从 `super` 的 `/firmware/` 提取；必须原厂签名
   （作者机 `80eeed4d…`，12,088 B）。
+- `vpu35_4v.mbn`（Iris 视频固件）：从自己 076 包 `super_7.img` 的
+  `/firmware/vpu35_4v.mbn` 提取，2,409,160 B，
+  sha256 `582022268e8e65498c2ebefef49a63fed76b88f55556c52769dd0609d1ed95d7`；
+  Linux 下装为 `qcom/vpu/vpu35_p4.mbn`，Windows v3 包通过
+  `build_v3_kmd.sh --vpu-fw` 使用。Erhai 签名版 `29e07ac6…` 会被本机 TZ
+  拒绝（`PAS_INIT_IMAGE` 0xFFCFFFBB）。
 - `aw882xx_acf.bin`：vendor 镜像 `/firmware/`（作者机 `6cfebc68…`，
   4,112 B），装为 `qcom/sm8750/lenovo/tb522fu/aw88461_acf.bin`。
 

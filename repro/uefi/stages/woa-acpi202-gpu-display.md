@@ -1,6 +1,6 @@
 # WOA acpi202：Adreno 830 GPU 与 KTZ8869 背光/显示打通
 
-> **历史阶段（当前快照 acpi221）**：本文的 acpi202/208 静态 GPU0 流程已被后续阶段取代；当前用 acpi221 产品 FD 与动态 GPU SSDT，见 [`../README.md`](../README.md) 与 [`woa-acpi221-winload-10248.md`](woa-acpi221-winload-10248.md)。
+> **历史阶段（cleanroom 基线 acpi221；当前 acpi228）**：本文的 acpi202/208 静态 GPU0 流程已被后续阶段取代；当前用 acpi221 基线/ acpi228 产品 FD 与动态 GPU SSDT，见 [`../README.md`](../README.md) 与 [`woa-acpi221-winload-10248.md`](woa-acpi221-winload-10248.md)。
 
 > 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
 

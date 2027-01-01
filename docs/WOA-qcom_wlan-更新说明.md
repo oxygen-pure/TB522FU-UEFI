@@ -1,6 +1,6 @@
 # WOA `qcom_wlan` 更新流程与在线更新说明（2027-01-01 更新）
 
-> 适用于本机 TB522FU WOA（Windows 11 ARM64 26300，Plan B 纯 WOA / acpi221）
+> 适用于本机 TB522FU WOA（Windows 11 ARM64 26300，Plan B 纯 WOA；作者机当前 acpi228，cleanroom 基线 acpi221）
 > 的开源 Wi‑Fi 驱动 `qcom_wlan`（WCN7861）。当前基线 **26.12.19.34**
 > （`oem82.inf`），已包含有界 Stop/D0Exit/ReleaseHardware 修复。
 
@@ -21,7 +21,7 @@
 4. **不要**对 URS `ACPI\QCOM0C8B\0` 执行 `pnputil /disable-device`
    （见 `repro/woa/link/README.md` 的 USB 规则）；该规则与 `qcom_wlan` 无关。
 5. 当前设备活动绑定：`26.12.19.34` / `oem82.inf`（PNP OK，WLAN Up
-   2.4 Gbps，`ImmortalWrt`）。早期测试包 `oem25`、`oem73`–`oem81` 仍保留在
+   2.4 Gbps，主路由）。早期测试包 `oem25`、`oem73`–`oem81` 仍保留在
    DriverStore 作回滚/历史；当前活跃 `oem82.inf`。
 
 ## 2. 19.34 修复内容与历史根因

@@ -19,6 +19,7 @@
 #   QCOM_SENSORS_ORIG, SENSOR_CONFIG_DIR, SENSOR_PERSIST_DIR
 #              optional; if set, build deploy/sensors/qcom_sensors.exe with
 #              sensors-win/tools/patch_qcom_sensors.py.
+#   HELPER_PLAN = a|b (default a) build stage/mjt_init.exe partition plan
 #   CONTROL_CENTER_OUT = prebuilt WinUI 3 publish output dir (Windows dotnet
 #              publish; install.ps1 is added automatically); optional; default
 #              $OUT/control-center. If absent, cleanroom configure falls back
@@ -220,6 +221,7 @@ if selected helper; then
     [ -f "$f" ] || die "helper needs staging files (build ufs/touch/link first or omit --only): $f"
   done
   run_logged helper env SDK_PKG="$SDK_PKG" CLANG_BIN="$CLANG_BIN" CERT="$CERT" \
+    PLAN="${HELPER_PLAN:-a}" \
     bash "$KIT/repro/woa/cleanroom-26300/src/build_cleanroom_helper.sh" "$OUT/stage/mjt_init.exe"
 fi
 if selected static; then
@@ -280,7 +282,11 @@ if selected static; then
 External inputs NOT produced by build_all.sh (see cleanroom-26300/README.md):
   certs/erhai_test.cer, certs/erhai_driver_codesign.cer   from Erhai reference pack
   pkg_smmu/   qcom_smmu.{inf,sys,cat}                     from Erhai reference pack
-  pkg_gpu/    Erhai pkg_gpu + 144v14 qcom_gpu.sys/cat     from Erhai reference pack + patch scripts
+  pkg_gpu/    Erhai pkg_gpu + 144v14 qcom_gpu.sys/cat     from Erhai reference pack + patch scripts (legacy 137; or use --gpu-v3-zip)
+  GPU-STACK.txt stack=137|v3                               written by stage_external.sh
+  (v3 GPU)    gpu_v3_pkg.zip from repro/woa/gpu/v3/build_v3_kmd.sh
+              needs pinned Erhai source checkout (df4d7bd...), official v3 zip
+              (fc85b90c...), and stock mojito vpu35_4v.mbn (58202226...)
   firmware/qcom-gpu/   gen80000_{gmu.bin,sqe.fw,aqe.fw}   from your own device stock firmware
   firmware/wcn7861/    amss.bin board.bin m3.bin tmel.bin aux_ucode.bin regdb.bin qdss_trace_config.bin
   firmware/wcn7861-bt/ brhbtfw20.tlv brhbtnv20.bin brhperifw20.tlv brhperinv20.bin tmel_peach_20.elf
@@ -290,7 +296,8 @@ External inputs NOT produced by build_all.sh (see cleanroom-26300/README.md):
   control-center/MojitoPen/  MojitoPen helper publish dir (Windows/Linux dotnet publish; optional)
   control-center/  prebuilt WinUI 3 publish dir (Windows dotnet publish; optional, set CONTROL_CENTER_OUT)
 Built by build_all.sh (not external):
-  pkg_wlan/   qcom_wlan.{inf,sys,cat}                     open-source 26.12.19.24
+  pkg_wlan/   qcom_wlan.{inf,sys,cat}                     open-source 26.12.19.34
+  gpu_v3/mojito_refresh_v3_diag.sys                       v3 status/pen refresh variant
   control-center/MojitoRefreshApply.exe                   native helper (refresh component)
 TXT
 fi

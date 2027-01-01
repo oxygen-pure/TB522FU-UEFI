@@ -22,7 +22,9 @@
 #   ESP_OUT     output helper ESP (default: $WORK/esp_install_26300_v2.img)
 #   WIMLIB      wimlib-imagex binary (default: wimlib-imagex)
 #   SDK_PKG, CLANG_BIN, CERT
-#               optional; used to build mjt_init.exe if it is missing
+#               optional; used to build mjt_init.exe if it is missing.
+#               CERT defaults to $STAGE/mjt.crt when present so the rebuilt
+#               helper embeds the same test certificate as the staged drivers.
 #   ALLOW_OTHER_ISO=1  skip the pinned ISO SHA-256 check
 #   REUSE_EXTRACT=1    reuse $WORK/iso_extract/{install.wim,boot.wim}
 #   REUSE_INSTALL_IMG=1 reuse existing $WORK/win_install_9g.img
@@ -121,8 +123,13 @@ fi
 if [ "$NEED_HELPER" = 1 ]; then
   log "[4b] building cleanroom mjt_init.exe (plan $WANT_PLAN) into stage"
   [ -n "${SDK_PKG:-}" ] || die "mjt_init.exe missing/plan mismatch and SDK_PKG is unset (set SDK_PKG to build plan $WANT_PLAN helper)"
+  CERT_USE=${CERT:-}
+  if [ -z "$CERT_USE" ] && [ -f "$STAGE/mjt.crt" ]; then
+    CERT_USE="$STAGE/mjt.crt"
+    log "using staged certificate for helper g_cert: $CERT_USE"
+  fi
   CERT_ARG=()
-  [ -n "${CERT:-}" ] && CERT_ARG=(CERT="$CERT")
+  [ -n "$CERT_USE" ] && CERT_ARG=(CERT="$CERT_USE")
   env "${CERT_ARG[@]}" SDK_PKG="$SDK_PKG" CLANG_BIN="${CLANG_BIN:-}" \
     PLAN="$WANT_PLAN" \
     bash "$HERE/build_cleanroom_helper.sh" "$STAGE/mjt_init.exe" >> "$LOG"

@@ -75,6 +75,7 @@ static bool WideContains(LPCWSTR hay, LPCWSTR needle)
 
 static int Run(void)
 {
+    CreateDirectoryW(L"C:\\Windows\\Temp\\cam", NULL);
     gLog = CreateFileW(L"C:\\Windows\\Temp\\cam\\mftest_front.log", GENERIC_WRITE, FILE_SHARE_READ,
                        NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     LogLine("mftest start");

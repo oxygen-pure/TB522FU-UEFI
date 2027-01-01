@@ -78,6 +78,17 @@ function Need-Dir([string]$p) {
 function Ensure-Dir([string]$p) {
   if (-not (Test-Path -LiteralPath $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
 }
+function Get-GpuStack {
+  $f = Join-Path $Deploy 'GPU-STACK.txt'
+  if (Test-Path -LiteralPath $f) {
+    if ((Get-Content -LiteralPath $f -Raw) -match 'stack=v3') { return 'v3' }
+  }
+  $inf = Join-Path (Join-Path $Deploy 'pkg_gpu') 'qcom_gpu.inf'
+  if (Test-Path -LiteralPath $inf) {
+    if ((Get-Content -LiteralPath $inf -Raw) -match '26\.12\.31\.') { return 'v3' }
+  }
+  return '137'
+}
 
 function Import-TrustedCerts() {
   $certs = Join-Path $Deploy 'certs'
@@ -183,7 +194,7 @@ function Copy-Firmware() {
 
 $script:PnpPackages = @(
   @{ Dir='pkg_smmu';    Inf='qcom_smmu.inf';    Cat='qcom_smmu.cat';    Force=$false },
-  # Stage only: never pnputil /install qcom_wlan while WLAN is running (see docs/WOA-qcom_wlan-更新说明.md)
+  # Stage by default: cleanroom/offline binding preferred; 19.34+ supports bounded online /install (see docs/WOA-qcom_wlan-更新说明.md)
   @{ Dir='pkg_wlan';    Inf='qcom_wlan.inf';    Cat='qcom_wlan.cat';    Force=$false },
   @{ Dir='pkg_gpu';     Inf='qcom_gpu.inf';     Cat='qcom_gpu.cat';     Force=$false },
   @{ Dir='nxbt';        Inf='nxbt.inf';         Cat='nxbt.cat';         Force=$false },
@@ -199,8 +210,9 @@ $script:RootPackages = @(
   @{ Dir='mojito_sensors';  Inf='mojito_sensors.inf';  Cat='mojito_sensors.cat';  Hwid='Root\MojitoSensors' }
 )
 
-function Ensure-KernelService([string]$name, [string]$file, [string]$start) {
-  $src = Join-Path (Join-Path $Deploy 'services') $file
+function Ensure-KernelService([string]$name, [string]$file, [string]$start, [string]$srcPath = '') {
+  $src = $srcPath
+  if (-not $src) { $src = Join-Path (Join-Path $Deploy 'services') $file }
   if (-not (Test-Path -LiteralPath $src)) { Fail "missing service binary: $src"; return }
   $dst = Join-Path $env:WINDIR ('System32\drivers\' + $file)
   Copy-Item -LiteralPath $src -Destination $dst -Force
@@ -265,7 +277,19 @@ function Do-Stage() {
   Ensure-KernelService 'mojito_bl' 'mojito_bl.sys' 'system'
   Ensure-KernelService 'mojito_pen' 'mojito_pen.sys' 'demand'
   Ensure-KernelService 'mojito_pwr' 'mojito_pwr.sys' 'auto'
-  Ensure-KernelService 'mojito_refresh' 'mojito_refresh.sys' 'demand'
+  $gpuStack = Get-GpuStack
+  Write-Log ('GPU stack: ' + $gpuStack)
+  $refreshSrc = ''
+  if ($gpuStack -eq 'v3') {
+    $diag = Join-Path (Join-Path $Deploy 'gpu_v3') 'mojito_refresh_v3_diag.sys'
+    if (Test-Path -LiteralPath $diag) {
+      $refreshSrc = $diag
+      Write-Log 'v3 GPU stack: using mojito_refresh_v3_diag.sys'
+    } else {
+      Fail 'v3 GPU stack selected but deploy\gpu_v3\mojito_refresh_v3_diag.sys is missing'
+    }
+  }
+  Ensure-KernelService 'mojito_refresh' 'mojito_refresh.sys' 'demand' $refreshSrc
   # Copy user-mode binaries for Phase Devices.
   $sensExe = Join-Path $Deploy 'sensors\mojito_sensors_live.exe'
   if (Test-Path -LiteralPath $sensExe) {

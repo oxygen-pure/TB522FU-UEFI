@@ -1,6 +1,6 @@
 # WOA acpi191–acpi201：PCIe0 / WCN7861 Wi-Fi + Bluetooth 打通
 
-> **历史阶段记录（当前 acpi221 沿用 WCN0 动态 SSDT）**：文中“必须 Baud=0/115200、高速蓝牙未调通”为当时状态；2026-12-28 起 `nxbt 0.2.1` 已用 8 Mbaud + 完整 WCN7861 Peripheral 初始化（`PhaseMs≈3.3–3.6 s`），2026-12-30 起支持手写笔 `PenShim`，见 `repro/woa/wcn/README.md`。
+> **历史阶段记录（cleanroom 基线 acpi221 / 当前 acpi228 均沿用 WCN0 动态 SSDT）**：文中“必须 Baud=0/115200、高速蓝牙未调通”为当时状态；2026-12-28 起 `nxbt 0.2.1` 已用 8 Mbaud + 完整 WCN7861 Peripheral 初始化（`PhaseMs≈3.3–3.6 s`），2026-12-30 起支持手写笔 `PenShim`，见 `repro/woa/wcn/README.md`。
 
 > 阶段索引与当前状态见 [README](README.md) 与 [docs/status.md](../../../docs/status.md)。
 

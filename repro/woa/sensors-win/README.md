@@ -176,8 +176,10 @@ repro/woa/sensors-win/client/build_live.sh <YARP_ROOT> <OUT_DIR>
    生成的 cat 被本机 pnputil 报“文件哈希值不在目录文件中”，设备端
    New-FileCatalog 重建后安装正常。cleanroom 的 `install_all.ps1` 已按此流程
    在设备端重建 catalog。）
-2. 把 `mojito_sensors_live.exe` 放 `C:\Windows\System32\` 并运行
-   `scripts/install_live.ps1` 注册 `MojitoSensorsLive` 计划任务
+2. 把 `mojito_sensors_live.exe` 放 `C:\Windows\Temp\`（或
+   `C:\Windows\Temp\deploy\sensors\`，脚本会回退查找）并运行
+   `scripts/install_live.ps1` 注册 `MojitoSensorsLive` 计划任务（脚本会复制到
+   `C:\Windows\System32\`）
    （SYSTEM，开机延迟 15 s，无限运行，失败 1 分钟重启）。
 3. 保证 `QcomSensors` 服务 auto-start 指向 `C:\Windows\System32\qcom_sensors.exe`
    且依赖 `mojito_batt`。
@@ -226,7 +228,7 @@ ProxNear/ProxDistance/ProxAccuracy/FeatProx/RepProx`（`ProxDistance` 为 SSC
 `DriverBuild, FeatureGets/Sets, ReportsSubmitted/Failed, SubmitAttempts,
 ReadyCallbacks, Als/Gyro/Accel/ProxSubmits, LastSetInterval,
 FeatAls/Gyro/Accel/Prox, RepAls/Gyro/Accel/Prox`。`scripts/verify_sensors.ps1` 一次跑完 API + 设备 + 电池检查；
-`scripts/check_sensors.ps1` 查看 live 进程、records 与日志。
+`scripts/check_sensors.ps1` 查看 live 进程、日志与电池（records 段仅在可选 `C:\Windows\Temp\readrec.exe` 存在时运行）。
 
 ## 已知限制
 - ToF 的 `near` 语义按 SSC 响应（1=NEAR）；distance 按 SSC/Android 惯例由

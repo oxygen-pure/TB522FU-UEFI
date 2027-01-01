@@ -25,6 +25,8 @@
 #   --unsigned             Also leave qcom_gpu.unsigned.sys; skip signing.
 #   --allow-pkg-sha        Accept an official package zip with a different hash
 #                          (not recommended; manifest records actual hash).
+#   --allow-other-commit   Accept an Erhai source HEAD different from the pinned
+#                          commit (default: fail; manifest records actual HEAD).
 #
 # Env:
 #   SDK_PKG   WDK/SDK root (default $YARP_ROOT/private/woa/sdk/pkg)
@@ -52,6 +54,7 @@ VPU_FW=${MOJITO_VPU_FW:-$YARP_ROOT/private/linux/iris-overlay/vpu35_p4.mbn}
 FW_COPY=0
 DO_SIGN=1
 ALLOW_SHA=0
+ALLOW_COMMIT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION=${2:?}; shift 2 ;;
@@ -61,6 +64,7 @@ while [ $# -gt 0 ]; do
     --fw-copy) FW_COPY=1; shift ;;
     --unsigned) DO_SIGN=0; shift ;;
     --allow-pkg-sha) ALLOW_SHA=1; shift ;;
+    --allow-other-commit) ALLOW_COMMIT=1; shift ;;
     -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -103,13 +107,17 @@ fi
 if git -C "$ERHAI_SRC" rev-parse HEAD >/dev/null 2>&1; then
   SRC_COMMIT=$(git -C "$ERHAI_SRC" rev-parse HEAD)
   if [ "$SRC_COMMIT" != "$ERHAI_COMMIT" ]; then
-    echo "WARN: Erhai source HEAD is $SRC_COMMIT, tested pin is $ERHAI_COMMIT" >&2
+    if [ "$ALLOW_COMMIT" = 1 ]; then
+      echo "WARN: Erhai source HEAD is $SRC_COMMIT, tested pin is $ERHAI_COMMIT (allowed by --allow-other-commit)" >&2
+    else
+      echo "Erhai source HEAD $SRC_COMMIT != pinned $ERHAI_COMMIT (checkout the pin or pass --allow-other-commit)" >&2; exit 1
+    fi
   fi
-else SRC_COMMIT=unknown; fi
+else SRC_COMMIT=unknown; echo "WARN: cannot determine Erhai git HEAD (not a git repo?)" >&2; fi
 
 GEN="$OUT/10_显卡与外接DP投屏驱动源码"
 BUILD="$OUT/build"; PKG="$OUT/pkg_gpu"
-rm -rf "$GEN" "$OUT/erhai_src" "$OUT/obj"
+rm -rf "$GEN" "$OUT/erhai_src" "$OUT/obj" "$PKG"
 mkdir -p "$GEN/kernel_km_erhai_gpu" "$GEN/kernel_km_base" "$OUT/obj/gpu" "$PKG" "$OUT/erhai_src/08_WiFi无线网卡驱动源码"
 cp -a "$ERHAI_SRC/10_显卡与外接DP投屏驱动源码/kernel_km_erhai_gpu/." "$GEN/kernel_km_erhai_gpu/"
 cp -a "$ERHAI_SRC/10_显卡与外接DP投屏驱动源码/kernel_km_base/." "$GEN/kernel_km_base/"
@@ -152,6 +160,9 @@ if fw:
     anchor='[Driver.Render]'
     assert anchor in s and '[Firmware.Files]' not in s
     s=s.replace(anchor, '[Firmware.Files]\ngen80000_aqe.fw\ngen80000_gmu.bin\ngen80000_sqe.fw\n\n'+anchor, 1)
+    for must in ('Firmware.Files=12,qcom-gpu','CopyFiles=Driver.Files,Firmware.Files','[Firmware.Files]','gen80000_aqe.fw=1','gen80000_gmu.bin=1','gen80000_sqe.fw=1'):
+        if must not in s:
+            raise SystemExit('ERROR: --fw-copy INF transformation failed; missing ' + must)
 dst.write_text(s)
 print('INF version', ver, 'fw_copy', fw, 'bytes', len(s))
 PY

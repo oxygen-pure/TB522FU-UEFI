@@ -89,7 +89,7 @@ IPA 里确认有 `CameraSensorHelperOv02b10`。**与作者机运行中的二进�
 ## 系统更新策略（2026-12-12）
 
 dnf 本身可用；`dnf check-update` 返回 100 只是“有更新”，不是错误。
-如果报“could not connect ... over proxy 10.42.0.215”，是旧的宿主代理：
+如果报“could not connect ... over proxy <HOST_NCM_IP>”，是旧的宿主代理：
 检查并去掉 `/etc/dnf/dnf.conf` 和 `/etc/profile.d/mojito-proxy.sh` 里的
 不可达 proxy；这台设备直连 Fedora 镜像即可。
 
@@ -675,7 +675,7 @@ plasmalogin 自动登录 KDE，显示/触控/音频/WiFi/BT/传感器/相机全�
 
 | 现象 | 原因/修法 |
 |---|---|
-| dnf 在 openh264 处 "All mirrors were tried"，整笔事务中止 | dnf5 对 plain-http 源不读 `http_proxy`；设备此时无 DNS。加 `--setopt=proxy=http://10.42.0.215:8899` |
+| dnf 在 openh264 处 "All mirrors were tried"，整笔事务中止 | dnf5 对 plain-http 源不读 `http_proxy`；设备此时无 DNS。加 `--setopt=proxy=http://<HOST_NCM_IP>:8899` |
 | 串口没有 root（首启停在 login） | 旧 initramfs 依赖目标 systemd 的 serial-getty；现由 initramfs 自持救援壳（switch_root 前启动，chroot /proc/1/root） |
 | 首启 systemd 停在 initializing | 基底没有本内核 zram.ko，dev-zram0.device 卡队列；解 modules.tar.gz + depmod + modprobe zram |
 | `mojito-boot-fixes` 203/EXEC | 辅助脚本不随包分发；finish 明确 disable（timer 也禁） |

@@ -8,15 +8,16 @@
 # serial console available (initramfs injects serial-getty autologin).
 # Run as root ON THE DEVICE: bash setup-base.sh
 #
-# Host side: HTTP server on 10.42.0.215:8001 serving this bundle and a
-# user-level HTTP CONNECT proxy on 10.42.0.215:8899
-# (tools/mojito_usb_proxy.py). Substitute your own NCM host address if different.
+# Host side: HTTP server on <HOST_NCM_IP>:8001 serving this bundle and a
+# user-level HTTP CONNECT proxy on <HOST_NCM_IP>:8899
+# (tools/mojito_usb_proxy.py). Set HOST_NCM to your host USB-NCM address.
 set -ex
-export https_proxy=http://10.42.0.215:8899 http_proxy=$https_proxy
+HOST_NCM=${HOST_NCM:?set HOST_NCM to your host USB-NCM IP}
+export https_proxy=http://$HOST_NCM:8899 http_proxy=$https_proxy
 S=/var/tmp/serve
 btrfs filesystem resize max / || true
 df -h /
-curl -o /var/tmp/serve.tar.gz http://10.42.0.215:8001/serve.tar.gz || exit 1
+curl -o /var/tmp/serve.tar.gz http://$HOST_NCM:8001/serve.tar.gz || exit 1
 mkdir -p $S && tar xzf /var/tmp/serve.tar.gz -C $S
 cp /etc/dnf/dnf.conf /tmp/dnf-clean.conf
 sed -i '/^proxy=/d' /tmp/dnf-clean.conf
@@ -24,7 +25,7 @@ sed -i '/^proxy=/d' /tmp/dnf-clean.conf
 # date).  Fedora 45's release key only becomes valid on 2026-10-16, so with
 # the stale date rpm rejects every package ("signature is not live, not
 # live until ...").  Take the time from the host's HTTP Date header.
-HOST_DATE=$(curl -sI http://10.42.0.215:8001/ | sed -n 's/^Date: //p' | tr -d '\r')
+HOST_DATE=$(curl -sI http://$HOST_NCM:8001/ | sed -n 's/^Date: //p' | tr -d '\r')
 if [ -n "$HOST_DATE" ]; then
   date -s "$HOST_DATE" >/dev/null 2>&1 || true
   echo "clock set from host: $(date)"

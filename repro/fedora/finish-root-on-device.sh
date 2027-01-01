@@ -7,6 +7,8 @@
 # SRC must contain fedora-configs.tar.gz, modules.tar.gz and gpu-fw.tar.gz
 # (see RUNBOOK; modules.tar.gz is `make modules_install INSTALL_MOD_PATH=...`
 # packaged from /lib/modules, gpu-fw is the decompressed gen80000_* set).
+# For user configs, SRC/powerdevil-safe.conf and SRC/kscreenlockerrc are used
+# if present; otherwise the copies next to this script (repro/fedora/) are used.
 set -e
 NEW=${NEW:-/mnt/top/root-new}
 SRC=${SRC:-/tmp}
@@ -43,12 +45,19 @@ chroot "$NEW" /bin/sh -c 'for k in /usr/share/pki/rpm-gpg/RPM-GPG-KEY-*; do rpm 
 install -m 0000 "$NEW/etc/shadow" "$NEW/etc/shadow.mojito-base"
 # User-side safety configs: no idle DPMS (panel state) and no auto-lock
 # (the locker blanks the panel and the TDDI storms while it is off).
+HERE=$(dirname "$0")
 if [ -f "$SRC/powerdevilrc" ]; then
   install -Dm644 "$SRC/powerdevilrc" "$NEW/home/mojito/.config/powerdevilrc"
 elif [ -f "$SRC/powerdevil-safe.conf" ]; then
   install -Dm644 "$SRC/powerdevil-safe.conf" "$NEW/home/mojito/.config/powerdevilrc"
+elif [ -f "$HERE/powerdevil-safe.conf" ]; then
+  install -Dm644 "$HERE/powerdevil-safe.conf" "$NEW/home/mojito/.config/powerdevilrc"
 fi
-install -Dm644 "$SRC/kscreenlockerrc" "$NEW/home/mojito/.config/kscreenlockerrc"
+if [ -f "$SRC/kscreenlockerrc" ]; then
+  install -Dm644 "$SRC/kscreenlockerrc" "$NEW/home/mojito/.config/kscreenlockerrc"
+elif [ -f "$HERE/kscreenlockerrc" ]; then
+  install -Dm644 "$HERE/kscreenlockerrc" "$NEW/home/mojito/.config/kscreenlockerrc"
+fi
 chown -R 1000:1000 "$NEW/home/mojito/.config"
 # The in-place Cloud-base flow can leave /, /etc and /usr owned by the desktop
 # user.  tmpfiles then refuses to create /tmp/.X11-unix (KWin cannot start

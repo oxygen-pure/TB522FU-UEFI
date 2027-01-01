@@ -27,7 +27,8 @@ boot still need evidence from the next occurrence. No firmware change or
 - stores the newest 12 boot folders under
   `C:\ProgramData\MojitoDiag\boot\boots\<boot-time>`.
 
-Files per boot snapshot (`-boot` and `-end` suffixes):
+Files per boot snapshot (`-boot` and `-end` suffixes; `ebs.txt`, `timeline.txt` and
+`history.log` are shared/single files):
 
 | File | Content |
 | --- | --- |
@@ -37,7 +38,7 @@ Files per boot snapshot (`-boot` and `-end` suffixes):
 | `diagperf-*.txt` | `Microsoft-Windows-Diagnostics-Performance/Operational` boot/performance events from last 48 h |
 | `app-errors-*.txt` | Application error/WER 1000/1001/1002 events from last 24 h (WER may flush stale reports after boot) |
 | `pnp-*.txt` / `pnp-bad-*.txt` | USB/URS/UFN/WLAN/GPU/touch/disk PnP devices and any non-OK present device |
-| `link-*.txt` | MojitoLink log tail (400 lines) + `usb_role_status.ps1` output |
+| `link-*.txt` | MojitoLink log tail (400 lines) + `usb_role_status.ps1` output (embedded in `link-*.txt`, not a separate file) |
 | `wlan-*.txt` | `qcom_wlan\Diag` bounded-stop markers + WLAN adapter state |
 | `ebs.txt` | current-boot `MojitoEbsBoot/Diag/Prev/Raw` (if `read_ebsdiag.ps1` is staged) |
 | `ntbtlog-*.txt` | tail of `C:\Windows\Ntbtlog.txt` if boot logging is enabled |
@@ -53,8 +54,8 @@ do not commit logs).
 `configure_cleanroom.ps1` copies `boot_watch.ps1`, `read_ebsdiag.ps1` (from
 `repro/uefi/tools/`) and `usb_role_status.ps1` (from `repro/woa/usbc/scripts/`)
 into `C:\ProgramData\MojitoDiag\boot\` and registers `MojitoBootWatch`.
-`build_all.sh` stages `boot_watch.ps1` and `read_ebsdiag.ps1` into
-`deploy/scripts/`.
+`build_all.sh` stages `boot_watch.ps1`, `read_ebsdiag.ps1` and
+`usb_role_status.ps1` into `deploy/scripts/`.
 
 Manual deployment on an existing device (no reboot required):
 
@@ -74,7 +75,7 @@ Register-ScheduledTask -TaskName 'MojitoBootWatch' -Action $act -Trigger $trg -P
 Test flow once the device is online:
 
 1. `-CollectOnly` run: confirm folder under `boots\manual-*` and `ebs.txt`
-   reads stage=6; verify `usb_role_status.txt` section is populated.
+   reads stage=6; verify the USB role section is populated in `link-boot.txt`.
 2. Trigger one ordinary restart (`shutdown /r /t 0`); after boot, inspect
    `boots\<boot-time>\` and `history.log`. Verify clean path
    `1074 -> 6006 -> 109 -> Kernel-General 13 -> next boot 6009`; if it fails,
@@ -84,6 +85,10 @@ Test flow once the device is online:
    Windows boot logging before the test:
    `bcdedit /set {current} bootlog Yes` (revert with `... bootlog No`).
    The collector copies `C:\Windows\Ntbtlog.txt` to `ntbtlog-*.txt`.
+   **Author device state (2027-01-01):** `bootlog Yes` is currently enabled
+   (`bcdedit /set {current} bootlog Yes` succeeded; BCD backup saved at
+   `C:\ProgramData\MojitoDiag\boot\bcd_backup_20270101-205142.bcd`,
+   32,768 B). Takes effect on the next restart.
 
 ## How to read a failure
 
@@ -102,7 +107,7 @@ Test flow once the device is online:
   configuration, the device side is waiting for the host; if `interface
   missing; waiting`, URS/DWC3 state is wrong. `link-end.txt` includes
   RoleSwitchMode (`1=host`, `2=function`) and UFN PnP state.
-- **EBS/UEFI handoff**: `ebs-*.txt` has the current boot's `stage`/`ebst`/
+- **EBS/UEFI handoff**: `ebs.txt` has the current boot's `stage`/`ebst`/
   `layout`; if boot dies before Windows, only the UEFI screen diagnostics and
   EBS values on the failed boot are available (persistence is impossible on
   this machine; see `repro/uefi/stages/woa-acpi228-ebs-diag.md`).

@@ -5,6 +5,16 @@
 自动化（`build_all.sh` + `cleanroom-26300/src/*`），最新 WOA 特性只维护一份；
 B 为主路径，A 通过 `--plan a` / `LAYOUT_PLAN=a` 及对应 ESP/boot_a/Fedora 镜像复现。**
 
+> **2027-01-01 里程碑同步说明**：cleanroom 默认脚本仍以 137 GPU 栈为基线；
+> 作者机当前状态为 **v3 GPU overlay**（`qcom_gpu 26.12.31.6`/`oem86.inf` +
+> 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn` + `mojito_refresh_diag`）+
+> `qcom_wlan 26.12.19.34`/`oem82.inf` + `HiberbootEnabled=0` + `MojitoBootWatch`。
+> `stage_external.sh --gpu-v3-zip` 已可把 `build_v3_kmd.sh` 产物直接接入
+> cleanroom，写 `deploy/GPU-STACK.txt=stack=v3`，由 `install_all.ps1` /
+> `configure_cleanroom.ps1` 自动安装 `mojito_refresh_v3_diag.sys`；**但该 v3
+> cleanroom 组合尚未在全新 9008 cleanroom 完整实机重跑**（已列入下一阶段
+> 攻坚目标，详见 `../gpu/v3/README.md`）。
+
 > **2026-12-24 B 方案（纯 WOA）纯 9008 实测通过**：先用 9008 QFIL 076 全量包恢复
 > stock GPT/平台分区/LUN1–5 固件，再从刚恢复的纯 stock GPT 生成**连续**的 B 布局：
 > 1–15 平台分区保留、16 `sunuefi_esp`（1 GiB，固定 GUID）、17 `win_install`
@@ -66,23 +76,27 @@ B 为主路径，A 通过 `--plan a` / `LAYOUT_PLAN=a` 及对应 ESP/boot_a/Fedo
 | `src/make_install_img.sh` | 生成 9 GiB 4Kn NTFS `win_install`（内含完整官方 `install.wim`） |
 | `src/gpt_resize_win.py` | 布局生成：默认 A 方案重排 16–21（16 `userdata`=128 GiB、17 `sunuefi_root`=24 GiB、19=9 GiB `win_install`、20=MSR、21=Windows≈285 GiB）；`--plan b` 从纯 stock 076 GPT 保留 1–15 并构建连续 16 `sunuefi_esp`/17 `win_install`/18 MSR/19 `Windows`≈437 GiB；输出 `layout.json` |
 | `src/fat32_replace_first.py` | 先释放旧簇再替换 ESP 内文件（替换 ~700 MB `boot.wim` 时必需） |
-| `src/edl_backup.sh` / `src/edl_flash_cleanroom.sh` | EDL 备份当前 GPT/ESP（可选 persist）与按 4Kn LBA 写入 cleanroom 布局；`LAYOUT_PLAN=b ESP_IMG=... PERSIST_IMG=...` 支持纯 WOA B 方案 |
+| `src/edl_backup.sh` / `src/edl_flash_cleanroom.sh` | EDL 备份当前 GPT/ESP（可选 persist；纯 stock B 无 `sunuefi_esp`，需 `BACKUP_ESP=0`）与按 4Kn LBA 写入 cleanroom 布局；`LAYOUT_PLAN=b ESP_IMG=... PERSIST_IMG=...` 支持纯 WOA B 方案 |
 | `src/fix_boot_slot.py` | 重置 LUN4 GPT 的 Android A/B 槽属性：`boot_a` 标记 active+successful+最大重试，核心/备份 GPT CRC 一并重算 |
 | `src/prepare_cleanroom_media.sh` | 从官方 ISO 一键生成 WinPE WIM、9 GiB install 镜像并组装 helper ESP（`ESP_BACKUP` 克隆现有 A 方案 ESP，或 `ESP_FRESH=1` 新建纯 B ESP；`LAYOUT_PLAN=a|b` 决定 helper 分区号；自动修复 4Kn FAT 目录/长文件名） |
-| `src/stage_external.sh` | 把 Erhai 参考驱动、设备固件、补丁后的 `qcom_sensors.exe` 与 `devcon.exe` 放入 `build_all.sh` 的 deploy 树 |
-| `src/install_all.ps1` | 两阶段部署：Stage（证书/固件/catalog/DriverStore/kernel service）→ 重启 → Devices（root 设备/QcomSensors/MojitoSensorsLive） |
-| `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | post-install 配置（nxbt/WLAN/定位/Wi‑Fi 抑制/watch/充电阈值参数/USB 选择性暂停 AC/DC 禁用（USB-C 扩展坞 Host 稳定性）/**禁用快速启动 `HiberbootEnabled=0`（避免本机假关机/整夜耗电；2027-01-01 实测）**/`MojitoBootWatch` 启动/重启/link 取证任务（`-SkipBootWatch` 可关闭，见 `../diagnostics/README.md`）/`mojito_refresh` 服务并清理旧 UI，界面统一由 `Mojito 控制中心` 提供）与只读检查（输出 `FastStartup HiberbootEnabled=...`、`MojitoBootWatch` 任务与最新取证目录） |
+| `src/stage_external.sh` | 把 Erhai 参考驱动、设备固件、补丁后的 `qcom_sensors.exe` 与 `devcon.exe` 放入 `build_all.sh` 的 deploy 树；`--gpu-v3-zip` 可选接入 v3 GPU 包并写 `GPU-STACK.txt=stack=v3` |
+| `src/install_all.ps1` | 两阶段部署：Stage（证书/固件/catalog/DriverStore/kernel service）→ 重启 → Devices（root 设备/QcomSensors/MojitoSensorsLive）；按 `GPU-STACK.txt` 选择 137 hook 或 v3 diag 刷新驱动 |
+| `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | post-install 配置（nxbt/WLAN/定位/Wi‑Fi 抑制/watch/充电阈值参数/USB 选择性暂停 AC/DC 禁用（USB-C 扩展坞 Host 稳定性）/**禁用快速启动 `HiberbootEnabled=0`（避免本机假关机/整夜耗电；2027-01-01 实测）**/`MojitoBootWatch` 启动/重启/link 取证任务（`-SkipBootWatch` 可关闭，见 `../diagnostics/README.md`）/`mojito_refresh` 服务并清理旧 UI；v3 stack 自动替换 diag 驱动）与只读检查（输出 `FastStartup HiberbootEnabled=...`、`MojitoBootWatch`、`GPU-STACK`/`bootlog` 与最新取证目录） |
 | `src/edl_flash_cleanroom.sh` | EDL 刷写 GPT/ESP/win_install；**必须 `CONFIRM_FLASH=1`**，先完整 preflight（GPT 备份、ESP 1GiB、win_install 9GiB、可选的 boot_a/Fedora/persist）再写设备，旧 `boot_a_before.img` 自动轮转；可选 `FLASH_BOOT_A=1 BOOT_IMG=...` 备份并回读校验 `boot_a` |
 | `../../woa/build_all.sh` | 构建全部自写驱动/工具，产出 `deploy/`（设备部署树）与 `stage/`（WinPE helper 输入） |
 
 宿主工具：`7z`、`wimlib-imagex`（wimtools + libwim15t64）、`libhivex0`（供
 `patch_cmdline_only.py` / `patch_bcd.py` 或直接使用 `hivexsh`）、ntfs-3g
 （`mkntfs`、`ntfscp`）、`dosfstools`（`mkfs.vfat`，仅 `ESP_FRESH=1` 新建纯 B
-ESP 时需要）、Python 3；设备操作沿用仓库 `tools/edl.sh`（需自备 bkerler/edl
+ESP 时需要）、`openssl`（`build_all.sh` 生成 `deploy/certs/mjt.pfx`，缺它
+设备端 catalog 重签会失败）、`git`/`curl`/`unzip`（获取 Erhai 源码/v3 包时
+按需）、Python 3；设备操作沿用仓库 `tools/edl.sh`（需自备 bkerler/edl
 源码与 programmer，见 `tools/README.md`）与 `tools/fat32.py`（已支持 4Kn FAT
 的 mkdir/add/copy-tree）。构建驱动另需 `clang-19`/`lld-link`/`llvm-dlltool`、
-WDK/SDK（见 `../touch-winpe/src/setup_sdk.sh`）与 `osslsigncode`；在线
-catalog/传感器补丁另需 Python `asn1crypto`、`cryptography`、`pefile`；
+WDK/SDK（见 `../touch-winpe/src/setup_sdk.sh`）与 `osslsigncode`；默认 WOA
+工具链为 `twrp/prebuilts/clang/host/linux-x86/clang-r530567/bin`（可用
+`CLANG_BIN` 覆盖；仓库不分发 clang，需自行按 AOSP 预编译包获取同版本）；
+在线 catalog/传感器补丁另需 Python `asn1crypto`、`cryptography`、`pefile`；
 `mojitolink.py` 需 `pyusb`（建议用 venv）。
 
 ### 1.1 标准流程（2026-12-25 起）
@@ -100,48 +114,77 @@ YARP_ROOT=/path/to/YARP
 OUT=/path/to/woa-out
 WORK=/path/to/cleanroom-work
 
-# 1) 构建自写驱动/工具（含开源 qcom_wlan 26.12.19.24、nxbt 0.2.1），产出 deploy/ 与 stage/
+# 1) 构建自写驱动/工具（含开源 qcom_wlan 26.12.19.34、nxbt 0.2.1），产出 deploy/ 与 stage/
 #    控制中心是 Windows-only WinUI 构建：先按 ../control-center/README.md 在 Windows
-#    dotnet publish；把输出目录给 CONTROL_CENTER_OUT（或放 $OUT/control-center）
+#    dotnet publish；把输出目录给 CONTROL_CENTER_OUT（或放 $OUT/control-center）。
+#    方案 A 用默认 HELPER_PLAN=a；方案 B 用 HELPER_PLAN=b 并传 SDK_PKG 构建 B helper。
+#    证书缺失时 build_all 自动生成 $OUT/certs/mjt.{crt,key}（helper 会嵌入同一证书）。
+HELPER_PLAN=b SDK_PKG="$SDK_PKG" \
 CONTROL_CENTER_OUT=/path/to/control-center-publish-out \
   bash "$KIT/repro/woa/build_all.sh" "$YARP_ROOT" "$OUT"
+
+# 1b) （当前作者机里程碑，v3 GPU 栈；只复现 137 cleanroom 基线可跳过）
+#     按 ../gpu/v3/README.md §2 生成 v3 包：需要 pinned Erhai 源码 df4d7bd…、
+#     官方 v3 包 Erhai-WoA-Drivers-Standard-1226-1942.zip（fc85b90c…）和本机
+#     原厂 super_7.img /firmware/vpu35_4v.mbn（58202226…）：
+#     bash "$KIT/repro/woa/gpu/v3/build_v3_kmd.sh" "$YARP_ROOT" "$WORK/gpu_v3" \
+#       --erhai-src /path/to/erhai-woa --erhai-pkg /path/to/Erhai-WoA-Drivers-Standard-1226-1942.zip \
+#       --vpu-fw "$YARP_ROOT/private/linux/iris-overlay/vpu35_p4.mbn"
+#     当前实机 oem86 包不加 --fw-copy；全新干净安装建议加 --fw-copy（INF 不同）。
 
 # 2) 放入外部输入（Erhai 包、本机固件、补丁后的 qcom_sensors.exe、devcon）
 bash "$KIT/repro/woa/cleanroom-26300/src/stage_external.sh" "$OUT/deploy" \
   --erhai-pack /path/to/ErhaiPack \
   --gpu-fw /path/to/gpu-fw --wcn-fw /path/to/wcn-fw --bt-fw /path/to/bt-fw \
   --sensors-exe /path/to/qcom_sensors.exe --devcon /path/to/devcon.exe
-
-#    stage_external 会保留 build_all 的开源 pkg_wlan，不再用 Erhai 闭源 pkg_wlan 覆盖
+#    当前 v3 状态：追加 --gpu-v3-zip "$WORK/gpu_v3/gpu_v3_pkg.zip"（跳过 Erhai 137
+#    pkg_gpu 补丁并写 GPU-STACK.txt=stack=v3；--gpu-fw 缺省时可用包内 gen80000_*）；
+#    137 基线不要加该参数。stage_external 会保留 build_all 的开源 pkg_wlan。
 
 # 3) 备份当前 GPT/ESP；用官方 ISO 生成 WIM、win_install 与 helper ESP
+#    方案 A（已有 ESP 备份）：
 YARP_ROOT="$YARP_ROOT" WORK="$WORK" \
   bash "$KIT/repro/woa/cleanroom-26300/src/edl_backup.sh"
 STAGE="$OUT/stage" ESP_BACKUP="$WORK/backup/esp_current.img" LAYOUT_PLAN=a \
   bash "$KIT/repro/woa/cleanroom-26300/src/prepare_cleanroom_media.sh" \
   /path/to/Windows11_Client_arm64_zh-cn_26300_9457.iso "$WORK"
-#    纯 stock 的 B 方案没有 ESP 备份：改用 ESP_FRESH=1 LAYOUT_PLAN=b（从官方 ISO
-#    新建 1 GiB FAT32 4Kn ESP，并按 B 分区号 16/17/19 重新构建 mjt_init.exe）
+#    方案 B 纯 stock 没有 sunuefi_esp：备份必须 BACKUP_ESP=0；helper 用
+#    ESP_FRESH=1 LAYOUT_PLAN=b（从官方 ISO 新建 1 GiB FAT32 4Kn ESP）。
+#    若 build_all 已用 HELPER_PLAN=b 生成 plan B mjt_init.exe，则 prepare 不再
+#    需要 SDK_PKG；否则需 SDK_PKG=... 才会重建 plan B helper。
+YARP_ROOT="$YARP_ROOT" WORK="$WORK" LAYOUT_PLAN=b BACKUP_ESP=0 \
+  bash "$KIT/repro/woa/cleanroom-26300/src/edl_backup.sh"
+STAGE="$OUT/stage" ESP_FRESH=1 LAYOUT_PLAN=b \
+  bash "$KIT/repro/woa/cleanroom-26300/src/prepare_cleanroom_media.sh" \
+  /path/to/Windows11_Client_arm64_zh-cn_26300_9457.iso "$WORK"
 
-# 4) EDL 刷写（设备在 9008；破坏性操作需 CONFIRM_FLASH=1；先刷 acpi221 合体 BOOT，
-#    再写新 GPT/24G Fedora root/ESP/win_install；脚本会先校验全部输入与尺寸）
+# 4) EDL 刷写（设备在 9008；破坏性操作需 CONFIRM_FLASH=1；先刷 acpi221 cleanroom
+#    基线合体 BOOT，再写新 GPT/ESP/win_install；方案 A 另加 FEDORA_IMG 与 24G root）
+#    当前作者机运行 acpi228 EBS 诊断版；其指纹/限制见
+#    repro/uefi/stages/woa-acpi228-ebs-diag.md（本次 cleanroom 重跑仍从 acpi221 基线开始）。
 CONFIRM_FLASH=1 BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img FLASH_BOOT_A=1 \
 FEDORA_IMG=/path/to/fedora45-lxroot.img \
-  YARP_ROOT="$YARP_ROOT" WORK="$WORK" \
+  YARP_ROOT="$YARP_ROOT" WORK="$WORK" LAYOUT_PLAN=a \
   bash "$KIT/repro/woa/cleanroom-26300/src/edl_flash_cleanroom.sh"
 ```
 
-重启后 SimpleInit 选择“启动 Windows”两次完成 WinPE 离线安装/OOBE。进入桌面
-后通过 MojitoLink 把 `$OUT/deploy` 整体复制到 `C:\Windows\Temp\deploy`，
-再在管理员 PowerShell 顺序执行：
+重启后按布局启动：**方案 A** 在 SimpleInit 选择“启动 Windows”两次完成 WinPE
+离线安装/OOBE；**方案 B** 已内置 `boot.default=prober-0` / `timeout=0` /
+无菜单，重启会自动进入 Windows/WinPE，不需要按键选择。进入桌面后通过
+MojitoLink 把 `$OUT/deploy` 整体复制到 `C:\Windows\Temp\deploy`，再在管理员
+PowerShell 顺序执行：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_all.ps1 -Phase Stage
-# 重启 Windows（SimpleInit 再选一次启动 Windows），让电池/UCSI/GPU/触摸/SMMU/WLAN/蓝牙/按键绑定
+# 重启 Windows（方案 A 在 SimpleInit 再选一次；方案 B 自动进入），让电池/UCSI/GPU/触摸/SMMU/WLAN/蓝牙/按键绑定
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_all.ps1 -Phase Devices
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\configure_cleanroom.ps1
 # 必须重启：configure_cleanroom.ps1 会自动安排 DWM dwmredir.dll 补丁（PendingFileRenameOperations）
 # 重启后确认 dwmredir.dll 为 e1c06362…，再用 check_cleanroom.ps1 与 sensors-win/scripts/verify_sensors.ps1 验证
+# v3 栈（stage_external --gpu-v3-zip）会由 configure_cleanroom 自动装
+# mojito_refresh_v3_diag.sys；重启后运行 gpu/v3/verify_v3_gpu.ps1 应输出
+# 26.12.31.6 且 V3_VERIFY_OK；首次启动若是 60Hz，用 test_native_refresh.ps1 -Rate 144
+# 恢复并持久化（见 gpu/v3/README.md §3.2）。
 ```
 
 注意：
@@ -174,11 +217,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
 - `stage_external.sh` 默认用 `patch_qcom_gpu_multimode.py`（144v14）、
   `patch_qcom_gpu_idle_timer.py`（跳过 StartDevice 的 0.5 ms timer 请求）和
   `patch_a830_umd_memory.py` 处理 Erhai `pkg_gpu`；`--no-gpu-patch` 可关闭。
-  **注意：这是 137 旧栈 cleanroom 默认流程。** 2026-12-31 作者机已迁移到
-  **v3 GPU 栈 overlay**（Erhai 源码 KMD 26.12.31.6 + 官方 v3 211 UMD +
-  本机原厂 `vpu35_4v.mbn` + `mojito_refresh_diag`），**本 cleanroom 默认脚本未改成 v3**，v3 需按
-  [`../gpu/v3/README.md`](../gpu/v3/README.md) 在 cleanroom 基础上单独部署
-  （且该 overlay 尚未在全新 cleanroom 重跑一遍；作者机实机状态见 v3 README）。
+  **注意：不加 `--gpu-v3-zip` 时仍是 137 旧栈 cleanroom 默认流程。** 2026-12-31
+  作者机迁移到 **v3 GPU 栈 overlay**（Erhai 源码 KMD 26.12.31.6 + 官方 v3 211
+  UMD + 本机原厂 `vpu35_4v.mbn` + `mojito_refresh_diag`）；2027-01-01 起
+  `stage_external.sh --gpu-v3-zip` + `GPU-STACK.txt` 已把 v3 接入
+  install_all/configure 自动化（选择 diag 刷新驱动），但**该 v3 cleanroom 组合
+  尚未在全新 9008 cleanroom 完整重跑**（下一阶段攻坚目标；作者机当前实机状态
+  见 [`../gpu/v3/README.md`](../gpu/v3/README.md)）。
 - 仍需自备/不可分发的输入不变：官方 ISO、Erhai 参考包中的 `pkg_smmu`/`pkg_gpu`
   与证书（`pkg_wlan` 已由 `build_all.sh` 从 `repro/woa/wcn/qcom-wlan` 构建，
   不再采用 Erhai 闭源 Wi-Fi；仅当未构建 qcom_wlan 时才 fallback 并告警）、
@@ -201,7 +246,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
 - 自写驱动（由 `build_all.sh` 构建，不随仓库提交二进制）：`mojito_keys` / `mojito_batt` **0.9.1.0**（`DriverBuild=0x0910`；0.9.0.8 传感器传输 + 0.9.0.9 去伪拔插 + 0.9.1.0 稳定容量遥测/阈值诊断）/ `mojito_ucsi` 0.3.1.0 /
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
   `mojito_touch` **1.3.29.0** / `mojito_sensors` **1.0.0.8** + `mojito_sensors_live.exe` / `mojito_bl` /
-  `mojito_pen` / `mojito_pwr` / `mojito_refresh`（native hook-only 18,456 B `4e92988d…`）；
+  `mojito_pen` / `mojito_pwr` / `mojito_refresh`（137 默认 hook-only 18,456 B `4e92988d…`；v3 overlay 为 status/笔时序 diag，unsigned 17,944 B `223ad2da…` / 实机签名体 `cd2c1021…`）；
 - 充电阈值/刷新率/USB 手动角色/手写笔 UI：`Mojito 控制中心`（WinUI 发布目录按
   `../control-center/README.md` 在 Windows 上发布 `out/`；`MojitoRefreshApply.exe`
   由 `build_all.sh` 的 `refresh` 组件在 Linux 用 clang 交叉构建并自动写入
@@ -371,7 +416,8 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 
 设备重启后：
 
-1. SimpleInit 选择 **启动 Windows**；
+1. 方案 A 在 SimpleInit 选择 **启动 Windows**；方案 B 的静态配置
+   `boot.default=prober-0` / `timeout=0` / 无菜单，会自动进入 Windows；
 2. WinPE 运行 `mjt_init.exe`（官方 26300 内核 + zh-CN 界面），依次
    `diskpart` 分配盘符（19→N、21→W、18→S）、格式化 21 号为 NTFS、
    `dism /Apply-Image /ImageFile:N:\install.wim /Index:3 /ApplyDir:W:\`；
@@ -381,7 +427,7 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 4. `bcdboot W:\Windows /s S: /f UEFI` 重建 BCD，写 `TreatAsSystem=1`、
    `testsigning on`、`nointegritychecks on`、`hypervisorlaunchtype off`；
    显示 `mjt cleanroom 26300 INSTALL OK (reboot in 30s)` 后自动重启；
-5. 再次 SimpleInit 选择 **启动 Windows**，完成 OOBE 进入桌面。
+5. 方案 A 再次 SimpleInit 选择 **启动 Windows**；方案 B 自动重启进入 Windows，完成 OOBE 进入桌面。
 
 ## 6. 驱动栈部署（到桌面后，通过 MojitoLink）
 
@@ -406,8 +452,8 @@ YARP_ROOT=/path/to/YARP WORK="$WORK" \
 > **2026-12-28 cleanroom 复测**：全新 B 方案 cleanroom 中在设备上清空
 > `bin/obj` 后按标准 `dotnet publish` 得到完整 PRI（1.36 MB，内嵌 XBF）
 > 并安装 500 文件，UIA 四页/充电/144 Hz/USB 验证通过；`qcom_wlan` dev
-> 已升级到 26.12.19.24（固定 1 ms 轮询 + WPA3‑SAE/PMF 下 ADDBA/A‑MPDU
-> 修复 + HE AP ADDBA Extension EID 159/HE160/LDPC；主路由 160 MHz 下载
+> 2026-12-28 为 26.12.19.24（固定 1 ms 轮询 + WPA3‑SAE/PMF 下 ADDBA/A‑MPDU
+> 修复 + HE AP ADDBA Extension EID 159/HE160/LDPC）；2026-12-31 升至 19.29（REO2SW0 ring 0 掉线修复），2027-01-01 升至 19.34（有界 Stop/D0Exit，当前 `oem82.inf`）；主路由 160 MHz 下载
 > ~30 MB/s、手机 80 MHz 热点单流 135 Mbps / 4 流 346.6 Mbps，见
 > [`../wcn/qcom-wlan/README.md`](../wcn/qcom-wlan/README.md)）。
 >
@@ -549,20 +595,22 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   关闭、无线节能最高性能）、`MojitoWiFiWatch` 取证任务、`MojitoBootWatch`
   启动/link 取证任务（见 `../diagnostics/README.md`）、充电阈值 80/75 与
   阈值数据；`QcomSensors`/`MojitoSensorsLive` 由 `install_all.ps1 -Phase Devices`
-  配置。`configure_cleanroom.ps1` 总是启用 `mojito_refresh`（native
-  hook-only 修复版）自动启动并清理旧 `Mojito Refresh.exe`/`MojitoRefreshDriver`；
+  配置。`configure_cleanroom.ps1` 总是启用 `mojito_refresh` 服务自动启动并清理旧
+  `Mojito Refresh.exe`/`MojitoRefreshDriver`（cleanroom 默认 137 为 hook-only；
+  v3 overlay 部署后替换为 status/笔时序 `mojito_refresh_diag`，见 6.3）；
   刷新率 UI 统一由 `Mojito 控制中心` 提供，Windows 原生设置/标准
   `ChangeDisplaySettingsEx` 也已可用（见 6.3）。
 
 ### 6.2.1 自动化补充（2026-12-28 晚）
 
 - **最新 Wi-Fi 驱动**：`build_all.sh` 默认包含 `qcom_wlan` 组件（
-  `repro/woa/wcn/qcom-wlan/build.sh`，26.12.19.24），输出
+  `repro/woa/wcn/qcom-wlan/build.sh`，26.12.19.34），输出
   `deploy/pkg_wlan/{qcom_wlan.sys,qcom_wlan.inf,qcom_wlan.cat}`；
   `stage_external.sh --erhai-pack` 会保留该包而不被 Erhai 闭源 `pkg_wlan`
-  覆盖（只有未构建时才 fallback 并告警）。**更新纪律：禁止在 WLAN 运行时
-  在线 `pnputil /install qcom_wlan.inf`；统一在 cleanroom Stage 首启前绑定，
-  日后更新/应急恢复见 [`docs/WOA-qcom_wlan-更新说明.md`](../../../docs/WOA-qcom_wlan-更新说明.md)。**
+  覆盖（只有未构建时才 fallback 并告警）。**更新纪律：cleanroom Stage/离线
+  首启绑定仍是首选；19.34 起在线 `/install` 与 `restart-device` 已在有界
+  Stop 修复下实测 `RC=0`（独立 SYSTEM 任务），旧版（<19.34）仍禁止在线
+  `/install`。详见 [`docs/WOA-qcom_wlan-更新说明.md`](../../../docs/WOA-qcom_wlan-更新说明.md)。**
 - **DWM 栈补丁自动化**：`build_all.sh` 把 `install_dwm_patch.ps1` 复制到
   `deploy/scripts/`；`configure_cleanroom.ps1` 默认调用
   `install_dwm_patch.ps1 -Auto`，在设备上把原版 `dwmredir.dll`
@@ -585,7 +633,7 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 
 > **2026-12-31 晚 v3 栈说明：** 本节 hook-only `mojito_refresh` 18,456 B
 > `4e92988d…` 仍用于 137 默认 cleanroom/回滚；v3 KMD `26.12.31.6` 下改用
-> `mojito_refresh_diag.c`（17,944 B，实机签名体 `cd2c1021…`，报告
+> `mojito_refresh_diag.c`（unsigned 17,944 B `223ad2da…`，实机签名体 `cd2c1021…`，报告
 > `HookInstalled=1/HookMode=2` 兼容位让 helper 走原生 `ChangeDisplaySettingsExW`），
 > 部署脚本/验证见 [`../gpu/v3/README.md`](../gpu/v3/README.md)。
 
@@ -624,8 +672,9 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
   `ModeSwitchSeq`，配合 `mojito_touch 1.3.29.0` 抑制切档 FD/FE WDT 误判。UIA 实机逐档
   120→90→60→30→144：OS/注册表/MDSS 时序一致，`HookCalls` 0→5，
   `ModeSwitchSeq` 每次 +2，`FwRecoveryCount` 不增长。
-  `mojito_link.exe` 2026-12-31 增加启动有界 URS 自动恢复（最多 2 次）修复重启后
-  link 未配置。
+  `mojito_link.exe` 2027-01-01 健壮性版 `1b845590…` 删除启动自动 URS 重启
+  （接口缺失/主机未配置时只轮询等待，主机侧 `open_dev(wait)` 重试）；见
+  [`../link/README.md`](../link/README.md) §2/§8。
 - **手写笔自动 120Hz（2026-12-30）**：`MojitoRefreshApply.exe` 以
   `PenPriority=1` 做笔优先切换：离开磁吸/触膜活动时只切硬件 MDSS 时序到
   120（不调用 `ChangeDisplaySettingsExW`、不改 Windows 系统模式，因此不闪屏），
@@ -661,7 +710,7 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
 - 服务：`qcom_smmu` Boot、`qcom_wlan`/`qcom_gpu`/`mojito_touch`/
   `mojito_batt`/`mojito_ucsi`/`mojito_audio`/`mojito_cam`/`nxbt`/
   `mojito_keys`、`mojito_refresh` Running；`mojito_bl` Running/System、
-  `mojito_pwr` Running/Automatic（`mojito_refresh` 为 native hook-only 版，见 6.3）。
+  `mojito_pwr` Running/Automatic（137 历史基线 `mojito_refresh` 为 hook-only 版；v3 overlay 使用 `mojito_refresh_diag`，见 6.3）。
 - 显示/GPU：`Win32_VideoController` = Qualcomm Adreno 830，
   `3840 x 2560`，`144`；`dwm` 与 `explorer` 正常运行。
 - 背光：`mojito_bl\Status` `Stage=259`、`PrimaryOk=1`、`SecondaryOk=1`、
@@ -678,10 +727,10 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
   **本次 cleanroom 按要求未做任何播放/录音测试**。
 - 相机：`ROOT\CAMERA\0000` OK、`mojito_cam` Running；2026-12-22 cleanroom
   当次未打开 Camera 应用，2026-12-23 复测前后摄预览/拍照/切换正常（`mojito_cam_front` 1.0.6.0）。
-- Wi-Fi：`qcom_wlan` Running；2026-12-22 当次 cleanroom 未配置无线连接，
-  后续已连接 `ImmortalWrt` 并联网，但 `qcom_wlan` 存在间歇掉线
-  （NCSI Bad L3 → WLAN AutoConfig → 重连失败 RSSI 255，已加抑制标志与
-  `MojitoWiFiWatch` 取证，长期稳定性待验证）。
+- Wi-Fi：`qcom_wlan` Running；2026-12-22 当次 cleanroom 未配置无线连接。后续
+  连接主路由联网；2026-12-31 已修复 `REO2SW0` ring 0 掉线根因（19.27–19.29），
+  2027-01-01 19.34 增加有界 Stop/D0Exit（当前 `oem82.inf`，在线更新/重启
+  `RC=0`），WLAN Up 2.4 Gbps；TWT 未启用、完整拔电续航待测。
 - 传感器：2026-12-24 部署 `mojito_sensors` 1.0.0.6（2026-12-30 更新到 **1.0.0.8** 增加 ToF Proximity）后新增 HID Ambient Light /
   3D Gyrometer / 3D Accelerometer 与 Simple Device Orientation，WinRT
   读数与自动旋转正常（详见 [`../sensors-win/README.md`](../sensors-win/README.md)）。
@@ -697,8 +746,11 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
 | cleanroom WinPE WIM (v2) | 702,852,938 | `b044b86ad481499ebe16e0c4191e4b2377efeb7dcffcf22c2d85426a026418f8` |
 | helper ESP (`esp_install_26300_v2.img`) | 1,073,741,824 | `0b05e22d29ab667bf28e38919bc4fadcc1012ec22d5fc25c0f218976ce3996c2` |
 | `win_install_9g.img` | 9,663,676,416 | `ab2f963f34b1c9a2c440907a0fd87e2edf9e780ac3319c30e8a944df8ab2ed93` |
-| acpi221 FD | 3,145,728 | `c16a7b9b183b0ca0d9bfc6f23e70f14407fd6b530407850b06743679fb9c49e6` |
-| acpi221 合体 target1 (seq=221) | 100,663,296 | `1c3441f6c5bd5be1d513407665a459878ebe6ee1733e770d1e1f740eff3e241c` |
+| acpi221 FD（cleanroom 基线） | 3,145,728 | `c16a7b9b183b0ca0d9bfc6f23e70f14407fd6b530407850b06743679fb9c49e6` |
+| acpi221 合体 target1 (seq=221，基线) | 100,663,296 | `1c3441f6c5bd5be1d513407665a459878ebe6ee1733e770d1e1f740eff3e241c` |
+| acpi228 FD（当前 EBS 诊断版） | 3,145,728 | `e374004cfd98587222494c5d4eadff38b55e8cf5f0bd2b8666ae76b7fe009f9f` |
+| acpi228 合体 target1 (seq=228，当前) | 100,663,296 | `3d0500e0a6ef6647f34c18396734b573953447b5a15458ce5bec426c9b38e885` |
+| acpi228 zero 合体（当前） | 100,663,296 | `bba1735de93610ed56ae9a77ec561ce8ddb4e20a0cd7ed295bbfa79b0cc36301` |
 | acpi220 FD（历史） | 3,145,728 | `7d18fb214c73c1f9ecb9269bb512afdc0aea2e1d368e59503c4390acca81078e` |
 | acpi220 合体 target1（历史） | 100,663,296 | `151fea1c211a27a0ed24b78da6861a458d31293df65863460698fa303121a834` |
 

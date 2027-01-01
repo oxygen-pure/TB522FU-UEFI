@@ -13,7 +13,7 @@
 | `tools/mojito_bootselect/EarlyTrace.h` | 同上 | BSD-2-Clause-Patent |
 | `tools/mojito_bootselect/EarlyMmio.S` | 同上 | BSD-2-Clause-Patent |
 | `tools/mojito_bootselect/EarlyKeys.c` `.h` | 同上 | **GPL-2.0-only** |
-| `repro/uefi/mojitoProbePkg/Library/Stage0BootManagerLib/PianoKeys.c` `.h` | `uefi/core/input/PianoKeys.c` `.h`（逐字节相同） | **GPL-2.0-only** |
+| `repro/uefi/mojitoProbePkg/Library/Stage0BootManagerLib/PianoKeys.c` + `PianoKeysLifecycle.h` | `uefi/core/input/PianoKeys.c` + `PianoKeysLifecycle.h`（逐字节相同） | **GPL-2.0-only** |
 
 选择器通过对 SunUEFI 树的本地引用构建（`ProductSplash.c` / `ProductSplashAssets.h`，
 BSD-2-Clause-Patent），这两份文件不复制进本仓库，构建时从 `SUNUEFI_ROOT` 读取。
@@ -144,7 +144,7 @@ Wi‑Fi 驱动验证参考了公开 WOA 参考项目
 catalog 重签步骤。2026-12-31 起新增 v3 栈复现
 [`repro/woa/gpu/v3/`](repro/woa/gpu/v3/README.md)：基于同一上游仓库
 pinned 提交 `df4d7bdc4a3339d51d9ea1c2545072a237a6e282` 的源码，用
-`mojito_v3_kmd.patch`（本项目 GPL-2.0 补丁，6 个 `kernel_km_erhai_gpu` 文件）
+`mojito_v3_kmd.patch`（本项目 GPL-2.0 补丁，7 个 `kernel_km_erhai_gpu` 文件，含 `iris.c`）
 重建 mojito KMD；官方 v3 包 `Erhai-WoA-Drivers-Standard-1226-1942.zip`
 （sha256 `fc85b90c…`）只由使用者自行取得并提供路径，仓库不包含其
 UMD/GL/Vulkan/D3D12/固件/证书/源码全文；上游仓库没有显式 LICENSE 文件，
@@ -156,7 +156,7 @@ IOCTL 兼容接口。`repro/woa/gpu/patch_qcom_gpu_144.py`、
 `patch_qcom_gpu_multimode.py`、`repro/woa/refresh/src/mojito_refresh.c` 与
 `repro/woa/refresh/src/mojito_refresh_diag.c` 均为本项目编写的 GPL-2.0
 补丁/代码，只记录对用户自备 `qcom_gpu.sys`（26.12.4.137 旧栈或 v3 源码
-重建 26.12.31.2）的偏移、接口事实与 mojito 时序实现，不包含或分发其
+重建 26.12.31.6）的偏移、接口事实与 mojito 时序实现，不包含或分发其
 二进制、UMD、证书或固件；旧 `Mojito Refresh.exe`/`mojito_rate_ui.c` 已淘汰
 并从仓库移除。`repro/woa/gpu/v3/probes/` 三个探针为本项目 GPL-2.0 测试代码。
 
@@ -169,7 +169,7 @@ pinned 提交 `edf722772aba19589a64fef9eeff7a3cd40d2cad`（上游仓库 `LICENSE
 
 | 本仓库文件 | 原路径 | 许可 | 改动 |
 |---|---|---|---|
-| `repro/woa/wcn/qcom-wlan/src/`（57 个文件） | `src/qcom-wlan/` | 仓库级 AGPL‑3.0；其中 33 个文件带 `SPDX-License-Identifier: BSD-3-Clause-Clear` | 版本 `26.12.19.24`；`capabilities.c` 的 `WcnRadioCaps()` 优先选双频 `Bands=3` radio cap；`stage7.c` 关闭 TWT、19.24 起 `Jstart` 设置 `WMI_VDEV_START_LDPC_RX_ENABLED` 且 preferred streams 用实际 RF chains；19.19 移除强制 `WcnStationPower(FALSE)` 保留固件 Wi‑Fi 省电；受保护 action frame 剥离 8 字节 CCMP MIC 后交给 ADDBA 解析；`aggregation.c` 修正 ADDBA Block Ack Policy 位判断并回 immediate Block Ack，19.24 解析/回带 HE AP ADDBA Extension element (EID 159)；`phy.c` 19.24 修正 HE160 `band_center_freq1/2`；`driver.c` 使用固定 1 ms RX 轮询（19.10 自适应与 19.12 busy-poll 均已废弃/撤销）；保留 setup/join 期 `WcnDiag` 诊断 instrumentation（非周期性）；新增 `compat.S`；`kmdf/qcom_wlan.inx` DriverVer 升级 |
+| `repro/woa/wcn/qcom-wlan/src/`（57 个文件） | `src/qcom-wlan/` | 仓库级 AGPL‑3.0；其中 33 个文件带 `SPDX-License-Identifier: BSD-3-Clause-Clear` | 版本 `26.12.19.34`；`capabilities.c` 的 `WcnRadioCaps()` 优先选双频 `Bands=3` radio cap；`stage7.c` 关闭 TWT、19.24 起 `Jstart` 设置 `WMI_VDEV_START_LDPC_RX_ENABLED` 且 preferred streams 用实际 RF chains；19.19 移除强制 `WcnStationPower(FALSE)` 保留固件 Wi‑Fi 省电；受保护 action frame 剥离 8 字节 CCMP MIC 后交给 ADDBA 解析；`aggregation.c` 修正 ADDBA Block Ack Policy 位判断并回 immediate Block Ack，19.24 解析/回带 HE AP ADDBA Extension element (EID 159)；`phy.c` 19.24 修正 HE160 `band_center_freq1/2`；19.27–19.29 修复 `REO2SW0` ring 0 异常环（消费/回收）；19.30–19.34 有界 Stop/D0Exit/ReleaseHardware（3 s `StopAbandoned` + 早退/Diag 标记）；`driver.c` 仍使用固定 1 ms RX 轮询（19.10 自适应与 19.12 busy-poll 已废弃；更彻底方案需 ACPI `GIC_SPI 141` 中断资源）；保留 setup/join 期 `WcnDiag` 诊断 instrumentation（非周期性）；新增 `compat.S`；`kmdf/qcom_wlan.inx` DriverVer 升级 |
 | `repro/woa/wcn/qcom-wlan/qcom-smmu/client.h`、`abi.h` | `src/qcom-smmu/` | 仓库级 AGPL‑3.0 | 原样复制（`pcie.c` 的 `../qcom-smmu/client.h` 引用） |
 | `repro/woa/wcn/qcom-wlan/build.sh` | 本项目新写 | GPL-2.0 | Linux clang‑19/lld‑link + WDK/WDF 1.33 交叉构建、签名、生成 catalog；构建时生成 WDF 头副本与 `TLVGeneratorParser.hpp` 符号链接 |
 

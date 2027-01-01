@@ -39,6 +39,8 @@
   gEfiEventReadyToBootGuid
   gEfiEventExitBootServicesGuid
   gEfiEventVirtualAddressChangeGuid
+  gEfiFileInfoGuid
+  gEfiFileSystemInfoGuid
 
 [Depex]
   TRUE

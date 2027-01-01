@@ -355,7 +355,7 @@ BOOLEAN WcnTdlsRx(PWCN_DEVICE D,PWCN_JOIN J,const UCHAR *B,ULONG N,ULONG Pad,BOO
 }
 VOID WcnTdlsService(PWCN_DEVICE D)
 {
-    TDLS *T=Ts(D);ULONG I;NTSTATUS St;LONGLONG Now=WcnNowMs();if(!T||D->Mhi.SysErr||D->Mhi.RddmFailed||D->Dp.Failed||D->Ce.SourceFailed)return;
+    TDLS *T=Ts(D);ULONG I;NTSTATUS St;LONGLONG Now=WcnNowMs();if(D->Stop||!T||D->Mhi.SysErr||D->Mhi.RddmFailed||D->Dp.Failed||D->Ce.SourceFailed)return;
     for(I=0;I<2;I++){PWCN_JOIN J=I?&D->Secondary:&D->Join;if(Teligible(D,J)&&(!T->Enabled[I]||T->Options[I]!=Toptions(D,J))){ULONG B[17]={0};B[0]=Jtlv(200,64);B[1]=J->Vdev;B[2]=1;B[8]=Toptions(D,J);B[9]=2;B[10]=500;B[11]=15;B[12]=1000;B[13]=32;B[14]=5000;B[15]=32;B[16]=5000;St=WcnWmiSend(D,0x20001,B,sizeof(B));if(NT_SUCCESS(St)){T->Enabled[I]=TRUE;T->Options[I]=(UCHAR)B[8];}}}
     if(T->ReplyLength){PWCN_JOIN J=WcnStation(D,T->ReplyVdev);if(!Teligible(D,J)||Now-T->ReplyAt>2000)T->ReplyLength=0;
         else if(!D->Scan.RuntimeScan){St=WcnTwtStop(D,J);if(NT_SUCCESS(St))St=WcnStage7PublicAction(D,J,T->ReplyMac,T->Reply,T->ReplyLength);if(St!=STATUS_DEVICE_BUSY)T->ReplyLength=0;}}

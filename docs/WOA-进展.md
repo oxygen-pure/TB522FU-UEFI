@@ -8,11 +8,98 @@
 > **阅读提示**：本文按时间倒序记录（最新在上），保留各阶段当时的结论与
 > 指纹。当前状态以 [项目状态](status.md) 和
 > [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) 为准；
-> 当前固件为 **acpi221**（2026-12-22 夜间；UBR 10253 沿用 10248 布局），
+> 设备固件当前仍为 **acpi221**（2026-12-22 夜间；UBR 10253 沿用 10248 布局），
 > Windows 为官方 26300 ISO cleanroom（Windows Update 已升到 26100.10253 /
-> UBR 10253），传感器/手写笔/前后摄已接入。最新状态与审计记录见下方
-> 2026-12-31（深夜 v3 GPU 栈、下午审计/扩展坞）、2026-12-30、2026-12-28、
-> 2026-12-25 与 2026-12-24 条目。
+> UBR 10253），传感器/手写笔/前后摄已接入；**acpi228（EBS 诊断迭代）已刷入
+> 运行，跨启动持久化因只读存储未实现**。最新状态与审计记录见下方 2027-01-01
+> （qcom_wlan 有界停止/MojitoLink 健壮性/EBS 诊断）、2026-12-31（深夜 v3 GPU
+> 栈、下午审计/扩展坞）、
+> 2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
+
+## 2027-01-01（凌晨二，qcom_wlan 有界停止验证 + MojitoLink 健壮性 + EBS 持久诊断候选）
+
+> 三段并行：qcom_wlan 19.30–19.34 有界 Stop/D0Exit；MojitoLink 服务/主机
+> 健壮性版；EbsMarkerDxe EBS 诊断 acpi222→acpi228 实机迭代（最终 acpi228 运行，
+> 跨启动持久化受只读存储限制未实现）。
+
+- **qcom_wlan 有界停止/在线更新修复（19.30–19.34，当前 `oem82.inf`）**：
+  - 原在线 `/install` 停旧驱动无限等待 worker，并把 `WcnStage8Stop`/MHI/
+    TDLS 清理与 `ReleaseHardware` 放在无超时路径，`pnputil` 不返回、WLAN
+    `Disabled`。19.30 起 `WcnStopWorker(3000ms)`；超时置 `StopAbandoned`
+    并让 D0Exit 直接返回，worker 持有 WDF 设备引用，ReleaseHardware 在
+    abandoned 时跳过清理/unmap；D0Entry 遇 `Thread!=NULL||StopAbandoned`
+    返回 `STATUS_DEVICE_BUSY`；CE/MHI/DP/Stage6/7/8/TDLS 循环加 Stop 早退。
+  - 19.32 在 `Diag` 增加 `RelStage/St7Stage/DpStage/S8Cln/PrepStage/D0EntStage`
+    细粒度标记；已有 `D0ExitStage/StopWait/StopAbandoned/ReleaseSkipped`。
+  - **实测**：19.32→19.33、19.33→19.34 在线 `/install` 均 `RC=0`（约
+    4.8 s），`ACTIVE=26.12.19.33/34`、`PNP OK`、WLAN 自动重连 `Up 2.4 Gbps`；
+    `pnputil /restart-device ACPI\HMRW7861\0` 多轮 `RC=0`（4–15 s），
+    终态标记 `D0ExitStage=5 StopWait=0 RelStage=5 St7Stage=7 DpStage=7
+    S8Cln=4 PrepStage=2 D0EntStage=3`，无 `StopAbandoned`/`ReleaseSkipped`。
+  - **诚实记录**：一次 19.30→19.31 早期测试 `pnputil` 仍挂 >78 s（当时只有
+    `D0ExitStage=5 StopWait=0` 粗标记），结束后正常重启恢复；带全标记的
+    后续连续更新/restart 回归未复现，保留 Diag 标记继续跟踪。19.34 构建
+    `.sys` 420,368 B `b3eafcd5…`、`.inf` `789cc211…`、设备重签 `.cat`
+    `c7effe96…`；文档见
+    [`docs/WOA-qcom_wlan-更新说明.md`](../docs/WOA-qcom_wlan-更新说明.md) 与
+    [`repro/woa/wcn/qcom-wlan/README.md`](../repro/woa/wcn/qcom-wlan/README.md)。
+
+- **MojitoLink 健壮性版（`1b845590…`，25,600 B）**：
+  - 删除 function 启动后自动 `pnputil /restart-device ACPI\QCOM0C8B\0`
+    （历史 2 次/10 s 恢复会造成半枚举/Configuration not set 竞态）；接口缺失
+    或主机未配置只轮询等待；
+  - `exec` 15 s 上限 + Job Object 杀进程树（超时返回 `0xEE000003`，实测
+    `Start-Sleep 60` 16 s 返回、服务存活）；主机 `mojitolink.py open_dev`
+    在 `--wait` 内对无设备/未配置半枚举重试；
+  - 设备在线部署后连续两次重启日志均无 `restart URS`/`host not configured`，
+    直接 `activated` 且 `ping` 恢复。文档/指纹见
+    [`repro/woa/link/README.md`](../repro/woa/link/README.md)。
+
+- **EBS 卡徽标/UEFI 诊断（acpi222→acpi228 实机迭代，最终 acpi228 运行）**：
+  - `EbsMarkerDxe.c` 增加当前启动诊断变量：`MojitoEbsBoot`（无持久 NV 时固定 1）、
+    `MojitoEbsDiag`（stage/layout/wl/lr/ebsc/ebst/sw/pf/pw/ac/am/ps/pe/svc/svs/si/fb/vb/w/h/pitch）、
+    `MojitoEbsRaw`（SFS/BlockIo 扫描与读写状态诊断）；`read_ebsdiag.ps1` 读取。
+    stage：1 entry/ReadyNotify、2 ready_to_boot、3 EBS event、4 EBS late probe、
+    5 EBS returned fail、6 EBS returned success；原有屏幕 ID1/PFR0/PACI/EBS 标记保留。
+  - 实测（acpi228）：`MojitoEbsDiag: boot=1 stage=6 lay=new10248 wl=0x82FB2000
+    lr=0x82FC97F4 ebsc=1 ebst=0x0 sw=1 swb=0x82FB2000 pf=0x11 pw=0xAA0803EF
+    w=3840 h=2560`；`MojitoEbsRaw: stage=4 sfs=9/0 bio=125/0 wb=0 m=? load=E
+    store=E size=0`。
+  - 跨启动持久化失败链（均已实机刷写验证并回读）：acpi222/223/224 的 NV 变量
+    因 B 方案 persist 只读 + `PianoNvFile` 无法写 persist（且 VariableRuntimeDxe
+    未打 `prepare_nv_runtime_guard.py` 的 Changes 自增补丁）无法保存；acpi225/226
+    写 ESP 末尾 64 KiB / product volume SFS 也失败（SFS 全部只读，product 无
+    writable 7–9 MB 卷；LUN4 GPT entry 95 为空）；acpi227/228 扩大句柄扫描并回退
+    裸 BlockIo，发现 125 个 BlockIo 全部 ReadOnly（`wb=0`）。**本机 UEFI 无
+    暴露的可写存储，`MojitoEbsPrev`/`PREV` 跨启动持久化未实现**；若未来重做需
+    在固件中开放受控可写 BlockIo/补 product volume GPT entry 95/改 persist 写路径。
+  - 最终指纹：FD `e374004cfd98587222494c5d4eadff38b55e8cf5f0bd2b8666ae76b7fe009f9f`；
+    zero `bba1735de93610ed56ae9a77ec561ce8ddb4e20a0cd7ed295bbfa79b0cc36301`；
+    target=1 seq=228 `3d0500e0a6ef6647f34c18396734b573953447b5a15458ce5bec426c9b38e885`；
+    `EbsMarkerDxe.c` `91ad42eedcdf2868fe6c65ee07019e560230805adb9869352a006773cb584ddb`；
+    写前备份 `before_acpi228_boot_a.img`（acpi227 `fe5ab9a9…`）。详见
+    [`repro/uefi/stages/woa-acpi228-ebs-diag.md`](../repro/uefi/stages/woa-acpi228-ebs-diag.md)。
+
+- **假关机（快速启动/混合关机失败）根因与修复（2027-01-01 下午实测）**：
+  - 现象：2026-12-31 夜选择关机后整夜电量 90%→32%，长按电源无法开机，需组合键
+    强制复位。事件日志无 `User32 1074`/`EventLog 6006`/`Kernel-General 13`，
+    仅 02:28:49–02:29:14 多次 `Kernel-Power 506/507`（Modern Standby，原因
+    Power Button），02:29:14 后无日志；次晨启动 `Kernel-Boot 29` 报
+    `Windows 无法快速启动，错误状态 0xC000007B`；`Kernel-Power 41`
+    `Checkpoint=16/SleepInProgress=6/BootAppStatus=0xC000007B`。当时
+    `HiberbootEnabled=1` 且无 `hiberfil.sys`。
+  - 根因：Windows Fast Startup/混合关机在本机进入失败的休眠/Modern Standby
+    路径，未执行真正 S5 断电；`mojito_keys` 长按电源映射 Win+X 也阻止长按硬复位，
+    只能组合键复位。
+  - 修复：设置 `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power\HiberbootEnabled=0`
+    （禁用快速启动）；已加入 `repro/woa/cleanroom-26300/src/configure_cleanroom.ps1`，
+    `check_cleanroom.ps1` 输出 `FastStartup HiberbootEnabled=... (expected 0)`。
+  - 验证（2027-01-01 16:56）：正常关机日志完整：
+    `16:56:41 User32 1074 StartMenuExperienceHost` →
+    `16:56:43 EventLog 6006` → `16:56:48 Kernel-Power 109 Power Action
+    Shutdown Off` → `16:56:49 Kernel-General 13`；随后
+    `16:56:50 Kernel-General 12` / `16:57:00 EventLog 6005` 启动；用户确认可
+    正常关机并用电源键开机。过夜电量对比待充电后验证（测试时电量 18%）。
 
 ## 2026-12-31（晚，Wi‑Fi qcom_wlan 间歇掉线根因修复：REO2SW0 ring 0）
 

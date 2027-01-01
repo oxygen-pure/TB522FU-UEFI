@@ -578,6 +578,7 @@ MhiProcessControlEvents (
     NTSTATUS Status;
 
     for (;;) {
+        if (Dev->Stop) break;
         KeMemoryBarrier ();
         DeviceRp = MhiCtxtGet (Ring->Ctxt, CTXT_RP);
         if (DeviceRp < Ring->Mem.La || DeviceRp >= Ring->Mem.La + Ring->Length) {
@@ -931,7 +932,7 @@ MhiProcessDataEvents (
     ULONG Type;
     ULONG Count = 0;
 
-    while (Count < 256) {
+    while (Count < 256 && !Dev->Stop) {
         KeMemoryBarrier ();
         DeviceRp = MhiCtxtGet (Ring->Ctxt, CTXT_RP);
         if (DeviceRp < Ring->Mem.La || DeviceRp >= Ring->Mem.La + Ring->Length) {

@@ -1,17 +1,20 @@
 # Windows USB 设备模式 PC 直连（MojitoLink，acpi187–acpi190）
 
-**状态：2026-12-31 手动角色版（`mojito_link.exe` `6404275e…`，28,672 B）已在
-纯 WOA 26300 cleanroom 实机部署并验证 function/link；新增启动自动恢复：
-function 模式启动后若主机 10 s 内未完成配置/未收到主机帧，自动执行最多 2 次
-有界 URS 重启（`pnputil /restart-device "ACPI\QCOM0C8B\0"`，6 s 超时），
-解决“重启后 1209:8752 枚举但 Configuration not set / link 不出现”。**
+**状态：2027-01-01 健壮性版（`mojito_link.exe` `1b845590…`，25,600 B）已在
+纯 WOA 26300 cleanroom 实机部署并验证 function/link。** 相比 2026-12-31 版：
+删除了启动时自动 `pnputil /restart-device "ACPI\QCOM0C8B\0"` 恢复（主机未
+配置/接口缺失时只等待重试，避免与主机枚举竞态）；`exec` 改为 15 s 上限
+并通过 Job Object 终止整个子进程树；宿主机 `mojitolink.py open_dev` 在
+设备刚启动/半枚举/未配置时按等待窗口重试。已在连续两次重启后验证启动日志
+无 `restart URS`/`host not configured`，服务直接 `activated` 且主机 `ping`
+正常；`exec Start-Sleep 60` 16 s 内返回超时状态且服务保持可用。
 在 acpi221 + Windows 11 Pro
 26300 ARM64 上，`MojitoLink` 服务只做 PC link（function 角色）：启动读取
 `RoleSwitchMode`，2=function（打开 GenericUsbFn 接口提供 `1209:8752`），
 1=host（服务空闲，鼠标/手机/键盘可用，PC link 关闭）。角色切换完全手动：
 用户在 WinUI 3 **Mojito 控制中心**（[`../control-center/README.md`](../control-center/README.md)）
 选择模式，服务写入 `RoleSwitchMode` 后重启 Windows 让 URS 以目标角色初始化；
-角色切换/正常运行时不再调用 `pnputil /restart-device`，也没有自动 host/function 切换；**仅 function 模式启动后发现主机 10 s 未配置或接口缺失时**做最多 2 次有界 `pnputil /restart-device "ACPI\QCOM0C8B\0"` 自动恢复（6 s 超时；见 §4）。
+角色切换/正常运行时不再调用 `pnputil /restart-device`，也没有自动 host/function 切换；2027-01-01 起启动阶段也**不再自动重启 URS**（接口缺失或主机未配置时仅按秒轮询等待；见 §2）。
 2026-12-24 的动态自动角色版本已弃用（曾出现 60 秒 `restart URS timeout`、
 外设不工作/插回 PC 后 link 不枚举；复现注意事项见 §8）。
 宿主机 Linux 通过 `mojitolink.py` 获得 SYSTEM 权限远程 shell 与分块文件读写。
@@ -78,20 +81,25 @@ function 模式启动后若主机 10 s 内未完成配置/未收到主机帧，�
      走 flag，不再用 registry 猜测）；
    - `SERVICE_CONTROL_STOP` 处理修正为 control=1（此前写 0 导致 `sc stop`
      超时）；`ServiceMain` 仍不写 `RoleSwitchMode`。
-3. **启动自动恢复（2026-12-31）**：function 模式激活后若 10 s 内既无主机
-   SET_CONFIGURATION（持续 `rx err=170`）也未收到主机数据，`LinkLoop` 返回
-   startup-timeout，服务关闭接口句柄并调用 `RestartUrsBounded()`（
-   `pnputil /restart-device "ACPI\QCOM0C8B\0"`，等待 6 s，超时终止 pnputil）；
-   最多尝试 2 次，之后重新 `FindIface`/`ACTIVATE`。接口启动 6 s 后仍缺失也走
-   同一上限 2 次 URS 重启。主机一旦配置成功（首个 idle timeout 或主机帧）即
-   永不再自动重启 URS。正常启动不受影响。
+3. **启动不自动重启 URS（2027-01-01 起）**：旧版在启动后 10 s 内未收到主机
+   配置/帧时自动调用 2 次 `pnputil /restart-device "ACPI\QCOM0C8B\0"`；实践
+   表明 URS 重启会和主机枚举竞争，可能留下半枚举/Configuration not set，且
+   历史上出现过 60 s 卡死。当前版本全部删除该自动恢复与 `RestartUrsBounded`：
+   - function 模式激活后若主机尚未 `SET_CONFIGURATION`（持续 `rx err=170`）
+     或未收到帧，`LinkLoop` 保持接口句柄并每 250 ms 重试；
+   - 接口缺失时记录一次 `interface missing; waiting` 后每 1 s 重试；
+   - 主机侧 `mojitolink.py open_dev(wait)` 在临时无设备/未配置时轮询重试
+     （`find`/`get_active_configuration`/`set_configuration`），直到超时。
+   实测两次正常重启与 `sc stop/start` 服务重启均无需 URS 重启即可由主机
+   完成配置并恢复 `ping`。
 4. 服务停止/关机时**不再覆盖 `RoleSwitchMode`**，以免破坏用户选择的 host/function；
    控制中心在目标与当前相同时提供直接重启设备以重新初始化 USB 的入口。
 5. 日志写到 `C:\Windows\Temp\mojito_link.log`，每行带 `[GetTickCount]` 时间戳；
-   正常日志包含 `startup role=`、`usbfn configured; function mode`、
-   `interface found`、`activated`、手动切换 `manual switch ...; reboot`，以及启动
-   恢复的 `host not configured after startup wait` / `startup host unconfigured;
-   restart URS try=N` / `restart URS ms=...` / `startup interface missing`。
+   正常日志包含 `startup raw role=` / `startup desired role=`、
+   `usbfn configured; function mode`、`interface found`、`activated`、
+   `link loop exit`、手动切换 `manual switch ...; reboot`。2027-01-01 版启动
+   成功路径不再出现 `host not configured after startup wait` 或
+   `restart URS`；接口缺失时仅记录一次 `interface missing; waiting`。
 6. 历史动态版（2026-12-24）曾按 `mojito_ucsi` 状态自动切 host/function，
    使用 `pnputil /restart-device "ACPI\QCOM0C8B\0"`；该路径偶发 60 秒卡死并
    导致外设不工作/link 不枚举，已移除。相关排错警告仍见 §8（特别是永远不要
@@ -109,7 +117,7 @@ Windows 回复：`[LE32 len][LE32 status + data]`。
 | op | 名称 | 请求 payload | 回复 data | 说明 |
 |---|---|---|---|---|
 | 1 | ping | 无 | `"mojito-link\n"`（status=0） | 健康检查 |
-| 2 | exec | UTF-8 命令（无 NUL） | `u32 status + u32 exit_code + output` | `cmd.exe /c <cmd>`，SYSTEM 身份，120 s 超时，输出上限约 60 KB |
+| 2 | exec | UTF-8 命令（无 NUL） | `u32 status + u32 exit_code + output` | `cmd.exe /c <cmd>`，SYSTEM 身份，**15 s 超时**（Job Object 杀进程树，超时 exit_code=`0xEE000003`），输出上限约 60 KB |
 | 3 | readfile | `u32 offset + u32 maxlen + path` | `u32 status + u32 n + bytes` | 路径按 payload 长度截断并补 NUL；偏移读，客户端每块 56,000 B 循环直到短读 |
 | 4 | writefile | `u32 offset + path\0 + data` | `u32 status + u32 written` | offset=0 时 `CREATE_ALWAYS`，否则 `OPEN_EXISTING` + 定位；客户端分块写，返回长度校验 |
 
@@ -126,11 +134,12 @@ SDK_PKG=/path/to/sdk/pkg CLANG_BIN=/path/to/clang/bin \
   `repro/woa/ufs-winpe/src/build_helper.sh`）。
 - 必须加 `-mno-stack-arg-probe`，否则 ARM64 链接报未定义 `__chkstk`；
   入口 `/entry:mainCRTStartup`，`/include:g_anchor` 保留入口段。
-- 当前实机二进制 `mojito_link.exe` 28,672 B，sha256
-  `6404275e80079bce9c1ad0eee5424aac40ca270b6d13f85ff6da5ca01219cad1`
-  （2026-12-31 启动恢复版；`build.sh` 加 `/Brepro`，源 `mojito_link.c`
-  `ebf3e1ba…`、`build.sh` `c6f5fb63…`）。历史版本 21,504 B `e7f2104e…` /
-  28,160 B `e0a8b72b…`。
+- 当前实机二进制 `mojito_link.exe` 25,600 B，sha256
+  `1b845590ebf0177e530b2b260f51b9eea9a8738a705ff45348b43ff3e6103d44`
+  （2027-01-01 健壮性版；`build.sh` 加 `/Brepro`，源 `mojito_link.c`
+  `6633e4d3…`、`build.sh` `c6f5fb63…`、`mojitolink.py` `56a3c98f…`）。
+  历史版本：28,672 B `6404275e…`（2026-12-31 启动恢复版）、21,504 B
+  `e7f2104e…`、28,160 B `e0a8b72b…`。
 
 ## 5. 宿主机使用
 
@@ -157,9 +166,11 @@ $PY repro/woa/link/src/mojitolink.py write /tmp/mojito_link.exe 'C:\Windows\Syst
 ```
 
 客户端初始化只在设备没有活动配置时调用 `set_configuration`，避免每次
-进程启动重置接口；读端按 64 KiB 读入缓冲区再按协议长度切片，避免短读
-触发 `Overflow`。`read`/`write` 的参数顺序分别是
-`read <winpath> <localpath>`、`write <localpath> <winpath>`。
+进程启动重置接口；`open_dev` 在 `--wait N` 窗口内对“设备刚消失/尚未活动
+配置/配置失败”循环重试；读端按 64 KiB 读入缓冲区再按协议长度切片，避免
+短读触发 `Overflow`。`read`/`write` 的参数顺序分别是
+`read <winpath> <localpath>`、`write <localpath> <winpath>`。服务刚重启或
+系统启动 URS 重置期间建议用 `--wait 10`。
 
 ## 6. 在线更新服务
 
@@ -227,6 +238,13 @@ schtasks /Run /TN MjtLinkUpd
   `restart URS try=1 ms=2093`（仍 170）→ `try=2 ms=78` → 重新 activated，
   约 57 s 后主机自动恢复 `ping`，无需人工拔插；00:51 的一次正常启动则直接
   `activated` 后由主机配置成功。旧版此处需设备管理器“重启设备”或拔插 USB-C。
+- **2027-01-01 健壮性版实机验证**：`mojito_link.exe` 25,600 B `1b845590…`
+  在线部署后，连续两次正常重启/服务重启的日志均为 `startup raw role=2` →
+  `usbfn configured; function mode` → `interface found` → `activated`，无
+  `restart URS` / `host not configured`；主机 `mojitolink.py --wait` 直接
+  `ping` 恢复。`exec 'powershell ... Start-Sleep -Seconds 60'` 实测约 16 s
+  返回超时（exit_code `0xEE000003` → 客户端退出码 3），服务进程存活且后续
+  `ping`/`exec` 正常；Job Object 失败时回退 `TerminateProcess`。
 - 2026-12-25 晚修复验证：`DesiredRole` + `RoleSwitchMode` 失配模拟（raw=1, desired=2）
   重启服务后日志 `startup raw role=1` / `startup desired role=2` /
   `restore RoleSwitchMode=2` → `function mode` → link 恢复；用户确认控制中心
@@ -323,7 +341,13 @@ schtasks /Run /TN MjtLinkUpd
   升级到 `4e7ac09f…` 版服务后应保持接口不关闭。
 - 主机 `Overflow (errno 75)`：请求长度小于设备回复；客户端应使用 64 KiB
   缓冲读取再切帧。
-- 主机第一次命令后超时：不要在每次 `open_dev` 强制 `set_configuration()`。
+- 主机第一次命令后超时：不要在每次 `open_dev` 强制 `set_configuration()`；
+  当前客户端仅在 `get_active_configuration()` 失败时才 `set_configuration()`，
+  并在 `--wait` 窗口内重试半枚举状态。服务端 `exec` 现在 15 s 上限（Job
+  Object 杀子进程树），超时返回 `0xEE000003`，不会让 link 永久卡住；仍
+  不要在 `exec` 里启动后台常驻进程/大文件阻塞命令。
+- 主机命令偶发超时后，先 `ping` 并检查是否仍有旧 `mojitolink.py` 进程占用
+  接口；服务每次只处理单请求，若客户端被杀可能收到旧响应，重试即可恢复。
 - 设备节点权限：检查 udev 规则 `MODE="0666"`（不要写成 `MODE=="0666"`）
   并重载规则。
 
@@ -331,10 +355,13 @@ schtasks /Run /TN MjtLinkUpd
 
 | 产物 | sha256 |
 |---|---|
-| `mojito_link.c`（当前启动自动恢复版） | `ebf3e1bae4422956796d897e2e4566e2b2537390751be10606558d06639f6b26` |
+| `mojito_link.c`（**当前 2027-01-01 健壮性版**） | `6633e4d3c0debeebf68bebd04db18bd676730440bb167df5ccda63520a531e27` |
+| `mojitolink.py`（**当前 open_dev 重试版**） | `56a3c98f558a5f1503bfb812391f6d618ca47826a324bfc57c303e5b1a75a228` |
+| `build.sh` | `c6f5fb63aefdb85c89653f34063623ace4ab09d5cb6627eb84ebd4acb245f433` |
+| `mojito_link.c`（2026-12-31 启动自动恢复版，历史） | `ebf3e1bae4422956796d897e2e4566e2b2537390751be10606558d06639f6b26` |
 | `mojito_link.c`（历史手动角色版） | `ef03aa82a892e3955e43430eae514a786c339ea8a3e2eb89d964cc72288e6b85` |
-| `mojitolink.py` | `54a0ecce2d7c716ef5c4e37a2a2d304bab147e0b1d0e15baecc93961fc4e6825` |
-| `build.sh` | `0f0dd66df056c8d9bbc4df0aea512b2574c30fec3e2bf5b210711b08f4f0e998` |
+| 实测 `mojito_link.exe`（25,600 B，**当前**） | `1b845590ebf0177e530b2b260f51b9eea9a8738a705ff45348b43ff3e6103d44` |
+| 旧版 `mojito_link.exe`（28,672 B，2026-12-31 启动恢复版） | `6404275e80079bce9c1ad0eee5424aac40ca270b6d13f85ff6da5ca01219cad1` |
 | 实测 `mojito_link.exe`（28,160 B，动态角色版） | `4e7ac09fea08f7c03df958dbb0f4519ecb2e65ee966b551e190f34998adaf57d` |
 | 旧手动开关版 `mojito_link.exe`（29,184 B，历史） | `7c321682881b1fba3e3f73216e65c543dfb730875363085ea5abfa9a862a7fc8` |
 | 手动角色版 `mojito_link.exe`（21,504 B，已实机验证） | `e7f2104e2e5e9f3d58998277a895a6382d22d127054da705ec130600687dab4d` |

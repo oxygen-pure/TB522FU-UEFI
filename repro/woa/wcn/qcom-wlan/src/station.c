@@ -6,11 +6,14 @@
 #include <bcrypt.h>
 VOID WcnStage7Cleanup(PWCN_DEVICE D)
 {
-    WcnHotspotDmaCleanup(D);PWCN_JOIN Links[]={&D->Join,&D->Secondary,&D->P2pJoin};
-    for(ULONG K=0;K<ARRAYSIZE(Links);K++){PWCN_JOIN J=Links[K];WcnPmfClear(D,J);if(J->PmfAlgorithm)BCryptCloseAlgorithmProvider(J->PmfAlgorithm,0);
+    WcnDiag(L"St7Stage",1);
+    WcnHotspotDmaCleanup(D);WcnDiag(L"St7Stage",2);PWCN_JOIN Links[]={&D->Join,&D->Secondary,&D->P2pJoin};
+    for(ULONG K=0;K<ARRAYSIZE(Links);K++){WcnDiag(L"St7Stage",0x10+K);PWCN_JOIN J=Links[K];WcnPmfClear(D,J);if(J->PmfAlgorithm)BCryptCloseAlgorithmProvider(J->PmfAlgorithm,0);
         if(J->MgmtDma.Buffer)WdfObjectDelete(J->MgmtDma.Buffer);if(J->ReoQueue.Buffer)WdfObjectDelete(J->ReoQueue.Buffer);
-        RtlSecureZeroMemory(J,sizeof(*J));}
+        RtlSecureZeroMemory(J,sizeof(*J));WcnDiag(L"St7Stage",0x20+K);}
+    WcnDiag(L"St7Stage",6);
     if(D->Runtime.TxDma.Buffer){RtlSecureZeroMemory(D->Runtime.TxDma.Va,D->Runtime.TxDma.Length);WdfObjectDelete(D->Runtime.TxDma.Buffer);}RtlSecureZeroMemory(&D->Runtime,sizeof(D->Runtime));
+    WcnDiag(L"St7Stage",7);
 }
 
 NTSTATUS WcnVdevParam(PWCN_DEVICE D,ULONG Vdev,ULONG Param,ULONG Value)

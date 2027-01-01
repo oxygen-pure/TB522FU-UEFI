@@ -321,15 +321,22 @@ WcnDpCleanup (_In_ PWCN_DEVICE Dev)
 {
     ULONG Index;
 
+    WcnDiag (L"DpStage", 1);
 #define DP_FREE(Dma) do { if ((Dma).Buffer) WdfObjectDelete ((Dma).Buffer); } while (0)
     for (Index = 0; Index < Dev->Dp.RingCount; Index++) DP_FREE (Dev->Dp.Ring[Index].Desc);
+    WcnDiag (L"DpStage", 2);
     for (Index = 0; Index < 3; Index++) DP_FREE (Dev->Dp.LinkBank[Index]);
+    WcnDiag (L"DpStage", 3);
     for (Index = 0; Index < WCN_DP_SPT_PAGES; Index++) DP_FREE (Dev->Dp.Spt[Index]);
+    WcnDiag (L"DpStage", 4);
     for (Index = 0; Index < WCN_DP_RX_CHUNKS; Index++) DP_FREE (Dev->Dp.RxBuffer[Index]);
+    WcnDiag (L"DpStage", 5);
     DP_FREE (Dev->Dp.Rdp);
     DP_FREE (Dev->Dp.Wrp);
+    WcnDiag (L"DpStage", 6);
     if (Dev->Dp.CookieMemory) WdfObjectDelete (Dev->Dp.CookieMemory);
     RtlZeroMemory (&Dev->Dp, sizeof (Dev->Dp));
+    WcnDiag (L"DpStage", 7);
 #undef DP_FREE
 }
 

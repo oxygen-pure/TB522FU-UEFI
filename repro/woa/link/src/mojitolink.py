@@ -23,15 +23,27 @@ def find(wait=0):
         time.sleep(1)
 
 def open_dev(wait=0):
-    dev = find(wait)
-    try:
-        dev.get_active_configuration()
-    except usb.core.USBError:
+    # Vendor-specific function device: Linux may leave it unconfigured until
+    # a client issues SET_CONFIGURATION. Retry through boot/half-enum states
+    # instead of returning an unusable handle.
+    deadline = time.time() + max(wait, 0)
+    last = None
+    while True:
         try:
-            dev.set_configuration()
-        except usb.core.USBError:
-            pass
-    return dev
+            dev = usb.core.find(idVendor=VID, idProduct=PID)
+            if dev is not None:
+                try:
+                    dev.get_active_configuration()
+                except usb.core.USBError:
+                    dev.set_configuration()
+                return dev
+        except Exception as e:
+            last = e
+        if time.time() >= deadline:
+            if last is not None:
+                raise SystemExit(f"device 1209:8752 not usable: {last}")
+            raise SystemExit("device 1209:8752 not found")
+        time.sleep(0.5)
 
 def read_exact(dev, n, timeout=60000):
     global _rxbuf

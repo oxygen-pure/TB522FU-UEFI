@@ -8,6 +8,7 @@
 
 | 阶段 | 主题 | 状态 |
 | --- | --- | --- |
+| [woa-acpi228-ebs-diag.md](woa-acpi228-ebs-diag.md) | EbsMarkerDxe 当前启动 EBS 诊断变量（MojitoEbsBoot/Diag/Raw）与屏幕诊断；跨启动持久化受只读存储限制未实现 | **实机刷入验证（acpi228，2027-01-01）** |
 | [woa-acpi221-winload-10248.md](woa-acpi221-winload-10248.md) | EbsMarkerDxe 第三套 winload/ntoskrnl 布局；Windows 更新 26100.10248/10251 卡徽标修复（现网 UBR 10253 沿用） | **当前**（2026-12-22 夜间，2026-12-24 复核） |
 | [woa-acpi220-winload-26300.md](woa-acpi220-winload-26300.md) | EbsMarkerDxe 双 winload/ntoskrnl 布局；官方 26300 WinPE 卡徽标修复 | 沿用（2026-12-22） |
 | [woa-acpi219-ucsi.md](woa-acpi219-ucsi.md) | ACPI UCSI 节点 + Windows 原生 UCM/PD 栈（`mojito_ucsi`） | 沿用 |

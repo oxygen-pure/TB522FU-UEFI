@@ -340,7 +340,7 @@ if (!Jtlvs (Payload, Length)) { return; }
 VOID WcnStage6Service (PWCN_DEVICE Dev)
 {
     PWCN_SCAN S = &Dev->Scan; LONGLONG Now = WcnNowMs (); NTSTATUS Status;
-    if (!Dev->Ce.WmiReady || Dev->Mhi.SysErr || Dev->Mhi.RddmFailed) return;
+    if (Dev->Stop || !Dev->Ce.WmiReady || Dev->Mhi.SysErr || Dev->Mhi.RddmFailed) return;
     if (S->Failed) {
         if (S->ScanSent && !S->ScanCompleted && !S->AbortSent && S->AbortAttempts++ < 20) {
             Status = S6AbortSend (Dev); if (NT_SUCCESS (Status)) { S->AbortSent = TRUE;  }

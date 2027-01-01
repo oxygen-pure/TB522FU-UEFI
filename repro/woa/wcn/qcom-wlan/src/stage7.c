@@ -380,4 +380,4 @@ VOID WcnStage7Receive(PWCN_DEVICE D,ULONG Event,const UCHAR *P,ULONG N)
 VOID WcnStage7PeerReceive(PWCN_DEVICE D,PWCN_JOIN J,ULONG Event,const UCHAR *P,ULONG N){Jreceive(D,J,Event,P,N);}
 NTSTATUS WcnStage7PeerQueues(PWCN_DEVICE D,PWCN_JOIN J){return Jqueue(D,J);}
 VOID WcnStage7Service(PWCN_DEVICE D)
-{Jservice(D,&D->Join);Jservice(D,&D->Secondary);if(D->P2pClient)Jservice(D,&D->P2pJoin);}
+{if(D->Stop)return;Jservice(D,&D->Join);Jservice(D,&D->Secondary);if(D->P2pClient)Jservice(D,&D->P2pJoin);}

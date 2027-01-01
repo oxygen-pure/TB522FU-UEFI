@@ -40,6 +40,7 @@
 #include <Protocol/BlockIo.h>
 #include <Guid/EventGroup.h>
 #include <Guid/FileInfo.h>
+#include <Guid/FileSystemInfo.h>
 #include <Library/PrintLib.h>
 
 #define ACTLR_MRS_MASK   0xFFFFFFE0U
@@ -202,6 +203,7 @@ STATIC UINT64 mSiStatus[8];
 STATIC UINT64 mSiMpidr[8];
 STATIC UINTN    mActlrPatched;
 STATIC UINTN    mAmcntPatched;
+STATIC UINTN    mPsciPatched;
 
 #define MAX_PE_RECORDS  128
 typedef struct {
@@ -225,7 +227,11 @@ VOID IrqHandler (VOID);
 VOID IrqEntry (VOID);
 STATIC UINT8      mMapBuffer[65536] __attribute__ ((aligned (8)));
 STATIC UINT8      mLogBuffer[65536] __attribute__ ((aligned (8)));
+STATIC UINT8      mRawBlock[65536] __attribute__ ((aligned (4096)));
 STATIC EFI_HANDLE mHandles[64];
+STATIC EFI_HANDLE mEbsScanHandles[1024];
+STATIC UINT32     mEbsSfsLocSt;
+STATIC UINT32     mEbsBioLocSt;
 
 STATIC
 UINTN
@@ -466,6 +472,507 @@ STATIC UINT64 CallSvamFw (UINT64, UINT64, UINT64, UINT64, SVAM_CALL_CTX *);
 STATIC UINT64 mFwMm[5];        // firmware TTBR0,TTBR1,TCR,SCTLR,MAIR at EBS
 STATIC UINT64 mSwitchBase;     // winload base
 STATIC UINT32 mSwPatched;
+
+// Persistent boot diagnostics: NV variables survive a failed/hung handoff so
+// the next boot can display the previous boot's last reached stage on screen
+// and Windows can read the full record with GetFirmwareEnvironmentVariable.
+#define EBS_DIAG_VAR       L"MojitoEbsDiag"
+#define EBS_DIAG_PREV_VAR  L"MojitoEbsPrev"
+#define EBS_DIAG_BOOT_VAR  L"MojitoEbsBoot"
+#define EBS_DIAG_ATTR      (EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS)
+
+STATIC EFI_GUID mEbsDiagGuid = {
+  0x6D1F8C42, 0x3B7A, 0x4E55, { 0x9C, 0x0D, 0x2A, 0x8E, 0x5F, 0x71, 0xB3, 0xD9 }
+};
+STATIC CHAR8   mEbsPrevText[384];
+STATIC UINT32  mEbsBootNo;
+STATIC BOOLEAN mEbsDiagInitDone;
+STATIC BOOLEAN mEbsRawLoaded;
+STATIC UINT32  mEbsRawBoot;
+STATIC BOOLEAN mEbsRawWriteEnabled;
+
+#define EBS_RAW_FILE  L"\\MJEBSDIAG.TXT"
+#define EBS_RAW_VAR   L"MojitoEbsRaw"
+
+STATIC EFI_STATUS  mEbsRawLoadSt = EFI_NOT_STARTED;
+STATIC EFI_STATUS  mEbsRawStoreSt = EFI_NOT_STARTED;
+STATIC UINTN       mEbsRawVolSize;
+STATIC UINTN       mEbsSfsCount;
+STATIC UINTN       mEbsBioCount;
+STATIC UINTN       mEbsWbCount;
+STATIC CHAR8       mEbsRawMethod = '?';
+
+STATIC
+VOID
+EbsRawDiag (
+  IN UINT32  Stage,
+  IN EFI_STATUS  StoreStatus
+  )
+{
+  CHAR8  Buf[128];
+  UINTN  Len;
+
+  Len = AsciiSPrint (
+          Buf, sizeof (Buf),
+          "stage=%u sfs=%u/%x bio=%u/%x wb=%u m=%c load=%x store=%x size=%lu",
+          Stage, (UINT32)mEbsSfsCount, mEbsSfsLocSt,
+          (UINT32)mEbsBioCount, mEbsBioLocSt, (UINT32)mEbsWbCount,
+          mEbsRawMethod, (UINT32)mEbsRawLoadSt, (UINT32)StoreStatus,
+          (UINT64)mEbsRawVolSize);
+  gRT->SetVariable (EBS_RAW_VAR, &mEbsDiagGuid, EBS_DIAG_ATTR, Len + 1, Buf);
+}
+
+STATIC
+EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *
+EbsFindRawFs (
+  VOID
+  )
+{
+  UINTN                            Count;
+  UINTN                            Index;
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs;
+  EFI_FILE_PROTOCOL                *Root;
+  UINT8                            InfoBuf[sizeof (EFI_FILE_SYSTEM_INFO) + 64];
+  UINTN                            InfoSize;
+  EFI_FILE_SYSTEM_INFO             *Info;
+
+  {
+    UINTN  Size = sizeof (mEbsScanHandles);
+    EFI_STATUS  LocSt = gBS->LocateHandle (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL,
+                                           &Size, mEbsScanHandles);
+    mEbsSfsLocSt = (UINT32)LocSt;
+    Count = EFI_ERROR (LocSt) ? 0 : Size / sizeof (EFI_HANDLE);
+  }
+  mEbsSfsCount = Count;
+  for (Index = 0; Index < Count; Index++) {
+    Fs = NULL;
+    if (EFI_ERROR (gBS->HandleProtocol (mEbsScanHandles[Index], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) ||
+        (Fs == NULL)) {
+      continue;
+    }
+    Root = NULL;
+    if (EFI_ERROR (Fs->OpenVolume (Fs, &Root)) || (Root == NULL)) {
+      continue;
+    }
+    ZeroMem (InfoBuf, sizeof (InfoBuf));
+    InfoSize = sizeof (InfoBuf);
+    if (!EFI_ERROR (Root->GetInfo (Root, &gEfiFileSystemInfoGuid, &InfoSize, InfoBuf)) &&
+        (InfoSize >= sizeof (EFI_FILE_SYSTEM_INFO))) {
+      Info = (EFI_FILE_SYSTEM_INFO *)InfoBuf;
+      if (!Info->ReadOnly && (Info->VolumeSize >= (7ULL << 20)) &&
+          (Info->VolumeSize <= (9ULL << 20))) {
+        mEbsRawVolSize = (UINTN)Info->VolumeSize;
+        Root->Close (Root);
+        return Fs;
+      }
+    }
+    Root->Close (Root);
+  }
+  return NULL;
+}
+
+STATIC
+EFI_BLOCK_IO_PROTOCOL *
+EbsFindRawBio (
+  VOID
+  )
+{
+  UINTN                   Count;
+  UINTN                   Index;
+  EFI_BLOCK_IO_PROTOCOL   *Bio;
+  EFI_BLOCK_IO_PROTOCOL   *Fallback = NULL;
+
+  {
+    UINTN  Size = sizeof (mEbsScanHandles);
+    EFI_STATUS  LocSt = gBS->LocateHandle (ByProtocol, &gEfiBlockIoProtocolGuid, NULL,
+                                           &Size, mEbsScanHandles);
+    mEbsBioLocSt = (UINT32)LocSt;
+    Count = EFI_ERROR (LocSt) ? 0 : Size / sizeof (EFI_HANDLE);
+  }
+  mEbsBioCount = Count;
+  mEbsWbCount = 0;
+  for (Index = 0; Index < Count; Index++) {
+    Bio = NULL;
+    if (EFI_ERROR (gBS->HandleProtocol (mEbsScanHandles[Index], &gEfiBlockIoProtocolGuid, (VOID **)&Bio)) ||
+        (Bio == NULL) || (Bio->Media == NULL) || !Bio->Media->MediaPresent ||
+        (Bio->Media->BlockSize < 512) || (Bio->Media->BlockSize > 4096) ||
+        Bio->Media->ReadOnly) {
+      continue;
+    }
+    {
+      UINT64  Bytes = (Bio->Media->LastBlock + 1) * Bio->Media->BlockSize;
+      if ((Bytes >= (4ULL << 20)) && (Bytes <= (16ULL << 20)) &&
+          (Bio->Media->LastBlock >= 1)) {
+        mEbsWbCount++;
+        if ((Bytes >= (7ULL << 20)) && (Bytes <= (9ULL << 20))) {
+          mEbsRawVolSize = (UINTN)Bytes;
+          return Bio;
+        }
+        if (Fallback == NULL) {
+          Fallback = Bio;
+        }
+      }
+    }
+  }
+  if (Fallback != NULL) {
+    mEbsRawVolSize = (UINTN)((Fallback->Media->LastBlock + 1) * Fallback->Media->BlockSize);
+  }
+  return Fallback;
+}
+
+STATIC
+BOOLEAN
+EbsRawParse (
+  IN  UINT8  *Data,
+  IN  UINTN  Size
+  )
+{
+  UINTN  Index;
+
+  if ((Size < 16) || (CompareMem (Data, "MJEBS1 ", 7) != 0)) {
+    return FALSE;
+  }
+  for (Index = 0; Index + 1 < sizeof (mEbsPrevText) && Index < Size &&
+                  Data[Index] != 0; Index++) {
+    mEbsPrevText[Index] = (CHAR8)Data[Index];
+  }
+  mEbsPrevText[Index] = 0;
+  for (Index = 0; Index + 5 < Size && Data[Index] != 0; Index++) {
+    if (CompareMem (Data + Index, "boot=", 5) == 0) {
+      UINT32  Value = 0;
+      UINTN   Pos = Index + 5;
+      while (Pos < Size && Data[Pos] >= '0' && Data[Pos] <= '9') {
+        Value = Value * 10 + (UINT32)(Data[Pos] - '0');
+        if (Value >= 0x7FFFFFFFU) {
+          Value = 0;
+          break;
+        }
+        Pos++;
+      }
+      mEbsRawBoot = Value;
+      break;
+    }
+  }
+  return TRUE;
+}
+
+STATIC
+VOID
+EbsRawLoad (
+  VOID
+  )
+{
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs;
+  EFI_FILE_PROTOCOL                *Root;
+  EFI_FILE_PROTOCOL                *File;
+  EFI_BLOCK_IO_PROTOCOL            *Bio;
+  UINTN                            Size;
+  EFI_STATUS                       St;
+  EFI_STATUS                       SfsSt = EFI_NOT_FOUND;
+  BOOLEAN                          BioTried = FALSE;
+
+  mEbsRawLoaded = FALSE;
+  mEbsRawBoot   = 0;
+  mEbsRawLoadSt = EFI_NOT_STARTED;
+  mEbsRawStoreSt = EFI_NOT_STARTED;
+  mEbsRawVolSize = 0;
+  mEbsSfsCount = 0;
+  mEbsBioCount = 0;
+  mEbsWbCount = 0;
+  mEbsSfsLocSt = 0;
+  mEbsBioLocSt = 0;
+  mEbsRawMethod = '?';
+  ZeroMem (mEbsPrevText, sizeof (mEbsPrevText));
+
+  Fs = EbsFindRawFs ();
+  if (Fs != NULL) {
+    Root = NULL;
+    St = Fs->OpenVolume (Fs, &Root);
+    if (!EFI_ERROR (St) && (Root != NULL)) {
+      File = NULL;
+      St = Root->Open (Root, &File, EBS_RAW_FILE, EFI_FILE_MODE_READ, 0);
+      if (!EFI_ERROR (St) && (File != NULL)) {
+        ZeroMem (mRawBlock, sizeof (mRawBlock));
+        Size = sizeof (mRawBlock) - 1;
+        St = File->Read (File, &Size, mRawBlock);
+        File->Close (File);
+        Root->Close (Root);
+        SfsSt = St;
+        mEbsRawLoadSt = St;
+        if (!EFI_ERROR (St) && EbsRawParse (mRawBlock, Size)) {
+          mEbsRawMethod = 'F';
+          mEbsRawLoaded = TRUE;
+          return;
+        }
+      } else {
+        SfsSt = St;
+        Root->Close (Root);
+      }
+    } else {
+      SfsSt = St;
+      if (Root != NULL) {
+        Root->Close (Root);
+      }
+    }
+  }
+
+  Bio = EbsFindRawBio ();
+  if (Bio != NULL) {
+    UINTN  BlockSize = Bio->Media->BlockSize;
+    BioTried = TRUE;
+    ZeroMem (mRawBlock, sizeof (mRawBlock));
+    St = Bio->ReadBlocks (Bio, Bio->Media->MediaId, Bio->Media->LastBlock,
+                          BlockSize, mRawBlock);
+    mEbsRawLoadSt = St;
+    if (!EFI_ERROR (St) && EbsRawParse (mRawBlock, BlockSize)) {
+      mEbsRawMethod = 'B';
+      mEbsRawLoaded = TRUE;
+      return;
+    }
+  }
+  if (!BioTried) {
+    mEbsRawLoadSt = SfsSt;
+  }
+}
+
+STATIC
+VOID
+EbsRawStore (
+  IN CONST CHAR8  *Text,
+  IN UINTN        Len
+  )
+{
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs;
+  EFI_FILE_PROTOCOL                *Root;
+  EFI_FILE_PROTOCOL                *File;
+  UINT8                            InfoBuf[sizeof (EFI_FILE_INFO) + 64];
+  UINTN                            InfoSize;
+  EFI_BLOCK_IO_PROTOCOL            *Bio;
+  EFI_STATUS                       St;
+  EFI_STATUS                       SfsSt = EFI_NOT_FOUND;
+
+  if (!mEbsRawWriteEnabled || (Text == NULL)) {
+    return;
+  }
+  mEbsRawStoreSt = EFI_NOT_FOUND;
+  mEbsSfsCount = 0;
+  mEbsBioCount = 0;
+  mEbsWbCount = 0;
+
+  Fs = EbsFindRawFs ();
+  if (Fs != NULL) {
+    Root = NULL;
+    St = Fs->OpenVolume (Fs, &Root);
+    if (!EFI_ERROR (St) && (Root != NULL)) {
+      File = NULL;
+      St = Root->Open (Root, &File, EBS_RAW_FILE,
+                       EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0);
+      if (!EFI_ERROR (St) && (File != NULL)) {
+        ZeroMem (InfoBuf, sizeof (InfoBuf));
+        InfoSize = sizeof (InfoBuf);
+        St = File->GetInfo (File, &gEfiFileInfoGuid, &InfoSize, InfoBuf);
+        if (!EFI_ERROR (St) && (InfoSize >= sizeof (EFI_FILE_INFO))) {
+          ((EFI_FILE_INFO *)InfoBuf)->FileSize = 0;
+          St = File->SetInfo (File, &gEfiFileInfoGuid, InfoSize, InfoBuf);
+        }
+        if (!EFI_ERROR (St)) {
+          UINTN  WriteSize = Len;
+          St = File->Write (File, &WriteSize, (VOID *)Text);
+          if (!EFI_ERROR (St) && (WriteSize != Len)) {
+            St = EFI_DEVICE_ERROR;
+          }
+        }
+        if (!EFI_ERROR (St)) {
+          St = File->Flush (File);
+        }
+        File->Close (File);
+        Root->Close (Root);
+        SfsSt = St;
+        mEbsRawStoreSt = St;
+        if (!EFI_ERROR (St)) {
+          mEbsRawMethod = 'F';
+          return;
+        }
+      } else {
+        SfsSt = St;
+        Root->Close (Root);
+      }
+    } else {
+      SfsSt = St;
+      if (Root != NULL) {
+        Root->Close (Root);
+      }
+    }
+  }
+
+  Bio = EbsFindRawBio ();
+  if (Bio != NULL) {
+    UINTN  BlockSize = Bio->Media->BlockSize;
+    if (Len < BlockSize) {
+      ZeroMem (mRawBlock, sizeof (mRawBlock));
+      CopyMem (mRawBlock, Text, Len);
+      St = Bio->WriteBlocks (Bio, Bio->Media->MediaId, Bio->Media->LastBlock,
+                              BlockSize, mRawBlock);
+      if (!EFI_ERROR (St)) {
+        St = Bio->FlushBlocks (Bio);
+      }
+      mEbsRawStoreSt = St;
+      if (!EFI_ERROR (St)) {
+        mEbsRawMethod = 'B';
+        return;
+      }
+    }
+  }
+  if (!EFI_ERROR (SfsSt)) {
+    mEbsRawStoreSt = EFI_DEVICE_ERROR;
+  } else if (SfsSt != EFI_NOT_FOUND) {
+    mEbsRawStoreSt = SfsSt;
+  }
+}
+
+STATIC
+VOID
+EbsDiagInit (
+  VOID
+  )
+{
+  UINT32      Boot = 0;
+  UINTN       Size = sizeof (Boot);
+  UINTN       PrevSize;
+  EFI_STATUS  St;
+
+  if (mEbsDiagInitDone) {
+    return;
+  }
+
+  St = gRT->GetVariable (EBS_DIAG_BOOT_VAR, &mEbsDiagGuid, NULL, &Size, &Boot);
+  if (St == EFI_UNSUPPORTED) {
+    /* Runtime variable services are not dispatched yet; retry at the next event. */
+    mEbsDiagInitDone = FALSE;
+    return;
+  }
+  if (mEbsRawLoaded) {
+    mEbsBootNo = mEbsRawBoot + 1;
+  } else {
+    if (EFI_ERROR (St) || (Size != sizeof (Boot)) || (Boot >= 0x7FFFFFFFU)) {
+      Boot = 0;
+    }
+    Boot++;
+    mEbsBootNo = Boot;
+  }
+  mEbsDiagInitDone = TRUE;
+  {
+    UINT32  BootValue = mEbsBootNo;
+    gRT->SetVariable (EBS_DIAG_BOOT_VAR, &mEbsDiagGuid, EBS_DIAG_ATTR,
+                      sizeof (BootValue), &BootValue);
+  }
+
+  if (mEbsRawLoaded) {
+    if (mEbsPrevText[0] != 0) {
+      UINTN  PrevLen = 0;
+      while ((PrevLen + 1 < sizeof (mEbsPrevText)) && (mEbsPrevText[PrevLen] != 0)) {
+        PrevLen++;
+      }
+      gRT->SetVariable (EBS_DIAG_PREV_VAR, &mEbsDiagGuid, EBS_DIAG_ATTR,
+                        PrevLen + 1, mEbsPrevText);
+    }
+  } else {
+    ZeroMem (mEbsPrevText, sizeof (mEbsPrevText));
+    PrevSize = sizeof (mEbsPrevText) - 1;
+    St = gRT->GetVariable (EBS_DIAG_VAR, &mEbsDiagGuid, NULL, &PrevSize, mEbsPrevText);
+    if (!EFI_ERROR (St) && (PrevSize > 0)) {
+      if (PrevSize >= sizeof (mEbsPrevText)) {
+        PrevSize = sizeof (mEbsPrevText) - 1;
+      }
+      mEbsPrevText[PrevSize] = 0;
+      {
+        UINTN  I;
+        for (I = 0; I < PrevSize; I++) {
+          if (mEbsPrevText[I] == 0) {
+            PrevSize = I;
+            break;
+          }
+        }
+      }
+      mEbsPrevText[PrevSize] = 0;
+      gRT->SetVariable (EBS_DIAG_PREV_VAR, &mEbsDiagGuid, EBS_DIAG_ATTR,
+                        PrevSize + 1, mEbsPrevText);
+    }
+  }
+}
+
+STATIC
+VOID
+EbsDiagWrite (
+  IN UINT32  Stage
+  )
+{
+  CHAR8  Buf[384];
+  UINTN  Len;
+
+  if (!mEbsDiagInitDone) {
+    EbsDiagInit ();
+  }
+  if (!mEbsDiagInitDone) {
+    return;
+  }
+  Len = AsciiSPrint (
+          Buf,
+          sizeof (Buf),
+          "MJEBS1 boot=%u stage=%u lay=%a wl=0x%lx lr=0x%lx ebsc=%u ebst=0x%x "
+          "sw=%u swb=0x%lx pf=0x%x pw=0x%x p2=0x%x stub=0x%lx ac=%u am=%u ps=%u "
+          "pe=%u svc=%u svs=0x%x si=%u fb=0x%lx vb=0x%lx w=%u h=%u pitch=%u",
+          mEbsBootNo,
+          Stage,
+          (mWlLayout != NULL) ? mWlLayout->Name : "none",
+          mWlBase,
+          mEbsLr,
+          (UINT32)mEbsCalls,
+          (UINT32)mEbsStatus,
+          (UINT32)mSwPatched,
+          mSwitchBase,
+          mProbeFlag,
+          mProbeWord,
+          mProbeWord2,
+          mProbeStubOff,
+          (UINT32)mActlrPatched,
+          (UINT32)mAmcntPatched,
+          (UINT32)mPsciPatched,
+          (UINT32)mPeRecordCount,
+          (UINT32)mSvamCalls,
+          (UINT32)mSvamStatus,
+          (UINT32)mSiCount,
+          (UINT64)(UINTN)mFrameBuffer,
+          mVbar,
+          mWidth,
+          mHeight,
+          mPitch
+          );
+  if (Len >= sizeof (Buf)) {
+    Len = sizeof (Buf) - 1;
+  }
+  gRT->SetVariable (EBS_DIAG_VAR, &mEbsDiagGuid, EBS_DIAG_ATTR, Len + 1, Buf);
+  if (mEbsRawWriteEnabled) {
+    EbsRawStore (Buf, Len);
+    EbsRawDiag (Stage, mEbsRawStoreSt);
+  }
+}
+
+STATIC
+VOID
+EbsDiagDrawPrev (
+  VOID
+  )
+{
+  CHAR8  Line[400];
+
+  if ((mFrameBuffer == NULL) || (mEbsPrevText[0] == 0)) {
+    return;
+  }
+  AsciiSPrint (Line, sizeof (Line), "PREV %a", mEbsPrevText);
+  DrawText (Line, 8, 2320, 2, Pixel (255, 255, 255));
+  CleanCache ((UINTN)mFrameBuffer + 2320 * mPitch, (UINTN)40 * mPitch);
+}
 STATIC UINT64 mApT0[8], mApT1[8], mApTcr[8];
 STATIC UINT32 mApN;
 STATIC EFI_ALLOCATE_PAGES mOriginalAllocatePages;
@@ -506,7 +1013,18 @@ ReadyNotify (
   IN VOID       *Context
   )
 {
+  EbsRawLoad ();
+  EbsDiagInit ();
+  EbsRawDiag (0, mEbsRawLoadSt);
+  mEbsRawWriteEnabled = TRUE;
+  EbsDiagWrite (1);
   Paint (0, 0, 0, 255, 255, 255);
+  EbsDiagWrite (2);
+  {
+    EFI_EVENT  LateEvent;
+    gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, ExitLateNotify, NULL,
+                        &gEfiEventExitBootServicesGuid, &LateEvent);
+  }
 }
 
 STATIC
@@ -518,6 +1036,7 @@ ExitNotify (
   )
 {
   Paint (MARK_SIZE, 0, 0, 255, 0, 0);
+  EbsDiagWrite (3);
 }
 
 STATIC
@@ -1026,6 +1545,7 @@ ExitLateNotify (
   Paint (900, 0, 0, 255, 0, 255);                  // magenta: late EBS handler ran
   SetupSampler ();
   InstallWinloadProbe ();
+  EbsDiagWrite (4);
   DrawText ("LATE+GIC", 8, 1450, 4, Pixel (255, 0, 255));
   CleanCache ((UINTN)mFrameBuffer + 1450 * mPitch, (UINTN)40 * mPitch);
 }
@@ -1046,8 +1566,6 @@ VirtualNotify (
 #define PSCI_X9      0xD2800001D2800002ULL
 #define PSCI_X10     0x18000240D2800001ULL
 #define PSCI_X10_MASK 0xFFFFFF7FFFFFFFFFULL
-
-STATIC UINTN  mPsciPatched;
 
 STATIC
 VOID
@@ -1927,6 +2445,7 @@ HookExitBootServices (
   __asm__ __volatile__ ("mov %0, x30" : "=r" (Lr));
   mEbsLr = Lr;
   DetectWinloadLayout (Lr);
+  EbsDiagDrawPrev ();
   if (!Patched) {
     __asm__ __volatile__ ("mrs %0, ttbr1_el1" : "=r" (mEbsTtbr1));
   }
@@ -1978,7 +2497,9 @@ HookExitBootServices (
       mFwMm[0] = T0b; mFwMm[1] = T1b; mFwMm[2] = Tcrb; mFwMm[3] = Scb; mFwMm[4] = Mairb;
     }
     Status = mOriginalExitBootServices (ImageHandle, MapKey);
+    mEbsRawWriteEnabled = FALSE;
     mEbsStatus = Status;
+    EbsDiagWrite ((Status == EFI_SUCCESS) ? 6 : 5);
     __asm__ __volatile__ ("mrs %0, ttbr0_el1" : "=r" (T0a));
     __asm__ __volatile__ ("mrs %0, ttbr1_el1" : "=r" (T1a));
     __asm__ __volatile__ ("mrs %0, tcr_el1"   : "=r" (Tcra));
@@ -3054,12 +3575,6 @@ EbsMarkerEntry (
   mTextGuard = *(volatile UINT32 *)(UINTN)(UINT64)(UINTN)DrawText;
   mIrqGuard  = *(volatile UINT32 *)(UINTN)(UINT64)(UINTN)IrqEntry;
   CopyMem (mIrqEntryBackup, (VOID *)(UINTN)IrqEntry, sizeof (mIrqEntryBackup));
-
-  {
-    EFI_EVENT  LateEvent2;
-    gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, ExitLateNotify, NULL,
-                        &gEfiEventExitBootServicesGuid, &LateEvent2);
-  }
 
   mOriginalStartImage = gBS->StartImage;
   mOriginalAllocatePages = gBS->AllocatePages;

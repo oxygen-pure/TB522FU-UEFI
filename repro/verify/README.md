@@ -24,9 +24,10 @@
   `MojitoRefreshApply` 18,944 B `0bd2008c…`、
   `MojitoControlCenter.dll` 238,592 B `5655CF89…`、
   `mojito_bl` 12,304 B `82d9bffd…`、`mojito_pen` 21,016 B `8d94060d…`、
-  `mojito_link` 28,672 B `6404275e…`、`nxbt` 0.2.1、
-  `qcom_wlan` 26.12.19.24（`oem25.inf`）、
-  `mojito_sensors` 1.0.0.8（`oem68.inf`）。
+  `mojito_link` **25,600 B `1b845590…`**（2027-01-01 健壮性版）、`nxbt` 0.2.1、
+  `qcom_wlan` **26.12.19.34**（`oem82.inf`）、
+  `mojito_sensors` 1.0.0.8（`oem68.inf`）、`HiberbootEnabled=0`（禁用快速
+  启动，避免假关机/整夜耗电；`configure_cleanroom.ps1` 写入）。
 - 当前设备活动显示 3840×2560@144 Hz（审计时 `RefreshRate/BaseRefreshRate=144/144`；
   v3 原生五档 30/60/90/120/144 已实测），亮度 40、`mojito_bl Raw=509`、
   `PrimaryErrors=SecondaryErrors=0`、`SemValid=1`；常驻任务仅 `MojitoPen` /

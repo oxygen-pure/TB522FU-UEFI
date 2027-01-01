@@ -5,6 +5,15 @@
 没有它 `tools/mojito_product_prepare.py` 无法从 probe 生成 product，FD 也
 无法重建。2026-12-07 clean-room 时发现并打包。
 
+> **工作树包含 acpi222→acpi228 的 EBS 诊断演进（2027-01-01 实机验证）**：
+> 设备已刷入并运行 `acpi228`（target=1 seq=228 `3d0500e0…`），`EbsMarkerDxe`
+> 增加当前启动诊断变量 `MojitoEbsBoot/MojitoEbsDiag/MojitoEbsRaw`（`read_ebsdiag.ps1`）
+> 并保留屏幕诊断。跨启动持久化在本机未实现（persist 只读、product volume
+> GPT entry95 缺失、BlockIo 全部只读；`sfs=9/0 bio=125/0 wb=0`），
+> `MojitoEbsPrev/PREV` 不产生。详见
+> [`stages/woa-acpi228-ebs-diag.md`](stages/woa-acpi228-ebs-diag.md)。原
+> acpi221 快照说明保留作基线。
+>
 > **当前快照：acpi221（2026-12-22 夜间；2026-12-24 复核）**：`EbsMarkerDxe`
 > 三套 `WL_LAYOUT`（旧 winload 26100.6584、官方 26300 winload 26100.9444 /
 > ntoskrnl 26300、Windows 更新 26100.10248/UBR 10251 及 10253）。指纹：

@@ -526,7 +526,7 @@ WcnCeService (
     ULONG Index;
     const UCHAR *Packet;
 
-    if (!Dev->Ce.Initialized || Dev->Mhi.SysErr || Dev->Mhi.RddmFailed) {
+    if (!Dev->Ce.Initialized || Dev->Mhi.SysErr || Dev->Mhi.RddmFailed || Dev->Stop) {
         return;
     }
     for (Pipe = 0; Pipe < WCN_CE_RING_COUNT; Pipe++) {
@@ -536,7 +536,7 @@ WcnCeService (
         Ring = &Dev->Ce.Ring[Pipe];
         Base = WCN_CE_DST_BASE + Pipe * WCN_CE_STRIDE;
         HwHead = ((volatile ULONG *)Dev->Ce.Rdp.Va)[(100 + Pipe)] % (Ring->Entries * 4);
-        while (Ring->StatusHead * 4 != HwHead) {
+        while (Ring->StatusHead * 4 != HwHead && !Dev->Stop) {
             Status = (ULONG *)(Ring->Status.Va + Ring->StatusHead * 16);
             Length = (Status[0] >> 16) & 0xFFFF;
             Index = Ring->BufferIndex;

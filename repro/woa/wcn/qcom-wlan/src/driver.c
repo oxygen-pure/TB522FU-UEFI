@@ -99,6 +99,37 @@ WcnWait (
     return KeWaitForSingleObject (&Dev->WorkEvent, Executive, KernelMode, FALSE, &Timeout) == STATUS_SUCCESS;
 }
 
+static
+VOID
+WcnStopWorker (
+    _In_ PWCN_DEVICE Dev,
+    _In_ ULONG TimeoutMs
+    )
+{
+    LARGE_INTEGER Timeout;
+    NTSTATUS Waited;
+
+    Dev->Stop = TRUE;
+    KeMemoryBarrier ();
+    KeSetEvent (&Dev->WorkEvent, IO_NO_INCREMENT, FALSE);
+    if (Dev->Thread == NULL) {
+        return;
+    }
+    Timeout.QuadPart = -10000LL * TimeoutMs;
+    Waited = KeWaitForSingleObject (Dev->Thread, Executive, KernelMode, FALSE, &Timeout);
+    WcnDiag (L"StopWait", (ULONG)Waited);
+    if (Waited == STATUS_SUCCESS) {
+        ObDereferenceObject (Dev->Thread);
+        Dev->Thread = NULL;
+    } else {
+        /* Never block PnP shutdown forever on a wedged worker. Keep the
+           worker's WDF device reference and skip resource teardown in
+           ReleaseHardware; the worker owns the reference until it exits. */
+        Dev->StopAbandoned = TRUE;
+        WcnDiag (L"StopAbandoned", 1);
+    }
+}
+
 NTSTATUS
 WcnReadFile (
     _In_ PCWSTR Path,
@@ -262,6 +293,8 @@ WcnThread (
     }
 
     if (!Dev->Stop && !NT_SUCCESS (Status)) WdfDeviceSetFailed (Dev->Device, WdfDeviceFailedAttemptRestart);
+    /* Reference acquired in D0Entry before the thread was created. */
+    WdfObjectDereference (Dev->Device);
     PsTerminateSystemThread (STATUS_SUCCESS);
 }
 
@@ -315,6 +348,7 @@ WcnEvtPrepareHardware (
 
     UNREFERENCED_PARAMETER (ResourcesRaw);
 
+    WcnDiag (L"PrepStage", 1);
     Count = WdfCmResourceListGetCount (ResourcesTranslated);
     for (Index = 0; Index < Count; Index++) {
         Desc = WdfCmResourceListGetDescriptor (ResourcesTranslated, Index);
@@ -349,8 +383,10 @@ WcnEvtPrepareHardware (
     }
 
     if (Dev->Bar == NULL || Dev->Config == NULL || Dev->Dbi == NULL) {
+        WcnDiag (L"PrepStage", 0x100);
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
+    WcnDiag (L"PrepStage", 2);
     return STATUS_SUCCESS;
 }
 
@@ -364,8 +400,21 @@ WcnEvtReleaseHardware (
 
     UNREFERENCED_PARAMETER (ResourcesTranslated);
 
+    WcnDiag (L"RelStage", 1);
+    if (Dev->StopAbandoned) {
+        /* Worker still owns a WDF device reference. Do not free DMA/MMIO or
+           the runtime while it may still be executing; WDF object cleanup
+           runs after the worker drops its reference. */
+        WcnDiag (L"ReleaseSkipped", 1);
+        WcnDiag (L"RelStage", 0x100);
+        return STATUS_SUCCESS;
+    }
+
+    WcnDiag (L"RelStage", 2);
     WcnStage7Cleanup (Dev);
+    WcnDiag (L"RelStage", 3);
     WcnDpCleanup (Dev);
+    WcnDiag (L"RelStage", 4);
     if (Dev->Bar != NULL) {
         MmUnmapIoSpace (Dev->Bar, Dev->BarLength);
         Dev->Bar = NULL;
@@ -382,6 +431,7 @@ WcnEvtReleaseHardware (
         MmUnmapIoSpace (Dev->Parf, Dev->ParfLength);
         Dev->Parf = NULL;
     }
+    WcnDiag (L"RelStage", 5);
     return STATUS_SUCCESS;
 }
 
@@ -397,6 +447,7 @@ WcnEvtD0EntryPostInterruptsEnabled (
 
     UNREFERENCED_PARAMETER (PreviousState);
 
+    WcnDiag (L"D0EntStage", 1);
     {
         WDF_INTERRUPT_INFO Info;
         WDF_INTERRUPT_INFO_INIT (&Info);
@@ -407,32 +458,50 @@ WcnEvtD0EntryPostInterruptsEnabled (
         Dev->IntMode = (ULONG)Info.Mode;
     }
 
+    if (Dev->Thread != NULL || Dev->StopAbandoned) {
+        return STATUS_DEVICE_BUSY;
+    }
     Dev->Stop = FALSE;
+    Dev->StopAbandoned = FALSE;
+    /* Hold a device reference for the worker until it terminates; this makes
+       a bounded D0Exit safe even if the worker fails to stop in time. */
+    WdfObjectReference (Device);
     Status = PsCreateSystemThread (&Thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, WcnThread, Dev);
     if (!NT_SUCCESS (Status)) {
+        WdfObjectDereference (Device);
         return Status;
     }
     Status = ObReferenceObjectByHandle (Thread, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, (PVOID *)&Dev->Thread, NULL);
     if (!NT_SUCCESS (Status)) {
+        LARGE_INTEGER Timeout;
+        NTSTATUS Waited;
         Dev->Stop = TRUE;
+        KeMemoryBarrier ();
         KeSetEvent (&Dev->WorkEvent, IO_NO_INCREMENT, FALSE);
-        ZwWaitForSingleObject (Thread, FALSE, NULL);
+        Timeout.QuadPart = -10000LL * 3000;
+        Waited = ZwWaitForSingleObject (Thread, FALSE, &Timeout);
+        if (Waited != STATUS_SUCCESS) {
+            Dev->StopAbandoned = TRUE;
+            WcnDiag (L"StopAbandoned", 2);
+        }
         ZwClose (Thread);
-        WcnMhiPowerDown (Dev);
-    WcnTdlsPowerDown (Dev);
+        if (!Dev->StopAbandoned) {
+            WcnMhiPowerDown (Dev);
+            WcnTdlsPowerDown (Dev);
+        }
         return Status;
     }
     ZwClose (Thread);
+    WcnDiag (L"D0EntStage", 2);
     Status = WcnStage8Ready (Dev);
+    WcnDiag (L"D0EntStage", NT_SUCCESS (Status) ? 3 : 0x83);
     if (!NT_SUCCESS (Status)) {
-        Dev->Stop = TRUE;
-        KeSetEvent (&Dev->WorkEvent, IO_NO_INCREMENT, FALSE);
-        KeWaitForSingleObject (Dev->Thread, Executive, KernelMode, FALSE, NULL);
-        ObDereferenceObject (Dev->Thread);
-        Dev->Thread = NULL;
-        WcnStage8Stop (Dev);
-        WcnMhiPowerDown (Dev);
-    WcnTdlsPowerDown (Dev);
+        WcnStopWorker (Dev, 3000);
+        if (!Dev->StopAbandoned) {
+            WcnStage8Stop (Dev);
+            WcnMhiPowerDown (Dev);
+            WcnTdlsPowerDown (Dev);
+        }
     }
     return Status;
 }
@@ -446,18 +515,29 @@ WcnEvtD0ExitPreInterruptsDisabled (
     PWCN_DEVICE Dev = WcnGetDevice (Device);
     UNREFERENCED_PARAMETER(TargetState);
 
+    WcnDiag (L"D0ExitStage", 1);
     if (Dev->Thread != NULL) {
+        WcnStopWorker (Dev, 3000);
+    } else {
         Dev->Stop = TRUE;
+        KeMemoryBarrier ();
         KeSetEvent (&Dev->WorkEvent, IO_NO_INCREMENT, FALSE);
-        KeWaitForSingleObject (Dev->Thread, Executive, KernelMode, FALSE, NULL);
-        ObDereferenceObject (Dev->Thread);
-        Dev->Thread = NULL;
+    }
+    WcnDiag (L"D0ExitStage", 2);
+    if (Dev->StopAbandoned) {
+        /* The worker still owns the device reference; do not touch hardware
+           or NetAdapterCx state concurrently with it. PnP stop proceeds and
+           ReleaseHardware defers resource teardown until the worker exits. */
+        WcnDiag (L"D0ExitStage", 0x100);
+        return STATUS_SUCCESS;
     }
 
     WcnStage8Stop (Dev);
-
+    WcnDiag (L"D0ExitStage", 3);
     WcnMhiPowerDown (Dev);
+    WcnDiag (L"D0ExitStage", 4);
     WcnTdlsPowerDown (Dev);
+    WcnDiag (L"D0ExitStage", 5);
 
     return STATUS_SUCCESS;
 }

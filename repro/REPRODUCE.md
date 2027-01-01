@@ -37,7 +37,7 @@ ARM64 26300.9457 ISO** 完成 cleanroom 安装（A 方案落 UFS 21 号分区；
 起的 B 方案纯 WOA 落 19 号分区、默认直启 Windows；acpi221 合体 BOOT，
 官方启动文件 + 官方 `boot.wim` 注入 UFS/触摸/安装助手），OOBE 完成、触控
 正常、MojitoLink 正常；驱动栈
-（2026-12-31 当前：`qcom_smmu`/`qcom_wlan 26.12.19.24`/`qcom_gpu` v3 26.12.31.2（Erhai 源码 KMD + 官方 v3 211 UMD；旧 137 144v14+idle-timer 保留回滚）、`nxbt` 0.2.1、
+（2027-01-01 当前：`qcom_smmu`/`qcom_wlan 26.12.19.34`/`qcom_gpu` v3 26.12.31.2（Erhai 源码 KMD + 官方 v3 211 UMD；旧 137 144v14+idle-timer 保留回滚）、`nxbt` 0.2.1、
 `mojito_keys`、`mojito_batt` 0.9.1.0、`mojito_ucsi` 0.3.1.0、`mojito_audio` 1.1.0.6、
 `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_sensors` 1.0.0.8、
 `mojito_touch` 1.3.29.0、`mojito_bl`、`mojito_pen`、`mojito_pwr`、`mojito_refresh`
@@ -672,10 +672,15 @@ EDID 取模式。
   拍照/切换已于 2026-12-23 复测，传感器于 2026-12-24 实测；Wi‑Fi 仍偶发
   掉线，PD 快充与充电阈值已在 cleanroom 实测）。
 - 完整调试时间线与各阶段根因/指纹：[`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
-- 固件快照与补丁：[`uefi/README.md`](uefi/README.md)（当前 acpi221：
-  EbsMarkerDxe 支持旧 winload 26100.6584、官方 26300 的 winload
-  26100.9444 / ntoskrnl 26300、以及 Windows 更新 26100.10248/10253 三套
-  布局）、[`uefi/stages/README.md`](uefi/stages/README.md)。
+- 固件快照与补丁：[`uefi/README.md`](uefi/README.md)（最近实机运行
+  **acpi228**：EbsMarkerDxe 支持三套 winload/ntoskrnl 布局（旧 26100.6584、
+  官方 26300 winload 26100.9444、Windows 更新 26100.10248/10253）并新增
+  当前启动 EBS 诊断变量 `MojitoEbsBoot/MojitoEbsDiag/MojitoEbsRaw`；
+  跨启动持久化受本机只读存储限制未实现，详见
+  [`uefi/stages/woa-acpi228-ebs-diag.md`](uefi/stages/woa-acpi228-ebs-diag.md)）、
+  [`uefi/stages/README.md`](uefi/stages/README.md)。注意本机必须
+  `HiberbootEnabled=0`（禁用快速启动；`configure_cleanroom.ps1` 已写入），
+  否则“关机”会落入失败快速启动/Modern Standby 路径导致假关机与整夜耗电。
 - 驱动源码/构建说明索引：[`woa/README.md`](woa/README.md)。2026-12-31 当前
   栈：`mojito_batt` **0.9.1.0**（`DriverBuild=0x0910`，`fa9f2353…`，源
   `7d3fa1df…`）、`mojito_touch` **1.3.29.0**（`oem69.inf`，`3f680faf…`，源
@@ -684,8 +689,10 @@ EDID 取模式。
   1.0.6.0、`mojito_bl` `82d9bffd…`、`mojito_pen` `8d94060d…`、`mojito_refresh`
   native hook-only 18,456 B `4e92988d…`、`MojitoRefreshApply` 18,944 B
   `0bd2008c…`、Control Center DLL 238,592 B `5655CF89…`、`nxbt` **0.2.1**、
-  `qcom_wlan` **26.12.19.24**（`oem25.inf`）、`qcom_gpu` 144v14+idle-timer、
-  `mojito_link` `6404275e…`、`mojito_keys`、`dwmredir.dll` 补丁 `e1c06362…`。
+  `qcom_wlan` **26.12.19.34**（`oem82.inf`，含 REO2SW0 ring0 掉线修复与有界
+  Stop/D0Exit/ReleaseHardware）、`qcom_gpu` v3 26.12.31.2（`oem72.inf`）、
+  `mojito_link` **`1b845590…`**（25,600 B，5s 有界 exec 与启动不重启 URS）、
+  `mojito_keys`、`dwmredir.dll` 补丁 `e1c06362…`。
   历史版本（0.9.0.8/0.1.3.0/1.0.0.6/1.3.15.0/nxbt 0.1.62）保留在各 README 与
   [`../docs/WOA-进展.md`](../docs/WOA-进展.md)。
-- 阶段存档：[`uefi/stages/`](uefi/stages/)（acpi160–acpi221）。
+- 阶段存档：[`uefi/stages/`](uefi/stages/)（acpi160–acpi228）。

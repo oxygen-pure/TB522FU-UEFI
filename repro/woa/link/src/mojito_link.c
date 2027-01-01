@@ -35,6 +35,7 @@ typedef void *HANDLE;
 #define FILE_FLAG_OVERLAPPED 0x40000000UL
 #define FILE_ATTRIBUTE_NORMAL 0x80UL
 #define CREATE_NO_WINDOW 0x08000000UL
+#define CREATE_SUSPENDED 0x00000004UL
 #define STARTF_USESTDHANDLES 0x00000100UL
 #define WAIT_OBJECT_0 0UL
 #define ERROR_IO_PENDING 997UL
@@ -77,6 +78,10 @@ __declspec(dllimport) BOOL CreateProcessW(LPCWSTR, wchar_t *, void *, void *, BO
 __declspec(dllimport) DWORD GetExitCodeProcess(HANDLE, DWORD *);
 __declspec(dllimport) BOOL TerminateProcess(HANDLE, DWORD);
 __declspec(dllimport) BOOL CreatePipe(HANDLE *, HANDLE *, SECURITY_ATTRIBUTES *, DWORD);
+__declspec(dllimport) HANDLE CreateJobObjectW(void *, LPCWSTR);
+__declspec(dllimport) BOOL AssignProcessToJobObject(HANDLE, HANDLE);
+__declspec(dllimport) BOOL TerminateJobObject(HANDLE, ULONG_PTR);
+__declspec(dllimport) DWORD ResumeThread(HANDLE);
 __declspec(dllimport) BOOL SetHandleInformation(HANDLE, DWORD, DWORD);
 __declspec(dllimport) BOOL PeekNamedPipe(HANDLE, void *, DWORD, DWORD *, DWORD *, DWORD *);
 __declspec(dllimport) BOOL ReadFile(HANDLE, void *, DWORD, DWORD *, void *);
@@ -271,32 +276,6 @@ static void RequestReboot(void) {
   }
 }
 
-static void RestartUrsBounded(void) {
-  wchar_t cmd[256];
-  STARTUPINFOW si;
-  PROCESS_INFORMATION pi;
-  DWORD start = GetTickCount();
-  wcopy(cmd, L"pnputil.exe /restart-device \"ACPI\\QCOM0C8B\\0\"", 256);
-  memset(&si, 0, sizeof(si)); si.cb = sizeof(si);
-  memset(&pi, 0, sizeof(pi));
-  if (!CreateProcessW(L"C:\\Windows\\System32\\pnputil.exe", cmd, 0, 0, FALSE,
-                      CREATE_NO_WINDOW, 0, 0, &si, &pi)) {
-    LogLine("restart URS spawn failed\n");
-    return;
-  }
-  {
-    DWORD w = WaitForSingleObject(pi.hProcess, 6000);
-    if (w != WAIT_OBJECT_0) {
-      LogLine("restart URS timeout; terminating pnputil\n");
-      TerminateProcess(pi.hProcess, 1);
-    }
-    LogNum("restart URS ms=", GetTickCount() - start);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-  }
-  Sleep(1200);
-}
-
 static void SwitchRoleAndReboot(DWORD target, const char *why) {
   LogLine(why);
   if (!SetRoleSwitchMode(target)) { LogLine("role set failed\n"); return; }
@@ -366,6 +345,7 @@ static DWORD RunCommand(const char *cmd, BYTE *out, DWORD cap, DWORD *outLen) {
   HANDLE hRead = 0, hWrite = 0;
   SECURITY_ATTRIBUTES sa; STARTUPINFOW si; PROCESS_INFORMATION pi;
   DWORD start, ec = 0xEE000000UL, total = 0;
+  int timedOut = 0;
   *outLen = 0;
   wcopy(wcmd, L"cmd.exe /c ", 4096);
   {
@@ -378,10 +358,13 @@ static DWORD RunCommand(const char *cmd, BYTE *out, DWORD cap, DWORD *outLen) {
   memset(&si, 0, sizeof(si)); si.cb = sizeof(si);
   si.dwFlags = STARTF_USESTDHANDLES; si.hStdOutput = hWrite; si.hStdError = hWrite; si.hStdInput = 0;
   memset(&pi, 0, sizeof(pi));
-  if (!CreateProcessW(L"C:\\Windows\\System32\\cmd.exe", wcmd, 0, 0, TRUE, CREATE_NO_WINDOW, 0, 0, &si, &pi)) {
+  if (!CreateProcessW(L"C:\\Windows\\System32\\cmd.exe", wcmd, 0, 0, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, 0, 0, &si, &pi)) {
     ec = 0xEE000002UL;
     CloseHandle(hWrite); CloseHandle(hRead); return ec;
   }
+  HANDLE job = CreateJobObjectW(0, 0);
+  if (job && !AssignProcessToJobObject(job, pi.hProcess)) { CloseHandle(job); job = 0; }
+  ResumeThread(pi.hThread);
   CloseHandle(hWrite);
   start = GetTickCount();
   for (;;) {
@@ -404,10 +387,20 @@ static DWORD RunCommand(const char *cmd, BYTE *out, DWORD cap, DWORD *outLen) {
       if (PeekNamedPipe(hRead, 0, 0, 0, &avail2, 0) && avail2 > 0) continue;
       break;
     }
-    if (g_stop) { TerminateProcess(pi.hProcess, 1); break; }
-    if (GetTickCount() - start > 120000UL) { TerminateProcess(pi.hProcess, 1); ec = 0xEE000003UL; break; }
+    if (g_stop) {
+      if (job) TerminateJobObject(job, 1); else TerminateProcess(pi.hProcess, 1);
+      break;
+    }
+    /* Bound exec to 15 s so a hung child cannot wedge the link RPC forever. */
+    if (GetTickCount() - start > 15000UL) {
+      timedOut = 1;
+      if (job) TerminateJobObject(job, 1); else TerminateProcess(pi.hProcess, 1);
+      WaitForSingleObject(pi.hProcess, 1000);
+      ec = 0xEE000003UL; break;
+    }
   }
-  GetExitCodeProcess(pi.hProcess, &ec);
+  if (!timedOut) GetExitCodeProcess(pi.hProcess, &ec);
+  if (job) CloseHandle(job);
   CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(hRead);
   *outLen = total;
   return ec;
@@ -492,19 +485,13 @@ static int HandleRequest(HANDLE h, DWORD pipeIn, const BYTE *payload, DWORD len)
   return SendReply(h, pipeIn, resp, respLen);
 }
 
-static int LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut, DWORD hostWaitMs, int *everHost) {
+static int LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
   static BYTE rx[131072];
   DWORD rxlen = 0, errors = 0, lastFlagCheck = 0;
   int lasterr = 0;
-  DWORD startTick = GetTickCount();
-  int hostReady = (*everHost != 0);
   while (!g_stop) {
     static BYTE buf[65536];
     DWORD now = GetTickCount();
-    if (!hostReady && hostWaitMs && (now - startTick) > hostWaitMs) {
-      LogLine("host not configured after startup wait\n");
-      return 2;
-    }
     if (now - lastFlagCheck > 1000) {
       lastFlagCheck = now;
       if (FlagPresent(kForceHostFlag) || FlagPresent(kForceFunctionFlag)) return 1;
@@ -513,7 +500,6 @@ static int LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut, DWORD hostWaitMs, int
     int rc = IoCall(h, IOCTL_TRANSFER_OUT, &inpipe, 4, buf, sizeof(buf), 500, &got);
     if (rc == 0) {
       errors = 0;
-      hostReady = 1; *everHost = 1;
       if (got > 0) {
         if (rxlen + got > sizeof(rx)) { rxlen = 0; }
         else { memcpy(rx + rxlen, buf, got); rxlen += got; }
@@ -530,7 +516,6 @@ static int LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut, DWORD hostWaitMs, int
       }
     } else if (rc == -1) {
       errors = 0; /* idle poll timeout: host is configured but idle */
-      hostReady = 1; *everHost = 1;
     } else {
       if (rc != lasterr) { LogNum("rx err=", (DWORD)(-rc)); lasterr = rc; }
       /* ERROR_BUSY (170) means the host has not issued SET_CONFIGURATION yet.
@@ -554,9 +539,6 @@ static void WorkerLoop(void) {
   DWORD desired = RegGetDword(kLinkKey, L"DesiredRole", 0, &haveDesired);
   DWORD role;
   int missingLogged = 0;
-  int startupRestarts = 0;
-  int everHost = 0;
-  DWORD startupTick = 0;
   /* DesiredRole is our own persistent boot-role authority. URS/Windows can
      rewrite the volatile RoleSwitchMode value after boot, so never trust it
      for reporting or branch selection when DesiredRole is present. */
@@ -607,23 +589,14 @@ static void WorkerLoop(void) {
       if (!missingLogged) {
         LogLine("interface missing; waiting\n");
         missingLogged = 1;
-        startupTick = GetTickCount();
       }
-      /* On boot URS/UFX occasionally leaves the interface unconfigured until
-         the controller is reinitialised.  Try a bounded URS restart (up to
-         two times) instead of waiting forever for a replug. */
-      if (!everHost && startupRestarts < 2 && startupTick &&
-          (GetTickCount() - startupTick) > 6000UL) {
-        LogNum("startup interface missing; restart URS try=", startupRestarts + 1);
-        RestartUrsBounded();
-        startupRestarts++;
-        startupTick = GetTickCount();
-      }
-      Sleep(2000);
+      /* Do NOT call pnputil /restart-device here: host not configuring the
+         vendor interface yet is normal; restarting URS races the host
+         enumeration and can leave the link half-enumerated. */
+      Sleep(1000);
       continue;
     }
     missingLogged = 0;
-    startupTick = 0;
     LogLine("interface found\n");
     h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0,
                     OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0);
@@ -634,19 +607,7 @@ static void WorkerLoop(void) {
       if (arc != 0) { LogNum("activate failed err=", (DWORD)(-arc)); CloseHandle(h); Sleep(1000); continue; }
     }
     LogLine("activated\n");
-    {
-      int lr = LinkLoop(h, pin, pout,
-                        (everHost || startupRestarts >= 2) ? 0UL : 10000UL,
-                        &everHost);
-      if (lr == 2 && !everHost && startupRestarts < 2) {
-        CloseHandle(h);
-        LogNum("startup host unconfigured; restart URS try=", startupRestarts + 1);
-        RestartUrsBounded();
-        startupRestarts++;
-        Sleep(2000);
-        continue;
-      }
-    }
+    (void)LinkLoop(h, pin, pout);
     LogLine("link loop exit\n");
     CloseHandle(h);
     Sleep(1000);

@@ -278,7 +278,7 @@ static VOID Drefill(PWCN_DEVICE D)
 {
     PWCN_DP_RING R=Dring(D,160);ULONG Tail,Next,Index,Cookie,*B;ULONG64 Pa;
     if(!Dpointer(D,R,&Tail))return;
-    while(D->Runtime.RxPendingTail!=D->Runtime.RxPendingHead){
+    while(!D->Stop&&D->Runtime.RxPendingTail!=D->Runtime.RxPendingHead){
         Next=(R->Head+2)%(R->Entries*2);if(Next==Tail)break;
         Index=D->Runtime.RxPending[D->Runtime.RxPendingTail];Cookie=JRXPPT+Index;
         if(Index>=4095||D->Runtime.RxPosted[Index]){D->Runtime.Failed=TRUE;WcnStage7FailAll(D);return;}
@@ -351,12 +351,12 @@ NTSTATUS WcnStage7ReoRelease(PWCN_DEVICE D,PWCN_JOIN J)
 VOID WcnStage7DpPoll(PWCN_DEVICE D)
 {
     PWCN_DP_RING R;ULONG I,Head,Count,B[8];
-    if(!D->Runtime.Ready||D->Runtime.Failed||D->Mhi.SysErr||D->Mhi.RddmFailed)return;
+    if(D->Stop||!D->Runtime.Ready||D->Runtime.Failed||D->Mhi.SysErr||D->Mhi.RddmFailed)return;
     for(I=0;I<D->Dp.RingCount;I++){
         R=&D->Dp.Ring[I];
         if(!DcompletionRing(R))continue;
         if(!Dpointer(D,R,&Head))return;
-        for(Count=0;R->Head!=Head&&Count<256;Count++){
+        for(Count=0;R->Head!=Head&&Count<256&&!D->Stop;Count++){
             RtlCopyMemory(B,R->Desc.Va+R->Head*4,32);
             if(R->Id>=1&&R->Id<=8&&WcnStage8RxBlocked(D,(B[3]>>16)&255))break;
             if(R->Id==0)DrxExcept(D,B);

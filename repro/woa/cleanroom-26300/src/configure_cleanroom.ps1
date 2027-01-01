@@ -74,6 +74,21 @@ foreach ($cmd in @(
 }
 Log 'disabled USB selective suspend (AC/DC) for USB-C dock hub stability'
 
+# Fast Startup (hybrid shutdown) fails on this platform: selecting Shutdown
+# enters a failed hibernate/Modern-Standby path (no User32 1074/EventLog 6006/
+# Kernel-General 13; 506/507 Modern Standby toggles; ~58% battery drain
+# overnight; power key cannot wake; combo-key reset required). With
+# HiberbootEnabled=0 Windows takes the clean S5 path (verified 2027-01-01:
+# 1074 -> 6006 -> Kernel-Power 109 Shutdown Off -> Kernel-General 13; power
+# button boots again). Disable Fast Startup explicitly.
+$fastBootKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
+if (Test-Path -LiteralPath $fastBootKey) {
+  Set-ItemProperty -LiteralPath $fastBootKey -Name HiberbootEnabled -Value 0 -Type DWord
+  Log 'disabled Fast Startup (HiberbootEnabled=0) for reliable S5 shutdown'
+} else {
+  Log ('WARN: ' + $fastBootKey + ' missing; could not disable Fast Startup')
+}
+
 # Wi-Fi intermittent-drop mitigations (NCSI Bad L3 -> WLAN AutoConfig recovery
 # -> qcom_wlan reassoc failure RSSI 255). See repro/woa/wcn/README.md.
 if (-not $SkipWifiMitigations) {

@@ -124,6 +124,10 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_touch\Status') {
     Format-List | Out-String | Write-Output
 }
 Write-Output '---POWER---'
+$fbKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
+if (Test-Path -LiteralPath $fbKey) {
+  'FastStartup HiberbootEnabled=' + (Get-ItemProperty -LiteralPath $fbKey -Name HiberbootEnabled -ErrorAction SilentlyContinue).HiberbootEnabled + ' (expected 0; see docs/WOA-进展.md 2027-01-01)'
+} else { 'FastStartup key missing: ' + $fbKey }
 if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_pwr') {
   Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_pwr' |
     Select-Object PowerMode,AcDc,OverlayClass,Cur0,MHz0,Cur1,MHz1,Sets,SetErrors,LastStatus |

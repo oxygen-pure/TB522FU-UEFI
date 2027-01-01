@@ -469,6 +469,7 @@ typedef struct _WCN_DEVICE {
     KEVENT          WorkEvent;
     PKTHREAD        Thread;
     volatile BOOLEAN Stop;
+    BOOLEAN         StopAbandoned;
     ULONG           MsiCap, MsiConfigCtrl, MsiConfigLo, MsiConfigHi, MsiConfigData, MsiDbLo, MsiDbHi;
     volatile ULONG  IrqCount, DpcCount, WakeCount, TimeoutCount, IsrSpurious;
     ULONG           IntVector, IntMessage, IntMsgSig, IntMode, DiagLoops;

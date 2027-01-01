@@ -165,11 +165,15 @@ extern "C" NTSTATUS WcnStage8Ready(PWCN_DEVICE D)
 static void S8Cleanup(WDFOBJECT Device)
 {
     auto H=S8GetHolder(Device);if(!H->S)return;
+    WcnDiag(L"S8Cln",1);
 
     WcnP2pDestroy(H->S->D);HotspotDestroy(H->S->D);
     WcnTdlsDestroy(H->S->D);
+    WcnDiag(L"S8Cln",2);
     auto D=H->S->D;auto Secondary=(S8*)D->SecondaryStage8;if(Secondary){RtlSecureZeroMemory(Secondary,sizeof(S8));ExFreePoolWithTag(Secondary,WCN_TAG);D->SecondaryStage8=nullptr;}
+    WcnDiag(L"S8Cln",3);
     if(H->S->Bss)ExFreePoolWithTag(H->S->Bss,WCN_TAG);RtlSecureZeroMemory(H->S,sizeof(S8));ExFreePoolWithTag(H->S,WCN_TAG);H->S=nullptr;
+    WcnDiag(L"S8Cln",4);
 }
 extern "C" BOOLEAN WcnStage8ConnectRequested(PWCN_DEVICE D,PWCN_JOIN J){auto S=S8Station(D,J);return S&&S->Connect&&!S->Stopped&&!S->Resetting&&!S->Fatal;}
 void S8SetLink(S8 *S,bool Up)
@@ -760,7 +764,7 @@ static void S8Service(S8 *S)
 extern "C" VOID WcnStage8ChannelChanged(PWCN_DEVICE D,PWCN_JOIN J)
 {auto S=S8Station(D,J);if(S&&S->LinkUp)S8SetLink(S,true);}
 extern "C" VOID WcnStage8Service(PWCN_DEVICE D)
-{WcnP2pService(D);HotspotService(D);if(D->Stage8)S8Service((S8*)D->Stage8);if(D->SecondaryStage8)S8Service((S8*)D->SecondaryStage8);if(D->P2pClient&&D->RoleStage8)S8Service((S8*)D->RoleStage8);WcnBalanceService(D);}
+{if(D->Stop)return;WcnP2pService(D);HotspotService(D);if(D->Stage8)S8Service((S8*)D->Stage8);if(D->SecondaryStage8)S8Service((S8*)D->SecondaryStage8);if(D->P2pClient&&D->RoleStage8)S8Service((S8*)D->RoleStage8);WcnBalanceService(D);}
 static void S8StopState(S8 *S)
 {
     if(!S)return;S8ActionCancel(S,STATUS_CANCELLED);if(S->RoamPending){S8Indicate(S,&S->RoamHeader,WDI_INDICATION_ROAM_COMPLETE,STATUS_CANCELLED);S->RoamPending=FALSE;}KIRQL Irql;KeAcquireSpinLock(&S->Lock,&Irql);S->Stopped=TRUE;KeReleaseSpinLock(&S->Lock,Irql);

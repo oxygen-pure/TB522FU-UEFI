@@ -6,8 +6,13 @@
 标准化第 4 项：`EqGuid` 改为逐字段比较，去掉 `PowerSettingCb`（可能运行在
 DISPATCH_LEVEL）对 `RtlCompareMemory` 的调用；新构建 24,600 B
 `b5b223e7…` 已 live `sc stop/start` 替换，`Ticks`/`Sets` 持续增长、
-`SetErrors=0`/`LastStatus=0`；Driver Verifier 复测仍需下次重启时抓
-`Ntbtlog.txt` 验证。** 本目录提供
+`SetErrors=0`/`LastStatus=0`。**2027-01-02 Driver Verifier 复测**：
+`verifier /flags 0x2 /driver mojito_pwr.sys` 重启仍卡徽标；失败启动
+`Ntbtlog.txt`（22:51:37 块）显示 `mojito_pwr.sys` 已加载，随后停在
+`mojito_pen.sys` 附近，无 bugcheck/dump/Verifier stop。经 EDL 用
+`recover_verifier_ht3.py` 离线清除 Verifier 设置（3 sectors 写入+回读
+校验）后正常进入桌面；`mojito_pwr` Running、`SetErrors=0`。根因未隔离，
+可能与该机启动卡徽标族重叠；下一步需给驱动加启动阶段标记再定位。** 本目录提供
 `mojito_pwr.sys`：把 Windows 11 的“电源模式”选择（最佳能效 / 平衡 / 最佳
 性能）映射为 CPUCP SCMI performance protocol（0x13）的 CPU 频率上下限与
 自适应 DVFS，解决本机 `Kernel-Processor-Power` 没有 ACPI `_CPC`/PEP

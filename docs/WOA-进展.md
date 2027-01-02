@@ -64,8 +64,12 @@
     （`b5b223e7…`，24,600 B）`EqGuid` 改为逐字段比较，去掉
     `PowerSettingCb` 对 `RtlCompareMemory` 的调用（回调可能运行在
     DISPATCH_LEVEL）；live `sc stop/start` 后服务 Running，`Ticks`/`Sets`
-    增长、`SetErrors=0`/`LastStatus=0`。Driver Verifier 是否仍卡徽标需下次
-    重启/Verifier 复测并抓 `Ntbtlog.txt`。
+    增长、`SetErrors=0`/`LastStatus=0`。2027-01-02 Driver Verifier
+    `/flags 0x2 /driver mojito_pwr.sys` 复测仍卡徽标；失败启动 Ntbtlog
+    22:51:37 块显示 `mojito_pwr.sys` 已加载、停在 `mojito_pen.sys` 附近，
+    无 bugcheck/dump/Verifier stop；经 EDL `recover_verifier_ht3.py` 离线清除
+    Verifier（3 sectors 写入+回读校验）后正常进入桌面，`mojito_pwr` Running/
+    `SetErrors=0`。根因待启动阶段标记定位。
   - **标准化第 3 项（UcmCx 契约）**：`mojito_ucsi` 0.3.2.0（`2cc371c5…`，
     23,064 B，`oem21.inf`）将 `EvtSetDataRole`/`EvtSetPowerRole` 由返回成功但
     不切换角色改为返回 `STATUS_NOT_SUPPORTED`，不再违反 UcmCx 客户端契约；
@@ -120,8 +124,9 @@
     不再报 `0xC00D6D76`/`0x80070032` 或 0 字节；本次环境画面接近纯色/暗场
     （后摄黑、前摄紫），管线与编码正常但样片内容需明亮场景人工确认；
     前后摄 `CamFramesDone` 增长、`CamFramesDropped=0`、`CamConvUs≈4–9 ms`。
-  - 仍开放：`mojito_pwr` Driver Verifier 卡徽标（无 dump，待 EDL 抓
-    `Ntbtlog.txt`）、启动卡徽标/热重启挂起族、`mojito_batt`/`mojito_bl`
+  - 仍开放：`mojito_pwr` Driver Verifier `/flags 0x2` 仍卡徽标（2027-01-02
+    22:51:37 失败启动 Ntbtlog 显示 `mojito_pwr.sys` 已加载、无 dump/Verifier
+    stop；已 EDL 离线清除并恢复；待加启动阶段标记定位）、启动卡徽标/热重启挂起族、`mojito_batt`/`mojito_bl`
     在线 REMOVE 残余风险。2027-01-02 20:37 一次热重启复现：Windows 干净关机
     （`1074`→`6006` 20:37:51）后转圈结束黑屏无后续，断电重启后 `6005` 20:38:20
     正常进入桌面；无 `Kernel-Power 41`/dump，失败窗口在 Windows 启动前

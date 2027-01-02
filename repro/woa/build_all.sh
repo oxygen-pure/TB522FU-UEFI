@@ -16,6 +16,9 @@
 #   FW_BIN   = $YARP_ROOT/private/touch/novatek_ts_38_new_fw.bin
 #   ACF_BIN  = $YARP_ROOT/private/audio/aw882xx_acf.bin
 #   OSSLSIGNCODE (default: PATH, or private/woa/cleanroom_26300/tools_ossl/root)
+#   TOUCH_UNSIGNED_CAT, BATT_UNSIGNED_CAT, UCSI_UNSIGNED_CAT
+#              optional Windows New-FileCatalog v2 unsigned .cat files;
+#              required for pnputil-acceptable touch/battery/ucsi catalogs.
 #   QCOM_SENSORS_ORIG, SENSOR_CONFIG_DIR, SENSOR_PERSIST_DIR
 #              optional; if set, build deploy/sensors/qcom_sensors.exe with
 #              sensors-win/tools/patch_qcom_sensors.py.
@@ -142,11 +145,12 @@ if selected link; then
   cp -f "$OUT/deploy/mojito_link.exe" "$OUT/stage/mojito_link.exe"
 fi
 if selected battery; then
-  run_logged battery env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/battery/src/build.sh" "$YARP_ROOT" "$OUT/build/battery"
+  run_logged battery env "${COMMON_ENV[@]}" UNSIGNED_CAT="${BATT_UNSIGNED_CAT:-}" bash "$KIT/repro/woa/battery/src/build.sh" "$YARP_ROOT" "$OUT/build/battery"
   copy_pkg "$OUT/build/battery" "$OUT/deploy/mojito_batt" mojito_batt.sys mojito_batt.inf
+  [ -f "$OUT/build/battery/mojito_batt.cat" ] && cp -f "$OUT/build/battery/mojito_batt.cat" "$OUT/deploy/mojito_batt/" || true
 fi
 if selected usbc; then
-  run_logged usbc env "${COMMON_ENV[@]}" bash "$KIT/repro/woa/usbc/src/build.sh" "$YARP_ROOT" "$OUT/build/usbc"
+  run_logged usbc env "${COMMON_ENV[@]}" UNSIGNED_CAT="${UCSI_UNSIGNED_CAT:-}" bash "$KIT/repro/woa/usbc/src/build.sh" "$YARP_ROOT" "$OUT/build/usbc"
   copy_pkg "$OUT/build/usbc/package" "$OUT/deploy/mojito_ucsi" mojito_ucsi.sys mojito_ucsi.inf
   [ -f "$OUT/build/usbc/package/mojito_ucsi.cat" ] && cp -f "$OUT/build/usbc/package/mojito_ucsi.cat" "$OUT/deploy/mojito_ucsi/" || true
 fi

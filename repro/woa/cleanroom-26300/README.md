@@ -651,6 +651,12 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   构建并覆盖进 `deploy/control-center/`（无需预置旧二进制）；发布目录还需包含
   `MojitoPen/`（.NET 8 发布，可用 `-p:EnableWindowsTargeting=true` 在 Linux
   交叉发布）；缺失时告警并回退旧 `MojitoLink` 单页 UI。
+- **Windows catalog 构建**：`build_all.sh` 支持 `TOUCH_UNSIGNED_CAT`、
+  `BATT_UNSIGNED_CAT`、`UCSI_UNSIGNED_CAT`（Windows `New-FileCatalog
+  -CatalogVersion 2.0` 生成的 unsigned `.cat`），在 Linux 重签为可被
+  `pnputil` 接受的 `mojito_touch.cat`/`mojito_batt.cat`/`mojito_ucsi.cat`
+  并复制到 `deploy/`；未提供时 touch 回退 `make_cat.py`（Windows 可能报
+  `0xE000024B`），battery/ucsi 仅产出 sys+inf。
 - **方案 A/B**：以下流程 A/B 共用；B 用 `LAYOUT_PLAN=b` + B 的 ESP helper/
   `prober-0` boot_a，A 用默认 `--plan a` + `FEDORA_IMG` + A 的 boot_a/ESP。
 

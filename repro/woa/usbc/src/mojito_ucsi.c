@@ -153,7 +153,8 @@ static NTSTATUS Cmd(MJU *u, ULONGLONG Control, UCHAR *Msg, ULONG *CciOut)
     RegDword(L"LastCtrlLo", (ULONG)Control);
     s = Xfer(u, MOJITO_UCSI_OP_WRITE, b);
     if (NT_SUCCESS(s)) {
-        for (i = 0; i < 200; i++) {   /* up to ~4 s */
+        for (i = 0; i < 20; i++) {
+            if (KeReadStateEvent(&u->Stop)) { s = STATUS_CANCELLED; break; }
             RtlZeroMemory(b, sizeof(b));
             if (NT_SUCCESS(Xfer(u, MOJITO_UCSI_OP_READ, b))) {
                 cci = *(ULONG *)(b + 4);
@@ -178,8 +179,9 @@ static NTSTATUS Cmd(MJU *u, ULONGLONG Control, UCHAR *Msg, ULONG *CciOut)
     RtlZeroMemory(b, sizeof(b));
     *(ULONGLONG *)(b + 8) = ack;
     u->LastCtrl = ack;
-    if (NT_SUCCESS(Xfer(u, MOJITO_UCSI_OP_WRITE, b))) {
-        for (i = 0; i < 100; i++) {
+    if (!KeReadStateEvent(&u->Stop) && NT_SUCCESS(Xfer(u, MOJITO_UCSI_OP_WRITE, b))) {
+        for (i = 0; i < 20; i++) {
+            if (KeReadStateEvent(&u->Stop)) break;
             RtlZeroMemory(b, sizeof(b));
             if (NT_SUCCESS(Xfer(u, MOJITO_UCSI_OP_READ, b))) {
                 c2 = *(ULONG *)(b + 4);

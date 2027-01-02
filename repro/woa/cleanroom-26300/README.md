@@ -5,15 +5,20 @@
 自动化（`build_all.sh` + `cleanroom-26300/src/*`），最新 WOA 特性只维护一份；
 B 为主路径，A 通过 `--plan a` / `LAYOUT_PLAN=a` 及对应 ESP/boot_a/Fedora 镜像复现。**
 
-> **2027-01-01 里程碑同步说明**：cleanroom 默认脚本仍以 137 GPU 栈为基线；
-> 作者机当前状态为 **v3 GPU overlay**（`qcom_gpu 26.12.31.6`/`oem86.inf` +
-> 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn` + `mojito_refresh_diag`）+
-> `qcom_wlan 26.12.19.37`/`oem89.inf`（acpi229 WCN0 GSIV 173 中断）+ `HiberbootEnabled=0` + `MojitoBootWatch`。
-> `stage_external.sh --gpu-v3-zip` 已可把 `build_v3_kmd.sh` 产物直接接入
-> cleanroom，写 `deploy/GPU-STACK.txt=stack=v3`，由 `install_all.ps1` /
-> `configure_cleanroom.ps1` 自动安装 `mojito_refresh_v3_diag.sys`；**但该 v3
-> cleanroom 组合尚未在全新 9008 cleanroom 完整实机重跑**（已列入下一阶段
-> 攻坚目标，详见 `../gpu/v3/README.md`）。
+> **2027-01-02 攻坚 4 同步说明**：cleanroom 默认脚本仍以 137 GPU 栈为基线；
+> 作者机当前状态为 **v3 GPU overlay + HT4**（UEFI acpi230/seq=230，`qcom_gpu
+> 27.1.2.8`/`oem97.inf` KMD 内 ZAP 认证 + 官方 v3 211 UMD + 本机原厂
+> `vpu35_4v.mbn` + `mojito_refresh_diag` 144 持久化；`mojito_batt 0.9.2.4`
+> Windows ADSP 加载 68 文件；`qcom_wlan 26.12.19.37`/`oem89.inf`（WCN0 GSIV 173
+> 中断）+ `HiberbootEnabled=0` + `MojitoBootWatch`；S0ix 506/507 已复测）。
+> `stage_external.sh --gpu-v3-zip` 可把 `build_v3_kmd.sh` 产物接入 cleanroom
+> （写 `deploy/GPU-STACK.txt=stack=v3`；`--gpu-fw` 必须含原厂签名
+> `gen80000_zap.mbn` 并覆盖 `pkg_gpu/gen80000_zap.mbn`），新增
+> `--adsp-fw <dir>` 校验并复制 68 个本机原厂 ADSP 文件到
+> `deploy/firmware/mojito_adsp`（`install_all.ps1` 复制到
+> `drivers\mojito_adsp`）；`install_all.ps1`/`configure_cleanroom.ps1`
+> 自动安装 `mojito_refresh_v3_diag.sys`。**该 v3+HT4 cleanroom 组合尚未在
+> 全新 9008 cleanroom 完整实机重跑**（已列入攻坚 2，详见 `../gpu/v3/README.md`）。
 
 > **2026-12-24 B 方案（纯 WOA）纯 9008 实测通过**：先用 9008 QFIL 076 全量包恢复
 > stock GPT/平台分区/LUN1–5 固件，再从刚恢复的纯 stock GPT 生成**连续**的 B 布局：
@@ -79,7 +84,7 @@ B 为主路径，A 通过 `--plan a` / `LAYOUT_PLAN=a` 及对应 ESP/boot_a/Fedo
 | `src/edl_backup.sh` / `src/edl_flash_cleanroom.sh` | EDL 备份当前 GPT/ESP（可选 persist；纯 stock B 无 `sunuefi_esp`，需 `BACKUP_ESP=0`）与按 4Kn LBA 写入 cleanroom 布局；`LAYOUT_PLAN=b ESP_IMG=... PERSIST_IMG=...` 支持纯 WOA B 方案 |
 | `src/fix_boot_slot.py` | 重置 LUN4 GPT 的 Android A/B 槽属性：`boot_a` 标记 active+successful+最大重试，核心/备份 GPT CRC 一并重算 |
 | `src/prepare_cleanroom_media.sh` | 从官方 ISO 一键生成 WinPE WIM、9 GiB install 镜像并组装 helper ESP（`ESP_BACKUP` 克隆现有 A 方案 ESP，或 `ESP_FRESH=1` 新建纯 B ESP；`LAYOUT_PLAN=a|b` 决定 helper 分区号；自动修复 4Kn FAT 目录/长文件名） |
-| `src/stage_external.sh` | 把 Erhai 参考驱动、设备固件、补丁后的 `qcom_sensors.exe` 与 `devcon.exe` 放入 `build_all.sh` 的 deploy 树；`--gpu-v3-zip` 可选接入 v3 GPU 包并写 `GPU-STACK.txt=stack=v3` |
+| `src/stage_external.sh` | 把 Erhai 参考驱动、设备固件、补丁后的 `qcom_sensors.exe` 与 `devcon.exe` 放入 `build_all.sh` 的 deploy 树；`--gpu-v3-zip` 可接入 v3 GPU 包并写 `GPU-STACK.txt=stack=v3`（`--gpu-fw` 必带原厂 `gen80000_zap.mbn`）；`--adsp-fw <dir>` 校验/复制 68 个 ADSP 文件到 `deploy/firmware/mojito_adsp` |
 | `src/install_all.ps1` | 两阶段部署：Stage（证书/固件/catalog/DriverStore/kernel service）→ 重启 → Devices（root 设备/QcomSensors/MojitoSensorsLive）；按 `GPU-STACK.txt` 选择 137 hook 或 v3 diag 刷新驱动 |
 | `src/configure_cleanroom.ps1` / `src/check_cleanroom.ps1` | post-install 配置（nxbt/WLAN/定位/Wi‑Fi 抑制/watch/充电阈值参数/USB 选择性暂停 AC/DC 禁用（USB-C 扩展坞 Host 稳定性）/**禁用快速启动 `HiberbootEnabled=0`（避免本机假关机/整夜耗电；2027-01-01 实测）**/`MojitoBootWatch` 启动/重启/link 取证任务（`-SkipBootWatch` 可关闭，见 `../diagnostics/README.md`）/`mojito_refresh` 服务并清理旧 UI；v3 stack 自动替换 diag 驱动）与只读检查（输出 `FastStartup HiberbootEnabled=...`、`MojitoBootWatch`、`GPU-STACK`/`bootlog` 与最新取证目录） |
 | `src/edl_flash_cleanroom.sh` | EDL 刷写 GPT/ESP/win_install；**必须 `CONFIRM_FLASH=1`**，先完整 preflight（GPT 备份、ESP 1GiB、win_install 9GiB、可选的 boot_a/Fedora/persist）再写设备，旧 `boot_a_before.img` 自动轮转；可选 `FLASH_BOOT_A=1 BOOT_IMG=...` 备份并回读校验 `boot_a` |
@@ -130,16 +135,23 @@ CONTROL_CENTER_OUT=/path/to/control-center-publish-out \
 #     bash "$KIT/repro/woa/gpu/v3/build_v3_kmd.sh" "$YARP_ROOT" "$WORK/gpu_v3" \
 #       --erhai-src /path/to/erhai-woa --erhai-pkg /path/to/Erhai-WoA-Drivers-Standard-1226-1942.zip \
 #       --vpu-fw "$YARP_ROOT/private/linux/iris-overlay/vpu35_p4.mbn"
-#     当前实机 oem86 包不加 --fw-copy；全新干净安装建议加 --fw-copy（INF 不同）。
+#     当前实机 oem97 包不加 --fw-copy；全新干净安装建议加 --fw-copy（INF 不同）。
+#     当前默认版本 27.1.2.8（KMD 内含 mojito_zap.c，需同时放入原厂 gen80000_zap.mbn）。
 
 # 2) 放入外部输入（Erhai 包、本机固件、补丁后的 qcom_sensors.exe、devcon）
 bash "$KIT/repro/woa/cleanroom-26300/src/stage_external.sh" "$OUT/deploy" \
   --erhai-pack /path/to/ErhaiPack \
-  --gpu-fw /path/to/gpu-fw --wcn-fw /path/to/wcn-fw --bt-fw /path/to/bt-fw \
-  --sensors-exe /path/to/qcom_sensors.exe --devcon /path/to/devcon.exe
-#    当前 v3 状态：追加 --gpu-v3-zip "$WORK/gpu_v3/gpu_v3_pkg.zip"（跳过 Erhai 137
-#    pkg_gpu 补丁并写 GPU-STACK.txt=stack=v3；--gpu-fw 缺省时可用包内 gen80000_*）；
-#    137 基线不要加该参数。stage_external 会保留 build_all 的开源 pkg_wlan。
+  --gpu-fw /path/to/gpu-fw --adsp-fw /path/to/adsp-fw \
+  --wcn-fw /path/to/wcn-fw --bt-fw /path/to/bt-fw \
+  --sensors-exe /path/to/qcom_sensors_min.exe --devcon /path/to/devcon.exe
+#    --sensors-exe 必须是“精简配置”补丁版（约 7 个 pakala_* 配置）；全量配置版
+#    会加载本机不存在的 och1909/lps22df 等传感器并使 ADSP sensor PD 冻结，
+#    stage_external.sh 会按已知哈希和嵌入 och1909 字符串拒绝（详见 §传感器说明）。
+#    当前 v3+HT4 状态：追加 --gpu-v3-zip "$WORK/gpu_v3/gpu_v3_pkg.zip"（跳过 Erhai 137
+#    pkg_gpu 补丁并写 GPU-STACK.txt=stack=v3；--gpu-fw 必带本机原厂签名
+#    gen80000_zap.mbn，拒绝 Erhai 版 c67fa4d6…，并覆盖 pkg_gpu/gen80000_zap.mbn）；
+#    --adsp-fw 校验并复制 68 个原厂 ADSP 文件到 deploy/firmware/mojito_adsp；
+#    137 基线不要加 --gpu-v3-zip。stage_external 会保留 build_all 的开源 pkg_wlan。
 
 # 3) 备份当前 GPT/ESP；用官方 ISO 生成 WIM、win_install 与 helper ESP
 #    方案 A（已有 ESP 备份）：
@@ -160,8 +172,9 @@ STAGE="$OUT/stage" ESP_FRESH=1 LAYOUT_PLAN=b \
 
 # 4) EDL 刷写（设备在 9008；破坏性操作需 CONFIRM_FLASH=1；先刷 acpi221 cleanroom
 #    基线合体 BOOT，再写新 GPT/ESP/win_install；方案 A 另加 FEDORA_IMG 与 24G root）
-#    当前作者机运行 acpi229（WCN0 中断 + Pptt；acpi228 EBS 诊断保留）；指纹见
-#    repro/uefi/stages/woa-acpi229-wlan-irq.md（本次 cleanroom 重跑仍从 acpi221 基线开始）。
+#    当前作者机运行 acpi230/seq=230（HT4：静态 GPU0 + GPU/ADSP/显示所有权迁回
+#    Windows；DWC3 保留交接；指纹见 repro/uefi/stages/woa-acpi230-ht4-win-ownership.md）；
+#    本次 cleanroom 重跑仍从 acpi221 基线开始。
 CONFIRM_FLASH=1 BOOT_IMG=/path/to/wrapped_boot_dual2_acpi221_target1.img FLASH_BOOT_A=1 \
 FEDORA_IMG=/path/to/fedora45-lxroot.img \
   YARP_ROOT="$YARP_ROOT" WORK="$WORK" LAYOUT_PLAN=a \
@@ -183,7 +196,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
 # 重启后确认 dwmredir.dll 为 e1c06362…，再用 check_cleanroom.ps1 与 sensors-win/scripts/verify_sensors.ps1 验证
 # v3 栈（stage_external --gpu-v3-zip）会由 configure_cleanroom 自动装
 # mojito_refresh_v3_diag.sys；重启后运行 gpu/v3/verify_v3_gpu.ps1 应输出
-# 26.12.31.6 且 V3_VERIFY_OK；首次启动若是 60Hz，用 test_native_refresh.ps1 -Rate 144
+# 27.1.2.8 且 V3_VERIFY_OK；首次启动若是 60Hz，用 test_native_refresh.ps1 -Rate 144
 # 恢复并持久化（见 gpu/v3/README.md §3.2）。
 ```
 
@@ -218,11 +231,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   `patch_qcom_gpu_idle_timer.py`（跳过 StartDevice 的 0.5 ms timer 请求）和
   `patch_a830_umd_memory.py` 处理 Erhai `pkg_gpu`；`--no-gpu-patch` 可关闭。
   **注意：不加 `--gpu-v3-zip` 时仍是 137 旧栈 cleanroom 默认流程。** 2026-12-31
-  作者机迁移到 **v3 GPU 栈 overlay**（Erhai 源码 KMD 26.12.31.6 + 官方 v3 211
-  UMD + 本机原厂 `vpu35_4v.mbn` + `mojito_refresh_diag`）；2027-01-01 起
+  作者机迁移到 **v3 GPU 栈 overlay**（Erhai 源码 KMD 27.1.2.8 + KMD 内
+  `mojito_zap.c` + 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn`/`gen80000_zap.mbn`
+  + `mojito_refresh_diag`；`mojito_batt 0.9.2.4` 加载 ADSP）；2027-01-01 起
   `stage_external.sh --gpu-v3-zip` + `GPU-STACK.txt` 已把 v3 接入
-  install_all/configure 自动化（选择 diag 刷新驱动），但**该 v3 cleanroom 组合
-  尚未在全新 9008 cleanroom 完整重跑**（下一阶段攻坚目标；作者机当前实机状态
+  install_all/configure 自动化（选择 diag 刷新驱动），但**该 v3+HT4 cleanroom
+  组合尚未在全新 9008 cleanroom 完整重跑**（HT2 待办；作者机当前实机状态
   见 [`../gpu/v3/README.md`](../gpu/v3/README.md)）。
 - 仍需自备/不可分发的输入不变：官方 ISO、Erhai 参考包中的 `pkg_smmu`/`pkg_gpu`
   与证书（`pkg_wlan` 已由 `build_all.sh` 从 `repro/woa/wcn/qcom-wlan` 构建，
@@ -243,10 +257,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
   v3 overlay 另需 pinned Erhai 源码 `df4d7bd…`（自行 clone）与官方 v3 包
   `Erhai-WoA-Drivers-Standard-1226-1942.zip`（sha256 `fc85b90c…`）；
 - 从本机 stock 固件提取的 WCN7861 Wi-Fi 七件套与 WCN7861 蓝牙固件；
-- 自写驱动（由 `build_all.sh` 构建，不随仓库提交二进制）：`mojito_keys` / `mojito_batt` **0.9.1.0**（`DriverBuild=0x0910`；0.9.0.8 传感器传输 + 0.9.0.9 去伪拔插 + 0.9.1.0 稳定容量遥测/阈值诊断）/ `mojito_ucsi` 0.3.1.0 /
+- 自写驱动（由 `build_all.sh` 构建，不随仓库提交二进制）：`mojito_keys` / `mojito_batt` **0.9.2.4**（`DriverBuild=0x0924`；0.9.2.4 Windows ADSP PAS/PIL 加载 + 0.9.0.8 传感器传输 + 0.9.0.9 去伪拔插 + 0.9.1.0 稳定容量遥测/阈值诊断）/ `mojito_ucsi` 0.3.1.0 /
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
-  `mojito_touch` **1.3.29.0** / `mojito_sensors` **1.0.0.8** + `mojito_sensors_live.exe` / `mojito_bl` /
-  `mojito_pen` / `mojito_pwr` / `mojito_refresh`（137 默认 hook-only 18,456 B `4e92988d…`；v3 overlay 为 status/笔时序 diag，unsigned 17,944 B `223ad2da…` / 实机签名体 `cd2c1021…`）；
+  `mojito_touch` **1.3.29.1**（D0Entry 失败清理；`oem14.inf`，`mojito_touch.sys` 303,128 B `638e4de4…`）/ `mojito_sensors` **1.0.0.8** + `mojito_sensors_live.exe` / `mojito_bl` /
+  `mojito_pen` / `mojito_pwr` / `mojito_refresh`（137 默认 hook-only 18,456 B `4e92988d…`；v3 overlay 为 status/笔时序 diag，unsigned 17,944 B `223ad2da…` / 实机签名体 `cd2c1021…`）；`mojito_batt` 当前源构建含 UCSI 超时/Ask 失败/GLINK 诊断/STOP-REMOVE FastRPC IRP 清理（作者机 `002e3682…`），`mojito_ucsi` 含重试有界/Stop 支持（作者机 `a3198de8…`）；
 - 充电阈值/刷新率/USB 手动角色/手写笔 UI：`Mojito 控制中心`（WinUI 发布目录按
   `../control-center/README.md` 在 Windows 上发布 `out/`；`MojitoRefreshApply.exe`
   由 `build_all.sh` 的 `refresh` 组件在 Linux 用 clang 交叉构建并自动写入
@@ -543,14 +557,17 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   （`PowerButtonAction=4`，AC+DC），然后重启 `ACPI\MJT4B59\0` 让驱动重读；
   可用 `-SkipPowerKey` 跳过。驱动默认 `PowerEnable=0`，不执行此步骤则
   电源键无动作。
-- **电池/充电**：`mojito_batt` **0.9.1.0**（`DriverBuild=0x0910`，`ACPI\MJTB0001`；
-  电池类 0.8.7.0 Placeholder ClassInit + 0.9.0.8 GLINK IPCRTR/FastRPC 传感器传输 +
-  0.9.0.9 去伪拔插 + 0.9.1.0 稳定 `ReportFullUah`/Design=prop16 容量遥测与阈值诊断，
-  63,512 B `fa9f2353…`，源 `7d3fa1df…`）。**严禁在运行中的系统上对
+- **电池/充电**：`mojito_batt` **0.9.2.4**（`DriverBuild=0x0924`，`ACPI\MJTB0001`；
+  0.9.2.4 Windows `mojito_adsp.c/.S` 加载 `drivers\mojito_adsp\` 68 个原厂 ADSP
+  文件，绑核 SMC+清零 metadata，`AdspLoadStatus=0`；电池类 0.8.7.0 Placeholder
+  ClassInit + 0.9.0.8 GLINK IPCRTR/FastRPC 传感器传输 + 0.9.0.9 去伪拔插 +
+  0.9.1.0 稳定 `ReportFullUah`/Design=prop16 容量遥测与阈值诊断；当前源构建含
+  UCSI 超时/Ask 失败/GLINK 诊断/STOP-REMOVE FastRPC IRP 清理，作者机 71,704 B
+  `002e3682…`，历史 69,656 B `92fca85e…`）。**严禁在运行中的系统上对
   `mojito_batt.inf` 执行 `pnputil /add-driver ... /install` 或重启
   `ACPI\MJTB0001\0`**（已知会触发秒卡徽标）；`install_all.ps1 -Phase Stage`
   只做 `pnputil /add-driver` 入 DriverStore，重启时由 PnP 绑定。现网升级
-  也可手工暂存 `C:\Windows\System32\drivers\mojito_batt_0910.sys`
+  也可手工暂存 `C:\Windows\System32\drivers\mojito_batt_0924.sys`
   （service ImagePath 指向该文件；当前 build_all/install_all 尚未自动完成这一步），详见
   [`../battery/README.md`](../battery/README.md) §3.3/§3.4/§3.5。默认
   80/75 阈值由 `configure_cleanroom.ps1` 配置；阈值与刷新率 UI 统一由
@@ -563,7 +580,7 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   [`../usbc/README.md`](../usbc/README.md) 已知限制。
 - **音频（不测声）**：`mojito_audio` 1.1.0.6（`ROOT\MojitoAudio`，INF
   声明硬编码 id，需用 `devcon.exe install ...\mojito_audio.inf
-  ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0+（当前 0.9.1.0）。
+  ROOT\MojitoAudio` 创建根设备节点）；依赖 `mojito_batt` 0.7.2.0+（当前 0.9.2.4）。
 - **相机**：后摄 `mojito_cam` 1.0.0.3（`Root\MojitoCam`）、前摄
   `mojito_cam_front` 1.0.6.0（`Root\MojitoCamFront`）；重新签名
   `mojito_cam*_unsigned.sys` 并重签 catalog，再 `devcon.exe install
@@ -572,8 +589,14 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   `C:\Windows\System32\mojito_sensors_live.exe`（计划任务
   `MojitoSensorsLive`，SYSTEM、开机延迟 15 s）+ `QcomSensors` 服务
   （`C:\Windows\System32\qcom_sensors.exe`，使用精简配置归档，依赖
-  `mojito_batt`）；需先部署 `mojito_batt` 0.9.1.0。安装/验证步骤见
+  `mojito_batt`）；需先部署 `mojito_batt` 0.9.2.4。安装/验证步骤见
   [`../sensors-win/README.md`](../sensors-win/README.md)。
+  注意：若从全量配置版换成精简配置版，必须同时删除/改名
+  `C:\ProgramData\Qualcomm\Sensors`（旧的 `json.lst` 和 40 个
+  `pakala_*.json` 会残留并被继续读取）；全量配置版会加载本机不存在的
+  `och1909`/`lps22df` 等传感器并导致 ADSP sensor PD 挂掉，连带电池/UCSI
+  冻结。`stage_external.sh` 已拒绝两个已知全量配置版哈希（674b49a1… /
+  3d04025b…），如确需使用可设 `ALLOW_FULL_QCOM_SENSORS=1`。
 - **背光**：`mojito_bl` 为无 INF 内核服务：
   `copy mojito_bl.sys C:\Windows\System32\drivers\` +
   `sc create mojito_bl type= kernel start= system binPath=
@@ -583,9 +606,9 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   C:\Windows\System32\drivers\mojito_pwr.sys`。
 - **触摸/UFS**：已由 helper 离线注入（cleanroom WIM 内为 `mojito_touch`
   1.2.0.0；`mojito_ufs` 为启动必需）。`build_all.sh` 当前构建
-  `mojito_touch` **1.3.29.0**（`oem69.inf`；1.3.15 ContactCount/ScanTime、1.3.24 笔尾橡皮/
+  `mojito_touch` **1.3.29.1**（`oem14.inf`；1.3.15 ContactCount/ScanTime、1.3.24 笔尾橡皮/
   电量遥测、`PenWant`/`PenArm`/`WorkerSeq` 120Hz 重使能 + 1.3.29 `ModeSwitchSeq` 切档
-  FD/FE WDT 抑制；120Hz 笔可用，30/60/90/144Hz 无笔帧，由 `MojitoRefreshApply` 自动笔优先切 120Hz），由
+  FD/FE WDT 抑制 + 1.3.29.1 D0Entry 失败清理；120Hz 笔可用，30/60/90/144Hz 无笔帧，由 `MojitoRefreshApply` 自动笔优先切 120Hz），由
   `install_all.ps1 -Phase Devices` 升级绑定，见
   [`../touch-hid/README.md`](../touch-hid/README.md)。
 - 运行 `src/configure_cleanroom.ps1` 完成按键/电源按钮动作（`PowerEnable=1`、
@@ -632,7 +655,7 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 ### 6.3 Windows 26300 刷新率切换：控制中心 + 原生设置均可用（2026-12-30 修复）
 
 > **2026-12-31 晚 v3 栈说明：** 本节 hook-only `mojito_refresh` 18,456 B
-> `4e92988d…` 仍用于 137 默认 cleanroom/回滚；v3 KMD `26.12.31.6` 下改用
+> `4e92988d…` 仍用于 137 默认 cleanroom/回滚；v3 KMD `27.1.2.8` 下改用
 > `mojito_refresh_diag.c`（unsigned 17,944 B `223ad2da…`，实机签名体 `cd2c1021…`，报告
 > `HookInstalled=1/HookMode=2` 兼容位让 helper 走原生 `ChangeDisplaySettingsExW`），
 > 部署脚本/验证见 [`../gpu/v3/README.md`](../gpu/v3/README.md)。
@@ -748,9 +771,12 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
 | `win_install_9g.img` | 9,663,676,416 | `ab2f963f34b1c9a2c440907a0fd87e2edf9e780ac3319c30e8a944df8ab2ed93` |
 | acpi221 FD（cleanroom 基线） | 3,145,728 | `c16a7b9b183b0ca0d9bfc6f23e70f14407fd6b530407850b06743679fb9c49e6` |
 | acpi221 合体 target1 (seq=221，基线) | 100,663,296 | `1c3441f6c5bd5be1d513407665a459878ebe6ee1733e770d1e1f740eff3e241c` |
-| acpi229 FD（当前 WCN0 中断 + Pptt） | 3,145,728 | `1b4214e189b28bf0a643723fbabed6c0e7170d884550910938e17ab2ef05de12` |
-| acpi229 合体 target1 (seq=229，当前) | 100,663,296 | `83cdda43b08aa8beb1ae9eada6315eecdd4c128f066de55247ec57f0eff3cfb9` |
-| acpi229 zero 合体（当前） | 100,663,296 | `25a5cefa0f4f61529d88f7f0a2abac7c942ec7342cdfbd1db9dcac754a697a80` |
+| acpi230 FD（当前 HT4：静态 GPU0 + 移除 UEFI 预初始化） | 3,145,728 | `38a1b95dee73d9f07a1fdfb8ee6e24d5faeaa42beb813336926416ef33c65d4a` |
+| acpi230 合体 target1 (seq=230，当前) | 100,663,296 | `c2f1a97e7b4d9338d8114339d560262001842bf8a93b47bfab138fbd4c995561` |
+| acpi230 zero 合体（当前） | 100,663,296 | `50d569d96d09e471bbca9833f3c3042197dbbbd85b74fb9e7aaaf5b6b1520f0b` |
+| acpi229 FD（历史 WCN0 中断 + Pptt） | 3,145,728 | `1b4214e189b28bf0a643723fbabed6c0e7170d884550910938e17ab2ef05de12` |
+| acpi229 合体 target1 (seq=229，历史) | 100,663,296 | `83cdda43b08aa8beb1ae9eada6315eecdd4c128f066de55247ec57f0eff3cfb9` |
+| acpi229 zero 合体（历史） | 100,663,296 | `25a5cefa0f4f61529d88f7f0a2abac7c942ec7342cdfbd1db9dcac754a697a80` |
 | acpi228 FD（历史 EBS 诊断） | 3,145,728 | `e374004cfd98587222494c5d4eadff38b55e8cf5f0bd2b8666ae76b7fe009f9f` |
 | acpi228 合体 target1 (seq=228，历史) | 100,663,296 | `3d0500e0a6ef6647f34c18396734b573953447b5a15458ce5bec426c9b38e885` |
 | acpi228 zero 合体（历史） | 100,663,296 | `bba1735de93610ed56ae9a77ec561ce8ddb4e20a0cd7ed295bbfa79b0cc36301` |

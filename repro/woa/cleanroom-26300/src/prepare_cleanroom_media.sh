@@ -67,6 +67,14 @@ if [ "${REUSE_EXTRACT:-0}" != 1 ] || [ ! -f "$WORK/iso_extract/install.wim" ] ||
   fi
   log "[1] extracting official install.wim / boot.wim"
   7z x -y -o"$WORK/iso_extract" "$ISO" sources/install.wim sources/boot.wim >/dev/null
+  # 7-Zip >= 26 preserves the archive directory prefix for named files
+  # (iso_extract/sources/install.wim); older builds extracted flat.
+  for w in install.wim boot.wim; do
+    if [ ! -f "$WORK/iso_extract/$w" ] && [ -f "$WORK/iso_extract/sources/$w" ]; then
+      mv -f "$WORK/iso_extract/sources/$w" "$WORK/iso_extract/$w"
+    fi
+  done
+  rmdir "$WORK/iso_extract/sources" 2>/dev/null || true
   log "[2] extracting official EFI boot files"
   rm -rf "$WORK/iso_full" "$WORK/iso_boot"
   mkdir -p "$WORK/iso_full" "$WORK/iso_boot"

@@ -174,6 +174,7 @@ function Ensure-Catalog([string]$pkgDir, [string]$infName, [string]$catName, [bo
 function Copy-Firmware() {
   $map = @{
     'qcom-gpu'   = 'qcom-gpu'
+    'mojito_adsp'= 'mojito_adsp'
     'wcn7861'    = 'wcn7861'
     'wcn7861-bt' = 'wcn7861-bt'
   }
@@ -300,6 +301,32 @@ function Do-Stage() {
   if (Test-Path -LiteralPath $qexe) {
     Copy-Item -LiteralPath $qexe -Destination (Join-Path $env:WINDIR 'System32\qcom_sensors.exe') -Force
     Write-Log 'staged qcom_sensors.exe'
+    # A previous full-config qcom_sensors install leaves its unpacked config
+    # under ProgramData\Qualcomm\Sensors; the minimal-config binary would keep
+    # reading the stale json.lst (with absent sensors) and crash the ADSP
+    # sensor PD.  Rename it at the Stage reboot before QcomSensors starts.
+    $sensCfg = Join-Path $env:ProgramData 'Qualcomm\Sensors'
+    if (Test-Path -LiteralPath $sensCfg) {
+      try {
+        Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class MjtSensorCfgPendingRename {
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool MoveFileExW(string lpExistingFileName, string lpNewFileName, uint dwFlags);
+}
+"@
+      } catch {}
+      $sensBak = $sensCfg + '.bak_' + (Get-Date -Format 'yyyyMMdd_HHmmss')
+      if ([MjtSensorCfgPendingRename]::MoveFileExW($sensCfg, $sensBak, 0x4)) {
+        Write-Log ('scheduled stale sensor config rename at boot: ' + $sensCfg + ' -> ' + $sensBak)
+      } else {
+        try {
+          Rename-Item -LiteralPath $sensCfg -NewName (Split-Path -Leaf $sensBak) -ErrorAction Stop
+          Write-Log ('renamed stale sensor config: ' + $sensBak)
+        } catch { Write-Log ('WARN: could not clear stale sensor config: ' + $_.Exception.Message) }
+      }
+    }
   } else { Write-Log 'WARN: deploy\sensors\qcom_sensors.exe absent (sensors will not start)' }
   Remove-SigningCert
   Write-Log 'STAGE_DONE: reboot Windows now, then run install_all.ps1 -Phase Devices'

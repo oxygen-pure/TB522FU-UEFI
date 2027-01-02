@@ -91,6 +91,15 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
             Name (_UID, 0)
             Name (_S0W, 3)
             Method (_STA, 0, NotSerialized) { Return (0x0F) }
+
+            // SPMI arbiter v7 observer windows used by mojito_keys
+            // (ARB_CORE / ARB_CFG / ARB_OBS; read-only observer).
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x0C400000, 0x00003000)
+                Memory32Fixed (ReadWrite, 0x0C42D000, 0x00001000)
+                Memory32Fixed (ReadWrite, 0x0C440000, 0x00008000)
+            })
         }
 
         // Battery device for the Windows ADSP pmic_glink battery miniport.
@@ -103,8 +112,28 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
             Method (_STA, 0, NotSerialized) { Return (0x0F) }
         }
 
-        // Adreno 830 GPU0 (HMRG0830) is installed as a dynamic SSDT by
-        // MojitoGpuInit only after the standard UEFI PAS/PIL ZAP path succeeds.
+        // Adreno 830 GPU0 (HMRG0830). Static ACPI device; the Windows qcom_gpu
+        // KMD authenticates the stock ZAP via PAS/PIL before starting the GPU.
+        Device (GPU0)
+        {
+            Name (_HID, "HMRG0830")
+            Name (_UID, 0)
+            Name (_CCA, 1)
+            Name (_S0W, 3)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x03D00000, 0x000E0000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x0000014C }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x00000150 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x00000151 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x000002C2 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x000002C6 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x000002C7 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 0x00000073 }
+            })
+        }
 
         // Bluetooth HCI GENI high-speed UART (QUP2 SE6 / uart14) for WCN7861.
         // Our nxbt driver binds HMRB7861 and maps the SE window from _CRS;

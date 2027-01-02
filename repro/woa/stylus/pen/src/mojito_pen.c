@@ -565,6 +565,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) 
   DriverObject->DriverUnload = PenUnload;
   st = PsCreateSystemThread(&hThread, THREAD_ALL_ACCESS, NULL, NULL, NULL, Worker, NULL);
   if (!NT_SUCCESS(st)) {
+    RestoreGpio(127, mGpio127CtlOrig, mGpio127IoOrig);
+    RestoreGpio(129, mGpio129CtlOrig, mGpio129IoOrig);
+    BusRestore(&mBus);
     if (mBusSem != NULL) { ZwClose(mBusSem); mBusSem = NULL; }
     MmUnmapIoSpace((PVOID)mTlmm, MOJITO_TLMM_SIZE);
     mTlmm = NULL;

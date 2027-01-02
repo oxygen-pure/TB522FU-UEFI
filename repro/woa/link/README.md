@@ -97,9 +97,13 @@
 5. 日志写到 `C:\Windows\Temp\mojito_link.log`，每行带 `[GetTickCount]` 时间戳；
    正常日志包含 `startup raw role=` / `startup desired role=`、
    `usbfn configured; function mode`、`interface found`、`activated`、
-   `link loop exit`、手动切换 `manual switch ...; reboot`。2027-01-01 版启动
-   成功路径不再出现 `host not configured after startup wait` 或
-   `restart URS`；接口缺失时仅记录一次 `interface missing; waiting`。
+   `host configured`（2027-01-02 新 `0733752f…` 28,672 B 增加）、
+   `link loop exit`、手动切换 `manual switch ...; reboot`。若主机长时间未发
+   `SET_CONFIGURATION`，新构建记录一次 `host has not configured interface
+   after 10s; waiting`；接口缺失时仅记录一次 `interface missing; waiting`。
+   2027-01-02 定位：设备侧近期每次启动都正常 `interface found → activated`；
+   Windows 启动早期 `1209:8752` 先枚举而服务稍后 activate，Linux 首次自动
+   `SET_CONFIGURATION` 失败后不会重试，主机需用 `--wait 180` 重试（见 §5）。
 6. 历史动态版（2026-12-24）曾按 `mojito_ucsi` 状态自动切 host/function，
    使用 `pnputil /restart-device "ACPI\QCOM0C8B\0"`；该路径偶发 60 秒卡死并
    导致外设不工作/link 不枚举，已移除。相关排错警告仍见 §8（特别是永远不要
@@ -158,7 +162,10 @@ export PYTHONPATH=/path/to/YARP/.edl-deps
 PY=/path/to/Project-SunUEFI/.venv/bin/python
 
 # 确认枚举：lsusb 应显示 ID 1209:8752 Generic mojito Windows link
-$PY repro/woa/link/src/mojitolink.py ping
+# 注意：1209:8752 在 Windows 启动早期就会出现，但 MojitoLink 服务稍后才
+# activate 接口；Linux 首次自动 SET_CONFIGURATION 若撞在激活前会失败且不重试，
+# 表现为“已枚举但半枚举/无提示窗口”。启动后请用 --wait 180 等主机侧重试成功。
+$PY repro/woa/link/src/mojitolink.py --wait 180 ping
 $PY repro/woa/link/src/mojitolink.py exec 'whoami'
 $PY repro/woa/link/src/mojitolink.py exec 'sc query MojitoLink'
 $PY repro/woa/link/src/mojitolink.py read 'C:\Windows\Temp\mojito_link.log' /tmp/link.log
@@ -170,7 +177,11 @@ $PY repro/woa/link/src/mojitolink.py write /tmp/mojito_link.exe 'C:\Windows\Syst
 配置/配置失败”循环重试；读端按 64 KiB 读入缓冲区再按协议长度切片，避免
 短读触发 `Overflow`。`read`/`write` 的参数顺序分别是
 `read <winpath> <localpath>`、`write <localpath> <winpath>`。服务刚重启或
-系统启动 URS 重置期间建议用 `--wait 10`。
+系统启动 URS 重置期间建议用 `--wait 180`（至少 60–90 秒，覆盖 Windows
+桌面与 MojitoLink 服务激活窗口；不要看到 `1209:8752` 就立刻重启设备）。
+新服务的 `mojito_link.log` 会额外记录 `host configured` 或
+`host has not configured interface after 10s; waiting`，用于区分主机未重试
+还是设备接口未激活。
 
 ## 6. 在线更新服务
 

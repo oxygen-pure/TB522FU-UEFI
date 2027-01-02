@@ -5,13 +5,14 @@
  * contributors) for mojito: SMEM GLINK edge lpass (remote pid 2), channel
  * PMIC_RTR_ADSP_APPS, pmic_glink battmgr property queries (owner 0x800A).
  * Polling only: RX from the SMEM FIFO, TX doorbell via IPCC (LPASS=3,
- * signal 0). ADSP firmware is started by MojitoAdspInit in UEFI.
+ * signal 0). ADSP firmware is loaded by MojitoAdspLoad() in this driver.
  */
 #include <ntddk.h>
 #include <wmistr.h>
 #include <wmilib.h>
 #include <batclass.h>
 #include "mojito_ucsi_if.h"
+#include "mojito_adsp.h"
 #include "graph_pkts.h"
 
 #define NOMINAL_MV      3870    /* 1S-equivalent: gauge reports uAh; 12.7 Ah pack */
@@ -164,6 +165,8 @@ typedef struct {
     ULONG Prop[BM_PROP_MAX], PropSeen, Usb[8], UsbSeen;
     ULONG ReportFullUah, AdspFullUah, LearnedFullUah, AdspFullLogged;
     ULONG ReplySeq;
+    /* GLINK stall diagnostics */
+    ULONG DiagLastCmd, DiagLastP1, DiagLastP2, DiagPumpErr;
     /* charge-control threshold (ADSP battmgr opcode 0x48 + props 24..26) */
     ULONG ChargeAck, ChargeResult, ChargeRspLen;
     ULONG ChargeSent, ChargeFails, ChargeTries;
@@ -251,6 +254,7 @@ typedef struct {
     ULONG LastPowerState, LastUsbOnline, LastPercent;
     ULONG NotifyActive, NotifyPowerState, NotifyLow, NotifyHigh;
     ULONG BattInitSt, BattNotifySt, BattUpdateSt, BattNotifyCnt, BattUpdateCnt;
+    ULONG BattAskFails;
     /* UCSI PPM bridge for mojito_ucsi (owner 0x800B) */
     UCHAR Ucsi[300]; ULONG UcsiLen, UcsiResp, UcsiWResp, UcsiWRet;
     ULONG UcsiNotify, UcsiLastNotify, UcsiOther;
@@ -812,6 +816,7 @@ static BOOLEAN Pump(MJB *x)
         if (avail < 8) return TRUE;
         RxPeek(x, m, 0, 8);
         cmd = m[0] & 0xFFFF; p1 = m[0] >> 16; p2 = m[1];
+        x->DiagLastCmd = cmd; x->DiagLastP1 = p1; x->DiagLastP2 = p2;
         switch (cmd) {
         case G_VERSION:
             x->Features &= p2;
@@ -1066,6 +1071,7 @@ static BOOLEAN Pump(MJB *x)
             }
             break; }
         default:
+            x->DiagPumpErr++;
             return FALSE;
         }
     }
@@ -1930,16 +1936,16 @@ static BOOLEAN UcsiService(MJB *x)
     r->Status = STATUS_IO_TIMEOUT;
     if (r->Op == MOJITO_UCSI_OP_WRITE) {
         before = x->UcsiWResp;
-        for (i = 0; i < 100 && !UcsiWriteReq(x, r->Block); i++) { Pump(x); if (Wait(x, 2) == STATUS_SUCCESS) return FALSE; }
-        for (i = 0; i < 500 && x->UcsiWResp == before; i++) { Pump(x); if (x->UcsiWResp != before) break; if (Wait(x, 1) == STATUS_SUCCESS) return FALSE; }
+        for (i = 0; i < 20 && !UcsiWriteReq(x, r->Block); i++) { Pump(x); if (Wait(x, 5) == STATUS_SUCCESS) return FALSE; }
+        for (i = 0; i < 150 && x->UcsiWResp == before; i++) { Pump(x); if (x->UcsiWResp != before) break; if (Wait(x, 10) == STATUS_SUCCESS) return FALSE; }
         if (x->UcsiWResp != before) {
             r->RetCode = x->UcsiWRet;
             r->Status = x->UcsiWRet == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
         }
     } else if (r->Op == MOJITO_UCSI_OP_READ) {
         before = x->UcsiResp;
-        for (i = 0; i < 100 && !UcsiReadReq(x); i++) { Pump(x); if (Wait(x, 2) == STATUS_SUCCESS) return FALSE; }
-        for (i = 0; i < 500 && x->UcsiResp == before; i++) { Pump(x); if (x->UcsiResp != before) break; if (Wait(x, 1) == STATUS_SUCCESS) return FALSE; }
+        for (i = 0; i < 20 && !UcsiReadReq(x); i++) { Pump(x); if (Wait(x, 5) == STATUS_SUCCESS) return FALSE; }
+        for (i = 0; i < 150 && x->UcsiResp == before; i++) { Pump(x); if (x->UcsiResp != before) break; if (Wait(x, 10) == STATUS_SUCCESS) return FALSE; }
         if (x->UcsiResp != before) {
             RtlCopyMemory(r->Block, x->Ucsi, MOJITO_UCSI_BLOCK);
             r->RetCode = x->UcsiLen >= 12 + MOJITO_UCSI_BLOCK + 4 ?
@@ -1982,7 +1988,7 @@ static BOOLEAN Ask(MJB *x, ULONG Op, ULONG Prop)
     for (i = 0; i < 100 && !Query(x, Op, Prop); i++) { Pump(x); if (Wait(x, 5) == STATUS_SUCCESS) return FALSE; }
     before = x->ReplySeq;
     for (i = 0; i < 200 && x->ReplySeq == before; i++) { Pump(x); if (x->ReplySeq != before) break; if (Wait(x, 1) == STATUS_SUCCESS) return FALSE; }
-    return TRUE;
+    return x->ReplySeq != before;
 }
 
 static BOOLEAN BmSetProp(MJB *x, ULONG Prop, ULONG Val)
@@ -2149,6 +2155,22 @@ static void Session(MJB *x)
            queries, so the G_INTENT advertisements triggered by G_OPEN_ACK land
            in the TX FIFO right behind our G_OPENs (before any TX_DATA). */
         for (k = 0; k < 4; k++) (void)Pump(x);
+        {
+            ULONG bm = 0, ki;
+            for (ki = 0; ki < x->RIntents && ki < 8; ki++) if (x->RIntentBusy[ki]) bm |= 1u << ki;
+            RegDword(L"DiagRxAvail", RxAvail(x));
+            RegDword(L"DiagRxHead", x->RxFifo ? x->Desc[3] : 0);
+            RegDword(L"DiagRxTail", x->RxFifo ? x->Desc[2] : 0);
+            RegDword(L"DiagTxFree", TxFree(x));
+            RegDword(L"DiagRIntents", x->RIntents);
+            RegDword(L"DiagRIntentBusy", bm);
+            RegDword(L"DiagFeatures", x->Features);
+            RegDword(L"DiagOpen", (x->OpenAcked ? 1u : 0u) | (x->RemoteOpen ? 2u : 0u) | (x->Rcid ? 4u : 0u));
+            RegDword(L"DiagLastCmd", x->DiagLastCmd);
+            RegDword(L"DiagLastP1", x->DiagLastP1);
+            RegDword(L"DiagLastP2", x->DiagLastP2);
+            RegDword(L"DiagPumpErr", x->DiagPumpErr);
+        }
         PollGprReg(x);
         PollPcmReg(x);
         if (x->AOpenReqSent && x->AOpenAcked && x->ARemoteOpen && x->ARIntents > 0 &&
@@ -2216,10 +2238,27 @@ static void Session(MJB *x)
             RegDword(L"FrpcSmmuSt", x->FrpcSmmuSt);
         }
         if ((n % 10) == 0) {
+            BOOLEAN ok = TRUE;
             x->Rounds++;
-            for (k = 0; k < sizeof(Props); k++) if (!Ask(x, BM_BAT_PROP_GET, Props[k])) return;
-            for (k = 0; k < sizeof(UProps); k++) if (!Ask(x, BM_USB_PROP_GET, UProps[k])) return;
+            for (k = 0; k < sizeof(Props); k++) if (!Ask(x, BM_BAT_PROP_GET, Props[k])) { ok = FALSE; break; }
+            if (ok) for (k = 0; k < sizeof(UProps); k++) if (!Ask(x, BM_USB_PROP_GET, UProps[k])) { ok = FALSE; break; }
+            if (!ok) {
+                x->BattAskFails++;
+                RegDword(L"BattAskFails", x->BattAskFails);
+                Pump(x);
+                if (!UcsiService(x)) return;
+                Wait(x, 200);
+                continue;
+            }
             Publish(x);
+            RegDword(L"DiagUsbSeen", x->UsbSeen);
+            RegDword(L"DiagPropSeen", x->PropSeen);
+            RegDword(L"DiagUsb0", x->Usb[0]);
+            RegDword(L"DiagUsb1", x->Usb[1]);
+            RegDword(L"DiagProp0", x->Prop[0]);
+            RegDword(L"DiagProp4", x->Prop[4]);
+            RegDword(L"DiagProp7", x->Prop[7]);
+            RegDword(L"DiagProp9", x->Prop[9]);
             {
                 ULONG cs = x->PropSeen & ((1u << BM_CHG_PROP_EN) | (1u << BM_CHG_PROP_START) | (1u << BM_CHG_PROP_END));
                 ULONG sig;
@@ -2253,14 +2292,24 @@ static void Session(MJB *x)
                 }
             }
         } else {
-            if (!Ask(x, BM_USB_PROP_GET, 0) || !Ask(x, BM_USB_PROP_GET, 1)) return;
+            if (!Ask(x, BM_USB_PROP_GET, 0) || !Ask(x, BM_USB_PROP_GET, 1)) {
+                x->BattAskFails++;
+                RegDword(L"BattAskFails", x->BattAskFails);
+                Pump(x);
+                if (!UcsiService(x)) return;
+                Wait(x, 200);
+                continue;
+            }
             on = x->Usb[0] && (!(x->UsbSeen & 2) || x->Usb[1] >= 3500000);
             if (on != x->LastUsbOnline) {
-                for (k = 0; k < sizeof(Quick); k++) if (!Ask(x, BM_BAT_PROP_GET, Quick[k])) return;
-                Publish(x);
+                BOOLEAN qok = TRUE;
+                for (k = 0; k < sizeof(Quick); k++) if (!Ask(x, BM_BAT_PROP_GET, Quick[k])) { qok = FALSE; break; }
+                if (qok) Publish(x);
             }
         }
-        for (i = 0; i < 10; i++) { Pump(x); if (!UcsiService(x)) return; if (Wait(x, 50) == STATUS_SUCCESS) return; }
+        Pump(x);
+        if (!UcsiService(x)) return;
+        for (i = 0; i < 10; i++) { Pump(x); if (Wait(x, 50) == STATUS_SUCCESS) return; }
     }
 }
 
@@ -2268,7 +2317,7 @@ static VOID Worker(PVOID Ctx)
 {
     MJB *x = (MJB *)Ctx;
     PHYSICAL_ADDRESS pa;
-    RegDword(L"DriverBuild", 0x0910);   /* 0.9.1.0: stable reported full capacity + design split */
+    RegDword(L"DriverBuild", 0x0924);   /* 0.9.2.4: CPU-pinned Windows ADSP PAS/PIL loader */
     pa.QuadPart = SMEM_PA;  x->Smem = (volatile UCHAR *)MmMapIoSpaceEx(pa, SMEM_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
     pa.QuadPart = MUTEX_PA; x->Mutex = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
     pa.QuadPart = IPCC_PA;  x->Ipcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
@@ -2365,6 +2414,32 @@ static void StopWorker(MJB *x)
         KeWaitForSingleObject(x->Thread, Executive, KernelMode, FALSE, NULL);
         ObDereferenceObject(x->Thread);
         x->Thread = NULL;
+    }
+}
+
+/* Complete any outstanding FastRPC IRPs before STOP/REMOVE frees the worker or
+   its per-slot contiguous buffers.  OnFrpcPacket uses the same spinlock and
+   clears Irp before completing, so exactly one side owns each completion. */
+static void CancelFrpcPending(MJB *x, NTSTATUS status)
+{
+    ULONG i;
+    KIRQL q;
+    for (i = 0; i < FRPC_MAX_PENDING; i++) {
+        PIRP irp = NULL;
+        KeAcquireSpinLock(&x->FrpcLock, &q);
+        if (x->FrpcPend[i].InUse && x->FrpcPend[i].Irp) {
+            irp = x->FrpcPend[i].Irp;
+            x->FrpcPend[i].Irp = NULL;
+            x->FrpcPend[i].Flat = NULL;
+            x->FrpcPend[i].InUse = 0;
+            x->FrpcPend[i].Ctx = 0;
+        }
+        KeReleaseSpinLock(&x->FrpcLock, q);
+        if (irp) {
+            irp->IoStatus.Status = status;
+            irp->IoStatus.Information = 0;
+            IoCompleteRequest(irp, IO_NO_INCREMENT);
+        }
     }
 }
 
@@ -2487,6 +2562,10 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
                 x->BattInitSt = (ULONG)ClassInit(x);
                 RegDword(L"BattInitSt", x->BattInitSt);
             }
+            {
+                NTSTATUS adspSt = MojitoAdspLoad();
+                RegDword(L"AdspLoadStatus", (ULONG)adspSt);
+            }
             KeClearEvent(&x->Stop);
             if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Worker, x))) {
                 ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, (PVOID *)&x->Thread, NULL);
@@ -2500,6 +2579,7 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
     case IRP_MN_REMOVE_DEVICE: {
         PDEVICE_OBJECT lower = x->Lower;
         StopWorker(x);
+        CancelFrpcPending(x, STATUS_CANCELLED);
         if (x->Class) {
             (void)IoWMIRegistrationControl(D, WMIREG_ACTION_DEREGISTER);
             BatteryClassUnload(x->Class);
@@ -2531,6 +2611,7 @@ static NTSTATUS Pnp(PDEVICE_OBJECT D, PIRP I)
     case IRP_MN_STOP_DEVICE:
     case IRP_MN_SURPRISE_REMOVAL:
         StopWorker(x);
+        CancelFrpcPending(x, STATUS_CANCELLED);
         I->IoStatus.Status = STATUS_SUCCESS;
         break;
     case IRP_MN_QUERY_STOP_DEVICE:
@@ -2808,7 +2889,7 @@ static NTSTATUS AddDevice(PDRIVER_OBJECT Drv, PDEVICE_OBJECT Pdo)
     }
     RegDword(L"FrpcPrealloc0", 0);
     RegDword(L"FrpcPrealloc1", 0);
-    RegDword(L"DriverBuild", 0x0910);
+    RegDword(L"DriverBuild", 0x0924);
     RegDword(L"AddDevMs", (ULONG)((DiagNow() - tAdd0) / 10000ULL));
     RegDword(L"AddDevSinceEntryMs", (ULONG)((DiagNow() - gDiagLoadTick) / 10000ULL));
     return STATUS_SUCCESS;

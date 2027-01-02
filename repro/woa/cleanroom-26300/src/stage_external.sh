@@ -5,7 +5,7 @@
 #   stage_external.sh <deploy-dir> \
 #     [--erhai-pack <ErhaiPack-dir>] \
 #     [--gpu-v3-zip <gpu_v3_pkg.zip>] \
-#     [--gpu-fw <dir>] [--wcn-fw <dir>] [--bt-fw <dir>] \
+#     [--gpu-fw <dir>] [--adsp-fw <dir>] [--wcn-fw <dir>] [--bt-fw <dir>] \
 #     [--sensors-exe <patched qcom_sensors.exe>] \
 #     [--devcon <devcon.exe>] [--no-gpu-patch]
 #
@@ -15,12 +15,16 @@
 #                  certs/erhai_*.cer (pkg_wlan from the pack is legacy fallback
 #                  only; build_all.sh builds the open-source qcom_wlan package)
 #   --gpu-v3-zip : output of repro/woa/gpu/v3/build_v3_kmd.sh (gpu_v3_pkg.zip);
-#                  selects the v3 GPU stack (qcom_gpu 26.12.31.x + v3 UMD +
+#                  selects the v3 GPU stack (qcom_gpu 27.1.2.x + v3 UMD +
 #                  stock vpu35_4v.mbn) and skips the legacy 137 GPU patch.
 #                  Writes deploy/GPU-STACK.txt (stack=v3); install_all.ps1 and
 #                  configure_cleanroom.ps1 use it to select mojito_refresh_diag.
-#   --gpu-fw     : your device's gen80000_{gmu.bin,sqe.fw,aqe.fw}; optional for
-#                  v3 if the package's gen80000_* files are acceptable
+#   --gpu-fw     : your device's gen80000_{gmu.bin,sqe.fw,aqe.fw,zap.mbn}; the
+#                  ZAP is now loaded by the Windows qcom_gpu KMD and must be the
+#                  stock mojito-signed file (sha256 80eeed4d...)
+#   --adsp-fw    : your device's stock ADSP files (adsp.mdt, adsp_dtb.mdt,
+#                  adsp.bNN, adsp_dtb.bNN, *.jsn; 68 files from 076 modem image).
+#                  Loaded by mojito_batt from System32\drivers\mojito_adsp
 #   --wcn-fw     : your device's stock WCN7861 firmware (canonical names or
 #                  amss20.bin / bdwlan.elf / phy_ucode20.elf / tmel_peach_20.elf /
 #                  aux_ucode20.elf / regdb / qdss_trace_config_v2.cfg)
@@ -38,12 +42,13 @@ set -euo pipefail
 if [ $# -lt 1 ]; then sed -n '2,46p' "$0" >&2; exit 2; fi
 DEPLOY=$1; shift
 KIT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../.." && pwd)
-ERHAI=""; GPU_V3_ZIP=""; GPU_FW=""; WCN_FW=""; BT_FW=""; SENS_EXE=""; DEVCON=""; GPU_PATCH=1
+ERHAI=""; GPU_V3_ZIP=""; GPU_FW=""; ADSP_FW=""; WCN_FW=""; BT_FW=""; SENS_EXE=""; DEVCON=""; GPU_PATCH=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --erhai-pack) ERHAI=${2:?}; shift 2 ;;
     --gpu-v3-zip) GPU_V3_ZIP=${2:?}; shift 2 ;;
     --gpu-fw) GPU_FW=${2:?}; shift 2 ;;
+    --adsp-fw) ADSP_FW=${2:?}; shift 2 ;;
     --wcn-fw) WCN_FW=${2:?}; shift 2 ;;
     --bt-fw) BT_FW=${2:?}; shift 2 ;;
     --sensors-exe) SENS_EXE=${2:?}; shift 2 ;;
@@ -166,10 +171,32 @@ fi
 
 # --- GPU firmware ---
 if [ -n "$GPU_FW" ]; then
-  for n in gen80000_gmu.bin gen80000_sqe.fw gen80000_aqe.fw; do
+  for n in gen80000_gmu.bin gen80000_sqe.fw gen80000_aqe.fw gen80000_zap.mbn; do
     f=$(find_in "$GPU_FW" "$n" || true); [ -n "$f" ] || die "missing GPU firmware $n under $GPU_FW"
     copy_fw "$f" "$DEPLOY/firmware/qcom-gpu" "$n"
   done
+  ZAP_SHA=$(sha256sum "$DEPLOY/firmware/qcom-gpu/gen80000_zap.mbn" | awk '{print $1}')
+  [ "$ZAP_SHA" != "c67fa4d6c78357a7d04cee8fbc450e88ed351e423a9a679d823c2cbca1af4432" ] || \
+    die "gen80000_zap.mbn is the Erhai-signed copy; use the stock mojito-signed ZAP"
+  if [ -d "$DEPLOY/pkg_gpu" ]; then
+    cp -f "$DEPLOY/firmware/qcom-gpu/gen80000_zap.mbn" "$DEPLOY/pkg_gpu/gen80000_zap.mbn"
+    log "pkg_gpu/gen80000_zap.mbn replaced with stock mojito-signed copy ($ZAP_SHA)"
+  fi
+fi
+
+# --- ADSP firmware (stock 076 files, loaded by mojito_batt Windows driver) ---
+if [ -n "$ADSP_FW" ]; then
+  [ -d "$ADSP_FW" ] || die "missing --adsp-fw dir: $ADSP_FW"
+  [ -n "$(find_in "$ADSP_FW" adsp.mdt || true)" ] || die "missing adsp.mdt under $ADSP_FW"
+  [ -n "$(find_in "$ADSP_FW" adsp_dtb.mdt || true)" ] || die "missing adsp_dtb.mdt under $ADSP_FW"
+  mkdir -p "$DEPLOY/firmware/mojito_adsp"
+  count=0
+  while IFS= read -r -d '' f; do
+    cp -f "$f" "$DEPLOY/firmware/mojito_adsp/$(basename "$f")"
+    count=$((count + 1))
+  done < <(find "$ADSP_FW" -maxdepth 1 -type f \( -name 'adsp*' -o -name '*.jsn' \) -print0)
+  [ "$count" -ge 60 ] || die "adsp-fw has only $count files (expected 68 stock ADSP files)"
+  log "ADSP firmware staged: $count files, adsp.mdt=$(sha256sum "$DEPLOY/firmware/mojito_adsp/adsp.mdt" | awk '{print $1}') dtb=$(sha256sum "$DEPLOY/firmware/mojito_adsp/adsp_dtb.mdt" | awk '{print $1}')"
 fi
 
 # --- WCN7861 firmware (stock device files; names may be stock or canonical) ---
@@ -204,12 +231,36 @@ if [ -n "$BT_FW" ]; then
   copy_fw "$f" "$DEPLOY/firmware/wcn7861-bt" brhperinv20.bin
   f=$(find_in "$BT_FW" tmel_peach_20.elf || true); [ -n "$f" ] || die "missing tmel_peach_20.elf under $BT_FW (needed for 8 Mbaud WCN7861 bring-up)"
   copy_fw "$f" "$DEPLOY/firmware/wcn7861-bt" tmel_peach_20.elf
+  check_bt_fw() {
+    local name=$1 expected=$2 got
+    got=$(sha256sum "$DEPLOY/firmware/wcn7861-bt/$name" | awk '{print $1}')
+    if [ "$got" != "$expected" ] && [ "${ALLOW_ANY_BT_FW:-0}" != "1" ]; then
+      die "BT firmware $name hash $got != stock mojito 076 $expected; pass this device's stock BT firmware (not Erhai/other) or set ALLOW_ANY_BT_FW=1 to override."
+    fi
+  }
+  check_bt_fw brhbtfw20.tlv 1d55257cab6b5002463f9271f2d7285b67b22473d78503ab3805559c6b823334
+  check_bt_fw brhbtnv20.bin 34450975983f8a26a32ab067489e3f7bcdd55378ce322271921918491a42b284
+  check_bt_fw brhperifw20.tlv a17b3a674df2c2536cd71fb6a3fabf230612d42dd8cc33d851bb0eb27632abb4
+  check_bt_fw brhperinv20.bin d962f191b175e3daba56497ff1a3be436b1db336cef444717441be259093caa2
+  check_bt_fw tmel_peach_20.elf bdd87062361ba7e786847ee5e762ab0e940869ad23abf43e6655028a579a3d70
 fi
 
 if [ -n "$SENS_EXE" ]; then
   [ -f "$SENS_EXE" ] || die "missing sensors exe: $SENS_EXE"
   mkdir -p "$DEPLOY/sensors"; cp -f "$SENS_EXE" "$DEPLOY/sensors/qcom_sensors.exe"
-  log "sensors/qcom_sensors.exe $(sha256sum "$DEPLOY/sensors/qcom_sensors.exe" | awk '{print $1}')"
+  sens_sha=$(sha256sum "$DEPLOY/sensors/qcom_sensors.exe" | awk '{print $1}')
+  log "sensors/qcom_sensors.exe $sens_sha"
+  case "$sens_sha" in
+    674b49a1927e4b17c5aaba019617b529edcc1e46efa94145dac02df0d7e4b7ad|3d04025bc6d1e37f67b07c94303d52ae1437d9305cbb4cbe0f77a225e334c463)
+      if [ "${ALLOW_FULL_QCOM_SENSORS:-0}" != "1" ]; then
+        die "qcom_sensors.exe is the full-config build ($sens_sha); it loads sensors absent on TB522FU (och1909/lps22df/...) and crashes the ADSP sensor PD, freezing battery/UCSI. Use the minimal-config patched qcom_sensors.exe (see repro/woa/sensors-win/README.md) or set ALLOW_FULL_QCOM_SENSORS=1 to override."
+      fi ;;
+  esac
+  # Also catch rebuilt full-config binaries whose hash differs: the embedded
+  # archive still carries the pakala_och1909_0.json config absent on mojito.
+  if grep -aq 'och1909' "$DEPLOY/sensors/qcom_sensors.exe" && [ "${ALLOW_FULL_QCOM_SENSORS:-0}" != "1" ]; then
+    die "qcom_sensors.exe contains pakala_och1909 config (full-config build); rebuild with the minimal config set or set ALLOW_FULL_QCOM_SENSORS=1 to override."
+  fi
 fi
 if [ -n "$DEVCON" ]; then
   [ -f "$DEVCON" ] || die "missing devcon: $DEVCON"

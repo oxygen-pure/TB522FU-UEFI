@@ -183,6 +183,10 @@ static VOID SaveStatus(VOID) {
   OBJECT_ATTRIBUTES oa;
   HANDLE h = NULL;
   ULONG disp = 0;
+  /* qcom_gpu can issue brightness IOCTLs at DISPATCH_LEVEL (or with the
+     device lock held); registry APIs are PASSIVE only.  Keep the hardware
+     state update but skip the diagnostic write in that case. */
+  if (KeGetCurrentIrql() != PASSIVE_LEVEL) return;
   struct { CONST WCHAR *Name; ULONG Value; } vals[] = {
     { L"Stage", mStage }, { L"PrimaryOk", mPrimaryOk },
     { L"SecondaryOk", mSecondaryOk }, { L"PrimaryErrors", mBus[0].Errors },

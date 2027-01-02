@@ -702,10 +702,16 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) 
   RtlInitUnicodeString(&dev, L"\\Device\\MjtRefresh");
   RtlInitUnicodeString(&link, L"\\DosDevices\\MjtRefresh");
   st = IoCreateDevice(DriverObject, 0, &dev, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN, FALSE, &devObj);
-  if (!NT_SUCCESS(st)) return st;
+  if (!NT_SUCCESS(st)) {
+    if (g_intf_map) { MmUnmapIoSpace((PVOID)g_intf_map, 0x2000); g_intf_map = NULL; }
+    if (g_dsi_map) { MmUnmapIoSpace((PVOID)g_dsi_map, 0x3000); g_dsi_map = NULL; }
+    return st;
+  }
   st = IoCreateSymbolicLink(&link, &dev);
   if (!NT_SUCCESS(st)) {
     IoDeleteDevice(devObj);
+    if (g_intf_map) { MmUnmapIoSpace((PVOID)g_intf_map, 0x2000); g_intf_map = NULL; }
+    if (g_dsi_map) { MmUnmapIoSpace((PVOID)g_dsi_map, 0x3000); g_dsi_map = NULL; }
     return st;
   }
   DriverObject->MajorFunction[IRP_MJ_CREATE] = MjtCreateClose;

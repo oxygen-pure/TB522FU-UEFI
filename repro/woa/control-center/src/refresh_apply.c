@@ -238,6 +238,8 @@ void mainCRTStartup(void) {
   BOOL hidPrevValid = 0, workerSeqValid = 0, penWantKnown = 0;
   DWORD osRatePrev = 0;
   BOOL osRateInit = 0;
+  BOOL osRateSeenValid = 0;
+  DWORD suppressOsUntil = 0;
   DWORD quiesceUntil = 0;
   BOOL armed120 = FALSE;
   BOOL startPenActive = FALSE;
@@ -279,6 +281,7 @@ void mainCRTStartup(void) {
         DWORD pw = 0, pe = 0;
         osRateInit = 1;
         osRatePrev = nowOs;
+        if (nowOs) osRateSeenValid = 1;
         /* Helper restarted while a pen session is already live (OS at 120
            and touch pen engine armed): adopt that session instead of
            reverting to BaseRefreshRate and dropping the pen. */
@@ -295,11 +298,13 @@ void mainCRTStartup(void) {
                persisting it. */
             bump_mode_switch(touchSt);
             if (set_os_rate_flags(144, TRUE)) {
+              suppressOsUntil = GetTickCount() + 3000;
               osRatePrev = read_os_rate();
               if (baseRate != 144) {
                 bump_mode_switch(touchSt);
                 if (set_os_rate_flags(baseRate, FALSE)) {
                   DWORD hw;
+                  suppressOsUntil = GetTickCount() + 3000;
                   osRatePrev = read_os_rate();
                   hw = read_hw_rate();
                   if (hw) current = hw;
@@ -314,6 +319,7 @@ void mainCRTStartup(void) {
             bump_mode_switch(touchSt);
             if (set_os_rate_flags(baseRate, FALSE)) {
               DWORD hw;
+              suppressOsUntil = GetTickCount() + 3000;
               osRatePrev = read_os_rate();
               hw = read_hw_rate();
               if (hw) current = hw;
@@ -420,6 +426,7 @@ void mainCRTStartup(void) {
             bump_mode_switch(touchSt);
             if (set_os_rate_flags(baseRate, baseRate == 144)) {
               DWORD hw;
+              suppressOsUntil = GetTickCount() + 3000;
               osRatePrev = read_os_rate();
               hw = read_hw_rate();
               if (hw) current = hw;
@@ -433,30 +440,52 @@ void mainCRTStartup(void) {
         if (!osRateInit) {
           osRateInit = 1;
           osRatePrev = nowOs;
+          if (nowOs) osRateSeenValid = 1;
         } else if (nowOs && nowOs != osRatePrev) {
-          osRatePrev = nowOs;
-          if (valid_rate(nowOs)) {
-            DWORD hw;
-            bump_mode_switch(touchSt);
-            baseRate = nowOs;
-            savedShadow = nowOs;
-            (void)reg_write_dword(k, L"BaseRefreshRate", baseRate);
-            (void)reg_write_dword(k, L"RefreshRate", baseRate);
-            manualOverride = 1;
-            penMode = 0;
-            if (baseRate == 120) forceArm = TRUE;
-            if (nowOs != 144 && driver_native_hook()) {
-              /* External app / Settings switched to a non-144 mode and may
-                 have persisted it; keep boot mode at 144 so next boot is not
-                 black, then restore the active user rate without persisting. */
-              (void)set_os_rate_flags(144, TRUE);
+          if (!osRateSeenValid) {
+            /* Display came up only after the helper started (fresh GPU
+               driver install can sit at 60 Hz). Adopt this as the initial
+               mode without persisting it; restore the saved base rate once. */
+            osRateSeenValid = 1;
+            osRatePrev = nowOs;
+            if (driver_native_hook() && nowOs != baseRate) {
               bump_mode_switch(touchSt);
-              (void)set_os_rate_flags(nowOs, FALSE);
+              if (nowOs != 144) (void)set_os_rate_flags(144, TRUE);
+              if (baseRate != 144) (void)set_os_rate_flags(baseRate, FALSE);
+              suppressOsUntil = GetTickCount() + 3000;
               osRatePrev = read_os_rate();
+              { DWORD hw = read_hw_rate(); if (hw) current = hw; }
+              log_pen_state(0, docked, baseRate, 7);
             }
-            hw = read_hw_rate();
-            if (hw) current = hw;
-            log_pen_state(0, docked, baseRate, 5);
+          } else if (GetTickCount() < suppressOsUntil) {
+            /* Mode change issued by this helper is still settling. */
+            osRatePrev = nowOs;
+          } else {
+            osRatePrev = nowOs;
+            if (valid_rate(nowOs)) {
+              DWORD hw;
+              bump_mode_switch(touchSt);
+              baseRate = nowOs;
+              savedShadow = nowOs;
+              (void)reg_write_dword(k, L"BaseRefreshRate", baseRate);
+              (void)reg_write_dword(k, L"RefreshRate", baseRate);
+              manualOverride = 1;
+              penMode = 0;
+              if (baseRate == 120) forceArm = TRUE;
+              if (nowOs != 144 && driver_native_hook()) {
+                /* External app / Settings switched to a non-144 mode and may
+                   have persisted it; keep boot mode at 144 so next boot is not
+                   black, then restore the active user rate without persisting. */
+                (void)set_os_rate_flags(144, TRUE);
+                bump_mode_switch(touchSt);
+                (void)set_os_rate_flags(nowOs, FALSE);
+                suppressOsUntil = GetTickCount() + 3000;
+                osRatePrev = read_os_rate();
+              }
+              hw = read_hw_rate();
+              if (hw) current = hw;
+              log_pen_state(0, docked, baseRate, 5);
+            }
           }
         }
       }

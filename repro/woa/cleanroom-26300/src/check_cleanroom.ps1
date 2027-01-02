@@ -51,6 +51,21 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_sensors\Parameters
     Select-Object DriverBuild,ReportsSubmitted,ReportsFailed,AlsSubmits,GyroSubmits,AccelSubmits |
     Format-List | Out-String | Write-Output
 }
+Write-Output '---SENSORS-CONFIG---'
+$qs = Join-Path $env:WINDIR 'System32\qcom_sensors.exe'
+if (Test-Path -LiteralPath $qs) {
+  'qcom_sensors.exe sha256=' + (Get-FileHash -LiteralPath $qs -Algorithm SHA256).Hash.ToLower()
+  $qsText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($qs))
+  if ($qsText -match 'och1909') { 'qcom_sensors config=FULL (BAD: contains pakala_och1909; crashes ADSP sensor PD)' }
+  else { 'qcom_sensors config=MINIMAL-OK' }
+} else { 'qcom_sensors.exe MISSING' }
+$jsonLst = 'C:\ProgramData\Qualcomm\Sensors\vendor\etc\sensors\config\json.lst'
+if (Test-Path -LiteralPath $jsonLst) {
+  $jsonN = @(Get-Content -LiteralPath $jsonLst -ErrorAction SilentlyContinue | Where-Object { $_.Trim() }).Count
+  'sensor json.lst entries=' + $jsonN + ' (minimal expected 7)'
+} else { 'sensor json.lst absent (will be unpacked on first QcomSensors start)' }
+Get-Service QcomSensors -ErrorAction SilentlyContinue | ForEach-Object { 'QcomSensors ' + $_.Status + ' ' + $_.StartType }
+Get-ScheduledTask -TaskName MojitoSensorsLive -ErrorAction SilentlyContinue | ForEach-Object { 'MojitoSensorsLive ' + $_.State }
 Write-Output '---VIDEO---'
 Get-CimInstance Win32_VideoController | ForEach-Object {
   $_.Name + ' | ' + $_.Status + ' | ' + $_.DriverVersion + ' | ' + $_.VideoModeDescription + ' | ' + $_.CurrentRefreshRate
@@ -60,8 +75,16 @@ Get-Process dwm,explorer -ErrorAction SilentlyContinue | ForEach-Object { $_.Nam
 $dwmDll = Join-Path $env:WINDIR 'System32\dwmredir.dll'
 if (Test-Path -LiteralPath $dwmDll) {
   $dwmHash = (Get-FileHash -LiteralPath $dwmDll -Algorithm SHA256).Hash.ToLower()
-  $dwmState = if ($dwmHash -eq 'e1c06362dbb3ac0e9fc9d64ffed35bcf1bf86408ea5b33bcb2da478777e0f67a') { 'PATCHED' }
-              elseif ($dwmHash -eq '77b03cf28f83b95d6a98771f074f76dbf30888ce8ce0e8a4a45829485be5792b') { 'UNPATCHED' }
+  $dwmPatchedHashes = @(
+    'e1c06362dbb3ac0e9fc9d64ffed35bcf1bf86408ea5b33bcb2da478777e0f67a',
+    'd651e697dc028aaa3bcce0c552483f3a9fa5c38771b624325edb323d9eacf9e6'
+  )
+  $dwmOrigHashes = @(
+    '77b03cf28f83b95d6a98771f074f76dbf30888ce8ce0e8a4a45829485be5792b',
+    '848977eaf5ead068a47a99a89adbbeeca7249422c99cb2e7b39ab95c6dac90d2'
+  )
+  $dwmState = if ($dwmPatchedHashes -contains $dwmHash) { 'PATCHED' }
+              elseif ($dwmOrigHashes -contains $dwmHash) { 'UNPATCHED' }
               else { 'UNKNOWN' }
   'dwmredir.dll sha256=' + $dwmHash + ' state=' + $dwmState
   $dwmBak = 'C:\ProgramData\MojitoDiag\backup\dwmredir.dll.orig'
@@ -82,7 +105,8 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters') 
     ' EffEnd=' + $bp.ChargeLimitEffEnd + ' DesignUah=' + $bp.DesignUah +
     ' ReportFullUah=' + $bp.ReportFullUah + ' AdspFullUah=' + $bp.AdspFullUah +
     ' LearnedFullUah=' + $bp.LearnedFullUah +
-    ' BattUpdateCnt=' + $bp.BattUpdateCnt + ' UcsiOps=' + $bp.UcsiOps + ' UcsiFails=' + $bp.UcsiFails
+    ' BattUpdateCnt=' + $bp.BattUpdateCnt + ' UcsiOps=' + $bp.UcsiOps + ' UcsiFails=' + $bp.UcsiFails +
+    ' BattAskFails=' + $bp.BattAskFails + ' DiagRxAvail=' + $bp.DiagRxAvail
 }
 Write-Output '---WIFI---'
 if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Wlansvc') {

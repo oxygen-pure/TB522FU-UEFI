@@ -1973,9 +1973,15 @@ static NTSTATUS MojitoD0Entry(WDFDEVICE Device,
 
     st = MojitoVhfCreate(d);
     RegWriteDword(L"VhfCreateStatus", (ULONG)st);
-    if (NT_SUCCESS(st)) {
-        SetMarker(d, 5, 0x00FF00FF); // magenta: VHF started
+    if (!NT_SUCCESS(st)) {
+        /* PnP/Power retry path: leave no mapped TLMM/pins behind when the
+           HID transport cannot be created. */
+        if (d->Pin[PIN_CS]) RestorePins(d);
+        UnmapAll(d);
+        RegWriteStr(L"Phase", L"vhf-failed");
+        return st;
     }
+    SetMarker(d, 5, 0x00FF00FF); // magenta: VHF started
 
     KeClearEvent(&d->StopEvent);
     st = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL,
@@ -1986,6 +1992,11 @@ static NTSTATUS MojitoD0Entry(WDFDEVICE Device,
         ZwClose(h);
     } else {
         RegWriteDword(L"ThreadStatus", (ULONG)st);
+        MojitoVhfDelete(d);
+        if (d->Pin[PIN_CS]) RestorePins(d);
+        UnmapAll(d);
+        RegWriteStr(L"Phase", L"thread-failed");
+        return st;
     }
     return STATUS_SUCCESS;
 }

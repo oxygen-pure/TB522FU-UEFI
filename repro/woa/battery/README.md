@@ -1,8 +1,20 @@
 # Windows 电池（ADSP pmic_glink + `mojito_batt.sys`）
 
-**状态：2026-12-31 设备运行 `mojito_batt` 0.9.1.0（源码/安装包版本；
-`DriverBuild=0x0910`），通过 `C:\Windows\System32\drivers\mojito_batt_0910.sys`
-+ 服务 `ImagePath` 加载（旧 `_099.sys` 未动；DriverStore PnP 元数据仍为旧包）。
+**状态：2027-01-02 攻坚 4/3 后设备运行 `mojito_batt` 0.9.2.4（源码/安装包版本；
+`DriverBuild=0x0924`）**：当前构建 `mojito_batt.sys` 71,704 B
+`002e3682241548e53ebaa0425db561f38fd49302933d3ae85c903354da8ab82d`，
+INF `3fbb080d20c9b3c5807e5dfaef3048540f188a70fea177ad98ba53845779ab80`
+（历史 69,656 B `92fca85e…`）。2027-01-02 HT3 增加 UCSI 超时/Ask 失败处理、
+GLINK 诊断字段（`DiagRxAvail/DiagLastCmd/DiagPumpErr` 等）与 STOP/REMOVE
+挂起 FastRPC IRP 清理 `CancelFrpcPending()`；实机重启加载并验证电池/UCSI/
+传感器/音频桥正常。
+**HT4 起 ADSP 由本驱动在 Windows 内通过标准 PAS/PIL 加载认证**（新增
+`mojito_adsp.c/.h/.S`，见 §2），UEFI acpi230 不再调用 `MojitoAdspInit()`：
+读取 `\SystemRoot\System32\drivers\mojito_adsp\` 下 68 个本机原厂文件，
+绑核 SMC + metadata 清零，`AdspLoadStatus=0`、`AdspLoadDiag` Stage=7、
+DTB Retries=1、Main≈89、CPU=5；必须在 `StartDevice` 内加载（0.9.2.2 放
+worker 线程曾触发 `0xD1`）。电池容量遥测/充电阈值/物理停充/传感器传输/
+UCSI/AudioReach 桥继承 0.9.1.0–0.9.0.9。
 0.9.1.0 修复电池遥测百分比不一致：Windows 电源管理器在 `StartDevice` 占位
 注册时缓存 FullChargedCapacity/MaxCapacity；旧版占位默认 12.7 Ah
 （49149 mWh），但运行时 `BatteryInformation.DesignedCapacity` 与
@@ -63,13 +75,55 @@
 
 - 电量计/充电 IC：`pmih0108`，由 ADSP 的 `pmic_glink` / battmgr 固件管理；
 - Linux 对应链路：`remoteproc_adsp` → `pmic_glink` → `qcom_battmgr`；
-- Windows 对应链路：UEFI PAS/PIL 启动 ADSP → `mojito_batt.sys` 打开
-  SMEM GLINK 通道 `PMIC_RTR_ADSP_APPS`，发送 battmgr property get 请求；
+- Windows 对应链路：**HT4 起由 `mojito_batt.sys` 自身在 Windows 内执行
+  ADSP PAS/PIL 加载认证**（`mojito_adsp.c`）→ 打开 SMEM GLINK 通道
+  `PMIC_RTR_ADSP_APPS`，发送 battmgr property get 请求；
 - ACPI：`Dsdt.asl` 增加 `Device (BAT0)`：
   `_HID="MJTB0001"`、`_UID=0`、`_CCA=0`、`_S0W=3`、`_STA=0x0F`；
   INF 绑定 `ACPI\MJTB0001`，Class `Battery`，服务 `mojito_batt`。
 
-## 2. UEFI 侧（`MojitoAdspInit.c`）
+## 2. Windows 侧 ADSP PAS/PIL（0.9.2.4 起，HT4 当前）
+
+源码：[`src/mojito_adsp.c`](src/mojito_adsp.c)、[`src/mojito_adsp.h`](src/mojito_adsp.h)、
+[`src/mojito_adsp_smc.S`](src/mojito_adsp_smc.S)（无 x18 副作用 SMC helper）。
+`src/build.sh` 同时编译三者并链接进 `mojito_batt.sys`。
+
+- **固件位置**：`\SystemRoot\System32\drivers\mojito_adsp\` 下 68 个本机原厂
+  076 文件（与历史 UEFI ESP `\fw\adsp\` 相同的 `adsp.mdt`/`adsp.bNN`/
+  `adsp_dtb.mdt`/`adsp_dtb.bNN`/`*.jsn`；不含厂商二进制于仓库）。
+  cleanroom `stage_external.sh --adsp-fw <dir>` 校验并复制到
+  `deploy/firmware/mojito_adsp`，`install_all.ps1` 再复制到系统盘该目录。
+- **加载顺序**：在 `IRP_MN_START_DEVICE` 中、创建 GLINK worker 线程前调用
+  `MojitoAdspLoad()`；**不得**移入 `PsCreateSystemThread` worker（0.9.2.2
+  曾因此导致 `DRIVER_IRQL_NOT_LESS_OR_EQUAL 0xD1` 蓝屏，EDL 离线替换恢复）。
+- **PAS ID/布局**：
+  - DTB（PAS `0x24`，carveout `0x9ED80000/0x80000`）：1 个可重定位 PT_LOAD，
+    MemSize `0x28000`，metadata 4,044 B；
+  - Main（PAS `1`，carveout `0x9EE00000/0x5600000`）：58 个 PT_LOAD（56 个
+    文件段 + 2 个 BSS-only），MemSize `0x5600000`，metadata 8,604 B；
+  - 每个镜像：`PAS_INIT_IMAGE(0x82) → PAS_MEM_SETUP(0x03, relocatable) →
+    逐段复制 bNN、清零 BSS → PAS_AUTH_AND_RESET(0x01)`；SMC ID
+    `0x02000201/202/205`，参数 `a0 = SmcId | 0x40000000`（STD_CALL）。
+- **关键约束**：
+  - **metadata 整页清零**：分配 `EfiRuntime`/非分页缓冲后清零，再填 ELF 头 +
+    hash 段；不清理残留会使 TZ 认证失败；
+  - **SMC 绑核**：`QCOM_SCM_INTERRUPTED` 返回 `a0=1` 时必须在
+    `KeSetSystemAffinityThreadEx(1ULL << cpu)` 下重试并保留 x6 token
+    （`ARM_SMCCC_QUIRK_QCOM_A6`），结束后
+    `KeRevertToUserAffinityThreadEx`；跨核迁移会让重试从 1 暴涨到 18k/200k+
+    并失败；重试上限 1,000,000（Main 镜像约 29 MB，不能过早放弃）；
+  - 使用干净的 `MojitoAdspSmc` 汇编 helper（不读写 x18；与 `mojito_adsp_smc.S`
+    一致），C 侧只传 x0–x5 并取回 a0/x6。
+- **诊断**：`HKLM\SYSTEM\CurrentControlSet\Services\mojito_batt\Parameters\
+  AdspLoadStatus`（成功 `0`）与 `AdspLoadDiag`（280 B：`Stage/Status/Reserved`
+  （CPU）+ DTB/Main 各自 `Retries/Reserved(Cpu)/LastToken` 与
+  `ScmStatus/TzResult/RawA0`）；实机 Stage=7、DTB Retries=1、Main≈89、
+  CPU=5。`DriverBuild=0x0924`。
+
+## 2. UEFI 侧（`MojitoAdspInit.c`，acpi216–acpi229 历史）
+
+> **acpi230/HT4 起 UEFI 不再调用 `MojitoAdspInit()`**；`woa-win-firmware-prepareboot.patch`
+> 已移除早期调用，以下为历史 UEFI 加载链路与诊断参考，仅用于旧固件回退/对照。
 
 源码在 [`../../uefi/mojitoProductPkg/Applications/ProductCore/MojitoAdspInit.c`](../../uefi/mojitoProductPkg/Applications/ProductCore/MojitoAdspInit.c)
 （`MojitoAdspInit.h`），由 `woa-adsp-battery.patch` 接入 `ProductCore.inf`，
@@ -209,10 +263,11 @@ status 24（`AR_EDUPLICATE`），播放驱动初始化失败并导致重启后�
 `GprTxSeq` 现值、`PcmLoadedSeq` 设为 `PcmLoadSeq` 现值，只接受之后新的 host
 写入；实测重启后 `Graph0Status=0`、`Graph40Status=0`、`GraphRsp=2`。
 
-## 3. Windows 驱动（`mojito_batt.sys` 0.9.1.0 / 电池类 0.8.7.0）
+## 3. Windows 驱动（`mojito_batt.sys` 0.9.2.4 / 电池类 0.8.7.0）
 
-源码：[`src/mojito_batt.c`](src/mojito_batt.c)，INF：
-[`src/mojito_batt.inf`](src/mojito_batt.inf)，构建脚本：
+源码：[`src/mojito_batt.c`](src/mojito_batt.c) + [`src/mojito_adsp.c`](src/mojito_adsp.c)
++ [`src/mojito_adsp.h`](src/mojito_adsp.h) + [`src/mojito_adsp_smc.S`](src/mojito_adsp_smc.S)，
+INF：[`src/mojito_batt.inf`](src/mojito_batt.inf)，构建脚本：
 [`src/build.sh`](src/build.sh)。改编自 `nx789j-woa` 的 MIT 许可
 `adsp/nxbatt`（含 0.4.x UCSI bridge），适配 mojito 的 SMEM 分区/通道与
 电池属性语义。
@@ -283,8 +338,10 @@ GLINK 轮询线程：映射 SMEM/mutex/IPCC → 等待远端 FIFO → `VERSION/O
 SDK_PKG=/path/to/sdk/pkg \
 CLANG_BIN=/path/to/clang-19/bin CERT=/path/mjt.crt KEY=/path/mjt.key \
   bash repro/woa/battery/src/build.sh /path/to/YARP /tmp/batt_out
-# -> mojito_batt_unsigned.sys（/Brepro，sha256 34d3a82f… 可复现）与
-#    mojito_batt.sys（63,512 B 签名后；签名时刻不同会改变哈希）、mojito_batt.inf
+# -> mojito_batt.sys（0.9.2.4 为 69,656 B，签名后
+#    92fca85e…；/Brepro 可复现 unsigned，签名哈希随签名时刻变化）、mojito_batt.inf
+#    0.9.2.4 构建源码 hash 见 §3.3 末尾；ADSP 固件需单独放
+#    System32\drivers\mojito_adsp\（cleanroom 用 stage_external.sh --adsp-fw）
 
 # 2) Windows 上生成可被 pnputil 接受的 catalog（离线 make_cat.py 布局会被拒：
 #    "hash for INF not present in catalog"）
@@ -295,19 +352,23 @@ powershell -NoProfile -Command "New-FileCatalog -Path C:\Windows\Temp\batt `
 UNSIGNED_CAT=/tmp/batt_unsigned.cat ... bash repro/woa/battery/src/build.sh ...
 #    （或直接调用 repro/woa/wcn/src/sign_windows_cat.py）
 
-# 3) 上传 staging 三个文件。**不要对运行中的系统执行 pnputil /add-driver ... /install**
-#    （或重启 ACPI\MJTB0001\0），已知会触发秒卡徽标/挂起；只 Stage 后重启由 PnP 绑定：
+# 3) 上传 staging 文件与 ADSP 固件（68 文件 → System32\drivers\mojito_adsp\）。
+#    **不要对运行中的系统执行 pnputil /add-driver ... /install**（或重启
+#    ACPI\MJTB0001\0），已知会触发秒卡徽标/挂起；只 Stage 后重启由 PnP 绑定：
 #    powershell -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scripts\install_all.ps1 -Phase Stage
-#    重启 Windows（让 ADSP GLINK 重新握手并由 PnP 绑定新驱动）
-# 现网服务 ImagePath 暂存方式（当前 _0910 更新是手工步骤，尚无脚本）：
-#   copy /Y C:\Windows\Temp\batt\mojito_batt.sys C:\Windows\System32\drivers\mojito_batt_0910.sys
-#   sc config mojito_batt binPath= C:\Windows\System32\drivers\mojito_batt_0910.sys
+#    重启 Windows（让 ADSP 在 StartDevice 内重新加载/GLINK 握手并由 PnP 绑定）
+# 现网服务 ImagePath 暂存方式（0.9.2.4 手工步骤，尚无脚本）：
+#   copy /Y C:\Windows\Temp\batt\mojito_batt.sys C:\Windows\System32\drivers\mojito_batt_0924.sys
+#   sc config mojito_batt binPath= C:\Windows\System32\drivers\mojito_batt_0924.sys
 #   （sc config 需要重启生效；不要在运行中重启电池 PnP）
 ```
 
-INF `DriverVer = 12/31/2026,0.9.1.0`（0.9.1.0 修复遥测容量基数/设计容量
-并补充阈值有效状态诊断；0.9.0.9 移除开机伪拔插脉冲）；catalog 需要用本地
-测试证书重签，测试证书/私钥不随仓库分发。
+INF `DriverVer = 01/02/2027,0.9.2.4`（0.9.2.4 增加 Windows 侧 ADSP PAS/PIL
+加载；容量遥测/阈值/传感器/UCSI/音频桥沿用 0.9.1.0–0.9.0.9）；catalog 需要
+用本地测试证书重签，测试证书/私钥不随仓库分发。**0.9.2.2 的 worker 线程加载
+蓝屏教训**：`MojitoAdspLoad()` 必须在 `IRP_MN_START_DEVICE` 同步执行完毕，
+不得放进 `PsCreateSystemThread` worker；恢复需 EDL 离线替换系统盘旧 `.sys`
+或正常启动旧版，勿在线重启电池 PnP。
 
 **多版本并存/回退注意**：DriverStore 中保留旧 `mojito_batt.inf_arm64_*`
 包时，Windows 重启后可能仍选中旧绑定（实测 0.8.4/oem21 覆盖 0.8.5/oem22）。
@@ -320,16 +381,36 @@ pnputil /scan-devices
 Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
   -KeyName DEVPKEY_Device_DriverInfPath   # 以实际发布的 oemXX.inf 为准
 Get-PnpDeviceProperty -InstanceId 'ACPI\MJTB0001\0' `
-  -KeyName DEVPKEY_Device_DriverVersion   # 发布包应为 0.9.1.0；现网 _0910 暂存方式下 PnP 元数据仍可能是旧 oem7/0.9.0.8
-# 现网可用服务 ImagePath 暂存：C:\Windows\System32\drivers\mojito_batt_0910.sys
-# （service ImagePath 指向该文件；0.9.1.0 尚无自动脚本），升级后确认 sc qc mojito_batt。
+  -KeyName DEVPKEY_Device_DriverVersion   # 发布包应为 0.9.2.4；现网 _0924 暂存方式下 PnP 元数据可能仍是旧包版本
+# 现网可用服务 ImagePath 暂存：C:\Windows\System32\drivers\mojito_batt_0924.sys
+# （service ImagePath 指向该文件；0.9.2.4 尚无自动脚本），升级后确认 sc qc mojito_batt。
 # 重启 Windows 完成旧包卸载/GLINK 重新握手
 ```
 
 从 0.8.1–0.8.4 升级时，注册表 `Parameters` 下可能残留 `Dbg*` 调试值；
 0.8.5 已不再写入，但不会自动删除旧值，可手动清理。
 
-**源码/产物指纹（0.9.1.0，2026-12-31）**：`mojito_batt.c`
+**源码/产物指纹（0.9.2.4，2027-01-02）**：
+`signed mojito_batt.sys` 69,656 B
+`92fca85ef49419495dd2ff6bf377b13632344c59212a6d5e1d4d9b01ab3e7491`；
+`mojito_batt.inf`
+`3fbb080d20c9b3c5807e5dfaef3048540f188a70fea177ad98ba53845779ab80`；
+`mojito_batt.c`
+`bc1ca1660fc7034b9d112967cbc3cbdc7de98fb29ffb99236aec99d86c93adb5`；
+`mojito_adsp.c`
+`86f36b26f9090365f7633a0daa8b9080d33628fdc1bd42105edf0e9c205e300a`；
+`mojito_adsp.h`
+`1e7925b3df11896e39d10966efb91129377b923f0e0ba824cc383ff49f6889ff`；
+`mojito_adsp_smc.S`
+`f762524a08eedda50d5e354651f9d04bbce4204911807ff92da72a4ada2d65f6`；
+`src/build.sh`
+`c69c57b66aa5afa92ef96fa80bd9594896cb775ad91f2bf4709aa812bd07e932`。
+**2027-01-02 HT3 当前构建**：`signed mojito_batt.sys` 71,704 B
+`002e3682241548e53ebaa0425db561f38fd49302933d3ae85c903354da8ab82d`
+（含 UCSI 超时缩短/Ask 失败不退出/每轮只服务一次 UCSI、`DiagRxAvail/DiagLastCmd/
+DiagPumpErr` 等 GLINK 诊断、`BattAskFails`、STOP/REMOVE `CancelFrpcPending()`）；
+已实机加载，电池/UCSI/传感器/音频桥正常；`mojito_batt.inf` 仍 `3fbb080d…`。
+历史 **0.9.1.0（2026-12-31）**：`mojito_batt.c`
 `7d3fa1dfa9fffc31e9ba2b17559f50a1c8f5c64b0e7025d108360b86384d5ed1`；
 `mojito_batt.inf` `67e902cbcae7ffd8282f2d1ba88d71ea1be1c26c5832fa28ed4c7d8a6f566c90`；
 `src/build.sh` `bb6e3454…`（已加 `/Brepro`，两次重建 unsigned
@@ -515,8 +596,13 @@ GetSystemPowerStatus: AC=1 Flag=8 LifePct=37 SysStatus=0 LifeTime=-1 FullLife=-1
 sc query mojito_batt     # STATE 4 RUNNING
 ```
 
-`MojitoAdspDiag` 为 `Stage=5 / Flags=0x1ffe / Status=0`、`qcom_gpu` 与
-`mojito_bl` 同时 Running；重启后电池节点和遥测保持。0.4.0.0 实测电池类
+**2027-01-02 HT4 实测**：`mojito_batt 0.9.2.4` Running，
+`HKLM\...\Services\mojito_batt\Parameters\AdspLoadStatus=0`，
+`AdspLoadDiag` Stage=7、DTB Retries=1、Main≈89、CPU=5；电池实时充电
+（约 41–47%）、`Win32_Battery`/`GetSystemPowerStatus` 正常；S0ix 506/507
+唤醒后 `AdspLoadStatus` 仍为 0，GPU ZAP/144 Hz/电池/link 均正常。
+历史 UEFI 加载：`MojitoAdspDiag` 为 `Stage=5 / Flags=0x1ffe / Status=0`、
+`qcom_gpu` 与 `mojito_bl` 同时 Running；重启后电池节点和遥测保持。0.4.0.0 实测电池类
 遥测仍正常（PD 充电阶段电量 63%→64%，`Win32_Battery` OK），并同时向
 `mojito_ucsi` 提供 UCSI bridge（`UcsiBridge=1`、`UcsiFails=0`）；完整
 UCSI/PD 交换记录见 [`../usbc/README.md`](../usbc/README.md)。
@@ -546,10 +632,16 @@ UCSI/PD 交换记录见 [`../usbc/README.md`](../usbc/README.md)。
 
 ## 5. 排错
 
-- **Windows 无 `ACPI\MJTB0001` / 无电池**：先读 `MojitoAdspDiag`，确认
-  `Stage=5`、`Flags=0x1ffe`、`Status=0`；若不是，检查 ESP `\fw\adsp\` 的
-  68 个文件是否齐全、`adsp.mdt`/`adsp_dtb.mdt` 哈希是否与上表一致；
-  ADSP 未运行则 `mojito_batt` 的 SMEM 握手会超时退出，不会创建电池类。
+- **Windows 无 `ACPI\MJTB0001` / 无电池**：HT4 起先读 `AdspLoadStatus`
+  与 `AdspLoadDiag`（`Services\mojito_batt\Parameters`），确认 Stage=7、
+  Status=0、DTB/Main Retries 正常；若不是，检查
+  `System32\drivers\mojito_adsp\` 68 个本机原厂文件是否齐全、`adsp.mdt`/
+  `adsp_dtb.mdt` 哈希是否与上表一致；旧固件回退时才读 UEFI
+  `MojitoAdspDiag`（Stage=5/Flags=0x1ffe）。ADSP 未运行则 `mojito_batt`
+  的 SMEM 握手会超时退出，不会创建电池类。
+- **升级 0.9.2.x 蓝屏 0xD1**：确认 `MojitoAdspLoad()` 位于 `StartDevice`
+  同步路径而非 worker 线程（0.9.2.2 教训）；通过 EDL 离线替换系统盘
+  `mojito_batt_0924.sys` 或回退旧 `_0910.sys` 后正常重启修复。
 - **装/更新驱动后服务 Running 但无电池**：热替换时 ADSP 上仍保留旧 worker
   打开的 GLINK 通道/FIFO 状态；重启 Windows 后重新握手即可。作者机实测
   热装 oem10 后当次无电池，重启后正常。
@@ -574,7 +666,9 @@ UCSI/PD 交换记录见 [`../usbc/README.md`](../usbc/README.md)。
   竞态）；状态通知脉冲、USB 重插都不能撤销，需 0.8.7.0 的 `StartDevice`
   提前注册修复并重启。若只是 Explorer 缓存晚刷新（Valid=1 但图标未出现），
   再尝试伪 AC 翻转或重启 Explorer。
-- **ADSP 认证失败/超时**：确认 SMC 重试上限足够大（100000）且保留 x6
-  token；确认主 ADSP 固定使用 `0x9EE00000`（不能换成 `0x89E00000`）。
+- **ADSP 认证失败/超时**：HT4 Windows loader 已用 1,000,000 重试上限并
+  **绑定当前 CPU**（`KeSetSystemAffinityThreadEx`，否则重试暴涨失败）、
+  metadata 整页清零、保留 x6 token；确认主 ADSP 固定使用 `0x9EE00000`
+  （不能换成 `0x89E00000`）。旧 UEFI loader 的上限 100000 仅历史参考。
 - **SimpleInit 红屏 `FAR A3500000`**：ADSP 认证后 carveout 被 XPU 保护，
   SimpleInit 日志环必须改用 `0xA8200000`（见 2.4）。

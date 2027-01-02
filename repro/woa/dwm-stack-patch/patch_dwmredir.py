@@ -7,9 +7,15 @@ import hashlib
 import sys
 from pathlib import Path
 
-ORIG_SHA256 = "77b03cf28f83b95d6a98771f074f76dbf30888ce8ce0e8a4a45829485be5792b"
-PATCHED_SHA256 = "e1c06362dbb3ac0e9fc9d64ffed35bcf1bf86408ea5b33bcb2da478777e0f67a"
-FILE_OFFSET = 0x27A48          # RVA 0x28648 in dwmredir.dll 10.0.26100.1
+# Known stock dwmredir.dll variants: (orig hash, patched hash, size, file offset).
+VARIANTS = [
+    ("77b03cf28f83b95d6a98771f074f76dbf30888ce8ce0e8a4a45829485be5792b",
+     "e1c06362dbb3ac0e9fc9d64ffed35bcf1bf86408ea5b33bcb2da478777e0f67a",
+     218112, 0x27A48),  # 10.0.26100.1 (updated build)
+    ("848977eaf5ead068a47a99a89adbbeeca7249422c99cb2e7b39ab95c6dac90d2",
+     "d651e697dc028aaa3bcce0c552483f3a9fa5c38771b624325edb323d9eacf9e6",
+     216576, 0x275F8),  # stock 26300_9457 ISO
+]
 ORIG_INSN = bytes.fromhex("4100a0d2")   # mov x1, #0x20000
 NEW_INSN = bytes.fromhex("0102a0d2")    # mov x1, #0x100000
 
@@ -25,19 +31,21 @@ def main() -> int:
     src = Path(sys.argv[1])
     dst = Path(sys.argv[2])
     data = bytearray(src.read_bytes())
-    if len(data) != 218112 or sha256(data) != ORIG_SHA256:
-        print("error: input is not the known Windows 10.0.26100.1/ARM64 dwmredir.dll", file=sys.stderr)
+    variant = next((v for v in VARIANTS if len(data) == v[2] and sha256(data) == v[0]), None)
+    if variant is None:
+        print("error: input is not a known ARM64 dwmredir.dll", file=sys.stderr)
         print(f"  size={len(data)} sha256={sha256(data)}", file=sys.stderr)
         return 1
-    if data[FILE_OFFSET:FILE_OFFSET + 4] != ORIG_INSN:
-        print(f"error: unexpected instruction bytes at file offset 0x{FILE_OFFSET:x}", file=sys.stderr)
+    orig_hash, patched_hash, _, offset = variant
+    if data[offset:offset + 4] != ORIG_INSN:
+        print(f"error: unexpected instruction bytes at file offset 0x{offset:x}", file=sys.stderr)
         return 1
-    data[FILE_OFFSET:FILE_OFFSET + 4] = NEW_INSN
-    if sha256(data) != PATCHED_SHA256:
+    data[offset:offset + 4] = NEW_INSN
+    if sha256(data) != patched_hash:
         print("error: patched output hash mismatch", file=sys.stderr)
         return 1
     dst.write_bytes(data)
-    print(f"wrote {dst} ({len(data)} bytes, sha256={PATCHED_SHA256})")
+    print(f"wrote {dst} ({len(data)} bytes, sha256={patched_hash})")
     return 0
 
 

@@ -1,7 +1,9 @@
 # WOA 阶段存档索引
 
 按时间列出 WOA 线的 UEFI 阶段记录。**标准快照为 acpi221**（cleanroom 基线）；
-作者机当前运行 **acpi229**（WCN0 中断 + Pptt，2027-01-01 23:12 实机验证；acpi228 EBS 诊断保留）。下文标注“现行”的
+作者机当前运行 **acpi230（seq=230）**：acpi229 的 WCN0 中断 + Pptt 之上，HT4 把
+GPU ZAP/ADSP/144 Hz 显示所有权迁回 Windows 驱动（2027-01-02 实机验证，含 S0ix
+506/507；DWC3 仍由 UEFI 保留交接，Hibernate 未实现）。下文标注“现行”的
 页面仍为现行能力说明，其余均为历史阶段存档（保留当时结论与作者机指纹，
 逐字节复刻需从 git 历史取当时的 overlay/补丁）。完整时间线
 与最新状态见 [docs/WOA-进展.md](../../../docs/WOA-进展.md) 与
@@ -9,7 +11,8 @@
 
 | 阶段 | 主题 | 状态 |
 | --- | --- | --- |
-| [woa-acpi229-wlan-irq.md](woa-acpi229-wlan-irq.md) | WCN0 `_CRS` 补 `GIC_SPI 141`（GSIV 173）中断资源 + `Pptt.aslc`；qcom_wlan 19.37 事件驱动唤醒 | **实机运行验证（acpi229，2027-01-01 23:12；当前）** |
+| [woa-acpi230-ht4-win-ownership.md](woa-acpi230-ht4-win-ownership.md) | 攻坚 4：GPU ZAP/ADSP/显示所有权迁回 Windows 驱动（静态 `GPU0`、`qcom_gpu 27.1.2.8`、`mojito_batt 0.9.2.4`、S0ix 验证；DWC3/Hibernate 边界） | **实机运行验证（acpi230/seq=230，2027-01-02；当前）** |
+| [woa-acpi229-wlan-irq.md](woa-acpi229-wlan-irq.md) | WCN0 `_CRS` 补 `GIC_SPI 141`（GSIV 173）中断资源 + `Pptt.aslc`；qcom_wlan 19.37 事件驱动唤醒 | 实机运行验证（acpi229，2027-01-01；当前基线组成部分，保留） |
 | [woa-acpi228-ebs-diag.md](woa-acpi228-ebs-diag.md) | EbsMarkerDxe 当前启动 EBS 诊断变量（MojitoEbsBoot/Diag/Raw）与屏幕诊断；跨启动持久化受只读存储限制未实现 | 实机运行验证（acpi228，2027-01-01；历史） |
 | [woa-acpi221-winload-10248.md](woa-acpi221-winload-10248.md) | EbsMarkerDxe 第三套 winload/ntoskrnl 布局；Windows 更新 26100.10248/10251 卡徽标修复（现网 UBR 10253 沿用） | **cleanroom 基线**（2026-12-22 夜间，2026-12-24 复核） |
 | [woa-acpi220-winload-26300.md](woa-acpi220-winload-26300.md) | EbsMarkerDxe 双 winload/ntoskrnl 布局；官方 26300 WinPE 卡徽标修复 | 沿用（2026-12-22） |

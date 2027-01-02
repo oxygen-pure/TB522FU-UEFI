@@ -34,10 +34,12 @@ CFLAGS=(--target=aarch64-pc-windows-msvc -fms-extensions -fms-compatibility
         -Wno-unknown-pragmas -Wno-ignored-attributes -Wno-microsoft
         -Wno-pragma-pack -Wno-ignored-pragma-intrinsic)
 "$CC" "${CFLAGS[@]}" -Wall -Wextra -o "$OUT/build/mojito_batt.obj" "$here/mojito_batt.c"
+"$CC" "${CFLAGS[@]}" -Wall -Wextra -o "$OUT/build/mojito_adsp.obj" "$here/mojito_adsp.c"
+"$CC" --target=aarch64-pc-windows-msvc -c -o "$OUT/build/mojito_adsp_smc.obj" "$here/mojito_adsp_smc.S"
 "$LD" /driver /subsystem:native,10.0 /dynamicbase /fixed:no /Brepro \
   /machine:arm64 /entry:DriverEntry /nodefaultlib /release /version:10.0 \
   /tsaware:no /out:"$OUT/mojito_batt_unsigned.sys" \
-  "$OUT/build/mojito_batt.obj" \
+  "$OUT/build/mojito_batt.obj" "$OUT/build/mojito_adsp.obj" "$OUT/build/mojito_adsp_smc.obj" \
   "/libpath:$WDKLIB" ntoskrnl.lib hal.lib bufferoverflowfastfailk.lib \
   battc.lib wmilib.lib
 cp "$here/mojito_batt.inf" "$OUT/mojito_batt.inf"

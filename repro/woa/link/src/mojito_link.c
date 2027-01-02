@@ -276,6 +276,32 @@ static void RequestReboot(void) {
   }
 }
 
+static void RestartUrsBounded(void) {
+  wchar_t cmd[256];
+  STARTUPINFOW si;
+  PROCESS_INFORMATION pi;
+  DWORD start = GetTickCount();
+  wcopy(cmd, L"pnputil.exe /restart-device \"ACPI\\QCOM0C8B\\0\"", 256);
+  memset(&si, 0, sizeof(si)); si.cb = sizeof(si);
+  memset(&pi, 0, sizeof(pi));
+  if (!CreateProcessW(L"C:\\Windows\\System32\\pnputil.exe", cmd, 0, 0, FALSE,
+                      CREATE_NO_WINDOW, 0, 0, &si, &pi)) {
+    LogLine("restart URS spawn failed\n");
+    return;
+  }
+  {
+    DWORD w = WaitForSingleObject(pi.hProcess, 6000);
+    if (w != WAIT_OBJECT_0) {
+      LogLine("restart URS timeout; terminating pnputil\n");
+      TerminateProcess(pi.hProcess, 1);
+    }
+    LogNum("restart URS ms=", GetTickCount() - start);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+  Sleep(1200);
+}
+
 static void SwitchRoleAndReboot(DWORD target, const char *why) {
   LogLine(why);
   if (!SetRoleSwitchMode(target)) { LogLine("role set failed\n"); return; }
@@ -489,6 +515,8 @@ static int LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
   static BYTE rx[131072];
   DWORD rxlen = 0, errors = 0, lastFlagCheck = 0;
   int lasterr = 0;
+  DWORD busySince = 0;
+  int busyLogged = 0;
   while (!g_stop) {
     static BYTE buf[65536];
     DWORD now = GetTickCount();
@@ -499,6 +527,7 @@ static int LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
     DWORD inpipe = pipeOut, got = 0;
     int rc = IoCall(h, IOCTL_TRANSFER_OUT, &inpipe, 4, buf, sizeof(buf), 500, &got);
     if (rc == 0) {
+      if (busySince) { LogLine("host configured\n"); busySince = 0; busyLogged = 0; }
       errors = 0;
       if (got > 0) {
         if (rxlen + got > sizeof(rx)) { rxlen = 0; }
@@ -515,6 +544,7 @@ static int LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
         }
       }
     } else if (rc == -1) {
+      if (busySince) { LogLine("host configured\n"); busySince = 0; busyLogged = 0; }
       errors = 0; /* idle poll timeout: host is configured but idle */
     } else {
       if (rc != lasterr) { LogNum("rx err=", (DWORD)(-rc)); lasterr = rc; }
@@ -526,6 +556,13 @@ static int LinkLoop(HANDLE h, DWORD pipeIn, DWORD pipeOut) {
         if (errors > 50) return 0;
       } else {
         errors = 0;
+        if (rc == -170) {
+          if (!busySince) busySince = now;
+          else if (!busyLogged && (DWORD)(now - busySince) > 10000UL) {
+            LogLine("host has not configured interface after 10s; waiting\n");
+            busyLogged = 1;
+          }
+        }
       }
       Sleep(250);
     }
@@ -539,6 +576,8 @@ static void WorkerLoop(void) {
   DWORD desired = RegGetDword(kLinkKey, L"DesiredRole", 0, &haveDesired);
   DWORD role;
   int missingLogged = 0;
+  int startupRestarts = 0;
+  DWORD startupTick = 0;
   /* DesiredRole is our own persistent boot-role authority. URS/Windows can
      rewrite the volatile RoleSwitchMode value after boot, so never trust it
      for reporting or branch selection when DesiredRole is present. */
@@ -589,14 +628,25 @@ static void WorkerLoop(void) {
       if (!missingLogged) {
         LogLine("interface missing; waiting\n");
         missingLogged = 1;
+        startupTick = GetTickCount();
       }
-      /* Do NOT call pnputil /restart-device here: host not configuring the
-         vendor interface yet is normal; restarting URS races the host
-         enumeration and can leave the link half-enumerated. */
+      /* Fresh Windows installs start with URS/UFX uninitialised and never
+         publish the interface until the controller is reinitialised; a host
+         that simply has not issued SET_CONFIGURATION still has an interface
+         and is handled in LinkLoop without restarting. Retry only the
+         "interface missing" case, bounded to two startup attempts. */
+      if (startupRestarts < 2 && startupTick &&
+          (GetTickCount() - startupTick) > 6000UL) {
+        LogNum("startup interface missing; restart URS try=", startupRestarts + 1);
+        RestartUrsBounded();
+        startupRestarts++;
+        startupTick = GetTickCount();
+      }
       Sleep(1000);
       continue;
     }
     missingLogged = 0;
+    startupTick = 0;
     LogLine("interface found\n");
     h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0,
                     OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0);

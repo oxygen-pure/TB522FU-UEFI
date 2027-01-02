@@ -1,5 +1,14 @@
 # Windows 硬件刷新率切换（mojito_refresh 内核驱动）
 
+> **2027-01-02：** `MojitoRefreshApply.exe` 更新为 19,968 B
+> `8994a2aa5d491177e1a6aa882f356dbabaa9234e588ff9cb2b3d81c722a4e82c`
+> （旧 18,944 B `0bd2008c…` 备份）：增加首次启动 60Hz 保护——helper 启动时
+> OS 模式尚未就绪/为 0 或 60 不写入 `BaseRefreshRate`；helper 自己触发的
+> 模式切换后 3 秒内抑制“外部变化”检测，并在首个有效 OS 模式出现后恢复
+> `BaseRefreshRate`（先 144 持久化 boot mode，再切回保存档位）。实测把 OS
+> 强制切到 60Hz 后重启 helper：自动恢复 144Hz，`RefreshRate=144`、
+> `BaseRefreshRate=144` 未被写成 60（日志 `saved=144 activity=6`）。
+
 
 > **2026-12-31 晚（KMD 2027-01-01 更新至 26.12.31.6）— v3 GPU 栈使用状态/笔时序变体
 > `mojito_refresh_diag.sys`：** 源码

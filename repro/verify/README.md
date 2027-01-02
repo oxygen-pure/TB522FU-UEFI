@@ -6,24 +6,31 @@
 > 最新状态见：[项目状态](../../docs/status.md)、[WOA cleanroom 26300](../woa/cleanroom-26300/README.md)、
 > [Fedora RUNBOOK](../RUNBOOK.md) 与 [可复现性审计](../../docs/审计-2026-12-31-可复现性.md)。
 
-## 当前布局与快速验证（2027-01-01 里程碑）
+## 当前布局与快速验证（2027-01-02 攻坚 4 里程碑）
 
 - 方案 A（三系统参考）：16 `userdata` 128 GiB / 17 `sunuefi_root` 24 GiB /
   18 `sunuefi_esp` 1 GiB / 19 `win_install` 9 GiB / 20 MSR / 21 `Windows` ~285 GiB；
   GPT BIT1 在 19/21。
 - 方案 B（当前主用，纯 WOA）：1–15 平台分区；16 `sunuefi_esp` 1 GiB /
   17 `win_install` 9 GiB / 18 MSR / 19 `Windows` 436.984 GiB；GPT BIT1 在 17/19。
-- 固件：cleanroom 基线 **acpi221**；作者机当前运行 **acpi229**（WCN0 `GIC_SPI 141`→GSIV 173 中断 + `Pptt.aslc`；acpi228 EBS 诊断保留；
-  `MojitoEbsBoot/Diag/Raw` 仅当前启动可读，跨启动持久化受只读存储限制未实现；
-  `repro/uefi/tools/read_ebsdiag.ps1`；acpi229 指纹见
-  `repro/uefi/stages/woa-acpi229-wlan-irq.md`）。
-- 当前 WOA 栈（2027-01-01 晚）：`mojito_batt` 0.9.1.0（`DriverBuild=0x0910`，
-  `C:\Windows\System32\drivers\mojito_batt_0910.sys`）、
+- 固件：cleanroom 基线 **acpi221**；作者机当前运行 **acpi230/seq=230**（在 acpi229
+  WCN0 `GIC_SPI 141`→GSIV 173 中断 + `Pptt.aslc` 基础上完成 HT4：静态 `GPU0`、
+  移除 UEFI GPU ZAP/ADSP/144 Hz 预初始化；DWC3 保留 UEFI 交接，Hibernate 未实现；
+  指纹见 `repro/uefi/stages/woa-acpi230-ht4-win-ownership.md`，FD `38a1b95d…`/
+  target1 `c2f1a97e…`/zero `50d569d9…`；acpi229 历史 `83cdda43…`；acpi228 EBS
+  诊断保留，`MojitoEbsBoot/Diag/Raw` 仅当前启动可读，跨启动持久化受只读存储限制未实现）。
+- 当前 WOA 栈（2027-01-02 攻坚 4）：`mojito_batt` **0.9.2.4**（`DriverBuild=0x0924`，
+  `C:\Windows\System32\drivers\mojito_batt_0924.sys` 69,656 B `92fca85e…`，INF
+  `3fbb080d…`；Windows `mojito_adsp.c/.S` 加载 68 个本机原厂 ADSP 文件，
+  `AdspLoadStatus=0`、DTB Retries=1/Main≈89；S0ix 506 11:03:51→507 11:04:33 约
+  42 s 复测通过后 GPU ZAP/ADSP/144/电池/link 正常）、
   `mojito_touch` 1.3.29.0（`oem69.inf`，`3f680faf…`）、
-  **`qcom_gpu` v3 26.12.31.6（`oem86.inf`，sys 332,320 B `1ca9cb8b…`，INF 8,769 B
-  `8f6cf76a…`，重新构建 unsigned `a2d120e4…`；官方 v3 211 UMD
+  **`qcom_gpu` v3 27.1.2.8（`oem97.inf`，signed sys 335,904 B `0a6f6110…`，
+  unsigned 334,336 B `5fceda18…`，INF 8,767 B `56a43e0d…`；KMD 内 `mojito_zap.c`
+  完成 GPU ZAP：`ErhaiGpuZapDiag` Stage=7 Status=0 Retries=1 Cpu=7；官方 v3 211 UMD
   `96f7748c…`/GL `03461a06…`/Vulkan `d0f3bbfc…`/D3D12 `82fd86cf…`；本机原厂
-  `vpu35_4v.mbn` 2,409,160 B `58202226…`）**、
+  `vpu35_4v.mbn` 2,409,160 B `58202226…` 与 `gen80000_zap.mbn`
+  `80eeed4d…`）**、
   **`mojito_refresh` v3 状态/笔时序变体（unsigned 17,944 B `223ad2da…`、实机签名体 `cd2c1021…`）**
   （`mojito_refresh_diag.c`；旧 137 hook-only 18,456 B `4e92988d…` 仅用于 137 回滚）、
   `MojitoRefreshApply` 18,944 B `0bd2008c…`、
@@ -32,7 +39,8 @@
   `mojito_link` **25,600 B `1b845590…`**（2027-01-01 健壮性版）、`nxbt` 0.2.1、
   `qcom_wlan` **26.12.19.37**（`oem89.inf`；421,392 B `34f697a2…`，ACPI WCN0 中断事件驱动：`IntVector=2048`、`UseInterrupt=1`、`JoinAuthorized=1`、`IsrSpurious=0`，未关联 10 ms / 已授权 1000 ms 兜底）、
   `mojito_sensors` 1.0.0.8（`oem68.inf`）、`HiberbootEnabled=0`（禁用快速
-  启动，避免假关机/整夜耗电；`configure_cleanroom.ps1` 写入）；`bootlog Yes`
+  启动，避免假关机/整夜耗电；`configure_cleanroom.ps1` 写入；2027-01-02 实测
+  点关机过夜电量与关机前基本一致）；`bootlog Yes`
   已启用（BCD 备份 `C:\ProgramData\MojitoDiag\boot\bcd_backup_20270101-205142.bcd`）。
 - 当前设备活动显示 3840×2560@144 Hz（`RefreshRate/BaseRefreshRate=144/144`；
   v3 原生五档 30/60/90/120/144 已实测），亮度 40、`mojito_bl Raw=509`、
@@ -40,24 +48,28 @@
   `MojitoPen` / `MojitoRefreshRestore` / `MojitoSensorsLive` / `MojitoWiFiWatch`。
   （旧 31.2/`oem72` 的 `42bbf24f…`/`96a0f375…` 为历史记录。）
 - WOA 验证命令：`check_cleanroom.ps1`（只读，含 GPU-STACK/bootlog/BootWatch）、
-  `repro/woa/gpu/v3/verify_v3_gpu.ps1`（只读；默认断言 `26.12.31.6`；PnP/驱动/
+  `repro/woa/gpu/v3/verify_v3_gpu.ps1`（只读；默认断言 `27.1.2.8`；PnP/驱动/
   MjtRefresh 硬件档位/DWM/触控/笔/背光/内存/GPU PerfStats）、
   `repro/woa/gpu/v3/probes/`（D3D11 `gpubench`、D3D12 `d3d12mini`、Vulkan
   `vkmini`）、`repro/woa/sensors-win/scripts/verify_sensors.ps1` 与
   `repro/uefi/tools/read_ebsdiag.ps1`；详见
   [cleanroom README](../woa/cleanroom-26300/README.md) §1.1/§7/§8 与
   [v3 README](../woa/gpu/v3/README.md)。
-- Windows S0 Modern Standby（2026-12-31）：Idle Timeout 进入 506、电源键退出 507，
-  120Hz 下 DSI/INTF/SSPP/背光正常，用户确认屏幕亮起；Task Scheduler
-  `WakeToRun` 自动唤醒未生效；`SetSuspendState` 会进入 Hibernate，不要用它
-  测 Modern Standby。
+- Windows S0 Modern Standby（2026-12-31 首测；2027-01-02 HT4 栈复测）：Idle Timeout/
+  短按电源进入 506、电源键退出 507（HT4：506 `11:03:51` → 507 `11:04:33` 约 42 s），
+  唤醒后 GPU ZAP Stage 7、ADSP `AdspLoadStatus=0`、144 Hz、电池/link 正常；
+  Task Scheduler `WakeToRun` 自动唤醒未生效。**Hibernate/S4 未实现**：无 GPU/ADSP/
+  显示 resume 初始化路径，HT4 测试后已 `powercfg /h off`（无 hiberfil），
+  `SetSuspendState` 不要用于测 Modern Standby。
 - 构建可复现性（作者机 2026-12-31 复核）：`build_all.sh --only battery,refresh,bl,pen`
   在 `/tmp/woa-audit-out` 干净构建通过；`MojitoRefreshApply.exe` 两次构建
   同为 `0bd2008c…`；`mojito_batt` 加 `/Brepro` 后 unsigned 两次同为
-  `34d3a82f…`（签名产物随签名时刻变化）；**v3 31.6**：`build_v3_kmd.sh`
-  `/Brepro` 默认（无 `--fw-copy`）unsigned 重建 `a2d120e4…`，INF
-  `8f6cf76a…`；`--fw-copy` 可构建但 INF 哈希不同（干净安装用）；旧 31.2
-  `729fb198…`/`42bbf24f…` 为历史。`build_diag.sh` unsigned 两次同为
+  `34d3a82f…`（签名产物随签名时刻变化；HT4 0.9.2.4 构建 69,656 B
+  `92fca85e…`/INF `3fbb080d…`）；**v3 27.1.2.8**：`build_v3_kmd.sh`
+  `/Brepro` 默认（无 `--fw-copy`）unsigned 334,336 B `5fceda18…`、signed 335,904 B
+  `0a6f6110…`，INF 8,767 B `56a43e0d…`；`--fw-copy` 可构建但 INF 哈希不同
+  （干净安装用，HT2 待验证）；旧 31.6 `a2d120e4…`/`1ca9cb8b…`/`8f6cf76a…` 与
+  31.2 `729fb198…`/`42bbf24f…` 为历史。`build_diag.sh` unsigned 两次同为
   `223ad2da…`（17,944 B；实机签名体 `cd2c1021…`）；`gpu/v3/verify_v3_gpu.ps1` 与
   `make_catalog.ps1` 已实机只读/临时目录验证；其余驱动源码/构建脚本请按各 README。
 

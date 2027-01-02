@@ -10,13 +10,122 @@
 > [WOA cleanroom 26300](../repro/woa/cleanroom-26300/README.md) 为准；
 > 标准固件快照为 **acpi221**（2026-12-22 夜间；UBR 10253 沿用 10248 布局），
 > Windows 为官方 26300 ISO cleanroom（Windows Update 已升到 26100.10253 /
-> UBR 10253）；**作者机当前运行 acpi229**（WCN0 `GIC_SPI 141`→GSIV 173 中断
-> 资源 + `Pptt.aslc`，target=1 seq=229，2027-01-01 深夜实机验证；acpi228
-> EBS 诊断保留；跨启动持久化因只读存储未实现）。最新状态与审计记录见下方
+> UBR 10253）；**作者机当前运行 acpi232/seq=232**（2027-01-02 攻坚 3：在
+> acpi230 的 GPU ZAP/ADSP/144 Hz 所有权迁回 Windows、静态 `GPU0` 基础上，
+> 补齐 KEY0 `_CRS` 资源；DWC3 仍由 UEFI 保留交接，Hibernate 未实现）。
+> 最新状态与审计记录见下方 2027-01-02（攻坚 3/cleanroom 回归修复/HT2 预做）、
+> 2027-01-02（攻坚 4）、
 > 2027-01-01（深夜：WCN0 ACPI 中断 + qcom_wlan 19.37 事件驱动；晚：Iris 视频
 > 硬解修复与 MojitoBootWatch；凌晨：qcom_wlan 有界停止/MojitoLink 健壮性/
 > EBS 诊断）、2026-12-31（深夜 v3 GPU 栈、下午审计/扩展坞）、
 > 2026-12-30、2026-12-28、2026-12-25 与 2026-12-24 条目。
+
+## 2027-01-02：攻坚 3 / cleanroom 回归修复 / HT2 预做（acpi232）
+
+- **cleanroom 回归**：
+  - 7-Zip ≥26.02 WIM 嵌套路径修复（`prepare_cleanroom_media.sh`）；
+  - 全量配置 `qcom_sensors.exe`（`674b49a1…`）导致 ADSP sensor PD 冻结 →
+    最小配置 `f6c0b2b1…` + 清理 `C:\ProgramData\Qualcomm\Sensors`；实机 5 个
+    传感器与 WinRT accel/light 恢复；
+  - `stage_external.sh` 拒绝全量传感器哈希/`och1909` 字符串、校验 BT 原厂
+    五文件哈希；`install_all.ps1 -Phase Stage` 排旧传感器配置改名；
+    `check_cleanroom.ps1` 输出配置/服务/电池诊断；DWM 26300 变体与
+    `MoveFileEx` 替换验证；控制中心 WinUI 发布恢复。
+- **HT3**：
+  - acpi232/seq=232 KEY0 `_CRS`（FD `57e3826e…`、target1 `7b95755c…`，
+    `0x0C400000/0x3000`、`0x0C42D000/0x1000`、`0x0C440000/0x8000`）EDL
+    刷写并实机 `pnputil /resources` 验证；
+  - `mojito_pwr` `40fd5613…`（PowerSetting 回调 IRQ 修复 + 失败清理）、
+    `mojito_pen` `8ec9c3c6…`、`mojito_touch` **1.3.29.1** `638e4de4…`
+    （D0Entry VHF/线程失败清理，PnP 重启通过）、`mojito_ucsi` `a3198de8…`
+    （重试有界/Stop，PnP 重启通过）、`nxbt` PnP 重启通过、`mojito_refresh`
+    stop/start 通过且 144Hz 保持；
+  - `mojito_batt` `002e3682…`（71,704 B）加载：UCSI 超时/Ask 失败/GLINK 诊断/
+    STOP-REMOVE `CancelFrpcPending()`；`mojito_bl`/`mojito_batt` 在线 REMOVE
+    不做（背光/电池风险），仅代码审计 + 重启验证；
+  - Link 时序：设备侧每次启动 `interface found → activated`；Windows 启动
+    早期 `1209:8752` 先枚举、服务后 activate，Linux 只自动发一次
+    `SET_CONFIGURATION` 失败不重试（半枚举/无主机窗口），主机用
+    `mojitolink.py --wait 180`；新 `mojito_link.exe` `0733752f…` 增加
+    `host configured`/`host has not configured interface after 10s; waiting`
+    日志（下次重启加载）；
+  - 仍开放：`mojito_pwr` Driver Verifier 卡徽标（无 dump，待 EDL 抓
+    `Ntbtlog.txt`）、启动卡徽标/热重启挂起族、`mojito_batt`/`mojito_bl`
+    在线 REMOVE 残余风险。
+- **HT2 预做**：
+  - `MojitoRefreshApply.exe` `8994a2aa…`（19,968 B）首次启动 60Hz 保护，
+    实测强制 60Hz 后重启 helper 自动恢复 144 且 `BaseRefreshRate` 保持 144；
+  - 构建 `--fw-copy` GPU 包（`gpu_v3_pkg.zip` `f05d313b…`，INF `6ef9697d…`
+    含 `Firmware.Files=12,qcom-gpu`）；全新 cleanroom 重跑、KMD/UMD 配套、
+    DWC3/Hibernate、相机视频复测仍待 HT2。
+
+## 2027-01-02：攻坚 4 —— GPU/ADSP/显示所有权迁回 Windows 驱动（acpi230）
+
+> 阶段文档：[`repro/uefi/stages/woa-acpi230-ht4-win-ownership.md`](../repro/uefi/stages/woa-acpi230-ht4-win-ownership.md)；
+> GPU：[`repro/woa/gpu/v3/README.md`](../repro/woa/gpu/v3/README.md)；
+> 电池/ADSP：[`repro/woa/battery/README.md`](../repro/woa/battery/README.md)。
+
+- **目标**：按用户顺序 `HT4 → HT3 → HT2` 先啃攻坚 4——把仍由 UEFI
+  预初始化的 GPU ZAP、ADSP PAS/PIL 与显示 144 Hz 时序迁回 Windows 驱动，
+  并补齐 D0Exit/S0ix/Hibernate 的驱动侧生命周期。
+- **UEFI（acpi230/seq=230）**：
+  - `Dsdt.asl` 写入**静态 `GPU0`**（`HMRG0830`、`_UID 0`、`_CCA 1`、
+    `_S0W 3`、`_STA 0x0F`、`Memory32Fixed 0x03D00000/0x000E0000` + 7 个中断
+    `0x14C,0x150,0x151,0x2C2,0x2C6,0x2C7,0x73`），不再依赖 ZAP 后动态装 SSDT。
+  - `woa-win-firmware-prepareboot.patch` 改为从 `PianoProductCore.c` 移除
+    早期 `MojitoGpuInit()`/`MojitoAdspInit()` 调用、移除
+    `MojitoDisplayTimingInit()` 调用，且不再注入 PrepareBoot GPU/ADSP 块、
+    不再改 `PianoUsbController.c`（DWC3 保留交接）。
+  - 产物：FD `38a1b95d…`、合体 target=1 seq=230 `c2f1a97e…`（zero
+    `50d569d9…`）；写前备份 `before_ht4_boot_a.img`（acpi229 `83cdda43…`）。
+- **Windows GPU `qcom_gpu 27.1.2.8`（`oem97.inf`）**：
+  - 新增 `kernel_km_erhai_gpu/mojito_zap.c` + build 脚本干净 SMC helper
+    `MojitoZapSmc`（不碰 x18）；`miniport.c` 在 `GpuMultimediaPower(TRUE)` +
+    `GpuPower(TRUE)` 之后、`GpuStart()` 之前调用 `A830MojitoGpuZapLoad(a)`。
+  - 关键修复：TZ `a0=1` 重试必须用 `KeSetSystemAffinityThreadEx` 绑核
+    （否则重试从 1 变 10 万+失败）；metadata 整页清零；ZAP 认证前须先
+    `GpuPower(TRUE)`。结果写 `ErhaiGpuZapDiag`（Stage=7 Status=0 Retries=1
+    Cpu=7）。
+  - `dpu.c` 的 `A830DpuInitialize` 在 DPU 启动后应用 144 Hz 时序；原生模式
+    切换沿用 `A830DpuSetRefresh`。指纹：unsigned `5fceda18…`、signed sys
+    `0a6f6110…`、inf `56a43e0d…`、本机原厂 `vpu35_4v.mbn` `58202226…`。
+- **Windows ADSP / `mojito_batt 0.9.2.4`（`DriverBuild=0x0924`）**：
+  - 新增 `mojito_adsp.c/.h/.S`：读取 `drivers\mojito_adsp\` 68 个本机原厂
+    ADSP 文件；DTB（PAS `0x24`/`0x9ED80000/0x80000`）→ Main（PAS `1`/
+    `0x9EE00000/0x5600000`），PAS_INIT/SETUP/SEGMENTS/AUTH；metadata 清零、
+    SMC 绑核（`KeSetSystemAffinityThreadEx`，最多 1,000,000 次重试）；结果
+    写 `AdspLoadDiag`（280 B）。
+  - `mojito_batt.c` 在 `IRP_MN_START_DEVICE` 创建 worker 前调用
+    `MojitoAdspLoad()`。0.9.2.2 曾把加载放进 `PsCreateSystemThread` worker，
+    触发 `DRIVER_IRQL_NOT_LESS_OR_EQUAL 0xD1`；经 EDL 离线替换回可用签名版
+    并改回 StartDevice。最终 `92fca85e…`/inf `3fbb080d…`，
+    `AdspLoadStatus=0`，DTB Retries=1、Main≈89。
+- **cleanroom 接入**：`stage_external.sh --adsp-fw <dir>` 校验并复制 68 文件；
+  `--gpu-fw` 强制含本机原厂签名 `gen80000_zap.mbn`（拒绝 Erhai `c67fa4d6…`）
+  并覆盖 `pkg_gpu/gen80000_zap.mbn`；`install_all.ps1` 复制 `mojito_adsp`
+  到驱动目录。
+- **实机验证（2027-01-02）**：
+  - GPU `27.1.2.8` PnP OK/Running、`Win32_VideoController` 3840×2560@144、
+    DWM/触控/笔/音频/相机/传感器/Wi‑Fi 正常；
+  - `mojito_batt 0.9.2.4` Running，电池实时充电（约 41–47%），ADSP 0x48
+    阈值/传感器/音频桥保持；
+  - 原生 144 模式：`test_native_refresh.ps1 -List` 列出 `144/120/90/60/30`，
+    `-Rate 144` 返回 `rc=0 persist=True AFTER=144`，重启后保持；
+  - **S0ix**：用户短按电源，Event 506 `11:03:51` → 507 `11:04:33`（约 42 s），
+    唤醒后 GPU ZAP Stage 7、ADSP `AdspLoadStatus=0`、144 Hz、电池/设备/link
+    全部正常；`HiberbootEnabled=0` 过夜关机电量基本不变。
+- **DWC3 试验（未采用）**：在 `PrepareBoot` 调用
+  `PianoDwc3ServiceStop(EFI_SUCCESS)` 生成 FD `0030733b…`/target1 seq=231
+  `87097412…` 刷机，Windows 能多次进桌面但 `1209:8752` link 始终不建链；
+  Windows inbox `urssynopsys`/`ufxsynopsys` 不会重新初始化被 halt 的 DWC3。
+  已回退 `boot_a` 到 seq=230 `c2f1a97e…`（回读校验），实验补丁移到
+  `private/analysis/ht4_20270102/experiments/`，仓库源码恢复保留交接分支。
+- **边界/未完成**：Hibernate/S4 尚无 GPU/ADSP/显示的 resume 重新初始化路径，
+  测试后已 `powercfg /h off`、无 `hiberfil.sys`，不要用 `SetSuspendState`
+  测 S0ix；DWC3 完整迁移待 Windows DWC3/PHY 驱动或更轻 handoff；GPU 在线
+  `pnputil /install` 可能短暂黑屏/丢 link（需正常重启），避免在运行中盲换；
+  `BaseRefreshRate` 覆盖、KMD/UMD 版本配套、INF `Firmware.Files`、cleanroom
+  全新重跑仍属 HT2。
 
 ## 2027-01-01（深夜）：WLAN ACPI 中断补全（GIC_SPI 141→GSIV 173）+ qcom_wlan 19.37 事件驱动
 
@@ -185,7 +294,8 @@
     `16:56:43 EventLog 6006` → `16:56:48 Kernel-Power 109 Power Action
     Shutdown Off` → `16:56:49 Kernel-General 13`；随后
     `16:56:50 Kernel-General 12` / `16:57:00 EventLog 6005` 启动；用户确认可
-    正常关机并用电源键开机。过夜电量对比待充电后验证（测试时电量 18%）。
+    正常关机并用电源键开机。2027-01-02 用户实测：点关机过夜后电量与关机前
+    基本一致，差值很小（用户判断可能为开关机开销；未记录具体百分比）。
 
 - **启动/重启转圈 & PC link 不枚举取证准备（2027-01-01 晚，设备离线期间）**：
   - 复核 2026-12-30/31 旧日志（`private/woa/diag_reboot/`）：正常重启路径为
@@ -2624,7 +2734,7 @@ Windows 原生 UCSI/PD 栈，`mojito_pwr` 接通 Windows 电源模式。下一�
 - `tools/mojito_boot_combined.py`：合体镜像装配（原厂 BOOT + 选择器 +
   BootShim + FD + APP），母本在 `private/`，不进仓库。
 
-产品侧改动（cleanroom 基线 acpi221；acpi228 为 EbsMarkerDxe EBS 诊断增量；当前 acpi229 另有 WCN0 中断 + Pptt：支持三套 winload/ntoskrnl 布局；
+产品侧改动（cleanroom 基线 acpi221；acpi228 为 EbsMarkerDxe EBS 诊断增量；2027-01-01 当时当前 acpi229 另有 WCN0 中断 + Pptt，现行为 acpi230/HT4：支持三套 winload/ntoskrnl 布局；
 ACPI/产品补丁沿用 acpi219，acpi218/217/216/208 为基底；均由
 `mojito_product_prepare.py` 生成后叠加）：
 

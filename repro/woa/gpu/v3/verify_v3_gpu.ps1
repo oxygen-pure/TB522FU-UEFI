@@ -1,6 +1,6 @@
 # Read-only verification for the mojito Erhai v3 GPU stack.
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File verify_v3_gpu.ps1
-param([string]$ExpectedVersion = '26.12.31.6')
+param([string]$ExpectedVersion = '27.1.2.8')
 $ErrorActionPreference = 'SilentlyContinue'
 $fail = 0; $warn = 0
 function Out-Line([string]$s) { Write-Output $s }

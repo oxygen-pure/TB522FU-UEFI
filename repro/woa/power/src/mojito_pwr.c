@@ -28,6 +28,7 @@ static const GUID kGuidHighPerf    = { 0x8c5e7fda, 0xe8bf, 0x4a96, { 0x9a, 0x85,
 
 static PVOID gCbReg[4];
 static volatile LONG gAcDc = 0, gEnergySaver = 0, gEpp = 50, gPersonalityClass = 1, gOverlayClass = 1, gPowerCbCount = 0;
+static volatile LONG gOverlayDirty = 0;
 
 NTSYSAPI NTSTATUS NTAPI ZwQuerySystemInformation(ULONG Class, PVOID Buf, ULONG Len, PULONG Ret);
 
@@ -248,7 +249,11 @@ static NTSTATUS PowerSettingCb(LPCGUID SettingGuid, PVOID Value, ULONG ValueLeng
         const GUID *g = (const GUID *)Value;
         gPersonalityClass = EqGuid(g, &kGuidMinSavings) ? 0 : EqGuid(g, &kGuidHighPerf) ? 2 : 1;
     }
-    gOverlayClass = ReadOverlayClass();
+    /* PoRegisterPowerSettingCallback may invoke this callback at
+       DISPATCH_LEVEL; registry APIs and RtlCompareMemory-heavy key reads
+       must stay in the PASSIVE worker thread. Mark dirty and let Worker
+       refresh gOverlayClass and the derived config on its next tick. */
+    InterlockedExchange(&gOverlayDirty, 1);
     return STATUS_SUCCESS;
 }
 
@@ -341,6 +346,10 @@ static void Worker(PVOID ctx)
         LARGE_INTEGER wait;
         ULONG cap[2];
 
+        if (InterlockedExchange(&gOverlayDirty, 0) != 0) {
+            gOverlayClass = ReadOverlayClass();
+            LoadCfg(h, &c);
+        }
         if (NT_SUCCESS(ZwQuerySystemInformation(8 /* SystemProcessorPerformanceInformation */, cur, sizeof(cur), &ret))) {
             if (havePrev) {
                 for (d = 0; d < 2; d++) {
@@ -473,8 +482,8 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING reg)
     pa.QuadPart = 0x17830000;
     gDb = MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
     if (!gShm || !gDb) {
-        if (gShm) MmUnmapIoSpace((PVOID)gShm, 0x1000);
-        if (gDb) MmUnmapIoSpace((PVOID)gDb, 0x1000);
+        if (gShm) { MmUnmapIoSpace((PVOID)gShm, 0x1000); gShm = NULL; }
+        if (gDb) { MmUnmapIoSpace((PVOID)gDb, 0x1000); gDb = NULL; }
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     for (ULONG z = 0; z < 4; z++) { pa.QuadPart = kTmBase[z]; gTm[z] = MmMapIoSpaceEx(pa, 0x1000, PAGE_READONLY | PAGE_NOCACHE); }
@@ -488,6 +497,17 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING reg)
     if (NT_SUCCESS(st)) {
         ObReferenceObjectByHandle(t, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, &gThread, NULL);
         ZwClose(t);
+        return STATUS_SUCCESS;
+    }
+    /* Failure cleanup: unregister power callbacks and release all MMIO so
+       a failed load leaves no callbacks referencing an unloaded driver. */
+    for (ULONG i = 0; i < 4; i++) {
+        if (gCbReg[i]) { PoUnregisterPowerSettingCallback(gCbReg[i]); gCbReg[i] = NULL; }
+    }
+    if (gShm) { MmUnmapIoSpace((PVOID)gShm, 0x1000); gShm = NULL; }
+    if (gDb) { MmUnmapIoSpace((PVOID)gDb, 0x1000); gDb = NULL; }
+    for (ULONG z = 0; z < 4; z++) {
+        if (gTm[z]) { MmUnmapIoSpace((PVOID)gTm[z], 0x1000); gTm[z] = NULL; }
     }
     return st;
 }

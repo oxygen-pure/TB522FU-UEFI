@@ -1,15 +1,5 @@
---- a/kernel_km_erhai_gpu/adapter.h
-+++ b/kernel_km_erhai_gpu/adapter.h
-@@ -184,7 +184,8 @@
- NTSTATUS A830DisplayStart(A830_ADAPTER *adapter);
- NTSTATUS A830DisplayLayout(const DXGK_DISPLAY_INFORMATION *display,SIZE_T *bytes);
- ULONG A830RefreshRate(const A830_ADAPTER *adapter);
--extern const ULONG A830RefreshRates[4];
-+extern const ULONG A830RefreshRates[5];
-+BOOLEAN A830IsMojitoPanel(const A830_ADAPTER *adapter);
- D3DKMDT_VIDEO_SIGNAL_INFO A830SignalAtRate(const A830_ADAPTER *adapter,ULONG hz);
- D3DKMDT_VIDEO_SIGNAL_INFO A830Signal(const A830_ADAPTER *adapter);
- VOID A830Edid(const A830_ADAPTER *adapter,UCHAR edid[128]);
+diff --git a/kernel_km_erhai_gpu/adapter-info.c b/kernel_km_erhai_gpu/adapter-info.c
+index a082dce..eebf89f 100644
 --- a/kernel_km_erhai_gpu/adapter-info.c
 +++ b/kernel_km_erhai_gpu/adapter-info.c
 @@ -1,13 +1,16 @@
@@ -31,7 +21,7 @@
      s.VSyncFreq.Numerator=(UINT)s.PixelRate;s.VSyncFreq.Denominator=s.TotalSize.cx*s.TotalSize.cy;
      s.HSyncFreq.Numerator=(UINT)s.PixelRate;s.HSyncFreq.Denominator=s.TotalSize.cx;s.ScanLineOrdering=D3DDDI_VSSLO_PROGRESSIVE;
  
-@@ -27,7 +30,7 @@
+@@ -27,7 +30,7 @@ VOID A830Edid(const A830_ADAPTER *a,UCHAR e[128]) {
          c.BluePoint.cx,c.BluePoint.cy,c.WhitePoint.cx,c.WhitePoint.cy};
      for(ULONG i=0;i<8;i++){e[25+i/4]|=(UCHAR)((points[i]&3u)<<(6-(i%4)*2));e[27+i]=(UCHAR)(points[i]>>2);}
      for(ULONG i=38;i<54;i++)e[i]=1;
@@ -40,9 +30,48 @@
          UCHAR *d=e+54+i*18;
          if(i && !A830DpuCanRefresh((PVOID)a)){d[3]=0x10;continue;}
          D3DKMDT_VIDEO_SIGNAL_INFO signal=A830SignalAtRate(a,A830RefreshRates[i]);
+diff --git a/kernel_km_erhai_gpu/adapter.h b/kernel_km_erhai_gpu/adapter.h
+index c2edcac..43ea89c 100644
+--- a/kernel_km_erhai_gpu/adapter.h
++++ b/kernel_km_erhai_gpu/adapter.h
+@@ -184,7 +184,8 @@ BOOLEAN A830NotifyVsync(PVOID context);
+ NTSTATUS A830DisplayStart(A830_ADAPTER *adapter);
+ NTSTATUS A830DisplayLayout(const DXGK_DISPLAY_INFORMATION *display,SIZE_T *bytes);
+ ULONG A830RefreshRate(const A830_ADAPTER *adapter);
+-extern const ULONG A830RefreshRates[4];
++extern const ULONG A830RefreshRates[5];
++BOOLEAN A830IsMojitoPanel(const A830_ADAPTER *adapter);
+ D3DKMDT_VIDEO_SIGNAL_INFO A830SignalAtRate(const A830_ADAPTER *adapter,ULONG hz);
+ D3DKMDT_VIDEO_SIGNAL_INFO A830Signal(const A830_ADAPTER *adapter);
+ VOID A830Edid(const A830_ADAPTER *adapter,UCHAR edid[128]);
+@@ -213,6 +214,7 @@ NTSTATUS A830BridgeTimestamp(PULONGLONG counter);
+ #include "gpu-scanout.h"
+ NTSTATUS A830BridgeReserveDisplay(PVOID adapter,GPU_BO buffers[2]);
+ NTSTATUS A830DisplayPower(A830_ADAPTER *adapter,ULONG uid,BOOLEAN on);
++NTSTATUS A830MojitoGpuZapLoad(A830_ADAPTER *adapter);
+ NTSTATUS A830DisplayRelease(A830_ADAPTER *adapter);
+ VOID A830BrightnessUpdate(A830_ADAPTER *adapter);
+ NTSTATUS A830PanelRefresh(ULONG hz);
+diff --git a/kernel_km_erhai_gpu/display-power.c b/kernel_km_erhai_gpu/display-power.c
+index 6891db7..065e32e 100644
+--- a/kernel_km_erhai_gpu/display-power.c
++++ b/kernel_km_erhai_gpu/display-power.c
+@@ -106,8 +106,9 @@ static NTSTATUS Panel(A830_ADAPTER *a, BOOLEAN on) {
+         }
+     } else {
+         /* 亮屏：先恢复 0.5ms 时钟精度与 Host 满压 -> 唤醒面板双路与双 INTF -> 广播唤醒外设 -> 再由 QueueFade 恢复背光 */
++        /* mojito: keep the system at default timer resolution (no 0.5ms request). */
+         if (!a->TimerResActual && !a->Stopping) {
+-            a->TimerResActual = ExSetTimerResolution(5000, TRUE);
++            a->TimerResActual = 0;
+         }
+         a->Hardware.DisplayInactive = FALSE;
+         a->Hardware.PanelEnginesStopped = FALSE;
+diff --git a/kernel_km_erhai_gpu/display.c b/kernel_km_erhai_gpu/display.c
+index 76618c8..9eaa12a 100644
 --- a/kernel_km_erhai_gpu/display.c
 +++ b/kernel_km_erhai_gpu/display.c
-@@ -109,10 +109,10 @@
+@@ -109,10 +109,10 @@ static BOOLEAN ProbeDpuPostDisplayFallback(DXGK_DISPLAY_INFORMATION *d) {
          if (addr0 && addr0 != MAXULONG && (addr0 & 0xFFF) == 0) fbPhys = addr0;
          MmUnmapIoSpace(m, 0x2000);
      }
@@ -57,7 +86,7 @@
      d->ColorFormat = D3DDDIFMT_A8R8G8B8;
      d->PhysicAddress.QuadPart = (LONGLONG)fbPhys;
      d->TargetId = 0;
-@@ -139,7 +139,7 @@
+@@ -139,7 +139,7 @@ NTSTATUS A830DisplayStart(A830_ADAPTER *a) {
      InterlockedExchange(&a->SourceHeight,(LONG)d->Height);
      InterlockedExchange(&a->SourceScaling,(LONG)D3DKMDT_VPPS_IDENTITY);
      LoadScalingMode(a);
@@ -66,22 +95,11 @@
      InterlockedExchange(&a->DisplayBlanked,0);
      a->PanelOn=a->AdapterOn=a->MonitorOn=TRUE;return STATUS_SUCCESS;
  }
---- a/kernel_km_erhai_gpu/display-power.c
-+++ b/kernel_km_erhai_gpu/display-power.c
-@@ -106,8 +106,9 @@
-         }
-     } else {
-         /* 亮屏：先恢复 0.5ms 时钟精度与 Host 满压 -> 唤醒面板双路与双 INTF -> 广播唤醒外设 -> 再由 QueueFade 恢复背光 */
-+        /* mojito: keep the system at default timer resolution (no 0.5ms request). */
-         if (!a->TimerResActual && !a->Stopping) {
--            a->TimerResActual = ExSetTimerResolution(5000, TRUE);
-+            a->TimerResActual = 0;
-         }
-         a->Hardware.DisplayInactive = FALSE;
-         a->Hardware.PanelEnginesStopped = FALSE;
+diff --git a/kernel_km_erhai_gpu/dpu.c b/kernel_km_erhai_gpu/dpu.c
+index b8dca7b..4ca657f 100644
 --- a/kernel_km_erhai_gpu/dpu.c
 +++ b/kernel_km_erhai_gpu/dpu.c
-@@ -287,6 +287,7 @@
+@@ -287,6 +287,7 @@ typedef struct {
      A830_ADAPTER *Adapter;
      PUCHAR Registers,Smmu,Gcc,Dispcc;
      PUCHAR Dsi[2];
@@ -89,7 +107,7 @@
      ULONG ClockAdded;
      PEX_TIMER Timer;
      DPU_PIPE Pipes[10];ULONG PipeCount;
-@@ -563,18 +564,58 @@
+@@ -563,18 +564,58 @@ static BOOLEAN RefreshAccess(PVOID context) {
      }
      KeMemoryBarrier();return TRUE;
  }
@@ -151,7 +169,7 @@
          else if(!d->Changing && (!d->TransactionState || d->TransactionState==4)) {
              InterlockedExchange(&d->Changing,1);status=STATUS_SUCCESS;
          } else {d=NULL;status=STATUS_DEVICE_BUSY;}
-@@ -583,6 +624,25 @@
+@@ -583,6 +624,25 @@ NTSTATUS A830DpuSetRefresh(PVOID context,ULONG hz) {
          KeDelayExecutionThread(KernelMode,FALSE,&delay);
      } while(PreciseTime()<end);
      if(d) {
@@ -177,7 +195,7 @@
          if(d->VideoDfps) {
              const DPU_VIDEO_DFPS *mode=FindVideoDfps(hz);
              ULONGLONG waitEnd=PreciseTime()+300000;
-@@ -643,7 +703,7 @@
+@@ -643,7 +703,7 @@ NTSTATUS A830DpuSetRefresh(PVOID context,ULONG hz) {
  }
  BOOLEAN A830DpuCanRefresh(PVOID context) {
      A830_ADAPTER *a=context;KIRQL old;KeAcquireSpinLock(&a->QueueLock,&old);A830_DPU *d=a->Dpu;
@@ -186,19 +204,23 @@
      KeReleaseSpinLock(&a->QueueLock,old);return ready;
  }
  static ULONG TxFrame(A830_DPU *d) {return Read(d,d->Intf+0xac);}
-@@ -1238,6 +1298,11 @@
+@@ -1238,6 +1298,15 @@ static NTSTATUS Start(A830_ADAPTER *a) {
          for(ULONG i=0;i<4;i++)if(intfs&(1u<<i)){intf0=0x34000+i*0x1000;break;}
          if(!intf0)DPU_START_FAIL(11,STATUS_NOT_SUPPORTED);
          d->Intf=intf0;g_DpuDiag.Intf=intf0;
 +        if(A830IsMojitoPanel(a)) {
 +            PHYSICAL_ADDRESS dp0; dp0.QuadPart=0xae94000;
 +            d->Dsi[0]=MmMapIoSpaceEx(dp0,0x3000,PAGE_READWRITE|PAGE_NOCACHE);
-+            if(d->Dsi[0]) { d->Dsi[1]=d->Dsi[0]+0x2000; d->DsiCombined=TRUE; }
++            if(d->Dsi[0]) {
++                d->Dsi[1]=d->Dsi[0]+0x2000; d->DsiCombined=TRUE;
++                /* mojito: initial panel timing is still provided by UEFI for the
++                   first bring-up; mode switches use MojitoApplyTiming(). */
++            }
 +        }
          /* 读取 Video-Mode 核心状态寄存器并落盘 */
          ULONG offsets[16];ULONG tags[16];ULONG total=0;
          offsets[total]=intf0+0x000;tags[total++]=1; /* INTF_TIMING_ENGINE_EN */
-@@ -1281,7 +1346,7 @@
+@@ -1281,7 +1350,7 @@ static NTSTATUS Start(A830_ADAPTER *a) {
              g_DpuDiag.ProbeDone=14;
              if(!FlushComplete(d) || TxFrame(d)==beforeFlush)DPU_START_FAIL(22,STATUS_IO_TIMEOUT);
              d->LastFrame=TxFrame(d);d->LastEdge=PreciseTime();
@@ -207,7 +229,27 @@
                 Read(d,0x36008)==0x02c80020u && Read(d,0x3600c)==0x001ce090u) {
                  PHYSICAL_ADDRESS dp0,dp1;
                  dp0.QuadPart=0xae94000;dp1.QuadPart=0xae96000;
-@@ -1590,7 +1655,7 @@
+@@ -1390,6 +1459,19 @@ NTSTATUS A830DpuInitialize(PVOID context) {
+     NTSTATUS status=PreparePlatform(a);
+     if(NT_SUCCESS(status)){g_DpuDiag.Stage=24;status=QcomGpuScanoutReserveStaging(a);}
+     if(NT_SUCCESS(status)){g_DpuDiag.Stage=25;status=Start(a);}
++    if(NT_SUCCESS(status) && A830IsMojitoPanel(a) && a->Dpu) {
++        A830_DPU *d=a->Dpu;
++        ULONG hz=A830RefreshRate(a);
++        NTSTATUS mst=MojitoApplyTiming(d,hz);
++        if(NT_SUCCESS(mst)) {
++            d->Period=10000000ULL/hz;
++            d->SavedSync=Read(d,d->Intf+0x288);
++            d->SavedAuto=Read(d,d->Intf+0x2b4);
++            d->AutoRefresh=d->SavedAuto&(1u<<31);
++            d->LastEdge=d->LastSample=0;
++            SetPoll(d,PreciseTime()+10000);
++        }
++    }
+     if(NT_SUCCESS(status))g_DpuDiag.Stage=26;
+     DpuDiagFlush(status);
+     if(!NT_SUCCESS(status)) {
+@@ -1590,7 +1672,7 @@ NTSTATUS A830DpuStop(PVOID context) {
      g_DpuDiag.StopStage=7;DpuDiagFlushStop(STATUS_SUCCESS);
      if(d->Registers)MmUnmapIoSpace(d->Registers,DPU_REGISTER_BYTES);
      if(d->Smmu)MmUnmapIoSpace(d->Smmu,0x1000);
@@ -216,29 +258,11 @@
      ExFreePoolWithTag(d,GPU_TAG);return RestoreAhb(a);
  }
  
---- a/kernel_km_erhai_gpu/miniport.c
-+++ b/kernel_km_erhai_gpu/miniport.c
-@@ -160,7 +160,7 @@
-     if(NT_SUCCESS(status)){failStage=6;status=A830MemoryStart(a);}
-     /* 提升内核定时器精度到 0.5ms：119Hz/120Hz 需要 8.3ms 级唤醒，提前生效以便
-        DPU 初始化自检与高分辨率 VSync 定时器获得亚毫秒精度。 */
--    a->TimerResActual=ExSetTimerResolution(5000,TRUE);
-+    a->TimerResActual=0; /* mojito: preserve default timer resolution */
-     if(NT_SUCCESS(status)) {
-         /* GPU scanout must be available before enabling display submission.
-            DPU initialization may retain that GPU-only scanout path. A failure
-@@ -285,7 +285,7 @@
-     if(!a)return STATUS_INVALID_PARAMETER;
-     if(on) {
-         if(!a->TimerResActual && !a->Stopping) {
--            a->TimerResActual=ExSetTimerResolution(5000,TRUE);
-+            a->TimerResActual=0; /* mojito: preserve default timer resolution */
-         }
-         a->Hardware.DisplayInactive=FALSE;
-         a->Hardware.PanelEnginesStopped=FALSE;
+diff --git a/kernel_km_erhai_gpu/iris.c b/kernel_km_erhai_gpu/iris.c
+index 379214e..55ebf6b 100644
 --- a/kernel_km_erhai_gpu/iris.c
 +++ b/kernel_km_erhai_gpu/iris.c
-@@ -50,7 +50,7 @@
+@@ -50,7 +50,7 @@ static const ULONG ClockRegisters[]={0x80a4,0x80f8,0x80d4,0x8034,0x8068,0x805c,0
  static const ULONG ExtraRegisters[]={0x8040,0x8074,0x9f24,0x8090},ExtraMasks[]={0x3e00000,0x3e00000,1,8};
  static const ULONG PllRegisters[]={0,4,0x10,0x14,0x18,0x1c,0x20,0x24,0x28};
  static NTSTATUS Smc(IRIS *v,ULONG function,ULONG count,ULONGLONG a,ULONGLONG b,ULONGLONG c,ULONGLONG e,PULONGLONG result) {
@@ -247,3 +271,388 @@
      IrisSmc(registers);
      if(registers[0]==2){v->ScmPending=TRUE;return STATUS_DEVICE_BUSY;}
      if(result)*result=registers[1];
+diff --git a/kernel_km_erhai_gpu/miniport.c b/kernel_km_erhai_gpu/miniport.c
+index 696f35a..bff3468 100644
+--- a/kernel_km_erhai_gpu/miniport.c
++++ b/kernel_km_erhai_gpu/miniport.c
+@@ -156,11 +156,14 @@ static NTSTATUS Start(PVOID context,PDXGK_START_INFO start,PDXGKRNL_INTERFACE dx
+     ULONG failStage=3;
+     status=GpuBind(&a->Hardware,registers,length);
+     if(NT_SUCCESS(status)){failStage=4;status=GpuMultimediaPower(&a->Hardware,GPU_MULTIMEDIA_DISPLAY,TRUE);}
++    if(NT_SUCCESS(status)){failStage=31;status=GpuPower(&a->Hardware,TRUE);}
++    if(NT_SUCCESS(status)){failStage=30;status=A830MojitoGpuZapLoad(a);}
++    if(!NT_SUCCESS(status) && failStage==30)(VOID)GpuPower(&a->Hardware,FALSE);
+     if(NT_SUCCESS(status)){failStage=5;status=GpuStart(&a->Hardware);}
+     if(NT_SUCCESS(status)){failStage=6;status=A830MemoryStart(a);}
+     /* 提升内核定时器精度到 0.5ms：119Hz/120Hz 需要 8.3ms 级唤醒，提前生效以便
+        DPU 初始化自检与高分辨率 VSync 定时器获得亚毫秒精度。 */
+-    a->TimerResActual=ExSetTimerResolution(5000,TRUE);
++    a->TimerResActual=0; /* mojito: preserve default timer resolution */
+     if(NT_SUCCESS(status)) {
+         /* GPU scanout must be available before enabling display submission.
+            DPU initialization may retain that GPU-only scanout path. A failure
+@@ -285,7 +288,7 @@ NTSTATUS A830DpPowerRail(PVOID adapter,BOOLEAN on) {
+     if(!a)return STATUS_INVALID_PARAMETER;
+     if(on) {
+         if(!a->TimerResActual && !a->Stopping) {
+-            a->TimerResActual=ExSetTimerResolution(5000,TRUE);
++            a->TimerResActual=0; /* mojito: preserve default timer resolution */
+         }
+         a->Hardware.DisplayInactive=FALSE;
+         a->Hardware.PanelEnginesStopped=FALSE;
+diff --git a/kernel_km_erhai_gpu/mojito_zap.c b/kernel_km_erhai_gpu/mojito_zap.c
+new file mode 100644
+index 0000000..32793e0
+--- /dev/null
++++ b/kernel_km_erhai_gpu/mojito_zap.c
+@@ -0,0 +1,350 @@
++/*
++ * Windows-side GPU ZAP PAS/PIL loader for mojito (SM8750 / Adreno 830).
++ *
++ * Replaces the UEFI PrepareBoot MojitoGpuInit() handoff: the KMD reads the
++ * device-signed gen80000_zap.mbn from its driver directory, authenticates it
++ * through GPU PAS ID 13, and copies the loadable segment into the PIL carveout
++ * before starting the GPU.  Metadata stays allocated for TZ/XPU protection.
++ */
++#include "adapter.h"
++
++extern VOID MojitoZapSmc(ULONGLONG *registers);
++
++#define MJT_ZAP_PATH L"\\SystemRoot\\System32\\drivers\\gen80000_zap.mbn"
++#define MJT_ZAP_FALLBACK_PATH L"\\SystemRoot\\System32\\drivers\\qcom-gpu\\gen80000_zap.mbn"
++#define MJT_ZAP_FILE_MAX (1024u * 1024u)
++#define MJT_ZAP_CARVEOUT_BASE 0x9B09A000ULL
++#define MJT_ZAP_CARVEOUT_SIZE 0x2000u
++#define MJT_ZAP_PAS_ID 13u
++#define MJT_ZAP_MAGIC 0x505A4A4Du /* 'MJZP' */
++#define MJT_EHDR_SIZE 52u
++#define MJT_PHDR_SIZE 32u
++#define MJT_ELF_PT_LOAD 1u
++#define MJT_MDT_TYPE_MASK (7u << 24)
++#define MJT_MDT_TYPE_HASH (2u << 24)
++#define MJT_MDT_RELOCATABLE (1u << 27)
++#define MJT_SCM_PAS_INIT_IMAGE 0x02000201u
++#define MJT_SCM_PAS_MEM_SETUP 0x02000202u
++#define MJT_SCM_PAS_AUTH_RESET 0x02000205u
++#define MJT_SCM_PARAM_INIT 0x82u
++#define MJT_SCM_PARAM_SETUP 0x03u
++#define MJT_SCM_PARAM_AUTH 0x01u
++
++#pragma pack(push, 1)
++typedef struct {
++    UCHAR  e_ident[16];
++    USHORT e_type;
++    USHORT e_machine;
++    ULONG  e_version;
++    ULONG  e_entry;
++    ULONG  e_phoff;
++    ULONG  e_shoff;
++    ULONG  e_flags;
++    USHORT e_ehsize;
++    USHORT e_phentsize;
++    USHORT e_phnum;
++    USHORT e_shentsize;
++    USHORT e_shnum;
++    USHORT e_shstrndx;
++} MJT_ELF32_EHDR;
++typedef struct {
++    ULONG p_type;
++    ULONG p_offset;
++    ULONG p_vaddr;
++    ULONG p_paddr;
++    ULONG p_filesz;
++    ULONG p_memsz;
++    ULONG p_flags;
++    ULONG p_align;
++} MJT_ELF32_PHDR;
++#pragma pack(pop)
++
++typedef struct {
++    ULONG     Magic;
++    ULONG     Version;
++    ULONG     Stage;
++    ULONG     Flags;
++    ULONG     PasId;
++    ULONG     FileBytes;
++    ULONG     MetadataBytes;
++    ULONG     MemSize;
++    ULONG     Loadable;
++    ULONG     Relocatable;
++    ULONGLONG Status;
++    ULONGLONG MetadataPhys;
++    ULONGLONG SmcA0[3];
++    ULONGLONG TzResult[3];
++    ULONGLONG SmcStatus[3];
++    ULONG     Retries;
++    ULONG     Reserved;
++    ULONGLONG LastToken;
++} MJT_ZAP_DIAG;
++
++static ULONG gMojitoZapRetries;
++static ULONGLONG gMojitoZapLastToken;
++
++static VOID MojitoZapDiagWrite(const MJT_ZAP_DIAG *d) {
++    UNICODE_STRING path, name;
++    OBJECT_ATTRIBUTES oa;
++    HANDLE key = NULL;
++    RtlInitUnicodeString(&path, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\qcom_gpu");
++    InitializeObjectAttributes(&oa, &path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
++    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_SET_VALUE, &oa))) return;
++    RtlInitUnicodeString(&name, L"ErhaiGpuZapDiag");
++    (VOID)ZwSetValueKey(key, &name, 0, REG_BINARY, (PVOID)d, sizeof(*d));
++    ZwClose(key);
++}
++
++
++static VOID MojitoZapWriteIo(PUCHAR dst, const UCHAR *src, ULONG len) {
++    while (len && ((ULONG_PTR)dst & 3)) { WRITE_REGISTER_UCHAR(dst++, *src++); --len; }
++    ULONG words = len / 4;
++    if (words) {
++        WRITE_REGISTER_BUFFER_ULONG((PULONG)dst, (PULONG)src, words);
++        dst += words * 4; src += words * 4; len -= words * 4;
++    }
++    while (len--) WRITE_REGISTER_UCHAR(dst++, *src++);
++}
++static VOID MojitoZapZeroIo(PUCHAR dst, ULONG len) {
++    while (len && ((ULONG_PTR)dst & 3)) { WRITE_REGISTER_UCHAR(dst++, 0); --len; }
++    ULONG words = len / 4;
++    while (words--) { WRITE_REGISTER_ULONG((PULONG)dst, 0); dst += 4; }
++    len &= 3;
++    while (len--) WRITE_REGISTER_UCHAR(dst++, 0);
++}
++
++static NTSTATUS MojitoZapReadOne(PCWSTR pathText, PVOID *OutBuffer, ULONG *OutSize) {
++    UNICODE_STRING path;
++    OBJECT_ATTRIBUTES oa;
++    IO_STATUS_BLOCK iosb;
++    HANDLE file = NULL;
++    FILE_STANDARD_INFORMATION info;
++    PVOID buffer = NULL;
++    NTSTATUS status;
++
++    *OutBuffer = NULL;
++    *OutSize = 0;
++    RtlInitUnicodeString(&path, pathText);
++    InitializeObjectAttributes(&oa, &path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
++    status = ZwCreateFile(&file, GENERIC_READ | SYNCHRONIZE, &oa, &iosb, NULL,
++                          FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_OPEN,
++                          FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
++    if (!NT_SUCCESS(status)) return status;
++    RtlZeroMemory(&info, sizeof(info));
++    status = ZwQueryInformationFile(file, &iosb, &info, sizeof(info), FileStandardInformation);
++    if (!NT_SUCCESS(status)) { ZwClose(file); return status; }
++    if (info.EndOfFile.QuadPart == 0 || info.EndOfFile.QuadPart > MJT_ZAP_FILE_MAX) {
++        ZwClose(file);
++        return STATUS_FILE_CORRUPT_ERROR;
++    }
++    ULONG size = (ULONG)info.EndOfFile.QuadPart;
++    buffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, size, GPU_TAG);
++    if (!buffer) { ZwClose(file); return STATUS_INSUFFICIENT_RESOURCES; }
++    RtlZeroMemory(&iosb, sizeof(iosb));
++    status = ZwReadFile(file, NULL, NULL, NULL, &iosb, buffer, size, NULL, NULL);
++    ZwClose(file);
++    if (!NT_SUCCESS(status) || iosb.Information != size) {
++        ExFreePoolWithTag(buffer, GPU_TAG);
++        return NT_SUCCESS(status) ? STATUS_FILE_CORRUPT_ERROR : status;
++    }
++    *OutBuffer = buffer;
++    *OutSize = size;
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS MojitoZapReadFile(PVOID *OutBuffer, ULONG *OutSize) {
++    NTSTATUS status = MojitoZapReadOne(MJT_ZAP_PATH, OutBuffer, OutSize);
++    if (!NT_SUCCESS(status)) {
++        status = MojitoZapReadOne(MJT_ZAP_FALLBACK_PATH, OutBuffer, OutSize);
++    }
++    return status;
++}
++
++static NTSTATUS MojitoZapScmCall(ULONG smcId, ULONG paramId, ULONGLONG p0, ULONGLONG p1,
++                                 ULONGLONG p2, ULONGLONG p3, PULONGLONG tzResult,
++                                 PULONGLONG rawA0) {
++    ULONGLONG regs[8];
++    ULONGLONG call = (ULONGLONG)(smcId | 0x40000000u);
++    ULONGLONG token = 0;
++    ULONG retry;
++    for (retry = 0; retry < 100000u; ++retry) {
++        RtlZeroMemory(regs, sizeof(regs));
++        regs[0] = call;
++        regs[1] = paramId;
++        regs[2] = p0;
++        regs[3] = p1;
++        regs[4] = p2;
++        regs[5] = p3;
++        regs[6] = token;
++        MojitoZapSmc(regs);
++        if (rawA0) *rawA0 = regs[0];
++        if (tzResult) *tzResult = regs[1];
++        if ((LONGLONG)regs[0] > 0) {
++            call = regs[0];
++            token = regs[6];
++            continue;
++        }
++        break;
++    }
++    gMojitoZapRetries = retry;
++    gMojitoZapLastToken = token;
++    if (regs[0] != 0 || regs[1] != 0) return STATUS_DEVICE_DATA_ERROR;
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS A830MojitoGpuZapLoad(A830_ADAPTER *a) {
++    MJT_ZAP_DIAG diag;
++    PVOID file = NULL;
++    ULONG fileSize = 0;
++    const MJT_ELF32_EHDR *ehdr;
++    const MJT_ELF32_PHDR *phdrs;
++    ULONG headerSize, hashIndex = 0, hashSize = 0, hashOffset = 0, metadataSize, pages;
++    ULONG loadable = 0;
++    BOOLEAN relocatable = FALSE;
++    ULONGLONG minAddr = ~0ULL, maxAddr = 0, memSize = 0;
++    PVOID metadata = NULL;
++    PHYSICAL_ADDRESS metadataPa, low, high, align, carveout;
++    PVOID carveMap = NULL;
++    KAFFINITY oldAffinity;
++    NTSTATUS status = STATUS_SUCCESS;
++
++    UNREFERENCED_PARAMETER(a);
++    RtlZeroMemory(&diag, sizeof(diag));
++    gMojitoZapRetries = 0;
++    gMojitoZapLastToken = 0;
++    {
++        ULONG cpu = KeGetCurrentProcessorNumber();
++        diag.Reserved = cpu;
++        oldAffinity = KeSetSystemAffinityThreadEx((KAFFINITY)1ULL << (cpu & 63u));
++    }
++    diag.Magic = MJT_ZAP_MAGIC;
++    diag.Version = 1;
++    diag.PasId = MJT_ZAP_PAS_ID;
++    diag.Stage = 1;
++
++    status = MojitoZapReadFile(&file, &fileSize);
++    diag.FileBytes = fileSize;
++    if (!NT_SUCCESS(status)) goto Done;
++
++    diag.Stage = 2;
++    if (fileSize < MJT_EHDR_SIZE) {
++        status = STATUS_FILE_CORRUPT_ERROR;
++        goto Done;
++    }
++    ehdr = (const MJT_ELF32_EHDR *)file;
++    if (ehdr->e_ident[0] != 0x7f || ehdr->e_ident[1] != 'E' || ehdr->e_ident[2] != 'L' || ehdr->e_ident[3] != 'F' ||
++        ehdr->e_ident[4] != 1 || ehdr->e_ident[5] != 1 ||
++        ehdr->e_phentsize != MJT_PHDR_SIZE || ehdr->e_phnum < 2 || ehdr->e_phnum > 16 ||
++        (ULONGLONG)ehdr->e_phoff + (ULONGLONG)ehdr->e_phnum * MJT_PHDR_SIZE > fileSize) {
++        status = STATUS_FILE_CORRUPT_ERROR;
++        goto Done;
++    }
++    phdrs = (const MJT_ELF32_PHDR *)((PUCHAR)file + ehdr->e_phoff);
++    if (phdrs[0].p_type == MJT_ELF_PT_LOAD) { status = STATUS_FILE_CORRUPT_ERROR; goto Done; }
++    headerSize = phdrs[0].p_filesz;
++    if (headerSize < MJT_EHDR_SIZE || headerSize > fileSize) { status = STATUS_FILE_CORRUPT_ERROR; goto Done; }
++    for (ULONG i = 1; i < ehdr->e_phnum; ++i) {
++        if ((phdrs[i].p_flags & MJT_MDT_TYPE_MASK) == MJT_MDT_TYPE_HASH) { hashIndex = i; break; }
++    }
++    if (!hashIndex) { status = STATUS_FILE_CORRUPT_ERROR; goto Done; }
++    hashSize = phdrs[hashIndex].p_filesz;
++    if (!hashSize || hashSize > fileSize) { status = STATUS_FILE_CORRUPT_ERROR; goto Done; }
++    if ((ULONGLONG)phdrs[hashIndex].p_offset + hashSize <= fileSize) {
++        hashOffset = phdrs[hashIndex].p_offset;
++    } else if (headerSize + hashSize == fileSize) {
++        hashOffset = headerSize;
++    } else { status = STATUS_FILE_CORRUPT_ERROR; goto Done; }
++    metadataSize = headerSize + hashSize;
++
++    for (ULONG i = 0; i < ehdr->e_phnum; ++i) {
++        const MJT_ELF32_PHDR *p = &phdrs[i];
++        if (p->p_type != MJT_ELF_PT_LOAD || (p->p_flags & MJT_MDT_TYPE_MASK) == MJT_MDT_TYPE_HASH || p->p_memsz == 0)
++            continue;
++        ++loadable;
++        if (p->p_flags & MJT_MDT_RELOCATABLE) relocatable = TRUE;
++        if ((ULONGLONG)p->p_paddr < minAddr) minAddr = p->p_paddr;
++        ULONGLONG end = (ULONGLONG)p->p_paddr + p->p_memsz;
++        end = (end + 4095ULL) & ~4095ULL;
++        if (end > maxAddr) maxAddr = end;
++    }
++    if (!loadable || maxAddr <= minAddr) { status = STATUS_FILE_CORRUPT_ERROR; goto Done; }
++    memSize = maxAddr - minAddr;
++    if (memSize > MJT_ZAP_CARVEOUT_SIZE) { status = STATUS_BUFFER_TOO_SMALL; goto Done; }
++    diag.MetadataBytes = metadataSize;
++    diag.MemSize = (ULONG)memSize;
++    diag.Loadable = loadable;
++    diag.Relocatable = relocatable ? 1u : 0u;
++
++    diag.Stage = 3;
++    pages = (metadataSize + 4095u) / 4096u;
++    low.QuadPart = 0;
++    high.QuadPart = 0xFFFFFFFFULL;
++    align.QuadPart = 0;
++    metadata = MmAllocateContiguousMemorySpecifyCache((SIZE_T)pages * 4096u, low, high, align, MmNonCached);
++    if (!metadata) { status = STATUS_INSUFFICIENT_RESOURCES; goto Done; }
++    metadataPa = MmGetPhysicalAddress(metadata);
++    diag.MetadataPhys = metadataPa.QuadPart;
++    for (ULONG z = 0; z < pages * 4096u; ++z) WRITE_REGISTER_UCHAR((PUCHAR)metadata + z, 0);
++    WRITE_REGISTER_BUFFER_UCHAR((PUCHAR)metadata, (PUCHAR)file, headerSize);
++    WRITE_REGISTER_BUFFER_UCHAR((PUCHAR)metadata + headerSize, (PUCHAR)file + hashOffset, hashSize);
++    for (ULONG z = metadataSize; z < pages * 4096u; ++z) WRITE_REGISTER_UCHAR((PUCHAR)metadata + z, 0);
++    KeMemoryBarrier();
++
++    status = MojitoZapScmCall(MJT_SCM_PAS_INIT_IMAGE, MJT_SCM_PARAM_INIT, MJT_ZAP_PAS_ID,
++                              metadataPa.QuadPart, 0, 0, &diag.TzResult[0], &diag.SmcA0[0]);
++    diag.SmcStatus[0] = (ULONGLONG)(LONG)status;
++    if (!NT_SUCCESS(status)) goto Done;
++
++    diag.Stage = 4;
++    if (relocatable) {
++        status = MojitoZapScmCall(MJT_SCM_PAS_MEM_SETUP, MJT_SCM_PARAM_SETUP, MJT_ZAP_PAS_ID,
++                                  MJT_ZAP_CARVEOUT_BASE, memSize, 0, &diag.TzResult[1], &diag.SmcA0[1]);
++        diag.SmcStatus[1] = (ULONGLONG)(LONG)status;
++        if (!NT_SUCCESS(status)) goto Done;
++    }
++
++    diag.Stage = 5;
++    carveout.QuadPart = MJT_ZAP_CARVEOUT_BASE;
++    carveMap = MmMapIoSpaceEx(carveout, MJT_ZAP_CARVEOUT_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
++    if (!carveMap) { status = STATUS_INSUFFICIENT_RESOURCES; goto Done; }
++    for (ULONG i = 0; i < ehdr->e_phnum; ++i) {
++        const MJT_ELF32_PHDR *p = &phdrs[i];
++        if (p->p_type != MJT_ELF_PT_LOAD || (p->p_flags & MJT_MDT_TYPE_MASK) == MJT_MDT_TYPE_HASH || p->p_memsz == 0)
++            continue;
++        if (p->p_filesz > p->p_memsz || (ULONGLONG)p->p_offset + p->p_filesz > fileSize) {
++            status = STATUS_FILE_CORRUPT_ERROR;
++            goto Done;
++        }
++        ULONGLONG offset = relocatable ? (ULONGLONG)p->p_paddr - minAddr : (ULONGLONG)p->p_paddr - MJT_ZAP_CARVEOUT_BASE;
++        if (relocatable && (ULONGLONG)p->p_paddr < minAddr) { status = STATUS_FILE_CORRUPT_ERROR; goto Done; }
++        if (!relocatable && (ULONGLONG)p->p_paddr < MJT_ZAP_CARVEOUT_BASE) { status = STATUS_FILE_CORRUPT_ERROR; goto Done; }
++        if (offset + p->p_memsz > MJT_ZAP_CARVEOUT_SIZE || offset + p->p_memsz > memSize) {
++            status = STATUS_FILE_CORRUPT_ERROR;
++            goto Done;
++        }
++        PUCHAR dst = (PUCHAR)carveMap + offset;
++        if (p->p_filesz) {
++            MojitoZapWriteIo(dst, (PUCHAR)file + p->p_offset, p->p_filesz);
++        }
++        if (p->p_memsz > p->p_filesz) {
++            MojitoZapZeroIo(dst + p->p_filesz, p->p_memsz - p->p_filesz);
++        }
++    }
++    KeMemoryBarrier();
++
++    diag.Stage = 6;
++    status = MojitoZapScmCall(MJT_SCM_PAS_AUTH_RESET, MJT_SCM_PARAM_AUTH, MJT_ZAP_PAS_ID,
++                              0, 0, 0, &diag.TzResult[2], &diag.SmcA0[2]);
++    diag.SmcStatus[2] = (ULONGLONG)(LONG)status;
++
++Done:
++    if (carveMap) MmUnmapIoSpace(carveMap, MJT_ZAP_CARVEOUT_SIZE);
++    if (file) ExFreePoolWithTag(file, GPU_TAG);
++    diag.Status = (ULONGLONG)(LONG)status;
++    diag.Retries = gMojitoZapRetries;
++    diag.LastToken = gMojitoZapLastToken;
++    diag.Stage = NT_SUCCESS(status) ? 7u : diag.Stage;
++    MojitoZapDiagWrite(&diag);
++    KeRevertToUserAffinityThreadEx(oldAffinity);
++    return status;
++}

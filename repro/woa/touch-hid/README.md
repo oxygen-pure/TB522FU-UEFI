@@ -1,6 +1,12 @@
 # Windows 11 已安装系统的 NT36536 HID 触摸驱动（KMDF + VHF）
 
-**状态：2026-12-31 实机部署 1.3.29.0（Windows 11 26300 cleanroom，绑定
+**状态：2027-01-02 实机部署 1.3.29.1（Windows 11 26300 cleanroom，绑定
+`oem14.inf`）：在 1.3.29.0 基础上补齐 D0Entry 的 VHF/系统线程失败清理
+（失败时恢复引脚、解除 TLMM 映射并写 `Phase=vhf-failed/thread-failed`，
+避免 PnP/Power 重试路径泄漏资源）；实机 `pnputil /add-driver /install`
+升级成功，PnP 重启实测 `Phase=touch-parsed`、`FrameBad=0`、
+`FwRecoveryCount=0`。**
+1.3.29.0（2026-12-31 实机部署 1.3.29.0（Windows 11 26300 cleanroom，绑定
 `oem69.inf`）：在 1.3.28.0 基础上增加原生刷新模式切换 WDT 抑制
 （`ModeSwitchSeq` + 200 tick hold + 连续 FD/FE 阈值 10→40），修复系统设置/
 控制中心切 120/30/144 时触摸固件误判 WDT 并重下固件（`FwRecoveryCount`
@@ -31,7 +37,7 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
 | 文件 | 说明 |
 |---|---|
 | `src/mojito_touch.c` | KMDF 1.33 函数驱动 + VHF HID digitizer：TLMM GPIO48-51 bitbang SPI（QUP1 SE4 引脚）、GPIO161 reset、GPIO162 falling-edge IRQ；启动时复位并下发内嵌 NT36536 固件（`novatek_ts_38_new_fw.bin` 由 `make_fw.py` 生成，仓库不含固件字节）；空闲时不轮询 EVENT_BUF，仅在 GPIO162 下降沿中断时读帧（TB522FU 变体 109 字节报告）；HID 报告描述符含 10 指触摸（Report ID 1、ID 2、ID 3）与手写笔 Digitizers Pen（Report ID 4），坐标 0..3839 / 0..2559 横屏映射；笔块 `point_data[66..79]`、压力 0..4095、tilt ±60° |
-| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 12/31/2026,1.3.29.0` |
+| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 01/02/2027,1.3.29.1` |
 | `src/build.sh` | 用 WDK/SDK 头文件与 clang-19/lld-link 构建，`/entry:FxDriverEntry`，链接 `wdfdriverentry.lib wdfldr.lib vhfkm.lib`，自签 `.sys` 并生成签名 `.cat` |
 | `src/vhf_compat.S` | ARM64 MSVC `/GS` 与 interlocked 兼容辅助函数 |
 
@@ -344,6 +350,22 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   源 `mojito_touch.c` `7344e2db…`；设备端用 `New-FileCatalog` +
   `mjt_touch.pfx` 重建 catalog（2,173 B `0f8d98e9…`）后
   `pnputil /add-driver ... /install`，绑定 `oem69.inf`。
+
+## 2027-01-02：1.3.29.1 D0Entry 失败路径清理
+
+- **改动**：`MojitoD0Entry` 在 `MojitoVhfCreate` 失败时恢复引脚、`UnmapAll`、
+  写 `Phase=vhf-failed` 并返回错误；`PsCreateSystemThread` 失败时删除 VHF、
+  恢复引脚、解除映射并写 `Phase=thread-failed`，避免 PnP/Power 重试路径留下
+  已映射 TLMM/引脚状态。
+- **验证**：`pnputil /add-driver ... /install` 升级到 `oem14.inf` /
+  `1.3.29.1`（原 1.3.29.0 `e8be9b8b…` 备份）；`pnputil /restart-device
+  ACPI\MJT3653\0` 通过，HID 触摸/笔设备 OK，`Phase=touch-parsed`、
+  `FrameBad=0`、`FwRecoveryCount=0`。
+- **构建产物（1.3.29.1）**：`mojito_touch.sys` 303,128 B sha256
+  `638e4de45e359527ce37e543ece12d915481963ce15d148e74d5760eed290e87`；
+  `mojito_touch.inf` DriverVer `01/02/2027,1.3.29.1` sha256
+  `6e4127c1192a956ca47df18a5bcefdcdae1be9b1629ba83cb3d1542adddd59b6`；
+  `mojito_touch.cat` 2,181 B `9c5dd60d088b253e1067b3c388c1796eb6db43cd19ca361395f80df484737c12`。
 
 ## 构建
 

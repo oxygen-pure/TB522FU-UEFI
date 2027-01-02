@@ -29,8 +29,14 @@ $backupDir = 'C:\ProgramData\MojitoDiag\backup'
 $backup = Join-Path $backupDir 'dwmredir.dll.orig'
 $working = 'C:\Windows\Temp\dwmredir_new.dll'
 $side = 'C:\Windows\System32\dwmredir.dll.wrpbak'
-$origHash = '77b03cf28f83b95d6a98771f074f76dbf30888ce8ce0e8a4a45829485be5792b'
-$patchedHash = 'e1c06362dbb3ac0e9fc9d64ffed35bcf1bf86408ea5b33bcb2da478777e0f67a'
+$variants = @(
+  @{ Orig='77b03cf28f83b95d6a98771f074f76dbf30888ce8ce0e8a4a45829485be5792b';
+     Patched='e1c06362dbb3ac0e9fc9d64ffed35bcf1bf86408ea5b33bcb2da478777e0f67a';
+     Size=218112; Off=0x27A48 },
+  @{ Orig='848977eaf5ead068a47a99a89adbbeeca7249422c99cb2e7b39ab95c6dac90d2';
+     Patched='d651e697dc028aaa3bcce0c552483f3a9fa5c38771b624325edb323d9eacf9e6';
+     Size=216576; Off=0x275F8 }
+)
 $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
 
 function Get-Sha256File([string]$p) {
@@ -39,32 +45,42 @@ function Get-Sha256File([string]$p) {
 
 New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
 if (-not (Test-Path -LiteralPath $backup)) {
-  if ((Test-Path -LiteralPath $dst) -and ((Get-Sha256File $dst) -eq $origHash)) {
-    Copy-Item -LiteralPath $dst -Destination $backup -Force
+  if (Test-Path -LiteralPath $dst) {
+    $curHash = Get-Sha256File $dst
+    foreach ($v in $variants) {
+      if ($curHash -eq $v.Orig) { Copy-Item -LiteralPath $dst -Destination $backup -Force; break }
+    }
   }
 }
 
 if ($Rollback) {
   if (-not (Test-Path -LiteralPath $backup)) { throw "missing original backup $backup" }
-  if ((Get-Sha256File $backup) -ne $origHash) { throw 'backup hash mismatch' }
+  $bakHash = Get-Sha256File $backup
+  $ok = $false
+  foreach ($v in $variants) { if ($bakHash -eq $v.Orig) { $ok = $true; break } }
+  if (-not $ok) { throw 'backup hash mismatch' }
   Copy-Item -LiteralPath $backup -Destination $working -Force
 } elseif ($Auto) {
   $dstHash = Get-Sha256File $dst
-  if ($dstHash -eq $patchedHash) {
+  $patchedVar = $null
+  foreach ($v in $variants) { if ($dstHash -eq $v.Patched) { $patchedVar = $v; break } }
+  if ($patchedVar) {
     Write-Output 'already patched; nothing to do'
     if ((Test-Path -LiteralPath $side) -and (Test-Path -LiteralPath $backup) -and
-        ((Get-Sha256File $backup) -eq $origHash)) {
+        ((Get-Sha256File $backup) -eq $patchedVar.Orig)) {
       Remove-Item -LiteralPath $side -Force -ErrorAction SilentlyContinue
       Write-Output 'removed stale .wrpbak (original kept in ProgramData backup)'
     }
     exit 0
   }
-  if ($dstHash -ne $origHash) {
-    throw "unknown dwmredir.dll sha256=$dstHash (expected stock $origHash); refusing to patch"
+  $origVar = $null
+  foreach ($v in $variants) { if ($dstHash -eq $v.Orig) { $origVar = $v; break } }
+  if (-not $origVar) {
+    throw "unknown dwmredir.dll sha256=$dstHash; refusing to patch"
   }
   $bytes = [IO.File]::ReadAllBytes($dst)
-  if ($bytes.Length -ne 218112) { throw ('unexpected dwmredir.dll size: ' + $bytes.Length) }
-  $off = 0x27A48
+  if ($bytes.Length -ne $origVar.Size) { throw ('unexpected dwmredir.dll size: ' + $bytes.Length) }
+  $off = [int]$origVar.Off
   $old = @(0x41, 0x00, 0xA0, 0xD2)   # mov x1, #0x20000
   $new = @(0x01, 0x02, 0xA0, 0xD2)   # mov x1, #0x100000
   for ($i = 0; $i -lt 4; $i++) {
@@ -75,15 +91,18 @@ if ($Rollback) {
   for ($i = 0; $i -lt 4; $i++) { $bytes[$off + $i] = [byte]$new[$i] }
   if (Test-Path -LiteralPath $working) { Remove-Item -LiteralPath $working -Force }
   [IO.File]::WriteAllBytes($working, $bytes)
-  if ((Get-Sha256File $working) -ne $patchedHash) { throw 'patched working file hash mismatch' }
+  if ((Get-Sha256File $working) -ne $origVar.Patched) { throw 'patched working file hash mismatch' }
   Write-Output ('generated patched working file: ' + $working)
 } else {
-  if ((Get-Sha256File $dst) -eq $patchedHash) {
-    Write-Output 'already patched; nothing to do'
-    exit 0
+  $dstHash = Get-Sha256File $dst
+  foreach ($v in $variants) {
+    if ($dstHash -eq $v.Patched) { Write-Output 'already patched; nothing to do'; exit 0 }
   }
   if (-not (Test-Path -LiteralPath $Patched)) { throw "missing patched file $Patched" }
-  if ((Get-Sha256File $Patched) -ne $patchedHash) { throw 'patched file hash mismatch' }
+  $pH = Get-Sha256File $Patched
+  $ok = $false
+  foreach ($v in $variants) { if ($pH -eq $v.Patched) { $ok = $true; break } }
+  if (-not $ok) { throw 'patched file hash mismatch' }
   Copy-Item -LiteralPath $Patched -Destination $working -Force
 }
 
@@ -103,25 +122,32 @@ foreach ($f in @($working, $dst)) {
 & icacls.exe $working | Out-Host
 
 $workingHash = Get-Sha256File $working
-if ($workingHash -ne $origHash -and $workingHash -ne $patchedHash) {
-  throw 'working file hash mismatch'
+$knownHash = $false
+foreach ($v in $variants) {
+  if ($workingHash -eq $v.Orig -or $workingHash -eq $v.Patched) { $knownHash = $true; break }
 }
+if (-not $knownHash) { throw 'working file hash mismatch' }
 Remove-Item -LiteralPath $side -Force -ErrorAction SilentlyContinue
 
-# Preserve unrelated pending rename pairs; replace only our dwmredir operations.
-$keep = New-Object System.Collections.Generic.List[string]
-try {
-  $cur = @((Get-ItemProperty -Path $k -Name PendingFileRenameOperations -ErrorAction Stop).PendingFileRenameOperations)
-  for ($i = 0; $i + 1 -lt $cur.Count; $i += 2) {
-    $a = [string]$cur[$i]; $b = [string]$cur[$i + 1]
-    if ($a -match '(?i)dwmredir\.dll' -or $b -match '(?i)dwmredir\.dll') { continue }
-    $keep.Add($a); $keep.Add($b)
+# Queue the two-step replace via MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT).
+# Windows 11 26300 expects the *1-prefixed PendingFileRenameOperations format
+# that MoveFileEx writes; a hand-built REG_MULTI_SZ value was consumed at boot
+# without applying either rename. MoveFileEx also preserves unrelated pending ops.
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class MjtPendingRename {
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool MoveFileExW(string lpExistingFileName, string lpNewFileName, uint dwFlags);
+}
+"@
+foreach ($pair in @(@($dst, $side), @($working, $dst))) {
+  $srcPath = [string]$pair[0]
+  $dstPath = [string]$pair[1]
+  if (-not [MjtPendingRename]::MoveFileExW($srcPath, $dstPath, 0x4)) {
+    throw ('MoveFileEx pending rename failed: ' + $srcPath + ' -> ' + $dstPath +
+           ' err=' + [Runtime.InteropServices.Marshal]::GetLastWin32Error())
   }
-} catch {}
-$arr = @($keep.ToArray()) + @(
-  '\??\' + $dst, '\??\' + $side,
-  '\??\' + $working, '\??\' + $dst
-)
-Set-ItemProperty -Path $k -Name PendingFileRenameOperations -Value ([string[]]$arr) -Type MultiString
+}
 Write-Output ('scheduled boot-time replace: ' + $working + ' -> ' + $dst)
 Write-Output 'reboot now to apply; verify C:\Windows\System32\dwmredir.dll SHA256 and DWM startup after boot.'

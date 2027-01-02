@@ -6,7 +6,7 @@
 #   build_v3_kmd.sh <YARP_ROOT> <OUT_DIR> [options]
 #
 # Options:
-#   --version X.Y.Z.W      DriverVer version (default 26.12.31.6)
+#   --version X.Y.Z.W      DriverVer version (default 27.1.2.8)
 #   --erhai-src DIR        Erhai git checkout at pinned commit
 #                          df4d7bdc4a3339d51d9ea1c2545072a237a6e282
 #                          (default $YARP_ROOT/private/woa/upstream_refs/erhai-woa)
@@ -47,7 +47,7 @@ KIT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../.." && pwd)
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ERHAI_COMMIT=df4d7bdc4a3339d51d9ea1c2545072a237a6e282
 PKG_SHA=fc85b90c9026b5240cfd953a800f5dec606b0e31e0d0790a349d9447da41fcb4
-VERSION=26.12.31.6
+VERSION=27.1.2.8
 ERHAI_SRC=${ERHAI_SRC:-$YARP_ROOT/private/woa/upstream_refs/erhai-woa}
 ERHAI_PKG=${ERHAI_PKG:-$YARP_ROOT/private/woa/upstream_refs/packages/Erhai-WoA-Drivers-Standard-1226-1942.zip}
 VPU_FW=${MOJITO_VPU_FW:-$YARP_ROOT/private/linux/iris-overlay/vpu35_p4.mbn}
@@ -172,12 +172,30 @@ STAGE="$OUT/obj/gpu/stage_src"; mkdir -p "$STAGE/qcom-gpu/wddm"
 cp -a "$SRC"/*.c "$SRC"/*.h "$STAGE/qcom-gpu/" 2>/dev/null || true
 cp -a "$SRC"/wddm/*.c "$SRC"/wddm/*.h "$SRC"/wddm/*.inc "$SRC"/wddm/*.rc "$SRC"/wddm/*.inx "$STAGE/qcom-gpu/wddm/" 2>/dev/null || true
 for sib in "$SRC"/../*; do base=$(basename "$sib"); [ "$base" = "qcom-gpu" ] && continue; ln -sfn "$sib" "$STAGE/$base"; done
-for f in uapi.h gpu.h policy.h iris.h iris-memory.h gmu.c gpu.c hardware.c mmu.c iris.c power.c; do [ -f "$ERHAI_GPU/$f" ] && cp -f "$ERHAI_GPU/$f" "$STAGE/qcom-gpu/$f"; done
+for f in uapi.h gpu.h policy.h iris.h iris-memory.h gmu.c gpu.c hardware.c mmu.c iris.c power.c mojito_zap.c; do [ -f "$ERHAI_GPU/$f" ] && cp -f "$ERHAI_GPU/$f" "$STAGE/qcom-gpu/$f"; done
 for f in dpu.c dpu.h dp_bridge.h dp_bridge.cpp adapter.h adapter-info.c scheduler.c bridge.c memory.c miniport.c display-power.c display.c gpu-scanout.c gpu-scanout-builder.h scanout.c sparse.inc video-escape.h; do [ -f "$ERHAI_GPU/$f" ] && cp -f "$ERHAI_GPU/$f" "$STAGE/qcom-gpu/wddm/$f"; done
 mkdir -p "$STAGE/qcom-gpu/wddm/dp"; cp -af "$ERHAI_GPU/dp"/*.h "$STAGE/qcom-gpu/wddm/dp/"
 
 cat > "$OUT/obj/gpu/smc.S" <<'ASM'
     .text
+    .globl MojitoZapSmc
+    .p2align 2
+MojitoZapSmc:
+    stp x19, x20, [sp, #-32]!
+    stp x29, x30, [sp, #16]
+    mov x19, x0
+    ldp x0, x1, [x19]
+    ldp x2, x3, [x19, #16]
+    ldp x4, x5, [x19, #32]
+    ldp x6, x7, [x19, #48]
+    smc #0
+    stp x0, x1, [x19]
+    stp x2, x3, [x19, #16]
+    stp x4, x5, [x19, #32]
+    stp x6, x7, [x19, #48]
+    ldp x29, x30, [sp, #16]
+    ldp x19, x20, [sp], #32
+    ret
     .globl GpuSmc
     .p2align 2
 GpuSmc:
@@ -247,7 +265,7 @@ FLAGS=(
 SHIMS="$OUT/erhai_src/08_WiFi无线网卡驱动源码/erhai_shims.c"
 "$CLANG" "${FLAGS[@]}" -fno-builtin -o "$OUT/obj/loadcfg.obj" "$SHIMS"
 OBJS=("$OUT/obj/gpu/smc.obj" "$OUT/obj/loadcfg.obj")
-for f in gmu.c hardware.c power.c gpu.c mmu.c iris.c; do "$CLANG" "${FLAGS[@]}" -o "$OUT/obj/gpu/${f%.c}.obj" "$STAGE/qcom-gpu/$f"; OBJS+=("$OUT/obj/gpu/${f%.c}.obj"); done
+for f in gmu.c hardware.c power.c gpu.c mmu.c iris.c mojito_zap.c; do "$CLANG" "${FLAGS[@]}" -o "$OUT/obj/gpu/${f%.c}.obj" "$STAGE/qcom-gpu/$f"; OBJS+=("$OUT/obj/gpu/${f%.c}.obj"); done
 for f in dpu.c adapter-info.c scheduler.c shared-memory.c bridge.c memory.c miniport.c display-power.c display.c gpu-scanout.c scanout.c; do "$CLANG" "${FLAGS[@]}" -o "$OUT/obj/gpu/wddm_${f%.c}.obj" "$STAGE/qcom-gpu/wddm/$f"; OBJS+=("$OUT/obj/gpu/wddm_${f%.c}.obj"); done
 CPP_FLAGS=(); for fl in "${FLAGS[@]}"; do [ "$fl" = "-std=c17" ] && continue; CPP_FLAGS+=("$fl"); done
 CLANG_RES_INC=$("$CLANG" -print-resource-dir)/include

@@ -64,7 +64,7 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；2027-01-02 攻坚 4 起 KMD
   `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_touch` **1.3.30.3**（`oem20.inf`，`274e9312…`，ACPI TCH0 `_CRS` + `\\.\MojitoTouch` 控制设备 IOCTL；1.3.30.0/1.3.30.1/1.3.30.3 已实测，1.3.30.3 重启后 `ControlInterfaceStatus` 删除、`Phase=frames-valid`/`FrameBad=0`/`FwRecoveryCount=0`/`PenArmAck=3`）、
   `mojito_sensors` 1.0.0.8（cleanroom 修复为最小配置 `qcom_sensors.exe` `f6c0b2b1…` + 清理 `ProgramData\Qualcomm\Sensors`）、`mojito_bl`（共享 i2c11 信号量+懒创建）、
   `mojito_pwr`、`mojito_refresh`（v3 栈为 status/diag 变体，unsigned 17,944 B `5f9e690b…`/实机签名体 `c2018731…`，`Reserved[0]` bit0 报告原生能力；cleanroom 137 默认仍为 native hook-only `4e92988d…`）、`MojitoRefreshApply` 20,480 B
-  `7c74b276…`（BaseRefreshRate 首次 60Hz 保护 + 优先 `\\.\MojitoTouch`/`\\.\MojitoPen` IOCTL、注册表回退）、`MojitoPen.dll` 27,648 B `541dd4af…`、`mojito_pen.sys` 23,576 B `8de83091…`（`\\.\MojitoPen` QUERY/ACTIVITY）与 `MojitoControlCenter.dll` 238,592 B `5655CF89…`；Wi‑Fi 连接、PD 快充遥测与
+  `7c74b276…`（BaseRefreshRate 首次 60Hz 保护 + 优先 `\\.\MojitoTouch`/`\\.\MojitoPen` IOCTL、注册表回退）、`MojitoPen.dll` 27,648 B `541dd4af…`、`mojito_pen.sys` 24,600 B `1b5917ea…`（`\\.\MojitoPen` QUERY/ACTIVITY + `IRP_MJ_SHUTDOWN` 关机清理）与 `MojitoControlCenter.dll` 238,592 B `5655CF89…`；Wi‑Fi 连接、PD 快充遥测与
   `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过；桌面 `充电阈值`/
   `Mojito Refresh` 旧 UI、启动项和任务已淘汰，统一由 WinUI 3 `Mojito 控制中心`
   提供充电阈值、五档硬件刷新率（已实测、持久化）与 USB 手动角色。2026-12-24 起部署 `mojito_batt` 0.9.0.8（新增 ADSP GLINK IPCRTR/FastRPC 传感器传输，
@@ -91,7 +91,7 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；2027-01-02 攻坚 4 起 KMD
   返回 `HallNear`/`Docked`/`Present`/`HidActivity` 等，`ACTIVITY 0x222504`
   递增并镜像 `HidActivity`；`MojitoRefreshApply` 优先查询 IOCTL，`MojitoPen`
   助手优先 ACTIVITY IOCTL，旧 `Status` 注册表保留兼容回退。实测
-  `mojito_pen.sys` `8de83091…`（23,576 B）live 启停、`QUERY`/`ACTIVITY`、
+  `mojito_pen.sys` `1b5917ea…`（24,600 B）live 启停、`QUERY`/`ACTIVITY`、
   `ControlQueries` 随 helper 轮询增长、registry 镜像正常，`MojitoRefreshApply`
   `7c74b276…`（20,480 B）与 `MojitoPen.dll` `541dd4af…`（27,648 B）已部署。
 - **标准化第 1 项（2027-01-02，触摸控制接口）**：`mojito_touch 1.3.30.x`

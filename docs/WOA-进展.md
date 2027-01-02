@@ -80,7 +80,7 @@
     `MojitoRefreshApply.exe` `7c74b276…`（20,480 B）优先通过 `\\.\MojitoTouch`
     与 `\\.\MojitoPen` IOCTL 读取状态/活动、旧注册表回退；`MojitoPen.dll`
     `541dd4af…`（27,648 B）优先 `ACTIVITY` IOCTL、回退注册表。
-    `mojito_pen.sys` 新构建 `8de83091…`（23,576 B）live `sc stop/start` 实测
+    `mojito_pen.sys` 新构建 `1b5917ea…`（24,600 B，含关机清理）live `sc stop/start` 实测
     `QUERY`/`ACTIVITY`、`ControlQueries` 随 refresh helper 增长、
     `ControlActivityCalls=1` 且 registry `HidActivity=1` 镜像、
     `HallNear/Docked/Present=1`、`Soc=100`、`I2cErrors=0`、`SemValid=1`，

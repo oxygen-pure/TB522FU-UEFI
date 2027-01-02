@@ -60,7 +60,7 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；2027-01-02 攻坚 4 起 KMD
   静态 `GPU0`，GPU ZAP/ADSP/144 Hz 显示所有权迁回 Windows 驱动 + KEY0 `_CRS` 资源补全；DWC3 仍由 UEFI
   保留交接，Hibernate 未实现）。cleanroom 26300
   已部署 `qcom_smmu`/`qcom_wlan` 26.12.19.37（`oem89.inf`；ACPI 中断事件驱动）、**2027-01-02 起作者机 GPU 为 v3 栈 `qcom_gpu` 27.1.2.8（`oem97.inf`；Erhai 源码 KMD + KMD 内 ZAP 认证 + 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn`；视频硬解修复，旧 137 144v14+idle-timer 保留回滚）**、`nxbt` 0.2.1、
-  `mojito_keys`（1.0.1.0，消费 ACPI KEY0 `_CRS`）、`mojito_batt` 0.9.2.4（`DriverBuild=0x0924`，Windows ADSP 加载 68 文件，`AdspLoadStatus=0`；当前构建 `002e3682…` 含 UCSI 超时/Ask 失败/GLINK 诊断/CancelFrpcPending；S0ix 506/507 已复测）、`mojito_ucsi` 0.3.1.0（`a3198de8…`）、`mojito_audio` 1.1.0.6、
+  `mojito_keys`（1.0.1.0，消费 ACPI KEY0 `_CRS`）、`mojito_batt` 0.9.2.4（`DriverBuild=0x0924`，Windows ADSP 加载 68 文件，`AdspLoadStatus=0`；当前构建 `002e3682…` 含 UCSI 超时/Ask 失败/GLINK 诊断/CancelFrpcPending；S0ix 506/507 已复测）、`mojito_ucsi` 0.3.2.0（`2cc371c5…`，`SetDataRole`/`SetPowerRole` 返回 `STATUS_NOT_SUPPORTED`，live 更新后 Polls/Fails=0）、`mojito_audio` 1.1.0.6、
   `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_touch` **1.3.30.3**（`oem20.inf`，`274e9312…`，ACPI TCH0 `_CRS` + `\\.\MojitoTouch` 控制设备 IOCTL；1.3.30.0/1.3.30.1 已实测，1.3.30.3 移除控制设备不支持的 device interface 调用，待下次重启加载复核）、
   `mojito_sensors` 1.0.0.8（cleanroom 修复为最小配置 `qcom_sensors.exe` `f6c0b2b1…` + 清理 `ProgramData\Qualcomm\Sensors`）、`mojito_bl`（共享 i2c11 信号量+懒创建）、
   `mojito_pwr`、`mojito_refresh`（v3 栈为 status/diag 变体，unsigned 17,944 B `223ad2da…`/实机签名体 `cd2c1021…`；cleanroom 137 默认仍为 native hook-only `4e92988d…`）、`MojitoRefreshApply` 20,480 B

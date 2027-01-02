@@ -1,7 +1,10 @@
 # Windows 原生 USB-C / PD（UcmCx 轮询客户端 over ADSP pmic_glink）
 
-**状态：`mojito_ucsi` 0.3.1.0 + `mojito_batt` 0.9.1.0 UCSI bridge（acpi221 基线 +
-26300；2026-12-31 复测 UCSI 状态字段）。0.3.1.0 为 UcmCx 客户端，自己作为
+**状态：`mojito_ucsi` 0.3.2.0 + `mojito_batt` 0.9.1.0 UCSI bridge（acpi221 基线 +
+26300；2026-12-31 复测 UCSI 状态字段；2027-01-02 0.3.2.0 将 UcmCx
+`EvtSetDataRole`/`EvtSetPowerRole` 改为返回 `STATUS_NOT_SUPPORTED`，不再在未切换
+角色时返回成功，符合 UcmCx 客户端契约；实机 `oem21.inf` 更新后 `Polls` 持续增长、
+`Fails=0`、`Connected=1`、`PowerMode=3`、`UcsiOps` 增长/`UcsiFails=0`）。0.3.1.0 为 UcmCx 客户端，自己作为
 UCSI OPM 每秒 `GET_CONNECTOR_STATUS` 并写注册表，**仅用于状态导出/诊断**。
 USB 数据角色自 2026-12-25 起为手动切换（Mojito 控制中心 → USB 连接写
 `RoleSwitchMode`/`DesiredRole` 并重启）；不再由 UCSI 驱动 `MojitoLink`
@@ -11,7 +14,8 @@ USB 数据角色自 2026-12-25 起为手动切换（Mojito 控制中心 → USB 
 bridge 驱动 UCSI 1.1 PPM，解析 Type-C 连接/PD 状态。0.1.x–0.2.x 曾使用
 Windows 自带 `UcmUcsiCx` 类扩展；0.3.0.0 改为 UcmCx client + 1 秒主动轮询
 （ADSP 主动通知不可靠）；0.3.1.0 **去掉 `UcmConnectorTypeCAttach/Detach`
-调用**，只保留状态导出，避免与 URS PnP 热切换并发竞争。
+调用**，只保留状态导出，避免与 URS PnP 热切换并发竞争。0.3.2.0 修正角色回调
+返回值（`2cc371c5…`，23,064 B；INF `72a0b6f9…`；cat `d4a04874…`）。
 
 ## 架构
 

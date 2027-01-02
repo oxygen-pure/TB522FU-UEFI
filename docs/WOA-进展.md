@@ -47,6 +47,12 @@
     三个 SPMI 窗口（`CrsCount=3`/`CrsMode=7`，旧固件 fallback）；`mojito_touch`
     1.3.29.2 `3178a906…` 校验/使用 ACPI TCH0 `_CRS`（`CrsCount=2`/`CrsMode=1`）；
     两者 PnP 重启验证通过；
+  - **标准化第 3 项（UcmCx 契约）**：`mojito_ucsi` 0.3.2.0（`2cc371c5…`，
+    23,064 B，`oem21.inf`）将 `EvtSetDataRole`/`EvtSetPowerRole` 由返回成功但
+    不切换角色改为返回 `STATUS_NOT_SUPPORTED`，不再违反 UcmCx 客户端契约；
+    角色切换仍由 `MojitoLink` 写 `RoleSwitchMode` + 重启完成。live 更新后
+    `Polls` 持续增长、`Fails=0`、`Connected=1`、`PowerMode=3`、`UcsiOps` 增长、
+    `UcsiFails=0`。
   - **标准化第 2 项（笔/磁吸遥测控制接口）**：`mojito_pen` 新增 WDM 控制设备
     `\\.\MojitoPen`（`\Device\MojitoPen` + DOS 符号链接；共享 ABI 头
     `repro/woa/include/mojito_pen_api.h`）：`QUERY 0x222500` 返回 `Present`/

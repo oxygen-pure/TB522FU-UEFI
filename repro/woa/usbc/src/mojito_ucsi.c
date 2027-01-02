@@ -343,18 +343,20 @@ out:
 }
 
 /* Role swaps requested by Windows (e.g. from Settings) are not forwarded to
-   the ADSP PPM; MojitoLink drives RoleSwitchMode directly on this platform. */
+   the ADSP PPM; MojitoLink drives RoleSwitchMode directly on this platform.
+   Report NOT_SUPPORTED rather than falsely returning success, so the UcmCx
+   client does not claim a data/power role transition that never happened. */
 static NTSTATUS SetDataRole(UCMCONNECTOR C, UCM_DATA_ROLE R)
 {
     UNREFERENCED_PARAMETER(C);
     RegDword(L"SetDataRole", (ULONG)R);
-    return STATUS_SUCCESS;
+    return STATUS_NOT_SUPPORTED;
 }
 static NTSTATUS SetPowerRole(UCMCONNECTOR C, UCM_POWER_ROLE R)
 {
     UNREFERENCED_PARAMETER(C);
     RegDword(L"SetPowerRole", (ULONG)R);
-    return STATUS_SUCCESS;
+    return STATUS_NOT_SUPPORTED;
 }
 
 static NTSTATUS Prepare(WDFDEVICE D, WDFCMRESLIST Raw, WDFCMRESLIST Trans)

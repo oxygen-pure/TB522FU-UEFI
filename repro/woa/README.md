@@ -60,8 +60,8 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；2027-01-02 攻坚 4 起 KMD
   静态 `GPU0`，GPU ZAP/ADSP/144 Hz 显示所有权迁回 Windows 驱动 + KEY0 `_CRS` 资源补全；DWC3 仍由 UEFI
   保留交接，Hibernate 未实现）。cleanroom 26300
   已部署 `qcom_smmu`/`qcom_wlan` 26.12.19.37（`oem89.inf`；ACPI 中断事件驱动）、**2027-01-02 起作者机 GPU 为 v3 栈 `qcom_gpu` 27.1.2.8（`oem97.inf`；Erhai 源码 KMD + KMD 内 ZAP 认证 + 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn`；视频硬解修复，旧 137 144v14+idle-timer 保留回滚）**、`nxbt` 0.2.1、
-  `mojito_keys`、`mojito_batt` 0.9.2.4（`DriverBuild=0x0924`，Windows ADSP 加载 68 文件，`AdspLoadStatus=0`；当前构建 `002e3682…` 含 UCSI 超时/Ask 失败/GLINK 诊断/CancelFrpcPending；S0ix 506/507 已复测）、`mojito_ucsi` 0.3.1.0（`a3198de8…`）、`mojito_audio` 1.1.0.6、
-  `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_touch` **1.3.29.1**（`oem14.inf`，`638e4de4…`）、
+  `mojito_keys`（1.0.1.0，消费 ACPI KEY0 `_CRS`）、`mojito_batt` 0.9.2.4（`DriverBuild=0x0924`，Windows ADSP 加载 68 文件，`AdspLoadStatus=0`；当前构建 `002e3682…` 含 UCSI 超时/Ask 失败/GLINK 诊断/CancelFrpcPending；S0ix 506/507 已复测）、`mojito_ucsi` 0.3.1.0（`a3198de8…`）、`mojito_audio` 1.1.0.6、
+  `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_touch` **1.3.29.2**（`oem16.inf`，`3178a906…`，ACPI TCH0 `_CRS`）、
   `mojito_sensors` 1.0.0.8（cleanroom 修复为最小配置 `qcom_sensors.exe` `f6c0b2b1…` + 清理 `ProgramData\Qualcomm\Sensors`）、`mojito_bl`（共享 i2c11 信号量+懒创建）、
   `mojito_pwr`、`mojito_refresh`（v3 栈为 status/diag 变体，unsigned 17,944 B `223ad2da…`/实机签名体 `cd2c1021…`；cleanroom 137 默认仍为 native hook-only `4e92988d…`）、`MojitoRefreshApply` 19,968 B
   `8994a2aa…`（BaseRefreshRate 首次 60Hz 保护）与 `MojitoControlCenter.dll` 238,592 B `5655CF89…`；Wi‑Fi 连接、PD 快充遥测与
@@ -92,7 +92,7 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；2027-01-02 攻坚 4 起 KMD
 | --- | --- |
 | [cleanroom-26300/](cleanroom-26300/README.md) | 官方 Windows 11 ARM64 26300 ISO cleanroom 全流程与脚本（helper、WIM/BCD、GPT/install、ESP、EDL、两阶段驱动部署、post-install 配置/检查） |
 | [ufs-winpe/](ufs-winpe/README.md) | UFS Storport 驱动 `mojito_ufs`、旧 WinPE 离线安装与维护型 helper 源码/历史流程（旧 ufs22–ufs28 方法已由 cleanroom 取代，仍为驱动源码归档） |
-| [touch-hid/](touch-hid/README.md) | 已安装 Windows 的 NT36536 KMDF/VHF HID 驱动 `mojito_touch`（**1.3.29.1**，`oem14.inf`：含 ContactCount/ScanTime 修复、笔尾橡皮/电量遥测、`PenWant`/`PenArm`/`WorkerSeq` 120Hz 重使能、`ModeSwitchSeq` 切档 FD/FE WDT 抑制与 D0Entry 失败清理；笔仅 120Hz 原生时序可用，自动切换由 refresh 助手完成） |
+| [touch-hid/](touch-hid/README.md) | 已安装 Windows 的 NT36536 KMDF/VHF HID 驱动 `mojito_touch`（**1.3.29.2**，`oem16.inf`：含 ContactCount/ScanTime 修复、笔尾橡皮/电量遥测、`PenWant`/`PenArm`/`WorkerSeq` 120Hz 重使能、`ModeSwitchSeq` 切档 FD/FE WDT 抑制、D0Entry 失败清理与 ACPI TCH0 `_CRS` 资源；笔仅 120Hz 原生时序可用，自动切换由 refresh 助手完成） |
 | [touch-winpe/](touch-winpe/README.md) | 历史 WinPE Setup 触屏 WDM + `SendInput` relay |
 | [keys-hid/](keys-hid/README.md) | 实体音量/电源键 KMDF+VHF 驱动 `mojito_keys` |
 | [link/](link/README.md) | USB 设备模式 PC 直连 `MojitoLink`（SYSTEM shell + 文件读写） |

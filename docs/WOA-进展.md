@@ -43,6 +43,10 @@
   - `mojito_batt` `002e3682…`（71,704 B）加载：UCSI 超时/Ask 失败/GLINK 诊断/
     STOP-REMOVE `CancelFrpcPending()`；`mojito_bl`/`mojito_batt` 在线 REMOVE
     不做（背光/电池风险），仅代码审计 + 重启验证；
+  - 资源模型标准化：`mojito_keys` 1.0.1.0 `df52987e…` 消费 ACPI KEY0 `_CRS`
+    三个 SPMI 窗口（`CrsCount=3`/`CrsMode=7`，旧固件 fallback）；`mojito_touch`
+    1.3.29.2 `3178a906…` 校验/使用 ACPI TCH0 `_CRS`（`CrsCount=2`/`CrsMode=1`）；
+    两者 PnP 重启验证通过；
   - Link 时序：设备侧每次启动 `interface found → activated`；Windows 启动
     早期 `1209:8752` 先枚举、服务后 activate，Linux 只自动发一次
     `SET_CONFIGURATION` 失败不重试（半枚举/无主机窗口），主机用

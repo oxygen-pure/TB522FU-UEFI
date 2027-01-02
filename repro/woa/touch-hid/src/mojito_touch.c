@@ -133,6 +133,9 @@ typedef struct _MOJITO_DEV {
     ULONG OrigCfg[6];
     ULONG OrigIo[6];
     ULONG OrigIntr[6];
+    ULONG CrsCount;
+    PHYSICAL_ADDRESS CrsBase[4];
+    ULONG CrsLen[4];
 
     UCHAR *DbgFb;
     ULONG  DbgFbOff;
@@ -1325,13 +1328,31 @@ static NTSTATUS MapAll(MOJITO_DEV *d)
 {
     PHYSICAL_ADDRESS pa;
     static const ULONG pins[6] = { 48, 49, 50, 51, 161, 162 };
-    ULONG i;
+    ULONG i, j;
+    BOOLEAN crsUsed = FALSE;
 
     // No framebuffer access in the installed-Windows driver: Windows drives
     // the panel continuously, so the touch firmware scans on its own.  The
     // WinPE build used the UEFI GOP framebuffer for status markers/tick.
     for (i = 0; i < 6; i++) {
         pa.QuadPart = TLMM_PA(pins[i]);
+        if (d->CrsCount) {
+            BOOLEAN inCrs = FALSE;
+            for (j = 0; j < d->CrsCount; j++) {
+                ULONGLONG base = (ULONGLONG)d->CrsBase[j].QuadPart;
+                ULONGLONG len = (ULONGLONG)d->CrsLen[j];
+                if (pa.QuadPart >= base && pa.QuadPart + 0x1000ULL <= base + len) {
+                    inCrs = TRUE;
+                    break;
+                }
+            }
+            if (!inCrs) {
+                RegWriteDword(L"CrsMode", 2);
+                UnmapAll(d);
+                return STATUS_INVALID_ADDRESS;
+            }
+            crsUsed = TRUE;
+        }
         d->Pin[i] = MmMapIoSpaceEx(pa, 0x1000,
                                    PAGE_READWRITE | PAGE_NOCACHE);
         if (!d->Pin[i]) {
@@ -1342,6 +1363,7 @@ static NTSTATUS MapAll(MOJITO_DEV *d)
         d->OrigIo[i] = Rd32(d->Pin[i], TLMM_IN_OUT);
         d->OrigIntr[i] = Rd32(d->Pin[i], TLMM_INTR_CFG);
     }
+    RegWriteDword(L"CrsMode", crsUsed ? 1 : 0);
     return STATUS_SUCCESS;
 }
 
@@ -1929,9 +1951,20 @@ static NTSTATUS MojitoPrepareHardware(WDFDEVICE Device,
                                       WDFCMRESLIST ResourcesRaw,
                                       WDFCMRESLIST ResourcesTranslated)
 {
-    UNREFERENCED_PARAMETER(Device);
+    MOJITO_DEV *d = MojitoGetDev(Device);
+    ULONG i, n;
     UNREFERENCED_PARAMETER(ResourcesRaw);
-    UNREFERENCED_PARAMETER(ResourcesTranslated);
+    d->CrsCount = 0;
+    n = WdfCmResourceListGetCount(ResourcesTranslated);
+    for (i = 0; i < n && d->CrsCount < 4; i++) {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR r = WdfCmResourceListGetDescriptor(ResourcesTranslated, i);
+        if (r && r->Type == CmResourceTypeMemory) {
+            d->CrsBase[d->CrsCount] = r->u.Memory.Start;
+            d->CrsLen[d->CrsCount] = r->u.Memory.Length;
+            d->CrsCount++;
+        }
+    }
+    RegWriteDword(L"CrsCount", d->CrsCount);
     return STATUS_SUCCESS;
 }
 

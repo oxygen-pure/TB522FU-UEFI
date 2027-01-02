@@ -1,5 +1,14 @@
 # Windows 实体按键驱动（KMDF + VHF，acpi183）
 
+**2027-01-02：1.0.1.0 标准化资源模型**：`KeysPrepare` 优先从 ACPI KEY0 `_CRS`
+的 translated resource list 解析 SPMI arbiter 三个内存窗口（`CrsCount=3`、
+`CrsMode=7`），旧固件无 `_CRS` 时保留硬编码地址 fallback；`pnputil
+/add-driver /install` 升级到 `oem15.inf` 并 `pnputil /restart-device
+ACPI\MJT4B59\0` 验证通过（`Phase=9`、`Polls` 增长、`ReadFails=0`）。
+构建产物：`mojito_keys.sys` 29,720 B `df52987eae8ef81cbe17340b7bca42bbc3d719c98efb34ef06dc2a80c7f58294`，
+`mojito_keys.inf` `da937e9442b906b73691a2bbd7b68e3a158ca24a932788afef1fb118768a65e9`，
+`mojito_keys.cat` `f3d83c5e1c8e6767b6ae041a7a50858cd74a130533bc2e7f955e42e882269b5a`。
+
 **状态：2026-12-16 晚实机验证（按键 HID 生效）；2026-12-22 cleanroom 26300
 中设备 OK、`mojito_keys` Running。** 通过 acpi183 的 ACPI
 设备 `MJT4B59` 绑定本驱动；用户确认 **音量加/减键有响应**。acpi183 当时

@@ -259,7 +259,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
 - 从本机 stock 固件提取的 WCN7861 Wi-Fi 七件套与 WCN7861 蓝牙固件；
 - 自写驱动（由 `build_all.sh` 构建，不随仓库提交二进制）：`mojito_keys` / `mojito_batt` **0.9.2.4**（`DriverBuild=0x0924`；0.9.2.4 Windows ADSP PAS/PIL 加载 + 0.9.0.8 传感器传输 + 0.9.0.9 去伪拔插 + 0.9.1.0 稳定容量遥测/阈值诊断）/ `mojito_ucsi` 0.3.1.0 /
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
-  `mojito_touch` **1.3.29.1**（D0Entry 失败清理；`oem14.inf`，`mojito_touch.sys` 303,128 B `638e4de4…`）/ `mojito_sensors` **1.0.0.8** + `mojito_sensors_live.exe` / `mojito_bl` /
+  `mojito_touch` **1.3.29.2**（D0Entry 失败清理 + ACPI TCH0 `_CRS`；`oem16.inf`，`mojito_touch.sys` 303,128 B `3178a906…`）/ `mojito_sensors` **1.0.0.8** + `mojito_sensors_live.exe` / `mojito_bl` /
   `mojito_pen` / `mojito_pwr` / `mojito_refresh`（137 默认 hook-only 18,456 B `4e92988d…`；v3 overlay 为 status/笔时序 diag，unsigned 17,944 B `223ad2da…` / 实机签名体 `cd2c1021…`）；`mojito_batt` 当前源构建含 UCSI 超时/Ask 失败/GLINK 诊断/STOP-REMOVE FastRPC IRP 清理（作者机 `002e3682…`），`mojito_ucsi` 含重试有界/Stop 支持（作者机 `a3198de8…`）；
 - 充电阈值/刷新率/USB 手动角色/手写笔 UI：`Mojito 控制中心`（WinUI 发布目录按
   `../control-center/README.md` 在 Windows 上发布 `out/`；`MojitoRefreshApply.exe`
@@ -606,9 +606,9 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
   C:\Windows\System32\drivers\mojito_pwr.sys`。
 - **触摸/UFS**：已由 helper 离线注入（cleanroom WIM 内为 `mojito_touch`
   1.2.0.0；`mojito_ufs` 为启动必需）。`build_all.sh` 当前构建
-  `mojito_touch` **1.3.29.1**（`oem14.inf`；1.3.15 ContactCount/ScanTime、1.3.24 笔尾橡皮/
+  `mojito_touch` **1.3.29.2**（`oem16.inf`；1.3.15 ContactCount/ScanTime、1.3.24 笔尾橡皮/
   电量遥测、`PenWant`/`PenArm`/`WorkerSeq` 120Hz 重使能 + 1.3.29 `ModeSwitchSeq` 切档
-  FD/FE WDT 抑制 + 1.3.29.1 D0Entry 失败清理；120Hz 笔可用，30/60/90/144Hz 无笔帧，由 `MojitoRefreshApply` 自动笔优先切 120Hz），由
+  FD/FE WDT 抑制 + 1.3.29.1 D0Entry 失败清理 + 1.3.29.2 ACPI TCH0 `_CRS`；120Hz 笔可用，30/60/90/144Hz 无笔帧，由 `MojitoRefreshApply` 自动笔优先切 120Hz），由
   `install_all.ps1 -Phase Devices` 升级绑定，见
   [`../touch-hid/README.md`](../touch-hid/README.md)。
 - 运行 `src/configure_cleanroom.ps1` 完成按键/电源按钮动作（`PowerEnable=1`、

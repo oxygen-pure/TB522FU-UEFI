@@ -252,19 +252,44 @@ static NTSTATUS KeysPrepare(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Xla
 {
     KEYS_DEV *k = KeysGet(Device);
     PHYSICAL_ADDRESS pa;
+    PHYSICAL_ADDRESS corePa, cfgPa, obsPa;
+    PHYSICAL_ADDRESS memPa[4];
+    ULONG memLen[4], memN = 0, crsMode = 0, ri;
     ULONG ver, cnt;
     VHF_CONFIG cfg;
     NTSTATUS st;
     UCHAR pon = 0xEE, gpio = 0xEE;
     BOOLEAN a, b;
     UNREFERENCED_PARAMETER(Raw);
-    UNREFERENCED_PARAMETER(Xlat);
 
     RegDw(L"Phase", 1);
     if (!RegRd(L"Enable", 1)) { RegDw(L"Phase", 2); return STATUS_SUCCESS; }
-    pa.QuadPart = ARB_CORE; k->Core = MmMapIoSpaceEx(pa, 0x3000, PAGE_READWRITE | PAGE_NOCACHE);
-    pa.QuadPart = ARB_CFG;  k->Cfg  = MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
-    pa.QuadPart = ARB_OBS;  k->Obs  = MmMapIoSpaceEx(pa, 0x8000, PAGE_READWRITE | PAGE_NOCACHE);
+    /* Prefer the ACPI _CRS memory windows (KEY0 in acpi232+); keep the
+       hardcoded SPMI arbiter observer addresses as a fallback for older
+       firmware snapshots without _CRS. */
+    for (ri = 0; ri < WdfCmResourceListGetCount(Xlat); ri++) {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR d = WdfCmResourceListGetDescriptor(Xlat, ri);
+        if (d && d->Type == CmResourceTypeMemory && memN < 4) {
+            memPa[memN] = d->u.Memory.Start;
+            memLen[memN] = d->u.Memory.Length;
+            memN++;
+        }
+    }
+    corePa.QuadPart = ARB_CORE; cfgPa.QuadPart = ARB_CFG; obsPa.QuadPart = ARB_OBS;
+    for (ri = 0; ri < memN; ri++) {
+        if (memLen[ri] >= 0x8000UL) { obsPa = memPa[ri]; crsMode |= 4; }
+        else if (memLen[ri] >= 0x3000UL) { corePa = memPa[ri]; crsMode |= 1; }
+        else if (memLen[ri] >= 0x1000UL) { cfgPa = memPa[ri]; crsMode |= 2; }
+    }
+    if (crsMode != 7) {
+        corePa.QuadPart = ARB_CORE; cfgPa.QuadPart = ARB_CFG; obsPa.QuadPart = ARB_OBS;
+        crsMode = 0;
+    }
+    RegDw(L"CrsCount", memN);
+    RegDw(L"CrsMode", crsMode);
+    pa = corePa; k->Core = MmMapIoSpaceEx(pa, 0x3000, PAGE_READWRITE | PAGE_NOCACHE);
+    pa = cfgPa;  k->Cfg  = MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
+    pa = obsPa;  k->Obs  = MmMapIoSpaceEx(pa, 0x8000, PAGE_READWRITE | PAGE_NOCACHE);
     if (!k->Core || !k->Cfg || !k->Obs) { Unmap(k); RegDw(L"Phase", 4); return STATUS_SUCCESS; }
     ver = READ_REGISTER_ULONG((PULONG)&k->Core[0]);
     cnt = READ_REGISTER_ULONG((PULONG)&k->Core[1]) & 0x7FF;

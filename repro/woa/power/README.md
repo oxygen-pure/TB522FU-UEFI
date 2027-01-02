@@ -2,7 +2,12 @@
 
 **状态：2026-12-21 实机验证（acpi219 + `mojito_pwr`）；2026-12-22 官方
 26300 cleanroom（acpi220，现网 acpi221）上 `mojito_pwr` Running/Automatic，
-`PowerMode=1`、`Sets` 增长、`SetErrors=0`、`LastStatus=0`。** 本目录提供
+`PowerMode=1`、`Sets` 增长、`SetErrors=0`、`LastStatus=0`。2027-01-02
+标准化第 4 项：`EqGuid` 改为逐字段比较，去掉 `PowerSettingCb`（可能运行在
+DISPATCH_LEVEL）对 `RtlCompareMemory` 的调用；新构建 24,600 B
+`b5b223e7…` 已 live `sc stop/start` 替换，`Ticks`/`Sets` 持续增长、
+`SetErrors=0`/`LastStatus=0`；Driver Verifier 复测仍需下次重启时抓
+`Ntbtlog.txt` 验证。** 本目录提供
 `mojito_pwr.sys`：把 Windows 11 的“电源模式”选择（最佳能效 / 平衡 / 最佳
 性能）映射为 CPUCP SCMI performance protocol（0x13）的 CPU 频率上下限与
 自适应 DVFS，解决本机 `Kernel-Processor-Power` 没有 ACPI `_CPC`/PEP
@@ -170,9 +175,9 @@ Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\mojito_pwr |
 
 | 文件 | 大小/说明 | sha256 |
 |---|---|---|
-| `src/mojito_pwr.c` | 源码（MIT 改编自 nx789j-woa `ui/power/nxclk/nxclk.c`） | `90416d2cda7494957e6013ebe1ab3c79d87d6e24f0534ebdb13623a71a974203` |
+| `src/mojito_pwr.c` | 源码（MIT 改编自 nx789j-woa `ui/power/nxclk/nxclk.c`） | `91351f0fea9190cdf807873416e33d393d0a4b6bccfdd6a38c83b49e0724bbdf` |
 | `src/loadcfg.c` | 最小 ARM64 IMAGE_LOAD_CONFIG_DIRECTORY64（改编自 nx789j-woa `drivers/loadcfg.c`） | `93f96d3ba8fbbd64599542aac7bc7b243ec0214fb42e4dd3bfe6c0b26aeb6cb6` |
-| `mojito_pwr.sys`（作者机签名后） | 23,576 B，ARM64 kernel service | `6079ab212570431f2f5d5032cd7e7fde78dff56f5553f1938afdf293539781ba` |
+| `mojito_pwr.sys`（作者机当前签名后） | 24,600 B，ARM64 kernel service（2027-01-02 `b5b223e7…`；旧 23,576 B `6079ab21…`） | `b5b223e7aa41d09c9e75c60c98dce690a3ffe63a20086aef31e12a66dfdfc8fb` |
 
 MIT 许可全文与改动说明见仓库根目录 `THIRD_PARTY.md`。测试证书/私钥不随
 仓库分发。边界：未做电池供电拔线续航测试（仅验证 AC/DC overlay 写入）；

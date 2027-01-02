@@ -47,6 +47,12 @@
     三个 SPMI 窗口（`CrsCount=3`/`CrsMode=7`，旧固件 fallback）；`mojito_touch`
     1.3.29.2 `3178a906…` 校验/使用 ACPI TCH0 `_CRS`（`CrsCount=2`/`CrsMode=1`）；
     两者 PnP 重启验证通过；
+  - **标准化第 4 项（PowerSetting 回调 IRQL 加固）**：`mojito_pwr`
+    （`b5b223e7…`，24,600 B）`EqGuid` 改为逐字段比较，去掉
+    `PowerSettingCb` 对 `RtlCompareMemory` 的调用（回调可能运行在
+    DISPATCH_LEVEL）；live `sc stop/start` 后服务 Running，`Ticks`/`Sets`
+    增长、`SetErrors=0`/`LastStatus=0`。Driver Verifier 是否仍卡徽标需下次
+    重启/Verifier 复测并抓 `Ntbtlog.txt`。
   - **标准化第 3 项（UcmCx 契约）**：`mojito_ucsi` 0.3.2.0（`2cc371c5…`，
     23,064 B，`oem21.inf`）将 `EvtSetDataRole`/`EvtSetPowerRole` 由返回成功但
     不切换角色改为返回 `STATUS_NOT_SUPPORTED`，不再违反 UcmCx 客户端契约；

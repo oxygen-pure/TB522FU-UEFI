@@ -188,7 +188,17 @@ static LONG SocC10(void)
     return max;
 }
 
-static LONG EqGuid(const GUID *a, const GUID *b) { return RtlCompareMemory(a, b, sizeof(GUID)) == sizeof(GUID); }
+/* PowerSettingCb may run at DISPATCH_LEVEL; compare GUID fields directly
+   instead of calling a memory helper from the callback. */
+static LONG EqGuid(const GUID *a, const GUID *b)
+{
+    if (!a || !b) return 0;
+    return a->Data1 == b->Data1 && a->Data2 == b->Data2 && a->Data3 == b->Data3 &&
+           a->Data4[0] == b->Data4[0] && a->Data4[1] == b->Data4[1] &&
+           a->Data4[2] == b->Data4[2] && a->Data4[3] == b->Data4[3] &&
+           a->Data4[4] == b->Data4[4] && a->Data4[5] == b->Data4[5] &&
+           a->Data4[6] == b->Data4[6] && a->Data4[7] == b->Data4[7];
+}
 
 static BOOLEAN StartsWithI(PCWSTR s, PCWSTR prefix)
 {

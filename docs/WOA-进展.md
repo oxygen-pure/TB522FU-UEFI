@@ -111,6 +111,15 @@
     `mojitolink.py --wait 180`；新 `mojito_link.exe` `0733752f…` 增加
     `host configured`/`host has not configured interface after 10s; waiting`
     日志（下次重启加载）；
+  - **相机视频录制复测通过（2027-01-02，v3 `qcom_gpu 27.1.2.8`）**：
+    `repro/woa/camera-win/tools/mcarec_video_test.ps1` 经 `MojitoLink`
+    实机测试后摄/前摄：H264 CPU 内存偏好（后摄 2.90 s/167 帧/807,742 B，
+    前摄 2.97 s/50 帧/1,063,716 B）、HEVC（后摄 2.96 s/67 帧/7,051,041 B，
+    前摄 2.9 s/3,675,981 B）、默认内存偏好 H264 纯视频 2.86 s/50 帧/34,269 B
+    与 H264+AAC 音视频 1.64 s/48 kHz stereo/74,731 B 均生成有效 MP4，
+    不再报 `0xC00D6D76`/`0x80070032` 或 0 字节；本次环境画面接近纯色/暗场
+    （后摄黑、前摄紫），管线与编码正常但样片内容需明亮场景人工确认；
+    前后摄 `CamFramesDone` 增长、`CamFramesDropped=0`、`CamConvUs≈4–9 ms`。
   - 仍开放：`mojito_pwr` Driver Verifier 卡徽标（无 dump，待 EDL 抓
     `Ntbtlog.txt`）、启动卡徽标/热重启挂起族、`mojito_batt`/`mojito_bl`
     在线 REMOVE 残余风险。2027-01-02 20:37 一次热重启复现：Windows 干净关机
@@ -124,7 +133,7 @@
     BaseRefreshRate 保护保留）；
   - 构建 `--fw-copy` GPU 包（`gpu_v3_pkg.zip` `f05d313b…`，INF `6ef9697d…`
     含 `Firmware.Files=12,qcom-gpu`）；全新 cleanroom 重跑、KMD/UMD 配套、
-    DWC3/Hibernate、相机视频复测仍待 HT2。
+    DWC3/Hibernate 仍待 HT2；相机视频录制复测已完成（见上）。
 
 ## 2027-01-02：攻坚 4 —— GPU/ADSP/显示所有权迁回 Windows 驱动（acpi230）
 

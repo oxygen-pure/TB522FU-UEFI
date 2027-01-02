@@ -8,9 +8,11 @@
 Windows Camera 应用可以实时预览 OV02B10（1600×1200）并拍照（保存到
 `C:\Users\<user>\Pictures\Camera Roll\WIN_*.jpg`）。预览方向已修正，用户
 确认方向正确。麦克风（WCD9390）已由 `mojito_audio` 1.1.0.6 打通（WASAPI /
-WinRT AAC 录音与扬声器同时采集实测正常）；Camera 应用视频录制在 2026-12-23
-测试时失败（pre-v3 GPU/video fix，Media Foundation 视频编码/D3D 类型管线）；
-2027-01-01 修复 Iris 硬解/编码共用初始化路径后尚未复测（见第 7 节）。
+WinRT AAC 录音与扬声器同时采集实测正常）。**2027-01-02 复测：v3 GPU
+`qcom_gpu 27.1.2.8` 下视频录制已恢复**——MediaCapture 对后摄/前摄均能
+生成有效 MP4：H264 纯视频、H264+AAC 音视频、HEVC 纯视频（CPU 内存偏好，
+另有默认内存偏好 H264 样本），不再出现 0 字节或 `0xC00D6D76`/
+`0x80070032`；详见第 7 节。
 
 本目录只覆盖 Windows 线；Fedora/libcamera 的相机复现见
 `repro/camera/`（Linux 侧），两者相互独立。
@@ -30,6 +32,7 @@ WinRT AAC 录音与扬声器同时采集实测正常）；Camera 应用视频录
 | `src/build_front.sh` | 前摄主机构建脚本 |
 | `tools/mftest.cpp` | 后摄 Media Foundation `IMFSourceReader` 取帧测试 |
 | `tools/mftest_front.cpp` | 前摄取帧测试（NV12 1600×1200，保存第 1/8/20 帧） |
+| `tools/mcarec_video_test.ps1` | 前后摄 WinRT `MediaCapture` 视频录制回归（默认 H264，可 `-Codec HEVC` / `-Memory Auto`） |
 
 ## 2. 硬件链路（SM8750P / mojito）
 
@@ -194,10 +197,10 @@ $LD /subsystem:console /machine:arm64 /entry:mainCRTStartup /nodefaultlib \
 
 ## 7. 已知限制
 
-- **视频录制（2026-12-23 历史失败；v3 Iris 修复后尚未复测）**：麦克风 WCD9390 已由 `mojito_audio`
+- **视频录制（2026-12-23 历史失败；2027-01-02 复测通过）**：麦克风 WCD9390 已由 `mojito_audio`
   1.1.0.6 提供采集端点，WinRT `MediaCapture` 纯音频 AAC 录音（3.05 s、
-  48 kHz stereo、非静音）与扬声器+采集同时工作均已实测正常。但 Camera
-  应用视频模式与直接 WinRT `MediaCapture` 音视频/纯视频录制仍失败：
+  48 kHz stereo、非静音）与扬声器+采集同时工作均已实测正常。2026-12-23
+  pre-v3 环境下 Camera 应用视频模式与直接 WinRT `MediaCapture` 音视频/纯视频录制失败：
   H264/HEVC `StartRecordToStorageFileAsync`/`StopRecordAsync` 报
   `0xC00D6D76 MF_E_UNSUPPORTED_D3D_TYPE`（CPU memory preference）或
   `0x80070032`/`0x80004005`（默认 GPU 路径，HEVC 伴随
@@ -206,11 +209,21 @@ $LD /subsystem:console /machine:arm64 /entry:mainCRTStartup /nodefaultlib \
   ConsentStore 已 Allow 且采集端点存在）。单独用 `IMFSourceReader`
   （`mftest`）取 NV12 帧正常，合成 H264 `SinkWriter` 测试
   （`mfenc`，CPU 内存）也成功，说明问题在 MediaCapture/FrameServer 与
-  Adreno D3D/硬件编码器类型协商，而非相机输出或麦克风；后续需检查
-  FrameServer 视频 D3D 类型/编码器 MFT 输入属性（如 NV12 stride/
-  nominal range/color space 或 RGB32 输出）。
-  **2027-01-01 状态**：v3 GPU 26.12.31.6 修复 Iris 视频硬解/编码共用初始化
-  路径后，相机视频录制尚未复测；上面的失败记录是 2026-12-23 pre-v3 结果。
+  Adreno D3D/硬件编码器类型协商，而非相机输出或麦克风。
+  **2027-01-02 复测结果（`qcom_gpu 27.1.2.8`，`oem5.inf`，v3 Iris 修复后）**：
+  MediaCapture 视频录制链路已通，测试脚本 `tools/mcarec_video_test.ps1`：
+  - 后摄 `ROOT\CAMERA\0000`：H264 CPU 内存偏好 2.90 s / 167 帧 / 807,742 B；
+    HEVC 2.96 s / 67 帧 / 7,051,041 B（1600×1200）。
+  - 前摄 `ROOT\CAMERA\0001`：H264 CPU 内存偏好 2.97 s / 50 帧 / 1,063,716 B；
+    HEVC 2.9 s / 3,675,981 B（1600×1200）。
+  - 默认内存偏好（Auto）H264 纯视频 2.86 s / 50 帧 / 34,269 B；H264+AAC
+    音视频 1.64 s / 48 kHz stereo / 74,731 B，均能正常 `StartRecord`/
+    `StopRecord`，不再报 `0xC00D6D76`/`0x80070032` 或产出 0 字节。
+  - 本次测试环境相机画面接近纯色/暗场（后摄黑、前摄紫），说明录制/编码
+    管线正常但样片内容仍需在明亮场景下人工确认画面；驱动计数显示前后摄
+    `CamFramesDone` 增长、`CamFramesDropped=0`、`CamConvUs≈4–9 ms`。
+  - 2027-01-01 的 v3 GPU 26.12.31.6 修复了 Iris 视频硬解/编码共用初始化
+    路径；本次复测确认该修复同时恢复录制。
 - **图像调校**：仅使用固定 LUT（R 1.60 / B 1.35）和简单平均亮度 AE，未做
   CCM/AWB/降噪/伽马标定；画面偏软、高光处可能过曝。
 - **单输出针脚**：目前只有 capture pin，没有单独 preview/image pin，也未
@@ -300,6 +313,6 @@ bash repro/woa/camera-win/src/build_front.sh "$PWD" /tmp/mojito_cam_front_out
 
 - 固定白平衡 + gamma，未做完整 AWB/CCM/降噪；室内混合光源下与手机
   相机仍有差距，弱光噪声明显，高光可能偏软。
-- 与后摄相同的 Media Foundation 视频录制限制仍存在（见第 7 节）。
+- 与后摄相同的 Media Foundation 视频录制路径已于 2027-01-02 在 v3 GPU 下复测通过（见第 7 节）；前摄样片同样需在明亮场景人工确认内容。
 - 驱动仍会写 `Cam*` 诊断注册表值；`Cam*` 键仅用于调试，不属于稳定接口。
 - 仅适用于 SM8750P/mojito 前摄链路（SC820ACS + 本机 CCI/GPIO/PHY）。

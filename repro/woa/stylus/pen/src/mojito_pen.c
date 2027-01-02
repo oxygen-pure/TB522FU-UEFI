@@ -631,6 +631,29 @@ static VOID Worker(PVOID Ctx) {
   PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
+static NTSTATUS PenShutdown(PDEVICE_OBJECT DevObj, PIRP Irp) {
+  UNREFERENCED_PARAMETER(DevObj);
+  mStop = 1;
+  if (mThreadObj != NULL) {
+    KeWaitForSingleObject(mThreadObj, Executive, KernelMode, FALSE, NULL);
+    ObDereferenceObject(mThreadObj);
+    mThreadObj = NULL;
+  }
+  CpsPower(FALSE);
+  RestoreGpio(127, mGpio127CtlOrig, mGpio127IoOrig);
+  RestoreGpio(129, mGpio129CtlOrig, mGpio129IoOrig);
+  BusRestore(&mBus);
+  mSt.Present = 0;
+  mSt.Docked = 0;
+  mSt.Charging = 0;
+  mSt.Active = 0;
+  SaveStatus();
+  Irp->IoStatus.Status = STATUS_SUCCESS;
+  Irp->IoStatus.Information = 0;
+  IoCompleteRequest(Irp, IO_NO_INCREMENT);
+  return STATUS_SUCCESS;
+}
+
 static VOID PenUnload(PDRIVER_OBJECT DriverObject) {
   (VOID)DriverObject;
   mStop = 1;
@@ -645,6 +668,7 @@ static VOID PenUnload(PDRIVER_OBJECT DriverObject) {
   }
   if (mPenDevice != NULL) {
     UNICODE_STRING link;
+    IoUnregisterShutdownNotification(mPenDevice);
     RtlInitUnicodeString(&link, L"\\DosDevices\\MojitoPen");
     IoDeleteSymbolicLink(&link);
     IoDeleteDevice(mPenDevice);
@@ -723,6 +747,8 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) 
     DriverObject->MajorFunction[IRP_MJ_CREATE] = PenCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = PenCreateClose;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = PenControl;
+    DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = PenShutdown;
+    (VOID)IoRegisterShutdownNotification(mPenDevice);
   }
   DriverObject->DriverUnload = PenUnload;
   st = PsCreateSystemThread(&hThread, THREAD_ALL_ACCESS, NULL, NULL, NULL, Worker, NULL);
@@ -733,6 +759,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) 
     if (mBusSem != NULL) { ZwClose(mBusSem); mBusSem = NULL; }
     if (mPenDevice != NULL) {
       UNICODE_STRING link;
+      IoUnregisterShutdownNotification(mPenDevice);
       RtlInitUnicodeString(&link, L"\\DosDevices\\MojitoPen");
       IoDeleteSymbolicLink(&link);
       IoDeleteDevice(mPenDevice);

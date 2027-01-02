@@ -47,6 +47,11 @@
     三个 SPMI 窗口（`CrsCount=3`/`CrsMode=7`，旧固件 fallback）；`mojito_touch`
     1.3.29.2 `3178a906…` 校验/使用 ACPI TCH0 `_CRS`（`CrsCount=2`/`CrsMode=1`）；
     两者 PnP 重启验证通过；
+  - **标准化第 8 项（mojito_pen 关机清理）**：`mojito_pen` 注册
+    `IoRegisterShutdownNotification` + `IRP_MJ_SHUTDOWN`，关机时停止 worker、
+    关闭 CPS 电源、恢复 GPIO127/129 与 i2c11 引脚并写回 Status；新构建
+    24,600 B `1b5917ea…` live `sc stop/start` 通过，`QUERY`/`ACTIVITY`/
+    `HidActivity` 镜像正常；实际关机路径待下次重启验证。
   - **标准化第 5 项（v3 原生能力显式化）**：`mojito_refresh_diag`
     （unsigned `5f9e690b…` / signed `c2018731…`）不再伪报
     `HookInstalled=1/HookMode=2`，改在 `MJT_REFRESH_REQ.Reserved[0]` 报告

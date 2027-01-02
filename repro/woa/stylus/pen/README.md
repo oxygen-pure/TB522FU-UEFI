@@ -27,8 +27,8 @@
     镜像回 `Status`，供 `MojitoPen` 助手在触膜活动时调用；
   - `MojitoRefreshApply` 优先通过 `QUERY` 读取 `HallNear`/`HidActivity`（旧注册表
     回退）；`MojitoPen` 助手优先 `ACTIVITY` IOCTL（旧注册表回退）。
-  - 2027-01-02 新构建 `mojito_pen.sys` 23,576 B `8de83091…`（旧 21,016 B
-    `8ec9c3c6…`/`8d94060d…`）；live `sc stop/start` 实测 `QUERY`/`ACTIVITY`、
+  - 2027-01-02 新构建 `mojito_pen.sys` 24,600 B `1b5917ea…`（增加 `IRP_MJ_SHUTDOWN` 关机清理：停止 worker、关 CPS 电源、恢复 GPIO127/129 与 i2c11 引脚并写回 Status；旧 23,576 B `8de83091…`；更旧 21,016 B
+    `8ec9c3c6…`/`8d94060d…`）；live `sc stop/start` 实测 `QUERY`/`ACTIVITY`、`IRP_MJ_SHUTDOWN` 已注册（下次关机/重启验证）、
     `ControlQueries` 随 refresh helper 轮询增长、`ControlActivityCalls=1` 且
     registry `HidActivity=1` 镜像、`HallNear/Docked/Present=1`、`Soc=100`、
     `I2cErrors=0`、`SemValid=1`。

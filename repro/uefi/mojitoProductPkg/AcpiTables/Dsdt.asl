@@ -176,6 +176,7 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
         {
             Name (_HID, EisaId ("PNP0A05"))
             Name (_UID, "Mojito USB _UPC Container")
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
             Name (UPCC, Package (0x04)
             {
                 0xFF,
@@ -192,11 +193,13 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "SUNUEF", "PIANO", 1)
         {
             Name (_HID, "MJTUC001")
             Name (_UID, Zero)
+            Name (_S0W, 3)
             Method (_STA, 0, NotSerialized) { Return (0x0F) }
 
             Device (CON0)
             {
                 Name (_ADR, Zero)
+                Method (_STA, 0, NotSerialized) { Return (0x0F) }
                 Method (_UPC, 0, NotSerialized) { Return (\_SB.UUPC.UPCC) }
                 Name (_PLD, Package (0x01)
                 {

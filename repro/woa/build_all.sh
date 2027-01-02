@@ -127,7 +127,7 @@ if selected ufs; then
   copy_pkg "$OUT/build/ufs/package" "$OUT/stage/mojito_ufs" mojito_ufs.sys mojito_ufs.inf mojito_ufs.cat
 fi
 if selected touch; then
-  run_logged touch env "${COMMON_ENV[@]}" FW_BIN="$FW_BIN" bash "$KIT/repro/woa/touch-hid/src/build.sh" "$YARP_ROOT" "$OUT/build/touch"
+  run_logged touch env "${COMMON_ENV[@]}" FW_BIN="$FW_BIN" UNSIGNED_CAT="${TOUCH_UNSIGNED_CAT:-}" bash "$KIT/repro/woa/touch-hid/src/build.sh" "$YARP_ROOT" "$OUT/build/touch"
   copy_pkg "$OUT/build/touch/package" "$OUT/deploy/mojito_touch" mojito_touch.sys mojito_touch.inf mojito_touch.cat
   copy_pkg "$OUT/build/touch/package" "$OUT/stage/mojito_touch" mojito_touch.sys mojito_touch.inf mojito_touch.cat
   cp -f "$CERT" "$OUT/stage/mojito_touch/mjt.crt"

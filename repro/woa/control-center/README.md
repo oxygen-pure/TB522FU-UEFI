@@ -16,6 +16,16 @@ Windows 原生显示 API，保留笔优先自动 120Hz 与触摸 1.3.29.0 WDT �
 > `\\.\MjtRefresh` `CMD_APPLY` 直接切硬件时序。详见
 > [`../gpu/v3/README.md`](../gpu/v3/README.md) 与
 > [`../refresh/README.md`](../refresh/README.md)。
+>
+> **2027-01-02 标准化第 1 项（控制接口）：** `mojito_touch 1.3.30.x` 新增
+> `\\.\MojitoTouch` KMDF 控制设备（`repro/woa/include/mojito_touch_api.h`）。
+> 新 helper `MojitoRefreshApply.exe` `633add74…`（19,968 B，源
+> `refresh_apply.c`）优先用 `QUERY`/`BUMP_MODE`/`SET_PEN` IOCTL 读写
+> `WorkerSeq`/笔活动计数/`ModeSwitchSeq`/`PenWant`/`PenArm`，IOCTL 不可用时
+> 回退旧 `Services\mojito_touch\Status` 注册表；驱动继续镜像状态/遥测并采纳
+> 旧注册表写入。`MainWindow.xaml.cs` 的 `BumpModeSwitch` 也已改为优先
+> `BUMP_MODE`、失败回退注册表，但 WinUI 二进制需在 Windows 上重建
+> （Linux 无法执行 XamlCompiler.exe），当前部署的控制中心仍走注册表回退。
 
 ## 功能
 

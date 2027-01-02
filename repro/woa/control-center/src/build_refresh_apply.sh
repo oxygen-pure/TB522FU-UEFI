@@ -13,7 +13,7 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
   -D_ARM64_=1 -DARM64=1 -D_WIN64=1 -DNTDDI_VERSION=0x0A000010 -D_WIN32_WINNT=0x0A00 \
   -isystem "$WDK/Include/10.0.26100.0/km" -isystem "$WDK/Include/10.0.26100.0/km/crt" \
   -isystem "$SDK/shared" -isystem "$SDK/um" -isystem "$SDK/ucrt" \
-  -isystem "$WDK/Include/10.0.26100.0/shared" -Wall -Wextra \
+  -isystem "$WDK/Include/10.0.26100.0/shared" -I "$here/../../include" -Wall -Wextra \
   -o "$TMP/refresh_apply.obj" "$here/refresh_apply.c"
 "$LD" /subsystem:windows /entry:mainCRTStartup /nodefaultlib /dynamicbase /machine:arm64 /Brepro /out:"$OUT" \
   "$TMP/refresh_apply.obj" "/libpath:$LIB" kernel32.Lib AdvAPI32.Lib User32.Lib

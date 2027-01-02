@@ -55,6 +55,7 @@ CFLAGS=(--target=aarch64-pc-windows-msvc -fms-extensions -fms-compatibility
         -isystem "$SDK/ucrt"
         -isystem "$WDK/Include/10.0.26100.0/shared"
         -isystem "$WDFI"
+        -I "$here/../../include"
         -Wno-unknown-pragmas -Wno-ignored-attributes -Wno-microsoft
         -Wno-pragma-pack -Wno-ignored-pragma-intrinsic)
 
@@ -77,9 +78,20 @@ rm -f "$OUT/package/mojito_touch.sys" "$OUT/package/mojito_touch.cat"
 "$OSSLSIGNCODE" sign -certs "$CERT" -key "$KEY" -h sha256 -n mojito_touch \
   -in "$OUT/package/mojito_touch_unsigned.sys" \
   -out "$OUT/package/mojito_touch.sys"
-python3 "$here/../../ufs-winpe/src/make_cat.py" \
-  "$OUT/package/mojito_touch.cat" "$CERT" "$KEY" \
-  "$OUT/package/mojito_touch.sys" "$OUT/package/mojito_touch.inf"
+# Windows New-FileCatalog produces the catalog pnputil accepts; the offline
+# make_cat.py layout is rejected on current Windows with 0xE000024B ("hash for
+# INF not present in catalog"). On Windows:
+#   New-FileCatalog -Path <staging dir> -CatalogFilePath <unsigned.cat> -CatalogVersion 2.0
+# then rerun with UNSIGNED_CAT=<unsigned.cat> to sign it with the test cert.
+if [[ -n "${UNSIGNED_CAT:-}" ]]; then
+  python3 "$here/../../wcn/src/sign_windows_cat.py" \
+    "$UNSIGNED_CAT" "$OUT/package/mojito_touch.cat" "$CERT" "$KEY"
+else
+  echo "WARN: UNSIGNED_CAT not set; using make_cat.py (pnputil may reject on Windows)" >&2
+  python3 "$here/../../ufs-winpe/src/make_cat.py" \
+    "$OUT/package/mojito_touch.cat" "$CERT" "$KEY" \
+    "$OUT/package/mojito_touch.sys" "$OUT/package/mojito_touch.inf"
+fi
 
 ls -l "$OUT/package/mojito_touch.sys" "$OUT/package/mojito_touch.inf" "$OUT/package/mojito_touch.cat"
 sha256sum "$OUT/package/mojito_touch.sys" "$OUT/package/mojito_touch.inf" "$OUT/package/mojito_touch.cat"

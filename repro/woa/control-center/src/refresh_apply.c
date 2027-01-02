@@ -38,6 +38,8 @@ typedef void *HANDLE;
 #define CREATE_ALWAYS 2UL
 #define FILE_ATTRIBUTE_NORMAL 0x80UL
 
+#include "mojito_touch_api.h"
+
 typedef struct {
   DWORD Cmd, Rate, Status, HookInstalled, HookMode, HookCalls, LastHookRate;
   DWORD ApplyCalls, LastApplyRate, LastApplyResult, Busy, QcomEntryWord;
@@ -128,8 +130,59 @@ static BOOL reg_write_dword(HANDLE k, LPCWSTR name, DWORD v) {
   return RegSetValueExW(k, name, 0, 4, (const BYTE *)&v, sizeof(v)) == 0;
 }
 static BOOL valid_rate(DWORD r) { return r == 30 || r == 60 || r == 90 || r == 120 || r == 144; }
+static HANDLE touch_open(void) {
+  return CreateFileW(MOJITO_TOUCH_DEVICE_PATH, GENERIC_READ | GENERIC_WRITE,
+                     FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING,
+                     FILE_ATTRIBUTE_NORMAL, 0);
+}
+static BOOL touch_query(MOJITO_TOUCH_QUERY *q) {
+  DWORD ret = 0;
+  HANDLE h;
+  memset(q, 0, sizeof(*q));
+  q->Size = sizeof(*q);
+  h = touch_open();
+  if (h == INVALID_HANDLE_VALUE) return FALSE;
+  BOOL ok = DeviceIoControl(h, MOJITO_TOUCH_IOCTL_QUERY, 0, 0,
+                            q, sizeof(*q), &ret, 0) &&
+            ret >= sizeof(*q) && q->Version == MOJITO_TOUCH_API_VERSION;
+  CloseHandle(h);
+  return ok;
+}
+static BOOL touch_bump_mode(DWORD *outSeq) {
+  DWORD ret = 0, seq = 0;
+  HANDLE h = touch_open();
+  if (h == INVALID_HANDLE_VALUE) return FALSE;
+  BOOL ok = DeviceIoControl(h, MOJITO_TOUCH_IOCTL_BUMP_MODE, 0, 0,
+                            &seq, sizeof(seq), &ret, 0) &&
+            ret == sizeof(seq);
+  CloseHandle(h);
+  if (ok && outSeq) *outSeq = seq;
+  return ok;
+}
+static BOOL touch_set_pen(DWORD want, DWORD arm, DWORD *outArm, DWORD *outAck) {
+  MOJITO_TOUCH_PEN_CTL in, out;
+  DWORD ret = 0;
+  HANDLE h;
+  memset(&in, 0, sizeof(in));
+  memset(&out, 0, sizeof(out));
+  in.Want = want;
+  in.Arm = arm;
+  h = touch_open();
+  if (h == INVALID_HANDLE_VALUE) return FALSE;
+  BOOL ok = DeviceIoControl(h, MOJITO_TOUCH_IOCTL_SET_PEN,
+                            &in, 2 * sizeof(DWORD),
+                            &out, sizeof(out), &ret, 0) &&
+            ret >= sizeof(out);
+  CloseHandle(h);
+  if (ok) {
+    if (outArm) *outArm = out.PenArm;
+    if (outAck) *outAck = out.PenArmAck;
+  }
+  return ok;
+}
 static void bump_mode_switch(HANDLE touchSt) {
   DWORD v = 0;
+  if (touch_bump_mode(&v)) return;
   if (!touchSt) return;
   if (!reg_read_dword(touchSt, L"ModeSwitchSeq", &v)) v = 0;
   (void)reg_write_dword(touchSt, L"ModeSwitchSeq", v + 1);
@@ -248,6 +301,8 @@ void mainCRTStartup(void) {
   (void)RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\mojito_pen\\Status", 0, KEY_READ, &penSt);
   for (;;) {
     static const wchar_t *counterNames[5] = { L"PenFrames", L"PenTailFrames", L"PenIdSeen", L"PenOtherCount", L"PenNonFF" };
+    MOJITO_TOUCH_QUERY tq;
+    BOOL haveTq = touch_query(&tq);
     DWORD savedReg = reg_dword(k, L"RefreshRate", 0);
     DWORD baseReg = 0;
     BOOL haveBase = reg_read_dword(k, L"BaseRefreshRate", &baseReg) && valid_rate(baseReg);
@@ -258,7 +313,6 @@ void mainCRTStartup(void) {
     DWORD penPriority = reg_dword(k, L"PenPriority", 1);
     DWORD target = 0, normalTarget = 0;
     DWORD rawDocked = 1, activity = 0, hall = 1, hidActivity = 0;
-    DWORD workerSeq = 0;
     BOOL haveDock = FALSE, wasFirst = FALSE, needArm = FALSE, forceArm = FALSE;
     DWORD ci;
     DWORD nowTick = GetTickCount();
@@ -285,10 +339,14 @@ void mainCRTStartup(void) {
         /* Helper restarted while a pen session is already live (OS at 120
            and touch pen engine armed): adopt that session instead of
            reverting to BaseRefreshRate and dropping the pen. */
-        if (current == 120 &&
-            reg_read_dword(touchSt, L"PenWant", &pw) && pw != 0 &&
-            reg_read_dword(touchSt, L"PenEnableStatus", &pe) && pe != 0) {
-          startPenActive = TRUE;
+        {
+          BOOL wantSet = haveTq ? (tq.PenWant != 0)
+                                : (reg_read_dword(touchSt, L"PenWant", &pw) && pw != 0);
+          BOOL enableSet = haveTq ? (tq.PenEnableStatus != 0)
+                                  : (reg_read_dword(touchSt, L"PenEnableStatus", &pe) && pe != 0);
+          if (current == 120 && wantSet && enableSet) {
+            startPenActive = TRUE;
+          }
         }
         if (!startPenActive && nowOs && driver_native_hook()) {
           if (nowOs != 144) {
@@ -335,15 +393,25 @@ void mainCRTStartup(void) {
 
     if (!touchSt) (void)RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\mojito_touch\\Status", 0, KEY_READ | KEY_SET_VALUE, &touchSt);
     if (!penSt) (void)RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\mojito_pen\\Status", 0, KEY_READ, &penSt);
-    if (first && touchSt) {
-      penArm = reg_dword(touchSt, L"PenArm", 0);
+    if (first) {
+      penArm = haveTq ? tq.PenArm : (touchSt ? reg_dword(touchSt, L"PenArm", 0) : 0);
       penWantKnown = 0;
       workerSeqValid = 0;
     }
 
     for (ci = 0; ci < 5; ci++) {
       DWORD cur = 0;
-      if (reg_read_dword(touchSt, counterNames[ci], &cur)) {
+      BOOL got = FALSE;
+      if (haveTq) {
+        cur = ci == 0 ? tq.PenFrames :
+              ci == 1 ? tq.PenTailFrames :
+              ci == 2 ? tq.PenIdSeen :
+              ci == 3 ? tq.PenOtherCount : tq.PenNonFF;
+        got = TRUE;
+      } else if (reg_read_dword(touchSt, counterNames[ci], &cur)) {
+        got = TRUE;
+      }
+      if (got) {
         if (!first && cur > touchCounterPrev[ci]) activity = 1;
         touchCounterPrev[ci] = cur;
       }
@@ -356,10 +424,20 @@ void mainCRTStartup(void) {
         hidPrevValid = 1;
       }
     }
-    if (reg_read_dword(touchSt, L"WorkerSeq", &workerSeq)) {
-      if (workerSeqValid && workerSeq != workerSeqPrev) needArm = TRUE;
-      workerSeqPrev = workerSeq;
-      workerSeqValid = 1;
+    {
+      DWORD cur = 0;
+      BOOL got = FALSE;
+      if (haveTq) {
+        cur = tq.WorkerSeq;
+        got = TRUE;
+      } else if (reg_read_dword(touchSt, L"WorkerSeq", &cur)) {
+        got = TRUE;
+      }
+      if (got) {
+        if (workerSeqValid && cur != workerSeqPrev) needArm = TRUE;
+        workerSeqPrev = cur;
+        workerSeqValid = 1;
+      }
     }
     if (reg_read_dword(penSt, L"HallNear", &hall)) {
       haveDock = TRUE;
@@ -566,7 +644,10 @@ void mainCRTStartup(void) {
        enabled triggers the FD/FE WDT and can leave the pen unresponsive. */
     if (!wantPen) {
       if (!penWantKnown || penWantLast != 0) {
-        if (reg_write_dword(touchSt, L"PenWant", 0)) {
+        DWORD outArm = 0, outAck = 0;
+        BOOL wrote = touch_set_pen(0, 0, &outArm, &outAck) ||
+                     reg_write_dword(touchSt, L"PenWant", 0);
+        if (wrote) {
           penWantLast = 0;
           penWantKnown = 1;
         }
@@ -612,22 +693,37 @@ void mainCRTStartup(void) {
 
     if (wantPen && current == 120) {
       if (!penWantKnown || penWantLast != 1) {
-        if (reg_write_dword(touchSt, L"PenWant", 1)) {
+        DWORD outArm = 0, outAck = 0;
+        if (touch_set_pen(1, 0, &outArm, &outAck) ||
+            reg_write_dword(touchSt, L"PenWant", 1)) {
           penWantLast = 1;
           penWantKnown = 1;
         }
       }
       if (wasFirst || needArm || forceArm || !armed120) {
-        penArm++;
-        if (reg_write_dword(touchSt, L"PenArm", penArm)) {
+        DWORD outArm = 0, outAck = 0;
+        BOOL armed = FALSE;
+        if (touch_set_pen(1, 1, &outArm, &outAck)) {
+          penArm = outArm;
+          penWantLast = 1;
+          penWantKnown = 1;
+          armed = TRUE;
+        } else {
+          penArm++;
+          armed = reg_write_dword(touchSt, L"PenArm", penArm);
+        }
+        if (armed) {
           armed120 = TRUE;
           log_pen_state(penMode, docked, baseRate, 3);
         }
       }
     } else if (wasFirst) {
-      (void)reg_write_dword(touchSt, L"PenWant", 0);
-      penWantLast = 0;
-      penWantKnown = 1;
+      DWORD outArm = 0, outAck = 0;
+      if (touch_set_pen(0, 0, &outArm, &outAck) ||
+          reg_write_dword(touchSt, L"PenWant", 0)) {
+        penWantLast = 0;
+        penWantKnown = 1;
+      }
     }
     }
 

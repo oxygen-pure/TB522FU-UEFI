@@ -9,6 +9,8 @@
 #include <wdf.h>
 #include <vhf.h>
 
+#include "mojito_touch_api.h"
+
 #define MOJITO_TAG 'jTMM'
 
 #define TLMM_PA(n)      (0x0F100000ULL + ((ULONGLONG)(n) * 0x1000ULL))
@@ -218,6 +220,7 @@ typedef struct _MOJITO_DEV {
     ULONG PenMacSeen;
     ULONG LastPenCmd;
     ULONG LastPenArm;
+    ULONG PenArmAck;
     ULONG PenCmdAck;
     ULONG PenIdValid;
     ULONG PenIdType;
@@ -235,6 +238,59 @@ typedef struct _MOJITO_DEV {
 } MOJITO_DEV;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(MOJITO_DEV, MojitoGetDev)
+
+/* Shared state for the KMDF control device (\\.\MojitoTouch).  The worker
+   keeps its diagnostic/status mirror in the registry for compatibility with
+   older helpers and scripts, while request state (ModeSwitchSeq/PenWant/
+   PenArm) is owned here and exchanged through IOCTL. */
+typedef struct _MOJITO_TOUCH_SHARED {
+    ULONG ModeSwitchSeq;
+    ULONG ModeSwitchMirror;
+    ULONG WorkerSeq;
+    ULONG PenWant;
+    ULONG PenWantMirror;
+    ULONG PenArm;
+    ULONG PenArmMirror;
+    ULONG PenArmAck;
+    ULONG PenEnableStatus;
+    ULONG PenScanStatus;
+    ULONG PenDeferredDone;
+    ULONG PenCmdAck;
+    ULONG PenFrames;
+    ULONG PenTailFrames;
+    ULONG PenTailReports;
+    ULONG PenIdSeen;
+    ULONG PenOtherCount;
+    ULONG PenNonFF;
+    ULONG PenReports;
+    ULONG PenFormatByte;
+    ULONG PenBattery;
+    ULONG PenByte77;
+    ULONG PenTouchInfo;
+    ULONG PenPressure;
+    ULONG PenDistance;
+    ULONG PenRawX;
+    ULONG PenRawY;
+    LONG  PenTiltX;
+    LONG  PenTiltY;
+    ULONG PenIdValid;
+    ULONG PenIdType;
+    ULONG PenIdVid;
+    ULONG PenIdPid;
+    ULONG PenIdSn;
+    ULONG FrameCount;
+    ULONG FrameOk;
+    ULONG FrameBad;
+    ULONG TouchFrames;
+    ULONG VhfReports;
+    ULONG FwRecoveryCount;
+    ULONG ControlQueries;
+    ULONG ControlBumps;
+    ULONG ControlSetPen;
+} MOJITO_TOUCH_SHARED;
+
+static MOJITO_TOUCH_SHARED g_TouchShared;
+static KSPIN_LOCK g_TouchSharedLock;
 
 static VOID RegWriteDword(PCWSTR Name, ULONG Value)
 {
@@ -292,6 +348,239 @@ static ULONG RegReadStatusDword(PCWSTR Name, ULONG Default)
     }
     ZwClose(h);
     return val;
+}
+
+static BOOLEAN RegReadStatusDwordOpt(PCWSTR Name, ULONG *Out)
+{
+    UNICODE_STRING kn, vn;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h = NULL;
+    UCHAR buf[128];
+    PKEY_VALUE_PARTIAL_INFORMATION info = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
+    ULONG len = 0;
+    BOOLEAN ok = FALSE;
+    RtlInitUnicodeString(&kn, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\mojito_touch\\Status");
+    InitializeObjectAttributes(&oa, &kn, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&h, KEY_READ, &oa))) return FALSE;
+    RtlInitUnicodeString(&vn, Name);
+    if (NT_SUCCESS(ZwQueryValueKey(h, &vn, KeyValuePartialInformation, info, sizeof(buf), &len)) &&
+        info->Type == REG_DWORD && info->DataLength >= sizeof(ULONG)) {
+        *Out = *(ULONG *)info->Data;
+        ok = TRUE;
+    }
+    ZwClose(h);
+    return ok;
+}
+
+static VOID SharedAdoptLegacyMode(VOID)
+{
+    ULONG v;
+    KIRQL irql;
+    if (!RegReadStatusDwordOpt(L"ModeSwitchSeq", &v)) {
+        return;
+    }
+    KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+    if (v != g_TouchShared.ModeSwitchMirror) {
+        if (v > g_TouchShared.ModeSwitchSeq) {
+            g_TouchShared.ModeSwitchSeq = v;
+        }
+        g_TouchShared.ModeSwitchMirror = v;
+    }
+    KeReleaseSpinLock(&g_TouchSharedLock, irql);
+}
+
+static VOID SharedAdoptLegacyPen(VOID)
+{
+    ULONG v;
+    KIRQL irql;
+    if (RegReadStatusDwordOpt(L"PenWant", &v)) {
+        v = v ? 1UL : 0UL;
+        KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+        if (v != g_TouchShared.PenWantMirror) {
+            g_TouchShared.PenWant = v;
+            g_TouchShared.PenWantMirror = v;
+        }
+        KeReleaseSpinLock(&g_TouchSharedLock, irql);
+    }
+    if (RegReadStatusDwordOpt(L"PenArm", &v)) {
+        KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+        if (v != g_TouchShared.PenArmMirror) {
+            g_TouchShared.PenArm = v;
+            g_TouchShared.PenArmMirror = v;
+        }
+        KeReleaseSpinLock(&g_TouchSharedLock, irql);
+    }
+}
+
+static ULONG SharedGetModeSeq(VOID)
+{
+    ULONG v;
+    KIRQL irql;
+    KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+    v = g_TouchShared.ModeSwitchSeq;
+    KeReleaseSpinLock(&g_TouchSharedLock, irql);
+    return v;
+}
+
+static VOID SharedGetPen(ULONG *Want, ULONG *Arm)
+{
+    KIRQL irql;
+    KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+    *Want = g_TouchShared.PenWant;
+    *Arm = g_TouchShared.PenArm;
+    KeReleaseSpinLock(&g_TouchSharedLock, irql);
+}
+
+static VOID SharedMirrorModeSeq(VOID)
+{
+    ULONG v, mirror;
+    KIRQL irql;
+    KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+    v = g_TouchShared.ModeSwitchSeq;
+    mirror = g_TouchShared.ModeSwitchMirror;
+    KeReleaseSpinLock(&g_TouchSharedLock, irql);
+    if (v == mirror) {
+        return;
+    }
+    RegWriteDword(L"ModeSwitchSeq", v);
+    KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+    g_TouchShared.ModeSwitchMirror = v;
+    KeReleaseSpinLock(&g_TouchSharedLock, irql);
+}
+
+static VOID SharedMirrorPen(VOID)
+{
+    ULONG want, arm, mwant, marm;
+    KIRQL irql;
+    KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+    want = g_TouchShared.PenWant;
+    arm = g_TouchShared.PenArm;
+    mwant = g_TouchShared.PenWantMirror;
+    marm = g_TouchShared.PenArmMirror;
+    KeReleaseSpinLock(&g_TouchSharedLock, irql);
+    if (want != mwant) {
+        RegWriteDword(L"PenWant", want);
+        KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+        g_TouchShared.PenWantMirror = want;
+        KeReleaseSpinLock(&g_TouchSharedLock, irql);
+    }
+    if (arm != marm) {
+        RegWriteDword(L"PenArm", arm);
+        KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+        g_TouchShared.PenArmMirror = arm;
+        KeReleaseSpinLock(&g_TouchSharedLock, irql);
+    }
+}
+
+static ULONG SharedWorkerStart(MOJITO_DEV *d, ULONG *WantOut, ULONG *ArmOut,
+                               ULONG *ModeOut)
+{
+    ULONG seq, want, arm, mode;
+    KIRQL irql;
+    SharedAdoptLegacyMode();
+    SharedAdoptLegacyPen();
+    KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+    seq = ++g_TouchShared.WorkerSeq;
+    want = g_TouchShared.PenWant;
+    arm = g_TouchShared.PenArm;
+    mode = g_TouchShared.ModeSwitchSeq;
+    KeReleaseSpinLock(&g_TouchSharedLock, irql);
+    RegWriteDword(L"WorkerSeq", seq);
+    d->LastPenArm = arm;
+    *WantOut = want;
+    *ArmOut = arm;
+    *ModeOut = mode;
+    return seq;
+}
+
+static VOID SharedSyncFromDev(MOJITO_DEV *d)
+{
+    KIRQL irql;
+    KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+    g_TouchShared.PenArmAck = d->PenArmAck;
+    g_TouchShared.PenEnableStatus = d->PenEnableStatus;
+    g_TouchShared.PenScanStatus = d->PenScanStatus;
+    g_TouchShared.PenDeferredDone = d->PenDeferredDone;
+    g_TouchShared.PenCmdAck = d->PenCmdAck;
+    g_TouchShared.PenFrames = d->PenFrames;
+    g_TouchShared.PenTailFrames = d->PenTailFrames;
+    g_TouchShared.PenTailReports = d->PenTailReports;
+    g_TouchShared.PenIdSeen = d->PenIdSeen;
+    g_TouchShared.PenOtherCount = d->PenOtherCount;
+    g_TouchShared.PenNonFF = d->PenNonFF;
+    g_TouchShared.PenReports = d->PenReports;
+    g_TouchShared.PenFormatByte = d->PenFormatByte;
+    g_TouchShared.PenBattery = d->PenBattery;
+    g_TouchShared.PenByte77 = d->PenByte77;
+    g_TouchShared.PenTouchInfo = d->PenTouchInfo;
+    g_TouchShared.PenPressure = d->PenPressure;
+    g_TouchShared.PenDistance = d->PenDistance;
+    g_TouchShared.PenRawX = d->PenRawX;
+    g_TouchShared.PenRawY = d->PenRawY;
+    g_TouchShared.PenTiltX = d->PenTiltX;
+    g_TouchShared.PenTiltY = d->PenTiltY;
+    g_TouchShared.PenIdValid = d->PenIdValid;
+    g_TouchShared.PenIdType = d->PenIdType;
+    g_TouchShared.PenIdVid = d->PenIdVid;
+    g_TouchShared.PenIdPid = d->PenIdPid;
+    g_TouchShared.PenIdSn = d->PenIdSn;
+    g_TouchShared.FrameCount = d->FrameCount;
+    g_TouchShared.FrameOk = d->FrameOk;
+    g_TouchShared.FrameBad = d->FrameBad;
+    g_TouchShared.TouchFrames = d->TouchFrames;
+    g_TouchShared.VhfReports = d->VhfReports;
+    g_TouchShared.FwRecoveryCount = d->FwRecoveryCount;
+    KeReleaseSpinLock(&g_TouchSharedLock, irql);
+}
+
+static VOID SharedFillQuery(MOJITO_TOUCH_QUERY *q)
+{
+    KIRQL irql;
+    RtlZeroMemory(q, sizeof(*q));
+    q->Size = sizeof(*q);
+    q->Version = MOJITO_TOUCH_API_VERSION;
+    KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+    q->ModeSwitchSeq = g_TouchShared.ModeSwitchSeq;
+    q->WorkerSeq = g_TouchShared.WorkerSeq;
+    q->PenWant = g_TouchShared.PenWant;
+    q->PenArm = g_TouchShared.PenArm;
+    q->PenArmAck = g_TouchShared.PenArmAck;
+    q->PenEnableStatus = g_TouchShared.PenEnableStatus;
+    q->PenScanStatus = g_TouchShared.PenScanStatus;
+    q->PenDeferredDone = g_TouchShared.PenDeferredDone;
+    q->PenCmdAck = g_TouchShared.PenCmdAck;
+    q->PenFrames = g_TouchShared.PenFrames;
+    q->PenTailFrames = g_TouchShared.PenTailFrames;
+    q->PenTailReports = g_TouchShared.PenTailReports;
+    q->PenIdSeen = g_TouchShared.PenIdSeen;
+    q->PenOtherCount = g_TouchShared.PenOtherCount;
+    q->PenNonFF = g_TouchShared.PenNonFF;
+    q->PenReports = g_TouchShared.PenReports;
+    q->PenFormatByte = g_TouchShared.PenFormatByte;
+    q->PenBattery = g_TouchShared.PenBattery;
+    q->PenByte77 = g_TouchShared.PenByte77;
+    q->PenTouchInfo = g_TouchShared.PenTouchInfo;
+    q->PenPressure = g_TouchShared.PenPressure;
+    q->PenDistance = g_TouchShared.PenDistance;
+    q->PenRawX = g_TouchShared.PenRawX;
+    q->PenRawY = g_TouchShared.PenRawY;
+    q->PenTiltX = g_TouchShared.PenTiltX;
+    q->PenTiltY = g_TouchShared.PenTiltY;
+    q->PenIdValid = g_TouchShared.PenIdValid;
+    q->PenIdType = g_TouchShared.PenIdType;
+    q->PenIdVid = g_TouchShared.PenIdVid;
+    q->PenIdPid = g_TouchShared.PenIdPid;
+    q->PenIdSn = g_TouchShared.PenIdSn;
+    q->FrameCount = g_TouchShared.FrameCount;
+    q->FrameOk = g_TouchShared.FrameOk;
+    q->FrameBad = g_TouchShared.FrameBad;
+    q->TouchFrames = g_TouchShared.TouchFrames;
+    q->VhfReports = g_TouchShared.VhfReports;
+    q->FwRecoveryCount = g_TouchShared.FwRecoveryCount;
+    q->ControlQueries = ++g_TouchShared.ControlQueries;
+    q->ControlBumps = g_TouchShared.ControlBumps;
+    q->ControlSetPen = g_TouchShared.ControlSetPen;
+    KeReleaseSpinLock(&g_TouchSharedLock, irql);
 }
 
 static VOID RegWriteStr(PCWSTR Name, PCWSTR Value)
@@ -1431,12 +1720,14 @@ static VOID MojitoWorker(PVOID Context)
     ULONG penKeepTicks = 0;
     ULONG cmdTicks = 0;
     ULONG armTicks = 0;
+    ULONG wantNow = 0, armNow = 0, modeNow = 0;
     BOOLEAN penDeferred = FALSE;
     BOOLEAN penPending = FALSE;
 
 
     RegWriteStr(L"Phase", L"worker-start");
-    modeSeqPrev = RegReadStatusDword(L"ModeSwitchSeq", 0);
+    SharedWorkerStart(d, &wantNow, &armNow, &modeNow);
+    modeSeqPrev = modeNow;
     d->PenFrames = 0;
     d->PenReports = 0;
     d->PenBattery = 0;
@@ -1460,17 +1751,14 @@ static VOID MojitoWorker(PVOID Context)
     d->PenMacHi = 0;
     d->PenMacSeen = 0;
     d->LastPenCmd = 0;
-    d->LastPenArm = RegReadStatusDword(L"PenArm", 0);
+    d->LastPenArm = armNow;
+    d->PenArmAck = RegReadStatusDword(L"PenArmAck", 0);
     d->PenEnableStatus = 0;
     d->PenScanStatus = 0;
     d->PenDeferredDone = 0;
     RegWriteDword(L"PenEnableStatus", 0);
     RegWriteDword(L"PenScanStatus", 0);
     RegWriteDword(L"PenDeferredDone", 0);
-    {
-        ULONG seq = RegReadStatusDword(L"WorkerSeq", 0) + 1;
-        RegWriteDword(L"WorkerSeq", seq);
-    }
     d->PenCmdAck = 0;
     d->PenIdValid = 0;
     d->PenIdType = 0;
@@ -1482,6 +1770,7 @@ static VOID MojitoWorker(PVOID Context)
     RegWriteDword(L"PenReports", 0);
     RegWriteDword(L"PenFormatByte", 0xFF);
     SavePenInfo(d);
+    SharedSyncFromDev(d);
 
     if (!d->Pin[PIN_CS]) {
         RegWriteStr(L"Phase", L"map-missing");
@@ -1510,17 +1799,18 @@ static VOID MojitoWorker(PVOID Context)
         RegWriteDword(L"Format16", d->Format16 ? 1 : 0);
     }
     /* Pen scanning stays off until the refresh helper actually switches the
-       panel to native 120 Hz and writes PenWant=1 / PenArm (startup pen
+       panel to native 120 Hz and requests PenWant=1 / PenArm (startup pen
        enable commands at 144 Hz leave the TDDI in a FD/FE WDT loop).  When
        starting at a non-pen timing, explicitly quiesce the pen engine once:
        the same off sequence after a 144 Hz dock cycle kept the firmware
        stable through long idle/touch runs. */
-    if (!RegReadStatusDword(L"PenWant", 0)) {
+    if (!wantNow) {
         (void)MojitoPenScanOff(d);
         MojitoSupportPenCmd(d, 0x00);
         d->PenEnableStatus = 0;
         RegWriteDword(L"PenEnableStatus", 0);
         RegWriteDword(L"PenScanStatus", d->PenScanStatus);
+        SharedSyncFromDev(d);
     }
     NvtSetPage(d, NVT_EVENT_BUF);
     Wr32(d->Pin[PIN_IRQ], TLMM_INTR_STATUS, 0);
@@ -1539,7 +1829,9 @@ static VOID MojitoWorker(PVOID Context)
         }
 
         if ((++modeSeqTicks & 7) == 0) {
-            ULONG seq = RegReadStatusDword(L"ModeSwitchSeq", 0);
+            ULONG seq;
+            SharedAdoptLegacyMode();
+            seq = SharedGetModeSeq();
             if (seq != modeSeqPrev) {
                 /* Helper is switching the Windows display mode.  TDDI emits
                    transient FD/FE frames while the panel link is reset; do
@@ -1549,6 +1841,7 @@ static VOID MojitoWorker(PVOID Context)
                 wdtCount = 0;
                 lastRecoverFrame = d->FrameCount;
             }
+            SharedMirrorModeSeq();
         }
         if (wdtHoldTicks > 0) wdtHoldTicks--;
         if ((++cmdTicks & 127) == 0) {
@@ -1562,8 +1855,9 @@ static VOID MojitoWorker(PVOID Context)
             }
         }
         if ((++armTicks & 15) == 0) {
-            ULONG arm = RegReadStatusDword(L"PenArm", 0);
-            ULONG want = RegReadStatusDword(L"PenWant", 0);
+            ULONG arm, want;
+            SharedAdoptLegacyPen();
+            SharedGetPen(&want, &arm);
             if (arm != d->LastPenArm) {
                 d->LastPenArm = arm;
                 if (arm != 0 && want) {
@@ -1581,11 +1875,13 @@ static VOID MojitoWorker(PVOID Context)
                         penKeepTicks = 0;
                     }
                     d->PenDeferredDone = 1;
+                    d->PenArmAck = arm;
                     RegWriteDword(L"PenDeferredDone", 1);
                     RegWriteDword(L"PenEnableStatus", d->PenEnableStatus);
                     RegWriteDword(L"PenScanStatus", d->PenScanStatus);
                     RegWriteDword(L"PenArmAck", arm);
                 } else if (arm != 0) {
+                    d->PenArmAck = arm;
                     RegWriteDword(L"PenArmAck", arm);
                 }
             }
@@ -1624,6 +1920,8 @@ static VOID MojitoWorker(PVOID Context)
                 penKeepTicks = 0;
                 (void)MojitoPenScanOn(d);
             }
+            SharedMirrorPen();
+            SharedSyncFromDev(d);
         }
         idleTicks++;
         if ((idleTicks & 63) == 0) {
@@ -1692,7 +1990,11 @@ static VOID MojitoWorker(PVOID Context)
                 d->LatestCount = 0;
                 zeroFrames = 0;
                 penDeferred = FALSE;
-                penPending = RegReadStatusDword(L"PenWant", 0) ? TRUE : FALSE;
+                {
+                    ULONG w, a;
+                    SharedGetPen(&w, &a);
+                    penPending = w ? TRUE : FALSE;
+                }
                 penDelayTicks = 0;
                 penKeepTicks = 0;
                 continue;
@@ -1939,6 +2241,7 @@ static VOID MojitoWorker(PVOID Context)
             RegWriteDword(L"PenTiltX", (ULONG)d->PenTiltX);
             RegWriteDword(L"PenTiltY", (ULONG)d->PenTiltY);
             SavePenInfo(d);
+            SharedSyncFromDev(d);
         }
     }
 
@@ -2083,15 +2386,167 @@ static NTSTATUS MojitoDeviceAdd(WDFDRIVER Driver,
     return STATUS_SUCCESS;
 }
 
+static VOID MojitoTouchControl(WDFQUEUE Queue, WDFREQUEST Request,
+                               size_t OutputBufferLength,
+                               size_t InputBufferLength,
+                               ULONG IoControlCode)
+{
+    NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
+    ULONG_PTR info = 0;
+    UNREFERENCED_PARAMETER(Queue);
+
+    switch (IoControlCode) {
+    case MOJITO_TOUCH_IOCTL_QUERY:
+        if (OutputBufferLength < sizeof(MOJITO_TOUCH_QUERY)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            MOJITO_TOUCH_QUERY *q = NULL;
+            size_t len = 0;
+            if (!NT_SUCCESS(WdfRequestRetrieveOutputBuffer(
+                    Request, sizeof(*q), (PVOID *)&q, &len))) {
+                status = STATUS_BUFFER_TOO_SMALL;
+                break;
+            }
+            SharedFillQuery(q);
+            info = sizeof(*q);
+            status = STATUS_SUCCESS;
+        }
+        break;
+
+    case MOJITO_TOUCH_IOCTL_BUMP_MODE:
+        {
+            KIRQL irql;
+            ULONG seq;
+            KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+            seq = ++g_TouchShared.ModeSwitchSeq;
+            g_TouchShared.ControlBumps++;
+            KeReleaseSpinLock(&g_TouchSharedLock, irql);
+            if (OutputBufferLength >= sizeof(ULONG)) {
+                ULONG *out = NULL;
+                size_t len = 0;
+                if (NT_SUCCESS(WdfRequestRetrieveOutputBuffer(
+                        Request, sizeof(ULONG), (PVOID *)&out, &len))) {
+                    *out = seq;
+                    info = sizeof(ULONG);
+                }
+            }
+            status = STATUS_SUCCESS;
+        }
+        break;
+
+    case MOJITO_TOUCH_IOCTL_SET_PEN:
+        if (InputBufferLength < 2 * sizeof(ULONG)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            MOJITO_TOUCH_PEN_CTL *in = NULL;
+            MOJITO_TOUCH_PEN_CTL *out = NULL;
+            size_t len = 0, olen = 0;
+            ULONG want, arm, outArm, outAck;
+            KIRQL irql;
+            if (!NT_SUCCESS(WdfRequestRetrieveInputBuffer(
+                    Request, 2 * sizeof(ULONG), (PVOID *)&in, &len))) {
+                status = STATUS_BUFFER_TOO_SMALL;
+                break;
+            }
+            want = in->Want ? 1UL : 0UL;
+            arm = in->Arm;
+            KeAcquireSpinLock(&g_TouchSharedLock, &irql);
+            g_TouchShared.PenWant = want;
+            g_TouchShared.ControlSetPen++;
+            if (arm) {
+                g_TouchShared.PenArm++;
+            }
+            outArm = g_TouchShared.PenArm;
+            outAck = g_TouchShared.PenArmAck;
+            KeReleaseSpinLock(&g_TouchSharedLock, irql);
+            if (OutputBufferLength >= sizeof(*out) &&
+                NT_SUCCESS(WdfRequestRetrieveOutputBuffer(
+                    Request, sizeof(*out), (PVOID *)&out, &olen))) {
+                out->Want = want;
+                out->Arm = arm;
+                out->PenArm = outArm;
+                out->PenArmAck = outAck;
+                info = sizeof(*out);
+            }
+            status = STATUS_SUCCESS;
+        }
+        break;
+
+    default:
+        break;
+    }
+    WdfRequestCompleteWithInformation(Request, status, info);
+}
+
+static NTSTATUS MojitoCreateControlDevice(WDFDRIVER Driver)
+{
+    PWDFDEVICE_INIT init;
+    WDFDEVICE control = NULL;
+    WDF_IO_QUEUE_CONFIG qcfg;
+    UNICODE_STRING sddl, name, link;
+    NTSTATUS st;
+
+    RtlInitUnicodeString(&sddl, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
+    init = WdfControlDeviceInitAllocate(Driver, &sddl);
+    if (!init) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    WdfDeviceInitSetDeviceType(init, FILE_DEVICE_UNKNOWN);
+    WdfDeviceInitSetExclusive(init, FALSE);
+    WdfDeviceInitSetIoType(init, WdfDeviceIoBuffered);
+    RtlInitUnicodeString(&name, L"\\Device\\MojitoTouch");
+    st = WdfDeviceInitAssignName(init, &name);
+    if (!NT_SUCCESS(st)) {
+        WdfDeviceInitFree(init);
+        return st;
+    }
+    st = WdfDeviceCreate(&init, WDF_NO_OBJECT_ATTRIBUTES, &control);
+    if (!NT_SUCCESS(st)) {
+        return st;
+    }
+    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qcfg, WdfIoQueueDispatchParallel);
+    qcfg.EvtIoDeviceControl = MojitoTouchControl;
+    st = WdfIoQueueCreate(control, &qcfg, WDF_NO_OBJECT_ATTRIBUTES, NULL);
+    if (!NT_SUCCESS(st)) {
+        WdfObjectDelete(control);
+        return st;
+    }
+    RtlInitUnicodeString(&link, L"\\DosDevices\\MojitoTouch");
+    st = WdfDeviceCreateSymbolicLink(control, &link);
+    if (!NT_SUCCESS(st)) {
+        WdfObjectDelete(control);
+        return st;
+    }
+    WdfControlFinishInitializing(control);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG cfg;
+    WDFDRIVER driver = NULL;
+    NTSTATUS st;
 
+    KeInitializeSpinLock(&g_TouchSharedLock);
+    RtlZeroMemory(&g_TouchShared, sizeof(g_TouchShared));
     RtlCreateRegistryKey(RTL_REGISTRY_SERVICES, L"mojito_touch\\Status");
     RegWriteStr(L"Phase", L"driver-entry");
     WDF_DRIVER_CONFIG_INIT(&cfg, MojitoDeviceAdd);
-    return WdfDriverCreate(DriverObject, RegistryPath,
-                           WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
+    st = WdfDriverCreate(DriverObject, RegistryPath,
+                         WDF_NO_OBJECT_ATTRIBUTES, &cfg, &driver);
+    if (!NT_SUCCESS(st)) {
+        return st;
+    }
+    st = MojitoCreateControlDevice(driver);
+    RegWriteDword(L"ControlDeviceStatus", (ULONG)st);
+    RegWriteDword(L"ControlApiVersion", MOJITO_TOUCH_API_VERSION);
+    RtlDeleteRegistryValue(RTL_REGISTRY_SERVICES, L"mojito_touch\\Status",
+                           L"ControlInterfaceStatus");
+    return STATUS_SUCCESS;
 }
 
 void *volatile MojitoRelocAnchor = (void *)DriverEntry;

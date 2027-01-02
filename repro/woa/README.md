@@ -61,10 +61,10 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；2027-01-02 攻坚 4 起 KMD
   保留交接，Hibernate 未实现）。cleanroom 26300
   已部署 `qcom_smmu`/`qcom_wlan` 26.12.19.37（`oem89.inf`；ACPI 中断事件驱动）、**2027-01-02 起作者机 GPU 为 v3 栈 `qcom_gpu` 27.1.2.8（`oem97.inf`；Erhai 源码 KMD + KMD 内 ZAP 认证 + 官方 v3 211 UMD + 本机原厂 `vpu35_4v.mbn`；视频硬解修复，旧 137 144v14+idle-timer 保留回滚）**、`nxbt` 0.2.1、
   `mojito_keys`（1.0.1.0，消费 ACPI KEY0 `_CRS`）、`mojito_batt` 0.9.2.4（`DriverBuild=0x0924`，Windows ADSP 加载 68 文件，`AdspLoadStatus=0`；当前构建 `002e3682…` 含 UCSI 超时/Ask 失败/GLINK 诊断/CancelFrpcPending；S0ix 506/507 已复测）、`mojito_ucsi` 0.3.1.0（`a3198de8…`）、`mojito_audio` 1.1.0.6、
-  `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_touch` **1.3.29.2**（`oem16.inf`，`3178a906…`，ACPI TCH0 `_CRS`）、
+  `mojito_cam` 1.0.0.3、`mojito_cam_front` 1.0.6.0、`mojito_touch` **1.3.30.3**（`oem20.inf`，`274e9312…`，ACPI TCH0 `_CRS` + `\\.\MojitoTouch` 控制设备 IOCTL；1.3.30.0/1.3.30.1 已实测，1.3.30.3 移除控制设备不支持的 device interface 调用，待下次重启加载复核）、
   `mojito_sensors` 1.0.0.8（cleanroom 修复为最小配置 `qcom_sensors.exe` `f6c0b2b1…` + 清理 `ProgramData\Qualcomm\Sensors`）、`mojito_bl`（共享 i2c11 信号量+懒创建）、
   `mojito_pwr`、`mojito_refresh`（v3 栈为 status/diag 变体，unsigned 17,944 B `223ad2da…`/实机签名体 `cd2c1021…`；cleanroom 137 默认仍为 native hook-only `4e92988d…`）、`MojitoRefreshApply` 19,968 B
-  `8994a2aa…`（BaseRefreshRate 首次 60Hz 保护）与 `MojitoControlCenter.dll` 238,592 B `5655CF89…`；Wi‑Fi 连接、PD 快充遥测与
+  `633add74…`（BaseRefreshRate 首次 60Hz 保护 + 优先 `\\.\MojitoTouch` IOCTL、注册表回退）与 `MojitoControlCenter.dll` 238,592 B `5655CF89…`；Wi‑Fi 连接、PD 快充遥测与
   `mojito_batt` 充电阈值（80/75）在 cleanroom 实测通过；桌面 `充电阈值`/
   `Mojito Refresh` 旧 UI、启动项和任务已淘汰，统一由 WinUI 3 `Mojito 控制中心`
   提供充电阈值、五档硬件刷新率（已实测、持久化）与 USB 手动角色。2026-12-24 起部署 `mojito_batt` 0.9.0.8（新增 ADSP GLINK IPCRTR/FastRPC 传感器传输，
@@ -85,6 +85,13 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；2027-01-02 攻坚 4 起 KMD
   让 `MojitoRefreshApply` 走原生 `ChangeDisplaySettingsExW`；实测五档全通过、
   重启后对齐保存档、触控/笔与 `ModeSwitchSeq` 逻辑保留。根因/细节见
   [`refresh/README.md`](refresh/README.md) §6 与 [`gpu/v3/README.md`](gpu/v3/README.md)。
+- **标准化第 1 项（2027-01-02，触摸控制接口）**：`mojito_touch 1.3.30.x`
+  新增 KMDF 控制设备 `\\.\MojitoTouch`（共享 ABI 头
+  [`include/mojito_touch_api.h`](include/mojito_touch_api.h)），提供
+  `QUERY`/`BUMP_MODE`/`SET_PEN` IOCTL；`MojitoRefreshApply` 与控制中心源码
+  改为优先 IOCTL、旧 `Status` 注册表路径保留兼容回退，驱动继续镜像状态并
+  采纳旧注册表写入。细节与部署注意见
+  [`touch-hid/README.md`](touch-hid/README.md) 2027-01-02 1.3.30.x 节。
 
 ## 目录
 
@@ -92,7 +99,7 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；2027-01-02 攻坚 4 起 KMD
 | --- | --- |
 | [cleanroom-26300/](cleanroom-26300/README.md) | 官方 Windows 11 ARM64 26300 ISO cleanroom 全流程与脚本（helper、WIM/BCD、GPT/install、ESP、EDL、两阶段驱动部署、post-install 配置/检查） |
 | [ufs-winpe/](ufs-winpe/README.md) | UFS Storport 驱动 `mojito_ufs`、旧 WinPE 离线安装与维护型 helper 源码/历史流程（旧 ufs22–ufs28 方法已由 cleanroom 取代，仍为驱动源码归档） |
-| [touch-hid/](touch-hid/README.md) | 已安装 Windows 的 NT36536 KMDF/VHF HID 驱动 `mojito_touch`（**1.3.29.2**，`oem16.inf`：含 ContactCount/ScanTime 修复、笔尾橡皮/电量遥测、`PenWant`/`PenArm`/`WorkerSeq` 120Hz 重使能、`ModeSwitchSeq` 切档 FD/FE WDT 抑制、D0Entry 失败清理与 ACPI TCH0 `_CRS` 资源；笔仅 120Hz 原生时序可用，自动切换由 refresh 助手完成） |
+| [touch-hid/](touch-hid/README.md) | 已安装 Windows 的 NT36536 KMDF/VHF HID 驱动 `mojito_touch`（**1.3.30.3**，`oem20.inf`：含 ContactCount/ScanTime 修复、笔尾橡皮/电量遥测、`PenWant`/`PenArm`/`WorkerSeq` 120Hz 重使能、`ModeSwitchSeq` 切档 FD/FE WDT 抑制、D0Entry 失败清理、ACPI TCH0 `_CRS` 资源与 `\\.\MojitoTouch` 控制设备 IOCTL；笔仅 120Hz 原生时序可用，自动切换由 refresh 助手完成） |
 | [touch-winpe/](touch-winpe/README.md) | 历史 WinPE Setup 触屏 WDM + `SendInput` relay |
 | [keys-hid/](keys-hid/README.md) | 实体音量/电源键 KMDF+VHF 驱动 `mojito_keys` |
 | [link/](link/README.md) | USB 设备模式 PC 直连 `MojitoLink`（SYSTEM shell + 文件读写） |
@@ -102,7 +109,7 @@ Vulkan/Iris H.264+HEVC 硬解播放已实机验证；2027-01-02 攻坚 4 起 KMD
 | [backlight/](backlight/README.md) | KTZ8869A/B 背光驱动 `mojito_bl` |
 | [stylus/](stylus/README.md) | Lenovo Tab Pen Pro 2：BLE 配对、`MojitoPen` 触膜手势/`HidActivity` 助手（FE41 触膜使能/手势映射）与 `mojito_pen` CPS8601+OCH1909 磁吸充电遥测驱动；配合 refresh 助手自动笔优先 120Hz |
 | [refresh/](refresh/README.md) | 刷新率内核驱动两个变体：137 用 native hook-only `mojito_refresh`，v3 用 `mojito_refresh_diag`（status/笔时序，`HookInstalled=1/HookMode=2` 兼容位）；`MojitoRefreshApply.exe` 动态刷新/笔优先自动 120Hz 与 26300 已知问题 |
-| [control-center/](control-center/README.md) | WinUI 3 `Mojito 控制中心`（充电阈值、原生显示 API 刷新率切换/常亮、USB 手动角色；`WindowsAppSDKSelfContained=true` 自包含发布；仅 144Hz 持久化启动模式，助手 `MojitoRefreshApply` 19,968 B `8994a2aa…`（BaseRefreshRate 首次 60Hz 保护）） |
+| [control-center/](control-center/README.md) | WinUI 3 `Mojito 控制中心`（充电阈值、原生显示 API 刷新率切换/常亮、USB 手动角色；`WindowsAppSDKSelfContained=true` 自包含发布；仅 144Hz 持久化启动模式，助手 `MojitoRefreshApply` 19,968 B `633add74…`（BaseRefreshRate 首次 60Hz 保护 + touch 控制 IOCTL 优先/注册表回退）） |
 | [battery/](battery/README.md) | 电池/充电 miniport `mojito_batt` 0.9.2.4（`DriverBuild=0x0924`：电池类 0.8.7.0 修复 + UCSI bridge + AudioReach GPR 桥 + PD 遥测 + 充电阈值/物理停充 + GLINK IPCRTR/FastRPC 传感器传输 + 稳定容量遥测/阈值诊断 + **Windows 侧 ADSP PAS/PIL 加载** `mojito_adsp.c/.S`，绑核 SMC/清零 metadata）；旧 `charge-limit/` 仅历史归档，UI 已并入控制中心 |
 | [usbc/](usbc/README.md) | Windows 原生 UCSI/PD 驱动 `mojito_ucsi`（0.3.1.0 UcmCx 轮询，导出 Type-C 状态；扩展坞 PD 充电时 `Connected/StatusRaw=0` 为 ADSP PPM 上报限制，见 usbc README 已知限制） |
 | [power/](power/README.md) | 电源模式 SCMI CPU 驱动 `mojito_pwr` |

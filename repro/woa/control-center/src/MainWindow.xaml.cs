@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     private const string PenStatusKey = @"SYSTEM\CurrentControlSet\Services\mojito_pen\Status";
     private const string PenParamsKey = @"SYSTEM\CurrentControlSet\Services\mojito_pen\Parameters";
     private const uint IOCTL_MJTR = 0x222080;
+    private const uint IOCTL_TOUCH_BUMP_MODE = 0x222404;
     private const uint CMD_APPLY = 1;
     private const uint CMD_STATUS = 2;
     private const int MB_OK = 0x0, MB_YESNO = 0x4, MB_ICONERROR = 0x10, MB_ICONQUESTION = 0x20, MB_ICONINFORMATION = 0x40, IDYES = 6;
@@ -479,6 +480,10 @@ public sealed partial class MainWindow : Window
     private static extern bool DeviceIoControl(IntPtr h, uint ioctl, ref MjtRefreshReq inBuf, int inSize,
                                                ref MjtRefreshReq outBuf, int outSize, out int ret, IntPtr overlapped);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(IntPtr h, uint ioctl, IntPtr inBuf, int inSize,
+                                               out uint outBuf, int outSize, out int ret, IntPtr overlapped);
+
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr h);
 
@@ -516,8 +521,18 @@ public sealed partial class MainWindow : Window
         return DetectRate(r);
     }
 
+    private static bool TryTouchBumpMode()
+    {
+        IntPtr h = CreateFileW(@"\\.\MojitoTouch", 0x80000000u | 0x40000000u, 3u, IntPtr.Zero, 3u, 0x80u, IntPtr.Zero);
+        if (h == new IntPtr(-1)) return false;
+        bool ok = DeviceIoControl(h, IOCTL_TOUCH_BUMP_MODE, IntPtr.Zero, 0, out _, 4, out _, IntPtr.Zero);
+        CloseHandle(h);
+        return ok;
+    }
+
     private static void BumpModeSwitch()
     {
+        if (TryTouchBumpMode()) return;
         uint seq = ReadDword(TouchStatusKey, "ModeSwitchSeq", 0);
         WriteDword(TouchStatusKey, "ModeSwitchSeq", seq + 1);
     }

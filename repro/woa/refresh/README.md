@@ -1,5 +1,16 @@
 # Windows 硬件刷新率切换（mojito_refresh 内核驱动）
 
+> **2027-01-02 标准化第 1 项（touch 控制接口）：** `MojitoRefreshApply.exe`
+> 更新为 19,968 B `633add749584941531819e8096675c8737887429557ced8a01c773af6c8d16ed`
+> （旧 19,968 B `8994a2aa…` 备份）：`MojitoRefreshApply` 优先通过
+> `\\.\MojitoTouch` 控制设备 IOCTL（`QUERY 0x222400` / `BUMP_MODE 0x222404` /
+> `SET_PEN 0x222408`，见 `repro/woa/include/mojito_touch_api.h`）读取 `WorkerSeq`/
+> 笔活动计数与 `PenWant`/`PenEnableStatus`、递增 `ModeSwitchSeq`、设置
+> `PenWant`/`PenArm`；任一 IOCTL 失败时回退旧 `Services\mojito_touch\Status`
+> 注册表路径（兼容旧触摸驱动/旧控制中心）。实机重启 helper 后
+> `ControlQueries`/`ControlSetPen` 随 100 ms 轮询增长，144 Hz 与
+> `BaseRefreshRate=144` 保持、`FrameBad=0`/`FwRecoveryCount=0`。
+
 > **2027-01-02：** `MojitoRefreshApply.exe` 更新为 19,968 B
 > `8994a2aa5d491177e1a6aa882f356dbabaa9234e588ff9cb2b3d81c722a4e82c`
 > （旧 18,944 B `0bd2008c…` 备份）：增加首次启动 60Hz 保护——helper 启动时

@@ -383,14 +383,30 @@ function Do-Devices() {
   Write-Log '=== Phase: Devices ==='
   Ensure-UserProvisioning
   # The WinPE helper injects a minimal touch driver; update the bound touch
-  # driver to the current package (1.3.29.0) now that it is in DriverStore.
-  # pnputil may return 259 (ERROR_NO_MORE_ITEMS) when the package is already
-  # current while still reporting the device update; do not treat it as fatal.
+  # driver to the current package (1.3.30.1) now that it is in DriverStore.
+  # Stop MojitoRefreshApply first: it opens \\.\MojitoTouch every 100 ms and
+  # an open control-device handle makes the PnP driver update require a
+  # reboot instead of restarting in place. pnputil may return 259
+  # (ERROR_NO_MORE_ITEMS) when the package is already current while still
+  # reporting the device update; do not treat it as fatal.
   $touchInf = Join-Path $Deploy 'mojito_touch\mojito_touch.inf'
   if (Test-Path -LiteralPath $touchInf) {
+    $helperWasRunning = $false
+    try {
+      $t = Get-ScheduledTask -TaskName 'MojitoRefreshRestore' -ErrorAction SilentlyContinue
+      if ($t -and $t.State -eq 'Running') {
+        Stop-ScheduledTask -TaskName 'MojitoRefreshRestore' -ErrorAction SilentlyContinue
+        $helperWasRunning = $true
+      }
+    } catch {}
+    Get-Process -Name 'MojitoRefreshApply' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 800
     $out = & pnputil.exe /add-driver $touchInf /install 2>&1 | Out-String
     $rc = $LASTEXITCODE
     Write-Log ("RUN pnputil update mojito_touch rc=" + $rc + ' ' + $out.Trim())
+    if ($helperWasRunning) {
+      try { Start-ScheduledTask -TaskName 'MojitoRefreshRestore' -ErrorAction SilentlyContinue } catch {}
+    }
     if ($rc -ne 0 -and $rc -ne 259) { Fail ("pnputil update mojito_touch rc=" + $rc) }
   }
   # UCSI (ACPI\MJTUC001) can fail its first PnP bind at boot if the ADSP/UCSI

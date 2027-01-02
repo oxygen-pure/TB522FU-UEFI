@@ -1,6 +1,22 @@
 # Windows 11 已安装系统的 NT36536 HID 触摸驱动（KMDF + VHF）
 
-**状态：2027-01-02 实机部署 1.3.29.2（Windows 11 26300 cleanroom，绑定
+**状态：2027-01-02 标准化第 1 项——`mojito_touch` 1.3.30.3 增加标准 KMDF 控制设备
+`\\.\MojitoTouch`（`\Device\MojitoTouch`，`\DosDevices\MojitoTouch` 符号链接；控制设备
+不支持 `WdfDeviceCreateDeviceInterface`，不声明设备接口 GUID）：请求状态
+`ModeSwitchSeq`/`PenWant`/`PenArm` 由驱动共享状态持有，用户态通过
+`IOCTL_MOJITO_TOUCH_QUERY`（`0x222400`）、`IOCTL_MOJITO_TOUCH_BUMP_MODE`
+（`0x222404`）、`IOCTL_MOJITO_TOUCH_SET_PEN`（`0x222408`）访问（共享 ABI 头
+`repro/woa/include/mojito_touch_api.h`）；`MojitoRefreshApply` 优先走 IOCTL、旧注册表
+路径保留为兼容回退，worker 继续把状态/遥测镜像到 `Status` 并采纳旧工具写入。
+1.3.30.0（`2e8db17a…`，307,736 B，`oem17.inf`）已实测 query/bump/setpen、helper 走
+IOCTL、触摸 `FrameBad=0`/`FwRecoveryCount=0`；1.3.30.1（`42b0e15e…`，`oem18.inf`，
+增加启动读取 `PenArmAck`）重启后实测 `PenArmAck=3` 与注册表一致、`ControlDeviceStatus=0`/
+`ControlApiVersion=1`，但 `WdfDeviceCreateDeviceInterface` 返回 `0xC0000010`；1.3.30.2
+移到 `WdfControlFinishInitializing` 之后仍同错；1.3.30.3（`274e9312…`，`oem20.inf`）
+移除该 device interface 调用与 GUID 声明、仅保留符号链接并删除旧 `ControlInterfaceStatus`，
+包已安装，待下次重启加载复核。更早的 1.3.29.2 记录保留如下：**
+
+**2027-01-02 实机部署 1.3.29.2（Windows 11 26300 cleanroom，绑定
 `oem16.inf`）：在 1.3.29.1 基础上把 TLMM GPIO 页映射改为消费/校验 ACPI TCH0
 `_CRS` 的 translated memory windows（`CrsCount=2`、`CrsMode=1`；无 `_CRS`
 的旧固件保留 fallback）；实机 `pnputil /add-driver /install` 与
@@ -40,8 +56,9 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
 | 文件 | 说明 |
 |---|---|
 | `src/mojito_touch.c` | KMDF 1.33 函数驱动 + VHF HID digitizer：TLMM GPIO48-51 bitbang SPI（QUP1 SE4 引脚）、GPIO161 reset、GPIO162 falling-edge IRQ；启动时复位并下发内嵌 NT36536 固件（`novatek_ts_38_new_fw.bin` 由 `make_fw.py` 生成，仓库不含固件字节）；空闲时不轮询 EVENT_BUF，仅在 GPIO162 下降沿中断时读帧（TB522FU 变体 109 字节报告）；HID 报告描述符含 10 指触摸（Report ID 1、ID 2、ID 3）与手写笔 Digitizers Pen（Report ID 4），坐标 0..3839 / 0..2559 横屏映射；笔块 `point_data[66..79]`、压力 0..4095、tilt ±60° |
-| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 01/02/2027,1.3.29.2` |
-| `src/build.sh` | 用 WDK/SDK 头文件与 clang-19/lld-link 构建，`/entry:FxDriverEntry`，链接 `wdfdriverentry.lib wdfldr.lib vhfkm.lib`，自签 `.sys` 并生成签名 `.cat` |
+| `src/mojito_touch.inf` | `Class=HIDClass`，匹配 `ACPI\MJT3653`，`LowerFilters="vhf"`，`KmdfLibraryVersion=1.33`，服务 `mojito_touch`（并声明 inbox `vhf` 服务）；`DriverVer 01/02/2027,1.3.30.3` |
+| `src/build.sh` | 用 WDK/SDK 头文件与 clang-19/lld-link 构建，`/entry:FxDriverEntry`，链接 `wdfdriverentry.lib wdfldr.lib vhfkm.lib`，自签 `.sys` 并生成签名 `.cat`；支持 `UNSIGNED_CAT=<Windows New-FileCatalog v2 产物>` 用 `sign_windows_cat.py` 重签（`build_all.sh` 用 `TOUCH_UNSIGNED_CAT` 传入） |
+| `../include/mojito_touch_api.h` | 用户/内核共享的 `\\.\MojitoTouch` IOCTL 编号与 `MOJITO_TOUCH_QUERY`/`MOJITO_TOUCH_PEN_CTL` 结构 |
 | `src/vhf_compat.S` | ARM64 MSVC `/GS` 与 interlocked 兼容辅助函数 |
 
 ## 驱动模型与要点
@@ -369,6 +386,53 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
   `mojito_touch.inf` DriverVer `01/02/2027,1.3.29.1` sha256
   `6e4127c1192a956ca47df18a5bcefdcdae1be9b1629ba83cb3d1542adddd59b6`；
   `mojito_touch.cat` 2,181 B `9c5dd60d088b253e1067b3c388c1796eb6db43cd19ca361395f80df484737c12`。
+
+## 2027-01-02：1.3.30.x 标准控制设备 IOCTL 接口（标准化第 1 项）
+
+- **目标**：移除 `MojitoRefreshApply`/控制中心与 `mojito_touch` 之间对
+  `Services\mojito_touch\Status` 的私有双向注册表耦合，改为标准 KMDF 控制设备
+  + `METHOD_BUFFERED` IOCTL，同时保留旧注册表路径作为兼容回退。
+- **驱动侧**：
+  - `DriverEntry` 创建 KMDF 控制设备 `\Device\MojitoTouch` + 符号链接
+    `\DosDevices\MojitoTouch`（`\\.\MojitoTouch`）；SDDL 允许 SYSTEM 与
+    Administrators（helper 为 Highest 交互任务，控制中心 requireAdministrator）。
+    `WdfDeviceCreateDeviceInterface` 在该控制设备上返回
+    `STATUS_INVALID_DEVICE_REQUEST`（`0xC0000010`），1.3.30.3 起不再调用/声明 GUID。
+  - 共享状态用 `KSPIN_LOCK` 保护；请求状态 `ModeSwitchSeq`/`PenWant`/`PenArm`
+    由驱动持有，worker 每 64/128 ms 镜像回 `Status` 并采纳旧工具直接写注册表的
+    变化（实测旧路径写 `ModeSwitchSeq=42` 后查询立即读到 42）。
+  - IOCTL（共享头 `repro/woa/include/mojito_touch_api.h`）：
+    `QUERY=0x222400`（返回 `MOJITO_TOUCH_QUERY`，188 B，含请求状态、`WorkerSeq`、
+    笔遥测/计数与 `ControlQueries/ControlBumps/ControlSetPen` 调用计数）、
+    `BUMP_MODE=0x222404`（递增 `ModeSwitchSeq`）、`SET_PEN=0x222408`
+    （`Want` + 可选 `Arm` 递增请求）。
+  - 诊断仍写 `Status`：`ControlDeviceStatus=0`、`ControlApiVersion=1`；1.3.30.3
+    删除旧 `ControlInterfaceStatus` 值。
+- **用户态**：
+  - `MojitoRefreshApply.exe` `633add74…`（19,968 B）每 100 ms 优先 `QUERY` 取
+    `WorkerSeq`/`PenWant`/`PenEnableStatus`/笔活动计数，`BUMP_MODE` 替代写
+    `ModeSwitchSeq`，`SET_PEN` 替代写 `PenWant`/`PenArm`；任一 IOCTL 失败自动回退
+    旧注册表读写。实测重启 helper 后 `ControlQueries`/`ControlSetPen` 随轮询增长，
+    144 Hz、`BaseRefreshRate=144`、`Phase=touch-parsed`、`FrameBad=0`、
+    `FwRecoveryCount=0`。
+  - `MojitoControlCenter` 源码 `BumpModeSwitch` 已改为优先 `BUMP_MODE`、失败回退
+    注册表；WinUI 二进制需在 Windows 上重建（Linux 无法运行 XamlCompiler.exe），
+    当前已部署控制中心仍走注册表回退（驱动会镜像，功能不受影响）。
+- **实机部署注意**：
+  - Linux `make_cat.py` 生成的 catalog 被本机 `pnputil` 拒绝
+    `0xE000024B`；`build.sh` 现支持 `UNSIGNED_CAT=<Windows New-FileCatalog v2 产物>`
+    调用 `sign_windows_cat.py` 重签（与 usbc 相同流程）。
+  - 更新 touch 驱动前必须停止 `MojitoRefreshRestore`/`MojitoRefreshApply`：
+    helper 每 100 ms 打开 `\\.\MojitoTouch`，打开的控制设备句柄会让 PnP 更新
+    转为“需要重启”而不是原地重启。`install_all.ps1` 已加入停止/恢复 helper。
+  - 1.3.30.3 产物：`mojito_touch.sys` 307,736 B
+    `274e93126d50693a5c0d0c69dc24e7ee40780e900b3d035a85f556aae17b82c8`；
+    INF `3e17b15240a489d61465ee17b116b98a9eaf66d02897e3a5133aef22f8289f43`
+    （`01/02/2027,1.3.30.3`）；cat（Windows unsigned cat 重签）
+    `7a497b0cc7ad021ce1234e14e4e6feefa73929eece21fdb8f4555f842c058e5f`。
+  - 1.3.30.1 已重启实测 `PenArmAck=3`/`ControlDeviceStatus=0`/`ControlApiVersion=1`；
+    1.3.30.2/1.3.30.3 已安装为 `oem19.inf`/`oem20.inf`，因 PnP 更新要求重启，
+    待下次重启加载 1.3.30.3 后复核 `ControlInterfaceStatus` 已删除。
 
 ## 2027-01-02：1.3.29.2 消费 ACPI _CRS 资源
 

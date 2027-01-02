@@ -152,6 +152,26 @@ foreach ($f in 'C:\Program Files\MojitoControlCenter\MojitoControlCenter.dll',
     $f + ' ' + $i.Length + ' ' + (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower()
   } else { $f + ' MISSING' }
 }
+Write-Output '---DRIVER-HASH---'
+foreach ($f in 'C:\Windows\System32\drivers\mojito_touch.sys',
+               'C:\Windows\System32\drivers\mojito_pen.sys',
+               'C:\Windows\System32\drivers\mojito_pwr.sys',
+               'C:\Windows\System32\drivers\mojito_refresh.sys',
+               'C:\Windows\System32\drivers\mojito_bl.sys',
+               'C:\Windows\System32\mojito_link.exe') {
+  if (Test-Path -LiteralPath $f) {
+    $i = Get-Item -LiteralPath $f
+    $f + ' ' + $i.Length + ' ' + (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower()
+  } else { $f + ' MISSING' }
+}
+Get-ChildItem 'C:\Windows\System32\drivers\mojito_batt*.sys' -ErrorAction SilentlyContinue | ForEach-Object {
+  $_.FullName + ' ' + $_.Length + ' ' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower()
+}
+foreach ($id in 'ACPI\MJT3653\0','ACPI\MJTB0001\0','ACPI\MJTUC001\0','ACPI\HMRG0830\0') {
+  $v = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverVersion' -ErrorAction SilentlyContinue).Data
+  $inf = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverInfPath' -ErrorAction SilentlyContinue).Data
+  $id + ' ' + $v + ' ' + $inf
+}
 Write-Output '---BL---'
 if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_bl\Status') {
   Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_bl\Status' |

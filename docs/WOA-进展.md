@@ -47,6 +47,14 @@
     三个 SPMI 窗口（`CrsCount=3`/`CrsMode=7`，旧固件 fallback）；`mojito_touch`
     1.3.29.2 `3178a906…` 校验/使用 ACPI TCH0 `_CRS`（`CrsCount=2`/`CrsMode=1`）；
     两者 PnP 重启验证通过；
+  - **标准化第 5 项（v3 原生能力显式化）**：`mojito_refresh_diag`
+    （unsigned `5f9e690b…` / signed `c2018731…`）不再伪报
+    `HookInstalled=1/HookMode=2`，改在 `MJT_REFRESH_REQ.Reserved[0]` 报告
+    `MJTR_CAP_NATIVE_MODES (bit0)`，真实 `HookInstalled/HookMode` 保持 0/0；
+    `MojitoRefreshApply.exe` `7c74b276…`（20,480 B）识别该能力位（并兼容旧
+    hook 状态）；`verify_v3_gpu.ps1` 同步检查 Cap 位。live `sc stop/start`
+    + helper 重启后 `MjtRefresh` 状态 `HookInstalled=0/HookMode=0`，144 Hz/
+    `BaseRefreshRate=144` 保持。
   - **标准化第 4 项（PowerSetting 回调 IRQL 加固）**：`mojito_pwr`
     （`b5b223e7…`，24,600 B）`EqGuid` 改为逐字段比较，去掉
     `PowerSettingCb` 对 `RtlCompareMemory` 的调用（回调可能运行在
@@ -64,7 +72,7 @@
     `repro/woa/include/mojito_pen_api.h`）：`QUERY 0x222500` 返回 `Present`/
     `Docked`/`Charging`/`Soc`/`HallNear`/`HidActivity`/`Polls`/`I2cErrors` 等
     144 B 状态，`ACTIVITY 0x222504` 递增/更新时间并镜像回 `Status`；
-    `MojitoRefreshApply.exe` `94524ca9…`（20,480 B）优先通过 `\\.\MojitoTouch`
+    `MojitoRefreshApply.exe` `7c74b276…`（20,480 B）优先通过 `\\.\MojitoTouch`
     与 `\\.\MojitoPen` IOCTL 读取状态/活动、旧注册表回退；`MojitoPen.dll`
     `541dd4af…`（27,648 B）优先 `ACTIVITY` IOCTL、回退注册表。
     `mojito_pen.sys` 新构建 `8de83091…`（23,576 B）live `sc stop/start` 实测
@@ -88,7 +96,7 @@
     `FwRecoveryCount=0`/`PenArmAck=3`（更新时 helper 控制句柄/已 pending 更新使 PnP
     要求重启；`install_all.ps1` 已加停止/恢复 helper）；
     新 `MojitoRefreshApply.exe` `633add74…`（19,968 B）已部署（标准化第 2 项后为
-    `94524ca9…`）；控制中心源码
+    `7c74b276…`）；控制中心源码
     `BumpModeSwitch` 改为 IOCTL 优先/回退，WinUI 二进制待 Windows 重建；Linux
     `make_cat.py` catalog 被拒 `0xE000024B`，`build.sh` 支持 `UNSIGNED_CAT`
     （Windows New-FileCatalog v2）重签；
@@ -107,7 +115,7 @@
 - **HT2 预做**：
   - `MojitoRefreshApply.exe` `8994a2aa…`（19,968 B）首次启动 60Hz 保护，
     实测强制 60Hz 后重启 helper 自动恢复 144 且 `BaseRefreshRate` 保持 144；
-    标准化第 1 项后 helper 为 `633add74…`，第 2 项后为 `94524ca9…`（新增 touch/pen 控制 IOCTL 优先/回退，
+    标准化第 1 项后 helper 为 `633add74…`，第 2 项后为 `94524ca9…`，第 5 项后为 `7c74b276…`（新增 touch/pen 控制 IOCTL 优先/回退 + 原生能力位，
     BaseRefreshRate 保护保留）；
   - 构建 `--fw-copy` GPU 包（`gpu_v3_pkg.zip` `f05d313b…`，INF `6ef9697d…`
     含 `Firmware.Files=12,qcom-gpu`）；全新 cleanroom 重跑、KMD/UMD 配套、
@@ -471,7 +479,7 @@
 - **原生刷新率 & helper 兼容回退根因修复**：
   - v3 KMD 自己处理 30/60/90/120/144 原生时序，旧的 `mojito_refresh` hook
     驱动不适用；改用 `mojito_refresh_diag.c`（状态/笔时序变体，17,944 B
-    `cd2c1021…`），保留 `\\.\MjtRefresh` `IOCTL 0x222080` 的 `CMD_APPLY` 供
+    `c2018731…`），保留 `\\.\MjtRefresh` `IOCTL 0x222080` 的 `CMD_APPLY` 供
     笔优先 120Hz 硬件直写，并报告 `HookInstalled=1/HookMode=2` 兼容位。
   - 该兼容位让 `MojitoRefreshApply` 的 `driver_native_hook()` 为真，从而使用
     原生 `ChangeDisplaySettingsExW` 对齐 OS/硬件；否则会出现“OS 报 144、硬件
@@ -510,7 +518,7 @@
   refresh 组件同时构建 hook 与 v3 diag；`repro/woa/gpu/README.md`/`refresh/README.md`/
   `control-center/README.md`/`THIRD_PARTY.md` 已加版本说明。
   `build_v3_kmd.sh` `/Brepro` unsigned 可复现 `729fb198…`，`build_diag.sh`
-  unsigned `223ad2da…`；`verify_v3_gpu.ps1`/`make_catalog.ps1` 已实机只读/临时目录
+  unsigned `5f9e690b…`；`verify_v3_gpu.ps1`/`make_catalog.ps1` 已实机只读/临时目录
   验证通过。
 - **仍未闭合/风险**：KMD 31.2（源码 214）与官方 UMD 211 混版（上游提醒需配套，
   实测稳定但非官方组合）；`user_umd_erhai` 源码构建缺未公开的

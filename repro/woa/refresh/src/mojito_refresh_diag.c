@@ -19,6 +19,9 @@
 #define HOOK_MODE_DRYRUN  1
 #define HOOK_MODE_APPLY   2
 
+/* Reserved[0] capability bits (reported honestly by the v3 diag variant). */
+#define MJTR_CAP_NATIVE_MODES 0x00000001u
+
 #define MJTR_OK              0
 #define MJTR_ERR_RATE        100
 #define MJTR_ERR_MAP         101
@@ -569,12 +572,13 @@ static NTSTATUS MjtControl(PDEVICE_OBJECT DeviceObject, PIRP Irp) {
     return st;
   }
   R->Status = MJTR_OK;
-  /* v3 qcom_gpu KMD implements 30/60/90/120/144 timing natively, so native
-     ChangeDisplaySettingsExW is safe. Report the legacy hook-ready state
-     to MojitoRefreshApply so it aligns OS mode instead of only patching
-     MDSS hardware behind Windows' back. */
-  R->HookInstalled = g_hook_installed ? g_hook_installed : 1u;
-  R->HookMode = g_hook_mode ? g_hook_mode : HOOK_MODE_APPLY;
+  /* v3 qcom_gpu KMD implements 30/60/90/120/144 timing natively. Advertise
+     that through Reserved[0] instead of faking the legacy hook-ready bits;
+     old helpers still see the real (zero) hook state. */
+  R->Reserved[0] = MJTR_CAP_NATIVE_MODES;
+  R->Reserved[1] = R->Reserved[2] = R->Reserved[3] = 0;
+  R->HookInstalled = g_hook_installed;
+  R->HookMode = g_hook_mode;
   R->HookCalls = g_hook_calls;
   R->LastHookRate = g_last_hook_rate;
   R->ApplyCalls = g_apply_calls;
@@ -611,12 +615,11 @@ static NTSTATUS MjtControl(PDEVICE_OBJECT DeviceObject, PIRP Irp) {
       R->Status = MJTR_ERR_RATE;
       break;
   }
-  /* v3 qcom_gpu KMD implements 30/60/90/120/144 timing natively, so native
-     ChangeDisplaySettingsExW is safe. Report the legacy hook-ready state
-     to MojitoRefreshApply so it aligns OS mode instead of only patching
-     MDSS hardware behind Windows' back. */
-  R->HookInstalled = g_hook_installed ? g_hook_installed : 1u;
-  R->HookMode = g_hook_mode ? g_hook_mode : HOOK_MODE_APPLY;
+  /* v3 native-timing capability is advertised via Reserved[0] above. */
+  R->Reserved[0] = MJTR_CAP_NATIVE_MODES;
+  R->Reserved[1] = R->Reserved[2] = R->Reserved[3] = 0;
+  R->HookInstalled = g_hook_installed;
+  R->HookMode = g_hook_mode;
   R->HookCalls = g_hook_calls;
   R->LastHookRate = g_last_hook_rate;
   R->ApplyCalls = g_apply_calls;

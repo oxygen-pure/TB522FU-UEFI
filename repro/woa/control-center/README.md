@@ -10,7 +10,7 @@ Windows 原生显示 API，保留笔优先自动 120Hz 与触摸 1.3.29.0 WDT �
 > **2026-12-31 晚 v3 GPU 栈说明：** Helper 二进制/源码未变
 > （`MojitoRefreshApply.exe` 18,944 B `0bd2008c…`）。v3 KMD 下使用
 > `repro/woa/refresh/src/mojito_refresh_diag.c` 构建的状态/笔时序驱动；它
-> 在状态里报告 `HookInstalled=1,HookMode=2` 作为“原生切档就绪”兼容位，
+> 在状态里报告 `Reserved[0]` bit0 `MJTR_CAP_NATIVE_MODES` 作为原生切档就绪能力（不再伪报 `HookInstalled/HookMode`），
 > 使 helper 的 `driver_native_hook()` 走原生 `ChangeDisplaySettingsExW`
 > 并同步 OS/硬件，而不是只写 MDSS；笔优先 120Hz 仍由 helper 通过
 > `\\.\MjtRefresh` `CMD_APPLY` 直接切硬件时序。详见
@@ -19,7 +19,7 @@ Windows 原生显示 API，保留笔优先自动 120Hz 与触摸 1.3.29.0 WDT �
 >
 > **2027-01-02 标准化第 1 项（控制接口）：** `mojito_touch 1.3.30.x` 新增
 > `\\.\MojitoTouch` KMDF 控制设备（`repro/woa/include/mojito_touch_api.h`）。
-> 新 helper `MojitoRefreshApply.exe` `94524ca9…`（20,480 B，源
+> 新 helper `MojitoRefreshApply.exe` `7c74b276…`（20,480 B，源
 > `refresh_apply.c`）优先用 `QUERY`/`BUMP_MODE`/`SET_PEN` IOCTL 读写
 > `WorkerSeq`/笔活动计数/`ModeSwitchSeq`/`PenWant`/`PenArm`，并通过
 > `\\.\MojitoPen` `QUERY` 读取 `HallNear`/`HidActivity`；IOCTL 不可用时

@@ -1,7 +1,18 @@
 # Windows 硬件刷新率切换（mojito_refresh 内核驱动）
 
+> **2027-01-02 标准化第 5 项（v3 原生能力显式化）：** `mojito_refresh_diag`
+> 不再把 `HookInstalled=1/HookMode=2` 伪装成旧 hook-ready；改为在
+> `MJT_REFRESH_REQ.Reserved[0]` 报告 `MJTR_CAP_NATIVE_MODES (bit0)`，真实
+> `HookInstalled/HookMode` 保持 0/0。`MojitoRefreshApply.exe` 更新为 20,480 B
+> `7c74b276c505f846c60fd4ca6722913b4db1207eb72433ba7f98622b3ac2a254`
+> （旧 `94524ca9…`），`driver_native_hook()` 接受 `Reserved0 & 1` 或旧 hook
+> 状态；`verify_v3_gpu.ps1` 同步检查 Cap 位。新 diag 构建 unsigned 17,944 B
+> `5f9e690bb961e74952513a6a448f02034d5ee9fb5bf79f02affec38d14daba71` /
+> 签名 `c2018731…`；live 启停后 `MjtRefresh` 状态 `HookInstalled=0/HookMode=0`、
+> helper 正常保持 144 Hz/`BaseRefreshRate=144`。
+
 > **2027-01-02 标准化第 2 项（pen 控制接口）：** `MojitoRefreshApply.exe`
-> 更新为 20,480 B `94524ca9d6bd69e1c6fccbc9655727eafd8a15f10bc4c23563b80d9106272f74`
+> 更新为 20,480 B `94524ca9…`（后续第 5 项为 `7c74b276…`）
 > （旧 19,968 B `633add74…` 备份）：除 `\\.\MojitoTouch` 外，现优先通过
 > `\\.\MojitoPen` `IOCTL_MOJITO_PEN_QUERY`（`0x222500`，见
 > `repro/woa/include/mojito_pen_api.h`）读取 `HallNear`/`HidActivity`，旧
@@ -38,11 +49,13 @@
 > `deploy/gpu_v3/mojito_refresh_v3_diag.sys`）。v3 KMD 自己实现
 > 30/60/90/120/144 时序，不再需要/不能使用 137 `qcom_gpu` 的 setter 钩子；
 > diag 变体保留 `\\.\MjtRefresh` `IOCTL 0x222080` 的 `CMD_APPLY`（助手笔模式
-> 直接写 MDSS）与状态读取，并报告 `HookInstalled=1,HookMode=2` 兼容位让
-> `MojitoRefreshApply` 使用原生 `ChangeDisplaySettingsExW` 对齐 OS（否则只改
-> 硬件导致 OS/硬件不一致）。`/Brepro` unsigned 17,944 B
-> `223ad2da6e2c990e1d861e5724c52695817315b2084638c07347190088ed8783`（两次
-> 一致）；作者机实机签名体 `cd2c1021…`。v3 部署/回滚与验证见
+> 直接写 MDSS）与状态读取；2027-01-02 标准化第 5 项起在
+> `MJT_REFRESH_REQ.Reserved[0]` 报告 `MJTR_CAP_NATIVE_MODES (bit0)`，不再伪报
+> `HookInstalled=1/HookMode=2`，让 `MojitoRefreshApply` 使用原生
+> `ChangeDisplaySettingsExW` 对齐 OS（否则只改硬件导致 OS/硬件不一致）。
+> `/Brepro` unsigned 17,944 B
+> `5f9e690bb961e74952513a6a448f02034d5ee9fb5bf79f02affec38d14daba71`；作者机
+> 实机签名体 `c2018731…`。v3 部署/回滚与验证见
 > [`../gpu/v3/README.md`](../gpu/v3/README.md)；**v3 下不要安装本页旧 hook
 > 驱动**。以下 §0–§6 为 137 闭源栈与旧 hook 方案的历史记录（仍用于默认
 > cleanroom 137 路径/回滚）。

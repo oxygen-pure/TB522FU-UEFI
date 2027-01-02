@@ -260,7 +260,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
 - 自写驱动（由 `build_all.sh` 构建，不随仓库提交二进制）：`mojito_keys` / `mojito_batt` **0.9.2.4**（`DriverBuild=0x0924`；0.9.2.4 Windows ADSP PAS/PIL 加载 + 0.9.0.8 传感器传输 + 0.9.0.9 去伪拔插 + 0.9.1.0 稳定容量遥测/阈值诊断）/ `mojito_ucsi` 0.3.2.0（`2cc371c5…`，角色回调返回 `STATUS_NOT_SUPPORTED`）/
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
   `mojito_touch` **1.3.30.3**（`\\.\MojitoTouch` KMDF 控制设备 IOCTL + D0Entry 失败清理 + ACPI TCH0 `_CRS`；`oem20.inf`，`mojito_touch.sys` 307,736 B `274e9312…`；1.3.30.0/1.3.30.1/1.3.30.3 已实测，1.3.30.3 移除控制设备不支持的 device interface 调用，重启后 `ControlInterfaceStatus` 删除/`FrameBad=0`/`FwRecoveryCount=0`/`PenArmAck=3`）/ `mojito_sensors` **1.0.0.8** + `mojito_sensors_live.exe` / `mojito_bl` /
-  `mojito_pen` / `mojito_pwr` / `mojito_refresh`（137 默认 hook-only 18,456 B `4e92988d…`；v3 overlay 为 status/笔时序 diag，unsigned 17,944 B `223ad2da…` / 实机签名体 `cd2c1021…`）；`mojito_batt` 当前源构建含 UCSI 超时/Ask 失败/GLINK 诊断/STOP-REMOVE FastRPC IRP 清理（作者机 `002e3682…`），`mojito_ucsi` 含重试有界/Stop 支持与角色回调 `STATUS_NOT_SUPPORTED`（作者机 `2cc371c5…`）；
+  `mojito_pen` / `mojito_pwr` / `mojito_refresh`（137 默认 hook-only 18,456 B `4e92988d…`；v3 overlay 为 status/笔时序 diag，unsigned 17,944 B `5f9e690b…` / 实机签名体 `c2018731…`（`Reserved[0]` bit0 原生能力））；`mojito_batt` 当前源构建含 UCSI 超时/Ask 失败/GLINK 诊断/STOP-REMOVE FastRPC IRP 清理（作者机 `002e3682…`），`mojito_ucsi` 含重试有界/Stop 支持与角色回调 `STATUS_NOT_SUPPORTED`（作者机 `2cc371c5…`）；
 - 充电阈值/刷新率/USB 手动角色/手写笔 UI：`Mojito 控制中心`（WinUI 发布目录按
   `../control-center/README.md` 在 Windows 上发布 `out/`；`MojitoRefreshApply.exe`
   由 `build_all.sh` 的 `refresh` 组件在 Linux 用 clang 交叉构建并自动写入
@@ -658,8 +658,8 @@ catalog，再在宿主用本地测试证书（`sign_windows_cat.py`）重签；�
 
 > **2026-12-31 晚 v3 栈说明：** 本节 hook-only `mojito_refresh` 18,456 B
 > `4e92988d…` 仍用于 137 默认 cleanroom/回滚；v3 KMD `27.1.2.8` 下改用
-> `mojito_refresh_diag.c`（unsigned 17,944 B `223ad2da…`，实机签名体 `cd2c1021…`，报告
-> `HookInstalled=1/HookMode=2` 兼容位让 helper 走原生 `ChangeDisplaySettingsExW`），
+> `mojito_refresh_diag.c`（unsigned 17,944 B `5f9e690b…`，实机签名体 `c2018731…`，报告
+> `Reserved[0]` bit0 原生能力让 helper 走原生 `ChangeDisplaySettingsExW`），
 > 部署脚本/验证见 [`../gpu/v3/README.md`](../gpu/v3/README.md)。
 
 2026-12-22 旧版 `mojito_refresh.sys` 在 26300 登录时因同时安装
@@ -690,7 +690,7 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
   直接调用 Windows 原生 `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`
   提供 30/60/90/120/144 五档切换；**仅 144 Hz 以 `CDS_UPDATEREGISTRY` 持久化
   为启动模式，其他档 flags=0**，并在切换前递增 `ModeSwitchSeq`；驱动 IOCTL 仅保留
-  状态/诊断。`MojitoRefreshApply.exe`（20,480 B `94524ca9…`）仍负责登录恢复、
+  状态/诊断。`MojitoRefreshApply.exe`（20,480 B `7c74b276…`）仍负责登录恢复、
   电池动态、笔优先与外部 OS 模式变化同步，并优先通过 `\\.\MojitoTouch` 与
   `\\.\MojitoPen` IOCTL（`QUERY`/`BUMP_MODE`/`SET_PEN`/`ACTIVITY`）与触摸/笔
   驱动交互、旧注册表路径回退；启动发现 OS 非 144 时先持久化切

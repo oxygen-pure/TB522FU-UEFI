@@ -276,7 +276,8 @@ static BOOL driver_native_hook(void) {
   if (h == INVALID_HANDLE_VALUE) return FALSE;
   if (!DeviceIoControl(h, 0x222080UL, &r, sizeof(r), &r, sizeof(r), &ret, 0)) { CloseHandle(h); return FALSE; }
   CloseHandle(h);
-  return r.Status == 0 && r.HookInstalled == 1 && r.HookMode == 2;
+  return r.Status == 0 && ((r.Reserved0 & 1UL) != 0 ||
+                            (r.HookInstalled == 1 && r.HookMode == 2));
 }
 
 static void log_pen_state(DWORD active, DWORD docked, DWORD saved, DWORD activity) {

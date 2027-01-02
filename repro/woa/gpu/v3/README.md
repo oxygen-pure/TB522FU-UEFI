@@ -179,12 +179,12 @@ CERT=... KEY=... bash repro/woa/refresh/src/build_diag.sh "$YARP_ROOT" /tmp/refr
 
 - `mojito_refresh_diag.c` 去掉 137 hook 驱动的自动补丁线程/`EnsureAutoPatched`，
   保留 `\\.\MjtRefresh` `IOCTL 0x222080` 的 `CMD_APPLY`（笔模式直接写 MDSS
-  时序）与状态寄存器读取；状态返回把 `HookInstalled=1,HookMode=2` 作为
+  时序）与状态寄存器读取；状态返回把 `Reserved[0]` bit0 `MJTR_CAP_NATIVE_MODES` 作为
   **v3 原生切档就绪**兼容位（`MojitoRefreshApply` 的
   `driver_native_hook()` 据此走原生 `ChangeDisplaySettingsExW`，不再绕过 OS）。
 - 可复现 `/Brepro` 构建 unsigned 17,944 B
-  `223ad2da6e2c990e1d861e5724c52695817315b2084638c07347190088ed8783`（两次一致）；
-  作者机实机签名体 `cd2c1021f0cad2e822097200e1f9470db95283963e091ff0f21158da80e76200`
+  `5f9e690bb961e74952513a6a448f02034d5ee9fb5bf79f02affec38d14daba71`；
+  作者机实机签名体 `c2018731…`
   （`/Brepro` 之前构建，代码相同，签名哈希随签名时间变化）。
 - v3 KMD 下 **不要使用**旧的 `mojito_refresh` hook 驱动
   （`repro/woa/refresh/src/mojito_refresh.c`）：它按 137 KMD 偏移打补丁，
@@ -259,8 +259,8 @@ bash repro/woa/gpu/v3/deploy_v3.sh "$YARP_ROOT" /tmp/gpu_v3_out/gpu_v3_pkg.zip -
   - `vulkan_freedreno.dll` 13,582,856 B `d0f3bbfcbee1c39e2caf14021f381f1f99c844f52ebfe043e3faebbb5b62b479`
   - `a830_encoder_arm64.dll` 70,152 B `b039e928fa1faa42b647bcb516c3508e689d520180e2d9b902ff4360a273f923`
   - `a830_decoder_arm64.dll` 69,640 B `f2dd426d3c667a437175c42b3c9c537a8a400b1c4ea1a1854920237b6ae9b97b`
-- `mojito_refresh.sys` 为 diag v3 变体（unsigned 17,944 B `223ad2da…`，实机签名体 `cd2c1021…`；`MjtRefresh` 状态
-  `Status=0 HookInstalled=1 HookMode=2`）；`mojito_touch.sys` 302,616 B
+- `mojito_refresh.sys` 为 diag v3 变体（unsigned 17,944 B `5f9e690b…`，实机签名体 `c2018731…`；`MjtRefresh` 状态
+  `Status=0 Reserved0&1=1 HookInstalled=0 HookMode=0`）；`mojito_touch.sys` 302,616 B
   `3f680faf…`；`mojito_pen.sys` 21,016 B `8d94060d…`；`mojito_bl.sys` 12,304 B
   `82d9bffd…`；`dwmredir.dll` 218,112 B `e1c06362…`；`MojitoRefreshApply.exe`
   18,944 B `0bd2008c…`；`MojitoControlCenter.dll` 238,592 B `5655CF89…`。

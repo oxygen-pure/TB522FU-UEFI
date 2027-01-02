@@ -77,10 +77,11 @@ try {
   elseif ($b.Dsi0H -eq 0x02ea00ea -and $b.Dsi0V -eq 0x0a360036 -and $b.Dsi0Tot -eq 0x0a4f03d9 -and $b.Intf1Period -eq 0x0027b820 -and $b.PllLo -eq 0xec -and $b.PllMid -eq 0xc3) { $rate = 90 }
   elseif ($b.Dsi0H -eq 0x025a005a -and $b.Dsi0V -eq 0x0b120112 -and $b.Dsi0Tot -eq 0x165702a9 -and $b.Intf1Period -eq 0x003b8670 -and $b.PllLo -eq 0x48 -and $b.PllMid -eq 0xab) { $rate = 60 }
   elseif ($b.Dsi0H -eq 0x025a005a -and $b.Dsi0V -eq 0x0b120112 -and $b.Dsi0Tot -eq 0x2caf02a9 -and $b.Intf1Period -eq 0x00770ce0 -and $b.PllLo -eq 0x48 -and $b.PllMid -eq 0xab) { $rate = 30 }
-  Out-Line ('MJTR Status=' + $b.Status + ' HookInstalled=' + $b.HookInstalled + ' HookMode=' + $b.HookMode + ' ApplyCalls=' + $b.ApplyCalls + ' HW_RATE=' + $rate)
+  $cap = if ($b.Reserved -and $b.Reserved.Length -ge 1) { $b.Reserved[0] } else { 0 }
+  Out-Line ('MJTR Status=' + $b.Status + ' HookInstalled=' + $b.HookInstalled + ' HookMode=' + $b.HookMode + ' Cap=0x' + $cap.ToString('x') + ' ApplyCalls=' + $b.ApplyCalls + ' HW_RATE=' + $rate)
   Out-Line ('MJTR dsi0={0:x8}/{1:x8}/{2:x8} intfPeriod={3:x8} pll={4:x}/{5:x}/{6:x} lock={7:x} frameDelta={8} hz={9:N2}' -f $b.Dsi0H,$b.Dsi0V,$b.Dsi0Tot,$b.Intf1Period,$b.PllLo,$b.PllMid,$b.PllHi,$b.PllStatus,$delta,($delta/$sw.Elapsed.TotalSeconds))
   if ($b.Status -ne 0) { Bad 'MjtRefresh status failed' }
-  if ($b.HookInstalled -ne 1 -or $b.HookMode -ne 2) { Warn 'MjtRefresh is not the v3 native-ready diag variant (helper may skip native OS switching)' }
+  if ((($cap -band 1) -eq 0) -and ($b.HookInstalled -ne 1 -or $b.HookMode -ne 2)) { Warn 'MjtRefresh is not the v3 native-ready diag variant (helper may skip native OS switching)' }
   if ($rate -eq 0) { Bad 'unknown MDSS hardware timing' }
 } catch { Bad ('MjtRefresh unavailable: ' + $_.Exception.Message) }
 

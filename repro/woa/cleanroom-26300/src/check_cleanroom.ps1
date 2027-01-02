@@ -166,7 +166,13 @@ if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_pen\Status') {
 Write-Output '---TOUCH-PEN---'
 if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_touch\Status') {
   Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_touch\Status' |
-    Select-Object FrameCount,FrameOk,FrameBad,FwRecoveryCount,WorkerSeq,PenWant,PenEnableStatus,PenScanStatus,PenArm,PenArmAck,PenFrames |
+    Select-Object CrsMode,CrsCount,FrameCount,FrameOk,FrameBad,FwRecoveryCount,WorkerSeq,PenWant,PenEnableStatus,PenScanStatus,PenArm,PenArmAck,PenFrames |
+    Format-List | Out-String | Write-Output
+}
+Write-Output '---KEYS---'
+if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_keys\Status') {
+  Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_keys\Status' |
+    Select-Object CrsMode,CrsCount,Phase,Polls,ReadFails,VhfCreateStatus,VhfStartStatus |
     Format-List | Out-String | Write-Output
 }
 Write-Output '---POWER---'

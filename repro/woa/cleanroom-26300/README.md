@@ -259,7 +259,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\deploy\scrip
 - 从本机 stock 固件提取的 WCN7861 Wi-Fi 七件套与 WCN7861 蓝牙固件；
 - 自写驱动（由 `build_all.sh` 构建，不随仓库提交二进制）：`mojito_keys` / `mojito_batt` **0.9.2.4**（`DriverBuild=0x0924`；0.9.2.4 Windows ADSP PAS/PIL 加载 + 0.9.0.8 传感器传输 + 0.9.0.9 去伪拔插 + 0.9.1.0 稳定容量遥测/阈值诊断）/ `mojito_ucsi` 0.3.2.0（`2cc371c5…`，角色回调返回 `STATUS_NOT_SUPPORTED`）/
   `mojito_audio` 1.1.0.6 / `mojito_cam` 1.0.0.3 / `mojito_cam_front` 1.0.6.0 /
-  `mojito_touch` **1.3.30.3**（`\\.\MojitoTouch` KMDF 控制设备 IOCTL + D0Entry 失败清理 + ACPI TCH0 `_CRS`；`oem20.inf`，`mojito_touch.sys` 307,736 B `274e9312…`；1.3.30.0/1.3.30.1 已实测，1.3.30.3 移除控制设备不支持的 device interface 调用，待下次重启复核）/ `mojito_sensors` **1.0.0.8** + `mojito_sensors_live.exe` / `mojito_bl` /
+  `mojito_touch` **1.3.30.3**（`\\.\MojitoTouch` KMDF 控制设备 IOCTL + D0Entry 失败清理 + ACPI TCH0 `_CRS`；`oem20.inf`，`mojito_touch.sys` 307,736 B `274e9312…`；1.3.30.0/1.3.30.1/1.3.30.3 已实测，1.3.30.3 移除控制设备不支持的 device interface 调用，重启后 `ControlInterfaceStatus` 删除/`FrameBad=0`/`FwRecoveryCount=0`/`PenArmAck=3`）/ `mojito_sensors` **1.0.0.8** + `mojito_sensors_live.exe` / `mojito_bl` /
   `mojito_pen` / `mojito_pwr` / `mojito_refresh`（137 默认 hook-only 18,456 B `4e92988d…`；v3 overlay 为 status/笔时序 diag，unsigned 17,944 B `223ad2da…` / 实机签名体 `cd2c1021…`）；`mojito_batt` 当前源构建含 UCSI 超时/Ask 失败/GLINK 诊断/STOP-REMOVE FastRPC IRP 清理（作者机 `002e3682…`），`mojito_ucsi` 含重试有界/Stop 支持与角色回调 `STATUS_NOT_SUPPORTED`（作者机 `2cc371c5…`）；
 - 充电阈值/刷新率/USB 手动角色/手写笔 UI：`Mojito 控制中心`（WinUI 发布目录按
   `../control-center/README.md` 在 Windows 上发布 `out/`；`MojitoRefreshApply.exe`

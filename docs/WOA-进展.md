@@ -77,8 +77,10 @@
     `FrameBad=0`/`FwRecoveryCount=0`；1.3.30.1（`42b0e15e…`，`oem18.inf`）重启后
     实测 `PenArmAck=3` 与注册表一致、`ControlDeviceStatus=0`/`ControlApiVersion=1`；
     1.3.30.3（`274e9312…`，`oem20.inf`）移除控制设备不支持的 device interface
-    调用/旧 `ControlInterfaceStatus`，已安装，待下次重启加载复核（更新时 helper
-    控制句柄/已 pending 更新使 PnP 要求重启；`install_all.ps1` 已加停止/恢复 helper）；
+    调用/旧 `ControlInterfaceStatus`；2027-01-02 21:22 重启实测加载 `oem20.inf`、
+    `ControlInterfaceStatus` 已删除、`Phase=frames-valid`/`FrameBad=0`/
+    `FwRecoveryCount=0`/`PenArmAck=3`（更新时 helper 控制句柄/已 pending 更新使 PnP
+    要求重启；`install_all.ps1` 已加停止/恢复 helper）；
     新 `MojitoRefreshApply.exe` `633add74…`（19,968 B）已部署（标准化第 2 项后为
     `94524ca9…`）；控制中心源码
     `BumpModeSwitch` 改为 IOCTL 优先/回退，WinUI 二进制待 Windows 重建；Linux

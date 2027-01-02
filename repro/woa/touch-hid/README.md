@@ -13,8 +13,9 @@ IOCTL、触摸 `FrameBad=0`/`FwRecoveryCount=0`；1.3.30.1（`42b0e15e…`，`oe
 增加启动读取 `PenArmAck`）重启后实测 `PenArmAck=3` 与注册表一致、`ControlDeviceStatus=0`/
 `ControlApiVersion=1`，但 `WdfDeviceCreateDeviceInterface` 返回 `0xC0000010`；1.3.30.2
 移到 `WdfControlFinishInitializing` 之后仍同错；1.3.30.3（`274e9312…`，`oem20.inf`）
-移除该 device interface 调用与 GUID 声明、仅保留符号链接并删除旧 `ControlInterfaceStatus`，
-包已安装，待下次重启加载复核。更早的 1.3.29.2 记录保留如下：**
+移除该 device interface 调用与 GUID 声明、仅保留符号链接并删除旧 `ControlInterfaceStatus`；
+重启后实测 `oem20.inf` 加载、`ControlInterfaceStatus` 已删除、`Phase=frames-valid`、
+`FrameBad=0`、`FwRecoveryCount=0`、`PenArmAck=3`、`CrsMode=1`/`CrsCount=2`。更早的 1.3.29.2 记录保留如下：**
 
 **2027-01-02 实机部署 1.3.29.2（Windows 11 26300 cleanroom，绑定
 `oem16.inf`）：在 1.3.29.1 基础上把 TLMM GPIO 页映射改为消费/校验 ACPI TCH0
@@ -431,8 +432,9 @@ WDM + `SendInput` relay 驱动仍保留在 [`../touch-winpe/`](../touch-winpe/RE
     （`01/02/2027,1.3.30.3`）；cat（Windows unsigned cat 重签）
     `7a497b0cc7ad021ce1234e14e4e6feefa73929eece21fdb8f4555f842c058e5f`。
   - 1.3.30.1 已重启实测 `PenArmAck=3`/`ControlDeviceStatus=0`/`ControlApiVersion=1`；
-    1.3.30.2/1.3.30.3 已安装为 `oem19.inf`/`oem20.inf`，因 PnP 更新要求重启，
-    待下次重启加载 1.3.30.3 后复核 `ControlInterfaceStatus` 已删除。
+    1.3.30.2/1.3.30.3 已安装为 `oem19.inf`/`oem20.inf`；2027-01-02 21:22
+    重启加载 1.3.30.3 后复核通过：`ControlInterfaceStatus` 已删除、`Phase=frames-valid`、
+    `FrameCount/FrameOk` 增长且 `FrameBad=0`、`FwRecoveryCount=0`、`PenArmAck=3`。
 
 ## 2027-01-02：1.3.29.2 消费 ACPI _CRS 资源
 

@@ -164,8 +164,18 @@ foreach ($f in 'C:\Windows\System32\drivers\mojito_touch.sys',
     $f + ' ' + $i.Length + ' ' + (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower()
   } else { $f + ' MISSING' }
 }
-Get-ChildItem 'C:\Windows\System32\drivers\mojito_batt*.sys' -ErrorAction SilentlyContinue | ForEach-Object {
-  $_.FullName + ' ' + $_.Length + ' ' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower()
+$battImg = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\mojito_batt' -ErrorAction SilentlyContinue).ImagePath
+$battPath = $null
+if ($battImg -like '\SystemRoot\*') { $battPath = Join-Path $env:SystemRoot $battImg.Substring(12) }
+elseif ($battImg -like '\??\*') { $battPath = $battImg.Substring(4) }
+elseif ($battImg) { $battPath = $battImg }
+if ($battPath -and (Test-Path -LiteralPath $battPath)) {
+  $i = Get-Item -LiteralPath $battPath
+  $i.FullName + ' ' + $i.Length + ' ' + (Get-FileHash -LiteralPath $i.FullName -Algorithm SHA256).Hash.ToLower()
+} else {
+  Get-ChildItem 'C:\Windows\System32\drivers\mojito_batt*.sys' -ErrorAction SilentlyContinue | ForEach-Object {
+    $_.FullName + ' ' + $_.Length + ' ' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower()
+  }
 }
 foreach ($id in 'ACPI\MJT3653\0','ACPI\MJTB0001\0','ACPI\MJTUC001\0','ACPI\HMRG0830\0') {
   $v = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverVersion' -ErrorAction SilentlyContinue).Data

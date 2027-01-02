@@ -16,6 +16,22 @@
   `QiSeen` / `FskSent` / `Polls` / `I2cErrors` / `LastStatus` / `LastPkt` /
   `HallNear` / `HallRaw` 等；不删除同键下 `MojitoPen` 助手写的 `Gesture*` 值。
   `Mojito 控制中心` 手写笔页的“磁吸充电”卡片直接读取这些值。
+- **标准控制设备（2027-01-02 标准化第 2 项）**：创建 WDM 控制设备
+  `\Device\MojitoPen` + `\DosDevices\MojitoPen`（`\\.\MojitoPen`，共享 ABI 头
+  `repro/woa/include/mojito_pen_api.h`）：
+  - `IOCTL_MOJITO_PEN_QUERY`（`0x222500`，METHOD_BUFFERED）：返回
+    `MOJITO_PEN_QUERY`（144 B：`Present`/`Docked`/`Charging`/`Soc`/`ChargeState`/
+    `PenType`/`HallNear`/`HallRaw`/`Polls`/`I2cErrors`/`HidActivity`/
+    `HidActivityTime`/`SemValid`/`ControlQueries`/`ControlActivityCalls` 等）；
+  - `IOCTL_MOJITO_PEN_ACTIVITY`（`0x222504`）：递增 `HidActivity`、更新时间并
+    镜像回 `Status`，供 `MojitoPen` 助手在触膜活动时调用；
+  - `MojitoRefreshApply` 优先通过 `QUERY` 读取 `HallNear`/`HidActivity`（旧注册表
+    回退）；`MojitoPen` 助手优先 `ACTIVITY` IOCTL（旧注册表回退）。
+  - 2027-01-02 新构建 `mojito_pen.sys` 23,576 B `8de83091…`（旧 21,016 B
+    `8ec9c3c6…`/`8d94060d…`）；live `sc stop/start` 实测 `QUERY`/`ACTIVITY`、
+    `ControlQueries` 随 refresh helper 轮询增长、`ControlActivityCalls=1` 且
+    registry `HidActivity=1` 镜像、`HallNear/Docked/Present=1`、`Soc=100`、
+    `I2cErrors=0`、`SemValid=1`。
 - i2c11 与 `mojito_bl` 共享：驱动获取命名信号量
   `\BaseNamedObjects\MojitoI2c11`（先 `ZwCreateSemaphore` + `OBJ_OPENIF`，
   已存在则打开；状态写 `SemValid`/`SemTimeouts`），`mojito_bl` 使用同名信号量

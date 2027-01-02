@@ -145,7 +145,8 @@ if (Test-Path -LiteralPath $usp) {
 } else { 'USB_SelectiveSuspend registry key missing: ' + $usp }
 Write-Output '---APP-HASH---'
 foreach ($f in 'C:\Program Files\MojitoControlCenter\MojitoControlCenter.dll',
-               'C:\Program Files\MojitoControlCenter\MojitoRefreshApply.exe') {
+               'C:\Program Files\MojitoControlCenter\MojitoRefreshApply.exe',
+               'C:\Program Files\MojitoPen\MojitoPen.dll') {
   if (Test-Path -LiteralPath $f) {
     $i = Get-Item -LiteralPath $f
     $f + ' ' + $i.Length + ' ' + (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower()

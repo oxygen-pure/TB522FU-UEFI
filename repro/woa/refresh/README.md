@@ -1,5 +1,14 @@
 # Windows 硬件刷新率切换（mojito_refresh 内核驱动）
 
+> **2027-01-02 标准化第 2 项（pen 控制接口）：** `MojitoRefreshApply.exe`
+> 更新为 20,480 B `94524ca9d6bd69e1c6fccbc9655727eafd8a15f10bc4c23563b80d9106272f74`
+> （旧 19,968 B `633add74…` 备份）：除 `\\.\MojitoTouch` 外，现优先通过
+> `\\.\MojitoPen` `IOCTL_MOJITO_PEN_QUERY`（`0x222500`，见
+> `repro/woa/include/mojito_pen_api.h`）读取 `HallNear`/`HidActivity`，旧
+> `Services\mojito_pen\Status` 注册表路径保留回退。实测 `mojito_pen` 的
+> `ControlQueries` 随 100 ms 轮询增长，`HallNear=1`/`HidActivity` 正常，
+> 144 Hz 与 `BaseRefreshRate=144` 保持。
+
 > **2027-01-02 标准化第 1 项（touch 控制接口）：** `MojitoRefreshApply.exe`
 > 更新为 19,968 B `633add749584941531819e8096675c8737887429557ced8a01c773af6c8d16ed`
 > （旧 19,968 B `8994a2aa…` 备份）：`MojitoRefreshApply` 优先通过

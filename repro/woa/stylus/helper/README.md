@@ -16,6 +16,11 @@
   `0x0605`）都会递增 `HidActivity` 并写 `HidActivityTime`，供
   `MojitoRefreshApply.exe` 在笔靠近屏幕前提前切 120Hz；助手启动时会先写一次
   `HidActivity`（沿用既有计数）确保键存在，避免第一份报告被当作基线而漏掉。
+  2027-01-02 标准化第 2 项：`MojitoPen` 优先通过 `\\.\MojitoPen`
+  `IOCTL_MOJITO_PEN_ACTIVITY`（`0x222504`）上报触膜活动，由 `mojito_pen` 驱动
+  递增/镜像 `HidActivity`；IOCTL 不可用时回退旧注册表写入。新发布
+  `MojitoPen.dll` 27,648 B `541dd4af…`（Linux `.NET 8 dotnet publish
+  -p:EnableWindowsTargeting=true` 构建，live 替换后任务运行正常）。
 - 可选把按下事件映射为 Windows 动作；配置在
   `HKLM\SYSTEM\CurrentControlSet\Services\mojito_pen\Parameters`：
   `DoubleTapAction`（默认 7 打开控制中心）、`SwipeUpAction`（默认 3 PageUp）、

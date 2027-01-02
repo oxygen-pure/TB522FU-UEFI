@@ -31,6 +31,7 @@ CFLAGS=(--target=aarch64-pc-windows-msvc -fms-extensions -fms-compatibility
         -isystem "$WDK/Include/10.0.26100.0/km/crt"
         -isystem "$SDK/shared" -isystem "$SDK/um" -isystem "$SDK/ucrt"
         -isystem "$WDK/Include/10.0.26100.0/shared"
+        -I "$here/../../../include"
         -Wno-unknown-pragmas -Wno-ignored-attributes -Wno-microsoft
         -Wno-pragma-pack -Wno-ignored-pragma-intrinsic)
 "$CC" "${CFLAGS[@]}" -Wall -Wextra -o "$OUT/build/mojito_pen.obj" "$here/mojito_pen.c"

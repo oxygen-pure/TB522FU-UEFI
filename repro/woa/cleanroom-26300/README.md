@@ -690,9 +690,10 @@ DSI/INTF/PLL 时序（不安装旧 `0x2c34c` skip）。
   直接调用 Windows 原生 `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW`
   提供 30/60/90/120/144 五档切换；**仅 144 Hz 以 `CDS_UPDATEREGISTRY` 持久化
   为启动模式，其他档 flags=0**，并在切换前递增 `ModeSwitchSeq`；驱动 IOCTL 仅保留
-  状态/诊断。`MojitoRefreshApply.exe`（19,968 B `633add74…`）仍负责登录恢复、
-  电池动态、笔优先与外部 OS 模式变化同步，并优先通过 `\\.\MojitoTouch` IOCTL
-  （`QUERY`/`BUMP_MODE`/`SET_PEN`）与触摸驱动交互、旧注册表路径回退；启动发现 OS 非 144 时先持久化切
+  状态/诊断。`MojitoRefreshApply.exe`（20,480 B `94524ca9…`）仍负责登录恢复、
+  电池动态、笔优先与外部 OS 模式变化同步，并优先通过 `\\.\MojitoTouch` 与
+  `\\.\MojitoPen` IOCTL（`QUERY`/`BUMP_MODE`/`SET_PEN`/`ACTIVITY`）与触摸/笔
+  驱动交互、旧注册表路径回退；启动发现 OS 非 144 时先持久化切
   144 再以非持久方式切到 `BaseRefreshRate`，外部切非 144 也短暂经 144 重置
   启动持久值（修复陈旧 120Hz 配置导致的开机长黑屏）；每次原生切档递增
   `ModeSwitchSeq`，配合 `mojito_touch 1.3.29.0` 抑制切档 FD/FE WDT 误判。UIA 实机逐档

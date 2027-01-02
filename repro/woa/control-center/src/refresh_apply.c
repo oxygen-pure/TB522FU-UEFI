@@ -39,6 +39,7 @@ typedef void *HANDLE;
 #define FILE_ATTRIBUTE_NORMAL 0x80UL
 
 #include "mojito_touch_api.h"
+#include "mojito_pen_api.h"
 
 typedef struct {
   DWORD Cmd, Rate, Status, HookInstalled, HookMode, HookCalls, LastHookRate;
@@ -180,6 +181,21 @@ static BOOL touch_set_pen(DWORD want, DWORD arm, DWORD *outArm, DWORD *outAck) {
   }
   return ok;
 }
+static BOOL pen_query(MOJITO_PEN_QUERY *q) {
+  DWORD ret = 0;
+  HANDLE h;
+  memset(q, 0, sizeof(*q));
+  q->Size = sizeof(*q);
+  h = CreateFileW(MOJITO_PEN_DEVICE_PATH, GENERIC_READ | GENERIC_WRITE,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING,
+                  FILE_ATTRIBUTE_NORMAL, 0);
+  if (h == INVALID_HANDLE_VALUE) return FALSE;
+  BOOL ok = DeviceIoControl(h, MOJITO_PEN_IOCTL_QUERY, 0, 0,
+                            q, sizeof(*q), &ret, 0) &&
+            ret >= sizeof(*q) && q->Version == MOJITO_PEN_API_VERSION;
+  CloseHandle(h);
+  return ok;
+}
 static void bump_mode_switch(HANDLE touchSt) {
   DWORD v = 0;
   if (touch_bump_mode(&v)) return;
@@ -303,6 +319,8 @@ void mainCRTStartup(void) {
     static const wchar_t *counterNames[5] = { L"PenFrames", L"PenTailFrames", L"PenIdSeen", L"PenOtherCount", L"PenNonFF" };
     MOJITO_TOUCH_QUERY tq;
     BOOL haveTq = touch_query(&tq);
+    MOJITO_PEN_QUERY pq;
+    BOOL havePq = pen_query(&pq);
     DWORD savedReg = reg_dword(k, L"RefreshRate", 0);
     DWORD baseReg = 0;
     BOOL haveBase = reg_read_dword(k, L"BaseRefreshRate", &baseReg) && valid_rate(baseReg);
@@ -418,7 +436,14 @@ void mainCRTStartup(void) {
     }
     {
       DWORD cur = 0;
-      if (reg_read_dword(penSt, L"HidActivity", &cur)) {
+      BOOL got = FALSE;
+      if (havePq) {
+        cur = pq.HidActivity;
+        got = TRUE;
+      } else if (reg_read_dword(penSt, L"HidActivity", &cur)) {
+        got = TRUE;
+      }
+      if (got) {
         if (hidPrevValid && cur > hidPrev) hidActivity = 1;
         hidPrev = cur;
         hidPrevValid = 1;
@@ -439,7 +464,10 @@ void mainCRTStartup(void) {
         workerSeqValid = 1;
       }
     }
-    if (reg_read_dword(penSt, L"HallNear", &hall)) {
+    if (havePq) {
+      hall = pq.HallNear ? 1 : 0;
+      haveDock = TRUE;
+    } else if (reg_read_dword(penSt, L"HallNear", &hall)) {
       haveDock = TRUE;
     } else if (reg_read_dword(penSt, L"Docked", &hall)) {
       haveDock = TRUE;

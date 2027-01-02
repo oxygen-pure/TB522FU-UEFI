@@ -9,6 +9,7 @@
 // When no pen answers for a few seconds the charger is powered down and only
 // pulsed briefly every couple of seconds, so idle power stays low.
 #include <ntddk.h>
+#include "mojito_pen_api.h"
 NTKERNELAPI NTSTATUS ZwCreateSemaphore(PHANDLE SemaphoreHandle, ACCESS_MASK DesiredAccess,
                                        POBJECT_ATTRIBUTES ObjectAttributes, LONG InitialCount, LONG MaximumCount);
 NTKERNELAPI NTSTATUS ZwWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGER Timeout);
@@ -90,6 +91,11 @@ static UINT64 mLastFskMs;
 static HANDLE mBusSem;
 static ULONG mSemValid, mSemTimeouts;
 static BOOLEAN mHallReady;
+static volatile LONG mHidActivity;
+static volatile LONG mHidActivityTime;
+static volatile LONG mControlQueries;
+static volatile LONG mControlActivityCalls;
+static PDEVICE_OBJECT mPenDevice;
 
 static inline volatile UINT32 *PinCtl(UINT32 pin) {
   return (volatile UINT32 *)(mTlmm + (SIZE_T)pin * 0x1000U);
@@ -294,6 +300,122 @@ static BOOLEAN BusLock(VOID) {
 static VOID BusUnlock(VOID) {
   LONG prev = 0;
   if (mBusSem != NULL) (VOID)ZwReleaseSemaphore(mBusSem, 1, &prev);
+}
+
+static ULONG RegReadStatusDword(PCWSTR Name, ULONG Default) {
+  UNICODE_STRING kn, vn;
+  OBJECT_ATTRIBUTES oa;
+  HANDLE h = NULL;
+  UCHAR buf[128];
+  PKEY_VALUE_PARTIAL_INFORMATION info = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
+  ULONG len = 0, val = Default;
+  RtlInitUnicodeString(&kn, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\mojito_pen\\Status");
+  InitializeObjectAttributes(&oa, &kn, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+  if (!NT_SUCCESS(ZwOpenKey(&h, KEY_READ, &oa))) return Default;
+  RtlInitUnicodeString(&vn, Name);
+  if (NT_SUCCESS(ZwQueryValueKey(h, &vn, KeyValuePartialInformation, info, sizeof(buf), &len)) &&
+      info->Type == REG_DWORD && info->DataLength >= sizeof(ULONG)) {
+    val = *(ULONG *)info->Data;
+  }
+  ZwClose(h);
+  return val;
+}
+
+static VOID RegWriteStatusDword(PCWSTR Name, ULONG Value) {
+  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"mojito_pen\\Status",
+                        Name, REG_DWORD, &Value, sizeof(Value));
+}
+
+static VOID PenFillQuery(MOJITO_PEN_QUERY *q) {
+  LONG act, atime;
+  ULONG v;
+  RtlZeroMemory(q, sizeof(*q));
+  q->Size = sizeof(*q);
+  q->Version = MOJITO_PEN_API_VERSION;
+  q->DriverVersion = mSt.DriverVersion;
+  q->Present = mSt.Present;
+  q->Docked = mSt.Docked;
+  q->Charging = mSt.Charging;
+  q->Soc = mSt.Soc;
+  q->ChargeState = mSt.ChargeState;
+  q->PenType = mSt.PenType;
+  q->QiSeen = mSt.QiSeen;
+  q->FskSent = mSt.FskSent;
+  q->Polls = mSt.Polls;
+  q->I2cErrors = mSt.I2cErrors;
+  q->LastStatus = mSt.LastStatus;
+  q->LastActivityMs = mSt.LastActivityMs;
+  q->Active = mSt.Active;
+  q->HallNear = mSt.HallNear;
+  q->HallOk = mSt.HallOk;
+  q->HallStatus = mSt.HallStatus;
+  q->HallRaw = mSt.HallRaw;
+  q->CpsAck = mSt.CpsAck;
+  q->Power = mSt.Power;
+  q->SemValid = mSemValid;
+  q->SemTimeouts = mSemTimeouts;
+  act = InterlockedCompareExchange(&mHidActivity, 0, 0);
+  atime = InterlockedCompareExchange(&mHidActivityTime, 0, 0);
+  if (KeGetCurrentIrql() == PASSIVE_LEVEL) {
+    v = RegReadStatusDword(L"HidActivity", 0);
+    if ((LONG)v > act) act = (LONG)v;
+    v = RegReadStatusDword(L"HidActivityTime", 0);
+    if ((LONG)v > atime) atime = (LONG)v;
+  }
+  q->HidActivity = (ULONG)act;
+  q->HidActivityTime = (ULONG)atime;
+  q->ControlQueries = (ULONG)InterlockedIncrement(&mControlQueries);
+  q->ControlActivityCalls = (ULONG)InterlockedCompareExchange(&mControlActivityCalls, 0, 0);
+}
+
+static NTSTATUS PenCreateClose(PDEVICE_OBJECT DevObj, PIRP Irp) {
+  UNREFERENCED_PARAMETER(DevObj);
+  Irp->IoStatus.Status = STATUS_SUCCESS;
+  Irp->IoStatus.Information = 0;
+  IoCompleteRequest(Irp, IO_NO_INCREMENT);
+  return STATUS_SUCCESS;
+}
+
+static NTSTATUS PenControl(PDEVICE_OBJECT DevObj, PIRP Irp) {
+  PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(Irp);
+  ULONG code = sp->Parameters.DeviceIoControl.IoControlCode;
+  ULONG outLen = sp->Parameters.DeviceIoControl.OutputBufferLength;
+  PVOID buf = Irp->AssociatedIrp.SystemBuffer;
+  NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
+  ULONG info = 0;
+  UNREFERENCED_PARAMETER(DevObj);
+  if (code == MOJITO_PEN_IOCTL_QUERY) {
+    if (buf != NULL && outLen >= sizeof(MOJITO_PEN_QUERY)) {
+      PenFillQuery((MOJITO_PEN_QUERY *)buf);
+      info = sizeof(MOJITO_PEN_QUERY);
+      st = STATUS_SUCCESS;
+    } else {
+      st = STATUS_BUFFER_TOO_SMALL;
+    }
+  } else if (code == MOJITO_PEN_IOCTL_ACTIVITY) {
+    LONG v = InterlockedIncrement(&mHidActivity);
+    LARGE_INTEGER now;
+    ULONG unix = 0;
+    KeQuerySystemTimePrecise(&now);
+    if (now.QuadPart > 116444736000000000LL) {
+      unix = (ULONG)((now.QuadPart - 116444736000000000LL) / 10000000LL);
+    }
+    InterlockedExchange(&mHidActivityTime, (LONG)unix);
+    InterlockedIncrement(&mControlActivityCalls);
+    if (KeGetCurrentIrql() == PASSIVE_LEVEL) {
+      RegWriteStatusDword(L"HidActivity", (ULONG)v);
+      RegWriteStatusDword(L"HidActivityTime", unix);
+    }
+    if (buf != NULL && outLen >= sizeof(ULONG)) {
+      *(ULONG *)buf = (ULONG)v;
+      info = sizeof(ULONG);
+    }
+    st = STATUS_SUCCESS;
+  }
+  Irp->IoStatus.Status = st;
+  Irp->IoStatus.Information = info;
+  IoCompleteRequest(Irp, IO_NO_INCREMENT);
+  return st;
 }
 
 static VOID SaveStatus(VOID) {
@@ -521,6 +643,13 @@ static VOID PenUnload(PDRIVER_OBJECT DriverObject) {
     ZwClose(mBusSem);
     mBusSem = NULL;
   }
+  if (mPenDevice != NULL) {
+    UNICODE_STRING link;
+    RtlInitUnicodeString(&link, L"\\DosDevices\\MojitoPen");
+    IoDeleteSymbolicLink(&link);
+    IoDeleteDevice(mPenDevice);
+    mPenDevice = NULL;
+  }
   if (mTlmm != NULL) {
     MmUnmapIoSpace((PVOID)mTlmm, MOJITO_TLMM_SIZE);
     mTlmm = NULL;
@@ -561,7 +690,40 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) 
     }
   }
   BusInit(&mBus);
+  mHidActivity = (LONG)RegReadStatusDword(L"HidActivity", 0);
+  mHidActivityTime = (LONG)RegReadStatusDword(L"HidActivityTime", 0);
   SaveStatus();
+  {
+    UNICODE_STRING devName, linkName;
+    RtlInitUnicodeString(&devName, L"\\Device\\MojitoPen");
+    RtlInitUnicodeString(&linkName, L"\\DosDevices\\MojitoPen");
+    st = IoCreateDevice(DriverObject, 0, &devName, FILE_DEVICE_UNKNOWN,
+                        FILE_DEVICE_SECURE_OPEN, FALSE, &mPenDevice);
+    if (!NT_SUCCESS(st)) {
+      RestoreGpio(127, mGpio127CtlOrig, mGpio127IoOrig);
+      RestoreGpio(129, mGpio129CtlOrig, mGpio129IoOrig);
+      BusRestore(&mBus);
+      if (mBusSem != NULL) { ZwClose(mBusSem); mBusSem = NULL; }
+      MmUnmapIoSpace((PVOID)mTlmm, MOJITO_TLMM_SIZE);
+      mTlmm = NULL;
+      return st;
+    }
+    st = IoCreateSymbolicLink(&linkName, &devName);
+    if (!NT_SUCCESS(st)) {
+      IoDeleteDevice(mPenDevice);
+      mPenDevice = NULL;
+      RestoreGpio(127, mGpio127CtlOrig, mGpio127IoOrig);
+      RestoreGpio(129, mGpio129CtlOrig, mGpio129IoOrig);
+      BusRestore(&mBus);
+      if (mBusSem != NULL) { ZwClose(mBusSem); mBusSem = NULL; }
+      MmUnmapIoSpace((PVOID)mTlmm, MOJITO_TLMM_SIZE);
+      mTlmm = NULL;
+      return st;
+    }
+    DriverObject->MajorFunction[IRP_MJ_CREATE] = PenCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_CLOSE] = PenCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = PenControl;
+  }
   DriverObject->DriverUnload = PenUnload;
   st = PsCreateSystemThread(&hThread, THREAD_ALL_ACCESS, NULL, NULL, NULL, Worker, NULL);
   if (!NT_SUCCESS(st)) {
@@ -569,6 +731,13 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) 
     RestoreGpio(129, mGpio129CtlOrig, mGpio129IoOrig);
     BusRestore(&mBus);
     if (mBusSem != NULL) { ZwClose(mBusSem); mBusSem = NULL; }
+    if (mPenDevice != NULL) {
+      UNICODE_STRING link;
+      RtlInitUnicodeString(&link, L"\\DosDevices\\MojitoPen");
+      IoDeleteSymbolicLink(&link);
+      IoDeleteDevice(mPenDevice);
+      mPenDevice = NULL;
+    }
     MmUnmapIoSpace((PVOID)mTlmm, MOJITO_TLMM_SIZE);
     mTlmm = NULL;
     return st;

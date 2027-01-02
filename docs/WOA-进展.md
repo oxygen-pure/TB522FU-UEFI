@@ -47,6 +47,19 @@
     三个 SPMI 窗口（`CrsCount=3`/`CrsMode=7`，旧固件 fallback）；`mojito_touch`
     1.3.29.2 `3178a906…` 校验/使用 ACPI TCH0 `_CRS`（`CrsCount=2`/`CrsMode=1`）；
     两者 PnP 重启验证通过；
+  - **标准化第 2 项（笔/磁吸遥测控制接口）**：`mojito_pen` 新增 WDM 控制设备
+    `\\.\MojitoPen`（`\Device\MojitoPen` + DOS 符号链接；共享 ABI 头
+    `repro/woa/include/mojito_pen_api.h`）：`QUERY 0x222500` 返回 `Present`/
+    `Docked`/`Charging`/`Soc`/`HallNear`/`HidActivity`/`Polls`/`I2cErrors` 等
+    144 B 状态，`ACTIVITY 0x222504` 递增/更新时间并镜像回 `Status`；
+    `MojitoRefreshApply.exe` `94524ca9…`（20,480 B）优先通过 `\\.\MojitoTouch`
+    与 `\\.\MojitoPen` IOCTL 读取状态/活动、旧注册表回退；`MojitoPen.dll`
+    `541dd4af…`（27,648 B）优先 `ACTIVITY` IOCTL、回退注册表。
+    `mojito_pen.sys` 新构建 `8de83091…`（23,576 B）live `sc stop/start` 实测
+    `QUERY`/`ACTIVITY`、`ControlQueries` 随 refresh helper 增长、
+    `ControlActivityCalls=1` 且 registry `HidActivity=1` 镜像、
+    `HallNear/Docked/Present=1`、`Soc=100`、`I2cErrors=0`、`SemValid=1`，
+    144 Hz/`BaseRefreshRate=144` 保持。
   - **标准化第 1 项（触摸控制接口）**：`mojito_touch` 1.3.30.x 新增 KMDF 控制设备
     `\\.\MojitoTouch`（`\Device\MojitoTouch` + DOS 符号链接；控制设备不支持
     `WdfDeviceCreateDeviceInterface`，1.3.30.3 移除该调用/GUID，共享 ABI 头
@@ -60,7 +73,8 @@
     1.3.30.3（`274e9312…`，`oem20.inf`）移除控制设备不支持的 device interface
     调用/旧 `ControlInterfaceStatus`，已安装，待下次重启加载复核（更新时 helper
     控制句柄/已 pending 更新使 PnP 要求重启；`install_all.ps1` 已加停止/恢复 helper）；
-    新 `MojitoRefreshApply.exe` `633add74…`（19,968 B）已部署；控制中心源码
+    新 `MojitoRefreshApply.exe` `633add74…`（19,968 B）已部署（标准化第 2 项后为
+    `94524ca9…`）；控制中心源码
     `BumpModeSwitch` 改为 IOCTL 优先/回退，WinUI 二进制待 Windows 重建；Linux
     `make_cat.py` catalog 被拒 `0xE000024B`，`build.sh` 支持 `UNSIGNED_CAT`
     （Windows New-FileCatalog v2）重签；
@@ -79,7 +93,7 @@
 - **HT2 预做**：
   - `MojitoRefreshApply.exe` `8994a2aa…`（19,968 B）首次启动 60Hz 保护，
     实测强制 60Hz 后重启 helper 自动恢复 144 且 `BaseRefreshRate` 保持 144；
-    标准化第 1 项后当前 helper 为 `633add74…`（新增 touch 控制 IOCTL 优先/回退，
+    标准化第 1 项后 helper 为 `633add74…`，第 2 项后为 `94524ca9…`（新增 touch/pen 控制 IOCTL 优先/回退，
     BaseRefreshRate 保护保留）；
   - 构建 `--fw-copy` GPU 包（`gpu_v3_pkg.zip` `f05d313b…`，INF `6ef9697d…`
     含 `Firmware.Files=12,qcom-gpu`）；全新 cleanroom 重跑、KMD/UMD 配套、

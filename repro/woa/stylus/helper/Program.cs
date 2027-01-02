@@ -24,6 +24,8 @@ class Program
     const string StatusKey = @"SYSTEM\CurrentControlSet\Services\mojito_pen\Status";
     const string ParamsKey = @"SYSTEM\CurrentControlSet\Services\mojito_pen\Parameters";
     const string NxbtKey = @"SYSTEM\CurrentControlSet\Services\nxbt\Parameters";
+    const string PenDevicePath = @"\\.\MojitoPen";
+    const uint IoctlPenActivity = 0x222504;
     const string LogPath = @"C:\ProgramData\MojitoPen\MojitoPen.log";
     const string ControlCenterExe = @"C:\Program Files\MojitoControlCenter\MojitoControlCenter.exe";
 
@@ -85,6 +87,16 @@ class Program
         catch (Exception ex) { Log("REG_SZ_ERR " + name + " " + ex.Message); return false; }
     }
     static uint UnixNow() => (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle h, uint code, IntPtr inBuf, uint inSize, out uint outBuf, uint outSize, out uint ret, IntPtr overlapped);
+    static bool TryPenActivity(out uint value)
+    {
+        value = 0;
+        using var h = CreateFile(PenDevicePath, 0x80000000u | 0x40000000u, 1u | 2u, IntPtr.Zero, 3u, 0x80u, IntPtr.Zero);
+        if (h.IsInvalid) return false;
+        return DeviceIoControl(h, IoctlPenActivity, IntPtr.Zero, 0, out value, 4, out uint ret, IntPtr.Zero) && ret == 4;
+    }
 
     // ---------- mojito_pen driver service ----------
     [StructLayout(LayoutKind.Sequential)]
@@ -234,8 +246,15 @@ class Program
         // not mapped to an action) means the pen is being handled; signal the
         // refresh helper so it can arm 120 Hz before the tip touches the panel.
         int activity = Interlocked.Increment(ref _hidActivity);
-        WriteDword(StatusKey, "HidActivity", (uint)activity);
-        WriteDword(StatusKey, "HidActivityTime", UnixNow());
+        if (TryPenActivity(out uint driverActivity))
+        {
+            if (driverActivity > 0) { _hidActivity = (int)driverActivity; activity = (int)driverActivity; }
+        }
+        else
+        {
+            WriteDword(StatusKey, "HidActivity", (uint)activity);
+            WriteDword(StatusKey, "HidActivityTime", UnixNow());
+        }
         for (int i = 0; i < Usages.Length; i++)
         {
             if ((bits & (1u << i)) == 0) continue;
